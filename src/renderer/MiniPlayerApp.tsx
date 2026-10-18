@@ -1,0 +1,386 @@
+/**
+ * MiniPlayerApp - 桌面悬浮迷你播放器
+ *
+ * 功能：
+ * - 桌面悬浮拖拽移动（通过 IPC 实时更新窗口位置）
+ * - 播放/暂停、上一首/下一首
+ * - 进度条拖拽
+ * - 音量滑块 + 静音切换
+ * - 位置记忆（重启后恢复上次位置）
+ * - 鼠标悬停展开详细控件，离开自动收起
+ * - 拖拽视觉反馈：缩放、边框光晕、阴影提升、幽灵占位、涟漪
+ *
+ * 拆分：条状控件见 @/components/mini/MiniStrips，
+ *       拖拽覆盖层见 @/components/mini/MiniDragOverlay，
+ *       拖拽逻辑见 @/hooks/useMiniWindowDrag，音频同步见 @/hooks/useMiniAudioSync。
+ */
+
+import { useState, useRef, useCallback, useEffect } from 'react'
+import { useAudioStore } from '@/stores/audioStore'
+import { useUIStore } from '@/stores/uiStore'
+import { Icon } from '@/components/Icon'
+import { ProgressStrip, VolumeStrip } from '@/components/mini/MiniStrips'
+import { MiniDragOverlay } from '@/components/mini/MiniDragOverlay'
+import { useMiniWindowDrag } from '@/hooks/useMiniWindowDrag'
+import { useMiniAudioSync } from '@/hooks/useMiniAudioSync'
+
+// ─── 常量 ────────────────────────────────────────────────────
+const COLLAPSE_DELAY = 3000 // 鼠标离开后自动收起时间
+const RESIZE_DELAY   = 260  // 收窄窗口前等待本体高度过渡（0.25s）结束
+const DRAG_SCALE     = 0.96 // 拖拽时缩放比
+
+// ─── 主组件 ──────────────────────────────────────────────────
+export function MiniPlayerApp() {
+  const currentSong  = useAudioStore((s) => s.currentSong)
+  const isPlaying    = useAudioStore((s) => s.isPlaying)
+  const currentTime  = useAudioStore((s) => s.currentTime)
+  const duration     = useAudioStore((s) => s.duration)
+  const volume       = useAudioStore((s) => s.volume)
+  const isMuted      = useAudioStore((s) => s.isMuted)
+
+  // ── 播放控制：迷你窗口不持有 AudioService，一律转发给主窗口执行 ──
+  // 本地先乐观写入镜像状态让控件即时响应，主窗口随后的广播会以真实状态覆盖
+  const sendControl = useCallback((action: string, value?: number) => {
+    window.electronAPI.sendAudioControl(action, value)
+  }, [])
+  const handlePlayPause = useCallback(() => {
+    const { isPlaying: playing, currentSong } = useAudioStore.getState()
+    // 乐观翻转镜像状态，让图标与呼吸点即时响应；主窗口随后的广播会以真实状态覆盖。
+    // 无歌曲时主窗口不会开始播放，此时不翻转，避免留下与实际相反的错误图标
+    if (playing) useAudioStore.setState({ isPlaying: false })
+    else if (currentSong) useAudioStore.setState({ isPlaying: true })
+    sendControl('play-pause')
+  }, [sendControl])
+  const handlePrev = useCallback(() => sendControl('prev'), [sendControl])
+  const handleNext = useCallback(() => sendControl('next'), [sendControl])
+  const handleSeek = useCallback((t: number) => {
+    useAudioStore.setState({ currentTime: t })
+    sendControl('seek', t)
+  }, [sendControl])
+  const handleVolumeChange = useCallback((v: number) => {
+    useAudioStore.setState({ volume: v, isMuted: v === 0 })
+    sendControl('volume', v)
+  }, [sendControl])
+  const handleToggleMute = useCallback(() => {
+    useAudioStore.setState((s) => ({ isMuted: !s.isMuted }))
+    sendControl('mute')
+  }, [sendControl])
+
+  const [expanded, setExpanded] = useState(false)
+  const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // ── 拖拽逻辑（节流上报窗口位置 + 涟漪/幽灵占位状态） ──
+  const {
+    isDragging, dragOrigin, dragMousePos, ripples,
+    onDragAreaMouseDown, onDragAreaMouseUp,
+  } = useMiniWindowDrag()
+
+  // ── 音频状态同步（IPC 广播 + 兜底进度轮播） ──
+  useMiniAudioSync(isPlaying, duration)
+
+  // ── 窗口高度同步：展开立即撑开；收起延后到高度过渡结束，避免过渡期顶部被裁 ──
+  useEffect(() => {
+    const timer = setTimeout(
+      () => window.electronAPI.setMiniWindowExpanded(expanded),
+      expanded ? 0 : RESIZE_DELAY,
+    )
+    return () => clearTimeout(timer)
+  }, [expanded])
+
+  // ── 鼠标悬停展开 / 离开收起 ──
+  const handleMouseEnter = useCallback(() => {
+    setExpanded(true)
+    if (collapseTimerRef.current) clearTimeout(collapseTimerRef.current)
+  }, [])
+
+  const handleMouseLeave = useCallback(() => {
+    collapseTimerRef.current = setTimeout(() => setExpanded(false), COLLAPSE_DELAY)
+  }, [])
+
+  const handleClose = () => {
+    window.electronAPI.closeMiniWindow()
+    useUIStore.getState().setMiniWindowVisible(false)
+  }
+
+  return (
+    <>
+      <style>{`
+        @keyframes mp-pulse    { 0%,100% { opacity:1 } 50%        { opacity:0.4 } }
+        @keyframes mp-ripple    { 0%      { transform:translate(-50%,-50%) scale(0); opacity:0.5 }
+                                  100%    { transform:translate(-50%,-50%) scale(1); opacity:0   } }
+        @keyframes mp-float     { 0%,100% { transform:translate(-50%,0) translateY(0) }
+                                  50%     { transform:translate(-50%,0) translateY(-3px) } }
+        @keyframes mp-fadeIn    { from    { opacity:0; transform:translateY(4px) }
+                                  to      { opacity:1; transform:translateY(0)     } }
+      `}</style>
+
+      {/* ── 拖拽视觉反馈层（幽灵占位 / 涟漪 / 跟随光标的歌曲浮窗） ── */}
+      <MiniDragOverlay
+        isDragging={isDragging}
+        dragOrigin={dragOrigin}
+        dragMousePos={dragMousePos}
+        expanded={expanded}
+        ripples={ripples}
+        currentSong={currentSong}
+      />
+
+      {/* ── 播放器本体 ── */}
+      <div
+        className="mini-player"
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        style={{
+          position: 'fixed',
+          bottom: 20,
+          right: 20,
+          width: 320,
+          height: expanded ? 110 : 56,
+          // 拖拽时缩小，正常时恢复
+          transform: isDragging ? `scale(${DRAG_SCALE})` : 'scale(1)',
+          transformOrigin: 'bottom right',
+          background: 'var(--glass-strong)',
+          backdropFilter: isDragging ? 'blur(24px)' : 'blur(20px)',
+          WebkitBackdropFilter: isDragging ? 'blur(24px)' : 'blur(20px)',
+          // 拖拽时边框变为高亮 accent（用 --accent-glow 作强高亮、--glass-hover 作常态描边）
+          border: `1.5px solid ${
+            isDragging
+              ? 'var(--accent-glow)'
+              : expanded
+                ? 'var(--accent-glow)'
+                : 'var(--glass-hover)'
+          }`,
+          borderRadius: 14,
+          // 拖拽时阴影明显增强（浮起感）
+          boxShadow: isDragging
+            ? '0 16px 56px var(--scrim), 0 0 0 1px var(--accent-glow), 0 0 30px var(--accent-light), inset 0 1px 0 rgba(255,255,255,0.08)'
+            : expanded
+              ? '0 8px 40px var(--scrim), 0 0 0 1px var(--accent-glow), inset 0 1px 0 rgba(255,255,255,0.06)'
+              : '0 4px 24px var(--scrim), inset 0 1px 0 rgba(255,255,255,0.06)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          zIndex: 9999,
+          // 缩放过渡平滑，其余属性不变
+          transition: 'height var(--transition-normal), '
+                      + 'border-color var(--transition-fast), '
+                      + 'box-shadow var(--transition-normal), '
+                      + 'backdrop-filter var(--transition-fast)',
+          userSelect: 'none',
+          ...(
+            { webkitAppRegion: 'drag' } as { webkitAppRegion?: string }
+          ),
+        }}
+      >
+        {/* 标题栏拖拽区 */}
+        <div
+          onMouseDown={onDragAreaMouseDown}
+          onMouseUp={onDragAreaMouseUp}
+          style={{
+            height: 38,
+            display: 'flex',
+            alignItems: 'center',
+            padding: '0 10px',
+            gap: 8,
+            cursor: isDragging ? 'grabbing' : 'grab',
+            ...(
+              { webkitAppRegion: 'drag' } as { webkitAppRegion?: string }
+            ),
+            flexShrink: 0,
+            // 拖拽时顶部加一条高亮指示线（--accent-light 高亮 / 常态微描边）
+            borderBottom: isDragging
+              ? '1px solid var(--accent-light)'
+              : '1px solid var(--glass-hover)',
+            transition: 'border-bottom-color var(--transition-fast)',
+          }}
+        >
+          {/* 封面 */}
+          {currentSong?.cover ? (
+            <img
+              src={currentSong.cover}
+              alt=""
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: 6,
+                objectFit: 'cover',
+                flexShrink: 0,
+                boxShadow: isDragging
+                  ? '0 4px 12px var(--scrim), 0 0 8px var(--accent-glow)'
+                  : '0 2px 8px var(--scrim)',
+                transition: 'box-shadow var(--transition-fast)',
+              }}
+            />
+          ) : (
+            <div style={{
+              width: 32,
+              height: 32,
+              borderRadius: 6,
+              background: isDragging
+                ? 'linear-gradient(135deg, var(--accent-glow), var(--accent-light))'
+                : 'linear-gradient(135deg, var(--accent-light), var(--accent-glow))',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 'var(--fs-lg)',
+              flexShrink: 0,
+              border: '1px solid var(--glass-hover)',
+              transition: 'background var(--transition-fast)',
+            }}>
+              <Icon name="Music" size="sm" style={{ opacity: 0.5 }} />
+            </div>
+          )}
+
+          {/* 歌曲信息 */}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="u-truncate" style={{
+              fontSize: 'var(--fs-sm)',
+              fontWeight: 600,
+              color: isDragging ? 'var(--accent)' : 'var(--text-primary)',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              transition: 'color var(--transition-fast)',
+            }}>
+              {currentSong?.title ?? '未播放'}
+            </div>
+            <div className="u-truncate" style={{
+              fontSize: 'var(--fs-xs)',
+              color: isDragging ? 'var(--accent-soft)' : 'var(--text-muted)',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              transition: 'color var(--transition-fast)',
+            }}>
+              {currentSong?.artist ?? ''}
+            </div>
+          </div>
+
+          {/* 播放指示器 */}
+          <span style={{
+            fontSize: 'var(--fs-xs)',
+            color: isPlaying ? (isDragging ? 'var(--accent-soft)' : 'var(--accent)') : 'var(--text-muted)',
+            animation: isPlaying ? 'mp-pulse 1s infinite' : 'none',
+            flexShrink: 0,
+            marginLeft: 2,
+          }}>
+            <Icon name="Play" size="xs" style={{ color: isPlaying ? (isDragging ? 'var(--accent-soft)' : 'var(--accent)') : 'var(--text-muted)', flexShrink: 0, marginLeft: 2 }} />
+          </span>
+
+          {/* 窗口控制按钮 */}
+          <div data-no-drag style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
+            <button
+              onClick={handleClose}
+              title="关闭迷你播放器"
+              style={{
+                background: isDragging ? 'var(--accent-light)' : 'none',
+                border: isDragging ? '1px solid var(--accent-glow)' : 'none',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+                fontSize: 'var(--fs-body)',
+                lineHeight: 1,
+                padding: '2px 5px',
+                borderRadius: 4,
+                transition: 'all var(--transition-fast)',
+              }}
+              onMouseEnter={(e) => {
+                const el = e.currentTarget as HTMLButtonElement
+                el.style.color = 'var(--text-primary)'
+                el.style.background = 'var(--glass-hover)'
+              }}
+              onMouseLeave={(e) => {
+                const el = e.currentTarget as HTMLButtonElement
+                el.style.color = 'var(--text-muted)'
+                el.style.background = isDragging ? 'var(--accent-light)' : 'transparent'
+                el.style.borderColor = isDragging ? 'var(--accent-glow)' : 'transparent'
+              }}
+            >
+              <Icon name="X" size="xs" />
+            </button>
+          </div>
+        </div>
+
+        {/* 内容区 */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          {/* 进度条 */}
+          <ProgressStrip
+            currentTime={currentTime}
+            duration={duration}
+            onSeek={handleSeek}
+            expanded={expanded}
+          />
+
+          {/* 播放控制 */}
+          <div
+            data-no-drag
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 4,
+              padding: expanded ? '4px 12px 6px' : '0 12px',
+              opacity: expanded ? 1 : 0,
+              maxHeight: expanded ? 28 : 0,
+              overflow: 'hidden',
+              transition: 'opacity var(--transition-fast), max-height var(--transition-fast)',
+            }}
+          >
+            <button
+              onClick={handlePrev}
+              title="上一首"
+              style={ctrlBtn}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--glass-hover)'; e.currentTarget.style.color = 'var(--text-primary)' }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-secondary)' }}
+            >
+              <Icon name="SkipBack" size="xs" />
+            </button>
+            <button
+              onClick={handlePlayPause}
+              title={isPlaying ? '暂停' : '播放'}
+              style={{
+                ...ctrlBtn,
+                fontSize: 'var(--fs-lg)',
+                padding: '2px 12px',
+                background: expanded ? 'var(--accent-light)' : 'transparent',
+                borderColor: expanded ? 'var(--border-accent)' : 'transparent',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--accent-glow)'; e.currentTarget.style.color = 'var(--accent)' }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = expanded ? 'var(--accent-light)' : 'transparent'; e.currentTarget.style.color = 'var(--text-secondary)' }}
+            >
+              <Icon name={isPlaying ? 'Pause' : 'Play'} size="sm" />
+            </button>
+            <button
+              onClick={handleNext}
+              title="下一首"
+              style={ctrlBtn}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--glass-hover)'; e.currentTarget.style.color = 'var(--text-primary)' }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-secondary)' }}
+            >
+              <Icon name="SkipForward" size="xs" />
+            </button>
+          </div>
+
+          {/* 音量条 */}
+          <VolumeStrip
+            volume={volume}
+            isMuted={isMuted}
+            onVolumeChange={handleVolumeChange}
+            onToggleMute={handleToggleMute}
+            expanded={expanded}
+          />
+        </div>
+      </div>
+    </>
+  )
+}
+
+const ctrlBtn: React.CSSProperties = {
+  background: 'none',
+  border: '1px solid var(--border-subtle)',
+  color: 'var(--text-secondary)',
+  borderRadius: 6,
+  cursor: 'pointer',
+  fontSize: 'var(--fs-md)',
+  padding: '2px 10px',
+  lineHeight: 1,
+  transition: 'all var(--transition-fast)',
+}

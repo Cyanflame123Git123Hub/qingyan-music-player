@@ -1,0 +1,77 @@
+<!--
+  青焰音乐日记 - Logo 资源集合
+  ============================================================
+  品牌色值：
+    主色：#7c6cf0  (青紫)
+    辅色：#a29bfe  (淡紫)
+    强调：#fd79a8  (粉橙)
+    背景：#08081a  (深空蓝黑)
+
+  设计规范：
+    - 火焰 + 音符融合造型，象征"青焰"
+    - 渐变方向：左上 → 右下 (135deg)
+    - 圆角矩形背景 rx=48 (256px尺寸) / rx=6 (tray尺寸)
+    - 线条粗细：火焰轮廓等效 2px，音符圆点按比例缩放
+-->
+
+<!-- ==================================================================== -->
+<!-- 变体 A：完整应用图标 (256×256) — 用于 NSIS 安装包 / 桌面快捷方式      -->
+<!-- ==================================================================== -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="flameGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7c6cf0"/>
+      <stop offset="55%" stop-color="#a29bfe"/>
+      <stop offset="100%" stop-color="#fd79a8"/>
+    </linearGradient>
+    <linearGradient id="flameHighlight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.7"/>
+      <stop offset="60%" stop-color="#ffffff" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="noteGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#a29bfe"/>
+      <stop offset="100%" stop-color="#7c6cf0"/>
+    </linearGradient>
+    <linearGradient id="lineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#a29bfe"/>
+      <stop offset="100%" stop-color="#7c6cf0"/>
+    </linearGradient>
+    <!-- 光晕滤镜 -->
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="appClip">
+      <rect width="256" height="256" rx="48"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#appClip)">
+    <!-- 深色背景 -->
+    <rect width="256" height="256" fill="#08081a"/>
+    <!-- 光晕层 -->
+    <g filter="url(#glow)" opacity="0.5">
+      <path d="M128 32 C96 72 80 96 80 128 A48 48 0 0 0 176 128 C176 96 160 72 128 32 Z"
+            fill="url(#flameGrad)"/>
+    </g>
+    <!-- 火焰主体 -->
+    <path d="M128 32 C96 72 80 96 80 128 A48 48 0 0 0 176 128 C176 96 160 72 128 32 Z"
+          fill="url(#flameGrad)" opacity="0.95"/>
+    <!-- 内焰高光 -->
+    <path d="M128 64 C108 92 100 108 100 128 A28 28 0 0 0 156 128 C156 108 148 92 128 64 Z"
+          fill="url(#flameHighlight)" opacity="0.8"/>
+    <!-- 音符圆点 - 大 -->
+    <circle cx="96" cy="192" r="24" fill="url(#noteGrad)"/>
+    <!-- 音符圆点 - 小 -->
+    <circle cx="160" cy="168" r="16" fill="url(#noteGrad)" opacity="0.8"/>
+    <!-- 音符连线 -->
+    <line x1="112" y1="180" x2="144" y2="162" stroke="url(#lineGrad)" stroke-width="6" stroke-linecap="round"/>
+    <!-- 装饰火花 -->
+    <circle cx="68" cy="80" r="4" fill="#a29bfe" opacity="0.6"/>
+    <circle cx="190" cy="60" r="3" fill="#fd79a8" opacity="0.5"/>
+    <circle cx="150" cy="28" r="2.5" fill="#7c6cf0" opacity="0.7"/>
+  </g>
+</svg>

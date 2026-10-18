@@ -1,0 +1,495 @@
+/**
+ * main 进程 IPC 处理器测试
+ *
+ * 覆盖 registerIPCHandlers 注册的全部通道：
+ * - 窗口控制（window:*）
+ * - 迷你窗口控制（mini-window:* / mini:control）
+ * - 文件系统（fs:*）：目录/文件选择、扫描、批量 stat、音频头读取、封面保存
+ * - 歌词读取（lyric:read）
+ * - 托盘状态（tray:set-playing）
+ * - 主进程广播白名单（main:broadcast）
+ *
+ * 策略：沿用 ipcFileDialogAuth.test.ts 的成熟模式——
+ * vi.mock('electron') 将 ipcMain.handle/on 捕获到 handlers Map，
+ * 通过 invokeHandler(channel, ...args) 触发处理器并断言返回/副作用。
+ * path-auth / windows / runtime 各做替身，避免触碰真实文件系统与 electron 实例化。
+ */
+
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { join } from 'path'
+import { tmpdir } from 'os'
+import { readFileSync, rmSync } from 'fs'
+import { state } from '@main/state'
+
+/** 捕获 registerIPCHandlers 注册的全部处理器（handle 型 + on 型） */
+const handlers = vi.hoisted(() => {
+  const handle = new Map<string, (...args: unknown[]) => unknown>()
+  const on = new Map<string, (...args: unknown[]) => unknown>()
+  return { handle, on }
+})
+
+/** 路径白名单判定替身：基于路径前缀（真实 isPathInAllowedRoot 走 realpathSync，测试中行为不确定） */
+const pathAuth = vi.hoisted(() => ({
+  isAllowed: vi.fn((p: string) => p.startsWith('/allowed')),
+  authorizeDir: vi.fn(),
+  authorizeDirForSession: vi.fn(),
+  // fs-watcher 的 startFsWatcher() 依赖此方法；测试中返回空列表让其直接跳过，
+  // 避免触碰 chokidar 与真实文件系统（getWatchableRoots 真实实现会走 realpathSync）。
+  getWatchableRoots: vi.fn(() => [] as string[]),
+}))
+
+/** 窗口操作替身 */
+const windowsSpies = vi.hoisted(() => ({
+  createMini: vi.fn(),
+  resize: vi.fn(),
+  COLLAPSED: 96,
+}))
+
+/** 可变窗口列表：让广播测试可动态注入 BrowserWindow.getAllWindows 返回值 */
+const windowList = vi.hoisted(() => ({ list: [] as unknown[] }))
+
+/** 日志替身（避免真实 console.warn 在测试中产生噪音） */
+const runtimeSpies = vi.hoisted(() => ({
+  warn: vi.fn(),
+  log: vi.fn(),
+  getTrayIconPath: vi.fn((name: string) => `/tray/${name}`),
+}))
+
+/**
+ * electron 模块替身
+ * 注意：ipc.ts 内部通过 `await import('electron')` 取 app，
+ * 动态 import 会解析到本 mock，故 app 必须为对象（含 vi.fn 的 getPath）才能正确解构。
+ */
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel: string, fn: (...args: unknown[]) => unknown) => {
+      handlers.handle.set(channel, fn)
+    },
+    on: (channel: string, fn: (...args: unknown[]) => unknown) => {
+      handlers.on.set(channel, fn)
+    },
+  },
+  dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() },
+  // getAllWindows 返回可变列表，广播测试可动态调整 windowList.list
+  BrowserWindow: { getAllWindows: () => windowList.list },
+  // app 必须为对象：ipc.ts 中 `const { app } = await import('electron')` 解构依赖
+  app: {
+    isPackaged: false,
+    getPath: vi.fn(() => '/userdata'),
+    getVersion: vi.fn(() => '2.0.0-alpha'),
+    on: vi.fn(),
+  },
+}))
+
+vi.mock('@main/path-auth', () => ({
+  isPathInAllowedRoot: pathAuth.isAllowed,
+  authorizeDir: pathAuth.authorizeDir,
+  authorizeDirForSession: pathAuth.authorizeDirForSession,
+  getWatchableRoots: pathAuth.getWatchableRoots,
+}))
+
+vi.mock('@main/windows', () => ({
+  createMiniWindow: windowsSpies.createMini,
+  resizeMiniWindow: windowsSpies.resize,
+  MINI_WIN_HEIGHT_COLLAPSED: windowsSpies.COLLAPSED,
+}))
+
+vi.mock('@main/runtime', () => ({
+  warn: runtimeSpies.warn,
+  log: runtimeSpies.log,
+  getTrayIconPath: runtimeSpies.getTrayIconPath,
+}))
+
+import { registerIPCHandlers } from '@main/ipc'
+import { dialog } from 'electron'
+
+/** 触发某个已注册的 handle 型处理器 */
+async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
+  const h = handlers.handle.get(channel)
+  if (!h) throw new Error(`未注册的 IPC handle 通道: ${channel}`)
+  const event = { senderFrame: { url: 'file://' } }
+  return h(event, ...args)
+}
+
+/** 触发某个已注册的 on 型处理器 */
+function emit(channel: string, ...args: unknown[]): void {
+  const h = handlers.on.get(channel)
+  if (!h) throw new Error(`未注册的 IPC on 通道: ${channel}`)
+  const event = { senderFrame: { url: 'file://' } }
+  h(event, ...args)
+}
+
+/** 重置可变状态 */
+function resetState(): void {
+  state.mainWindow = null
+  state.miniWindow = null
+  state.trayInstance = null
+  state.trayPlayingIconPath = null
+}
+
+/** 构造 mock BrowserWindow 实例（返回对象，方便断言时直接访问方法） */
+function makeWindow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const win: Record<string, unknown> = {
+    webContents: { send: vi.fn() },
+    ...overrides,
+  }
+  return win
+}
+
+beforeEach(() => {
+  handlers.handle.clear()
+  handlers.on.clear()
+  windowList.list = []
+  resetState()
+  pathAuth.isAllowed.mockImplementation((p) => p.startsWith('/allowed'))
+  pathAuth.authorizeDir.mockClear()
+  pathAuth.authorizeDirForSession.mockClear()
+  windowsSpies.createMini.mockClear()
+  windowsSpies.resize.mockClear()
+  runtimeSpies.warn.mockClear()
+  vi.mocked(dialog.showOpenDialog).mockReset()
+  vi.mocked(dialog.showSaveDialog).mockReset()
+  registerIPCHandlers()
+})
+
+describe('窗口控制', () => {
+  it('window:minimize / close 对 null 窗口静默跳过', () => {
+    state.mainWindow = null
+    expect(() => {
+      emit('window:minimize')
+      emit('window:close')
+    }).not.toThrow()
+  })
+
+  it('window:minimize / close 在窗口存在时调用对应方法', () => {
+    const win = makeWindow({ minimize: vi.fn(), close: vi.fn() })
+    state.mainWindow = win as never
+    emit('window:minimize')
+    expect(win.minimize).toHaveBeenCalled()
+    emit('window:close')
+    expect(win.close).toHaveBeenCalled()
+  })
+
+  it('window:maximize 在最大化时还原、未最大化时最大化', () => {
+    const win = makeWindow({ isMaximized: vi.fn(), maximize: vi.fn(), unmaximize: vi.fn() })
+    state.mainWindow = win as never
+
+    const isMaximized = vi.mocked(win.isMaximized as (...args: unknown[]) => unknown)
+    const maximize = vi.mocked(win.maximize as (...args: unknown[]) => unknown)
+    const unmaximize = vi.mocked(win.unmaximize as (...args: unknown[]) => unknown)
+    isMaximized.mockReturnValue(false)
+    emit('window:maximize')
+    expect(maximize).toHaveBeenCalled()
+    expect(unmaximize).not.toHaveBeenCalled()
+
+    isMaximized.mockReturnValue(true)
+    emit('window:maximize')
+    expect(unmaximize).toHaveBeenCalled()
+  })
+})
+
+describe('迷你窗口控制', () => {
+  it('mini-window:toggle 在窗口存在时切换显示/隐藏', () => {
+    const win = makeWindow({ isVisible: vi.fn(), hide: vi.fn(), show: vi.fn() })
+    state.miniWindow = win as never
+
+    const isVisible = vi.mocked(win.isVisible as (...args: unknown[]) => unknown)
+    const hide = vi.mocked(win.hide as (...args: unknown[]) => unknown)
+    const show = vi.mocked(win.show as (...args: unknown[]) => unknown)
+    isVisible.mockReturnValue(false)
+    emit('mini-window:toggle')
+    expect(show).toHaveBeenCalled()
+
+    isVisible.mockReturnValue(true)
+    emit('mini-window:toggle')
+    expect(hide).toHaveBeenCalled()
+  })
+
+  it('mini-window:toggle 在窗口不存在时创建', () => {
+    state.miniWindow = null
+    emit('mini-window:toggle')
+    expect(windowsSpies.createMini).toHaveBeenCalled()
+  })
+
+  it('mini-window:close 隐藏迷你窗口', () => {
+    const win = makeWindow({ hide: vi.fn() })
+    state.miniWindow = win as never
+    emit('mini-window:close')
+    expect(win.hide).toHaveBeenCalled()
+  })
+
+  it('mini-window:set-expanded 转发给 resizeMiniWindow 并强制布尔', () => {
+    emit('mini-window:set-expanded', 1)
+    expect(windowsSpies.resize).toHaveBeenCalledWith(true)
+    emit('mini-window:set-expanded', 0)
+    expect(windowsSpies.resize).toHaveBeenCalledWith(false)
+  })
+
+  it('mini-window:get-position 在无窗口时返回 {0,0}', async () => {
+    state.miniWindow = null
+    const pos = await invoke('mini-window:get-position')
+    expect(pos).toEqual({ x: 0, y: 0 })
+  })
+
+  it('mini-window:get-position 有窗口时取整坐标', async () => {
+    const win = makeWindow({ getPosition: () => [10.7, 20.2] })
+    state.miniWindow = win as never
+    const pos = (await invoke('mini-window:get-position')) as { x: number; y: number }
+    expect(pos).toEqual({ x: 11, y: 20 })
+  })
+
+  it('mini-window:save-position 立即返回 true（写盘有 50ms debounce）', async () => {
+    const win = makeWindow({ getBounds: () => ({ x: 5, y: 50, width: 360, height: 96 }) })
+    state.miniWindow = win as never
+    const result = await invoke('mini-window:save-position', { x: 100, y: 200 })
+    expect(result).toBe(true)
+  })
+})
+
+describe('文件系统', () => {
+  it('fs:open-directory 取消时返回 null', async () => {
+    state.mainWindow = makeWindow() as never
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: true, filePaths: [] } as never)
+    const result = await invoke('fs:open-directory')
+    expect(result).toBeNull()
+  })
+
+  it('fs:open-directory 成功时返回目录路径（C3：不自动授权）', async () => {
+    state.mainWindow = makeWindow() as never
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({
+      canceled: false,
+      filePaths: ['/allowed/music'],
+    } as never)
+    const result = await invoke('fs:open-directory')
+    expect(result).toBe('/allowed/music')
+    expect(pathAuth.authorizeDir).not.toHaveBeenCalled()
+  })
+
+  it('fs:authorize-directory 对合法字符串调用持久授权', async () => {
+    await invoke('fs:authorize-directory', '/allowed/music')
+    expect(pathAuth.authorizeDir).toHaveBeenCalledWith('/allowed/music')
+  })
+
+  it('fs:authorize-directory 对非字符串静默跳过', async () => {
+    await invoke('fs:authorize-directory', 123 as never)
+    expect(pathAuth.authorizeDir).not.toHaveBeenCalled()
+  })
+
+  it('fs:open-files 取消时返回空数组', async () => {
+    state.mainWindow = makeWindow() as never
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: true, filePaths: [] } as never)
+    const result = await invoke('fs:open-files')
+    expect(result).toEqual([])
+    expect(pathAuth.authorizeDirForSession).not.toHaveBeenCalled()
+  })
+
+  it('fs:open-files 成功时返回路径并做会话级授权其目录', async () => {
+    state.mainWindow = makeWindow() as never
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({
+      canceled: false,
+      filePaths: ['/allowed/dir/cover.jpg'],
+    } as never)
+    const result = await invoke('fs:open-files')
+    expect(result).toEqual(['/allowed/dir/cover.jpg'])
+    expect(pathAuth.authorizeDirForSession).toHaveBeenCalledWith('/allowed/dir')
+  })
+
+  it('fs:scan-audio-files 路径未授权时返回空数组', async () => {
+    const result = await invoke('fs:scan-audio-files', '/forbidden/folder')
+    expect(result).toEqual([])
+  })
+
+  it('fs:scan-audio-files 空路径返回空数组', async () => {
+    const result = await invoke('fs:scan-audio-files', '')
+    expect(result).toEqual([])
+  })
+
+  it('fs:stat-files 非数组返回空 Map', async () => {
+    const result = (await invoke('fs:stat-files', 'not-array' as never)) as Map<string, { exists: boolean }>
+    expect(result instanceof Map).toBe(true)
+    expect(result.size).toBe(0)
+  })
+
+  it('fs:stat-files 空数组返回空 Map', async () => {
+    const result = (await invoke('fs:stat-files', [])) as Map<string, { exists: boolean }>
+    expect(result.size).toBe(0)
+  })
+
+  it('fs:stat-files 未授权路径记 exists=false', async () => {
+    const result = (await invoke('fs:stat-files', ['/forbidden/x.mp3'])) as Map<string, { exists: boolean }>
+    expect(result.get('/forbidden/x.mp3')?.exists).toBe(false)
+  })
+
+  it('fs:stat-files 非字符串项记 exists=false', async () => {
+    const result = (await invoke('fs:stat-files', [42, null, 'ok'] as never)) as Map<string, { exists: boolean }>
+    // typeof 42 !== 'string' → 直接 set(42, {exists:false})，Map key 为数字 42
+    expect(result.get(42 as never)?.exists).toBe(false)
+    // typeof null !== 'string' → 直接 set(null, {exists:false})，Map key 为 null
+    expect(result.get(null as never)?.exists).toBe(false)
+    // 'ok' 是字符串但非 /allowed 前缀 → isAllowed 返回 false → set('ok', {exists:false})
+    expect(result.get('ok')?.exists).toBe(false)
+  })
+
+  it('fs:read-audio-header 未授权路径返回 null', async () => {
+    const result = await invoke('fs:read-audio-header', '/forbidden/x.mp3', 4096)
+    expect(result).toBeNull()
+  })
+
+  it('fs:read-audio-header 空路径返回 null', async () => {
+    const result = await invoke('fs:read-audio-header', '', 4096)
+    expect(result).toBeNull()
+  })
+
+  it('song:save-cover 缺 songId/filePath 返回 null', async () => {
+    const result = await invoke('song:save-cover', { songId: '', filePath: '/allowed/x.jpg' })
+    expect(result).toBeNull()
+  })
+
+  it('song:save-cover 源图未授权返回 null', async () => {
+    const result = await invoke('song:save-cover', { songId: 'abc', filePath: '/forbidden/x.jpg' })
+    expect(result).toBeNull()
+  })
+})
+
+describe('曲库快照导出（D7）', () => {
+  it('非对象载荷返回 null', async () => {
+    expect(await invoke('library:export-snapshot', null as never)).toBeNull()
+    expect(await invoke('library:export-snapshot', 'nope' as never)).toBeNull()
+  })
+
+  it('用户取消保存对话框返回 null', async () => {
+    state.mainWindow = makeWindow() as never
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never)
+    expect(await invoke('library:export-snapshot', { songs: [] })).toBeNull()
+  })
+
+  it('成功写盘：返回路径，快照含 generatedAt/appVersion，非数组字段归一化为空数组', async () => {
+    state.mainWindow = makeWindow() as never
+    const outFile = join(tmpdir(), `lib-snapshot-${Date.now()}-${Math.random().toString(36).slice(2)}.json`)
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: outFile } as never)
+
+    const songs = [{ id: 'a', path: '/allowed/a.mp3', title: 'T', artist: 'A', album: '', duration: 100, addedAt: 1, updatedAt: 1 }]
+    const result = await invoke('library:export-snapshot', { songs, artists: undefined, albums: 'bad' })
+
+    expect(result).toBe(outFile)
+    const written = JSON.parse(readFileSync(outFile, 'utf-8'))
+    expect(written.appVersion).toBe('2.0.0-alpha')
+    expect(typeof written.generatedAt).toBe('string')
+    expect(written.songs).toEqual(songs)
+    // artists/albums 非数组 → 归一化为空数组
+    expect(written.artists).toEqual([])
+    expect(written.albums).toEqual([])
+    rmSync(outFile, { force: true })
+  })
+
+  it('写盘失败（目标目录不存在）返回 null', async () => {
+    state.mainWindow = makeWindow() as never
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({
+      canceled: false,
+      filePath: join(tmpdir(), 'no-such-dir-xyz', 'out.json'),
+    } as never)
+    expect(await invoke('library:export-snapshot', { songs: [] })).toBeNull()
+    expect(runtimeSpies.warn).toHaveBeenCalled()
+  })
+})
+
+describe('歌词读取', () => {
+  it('lyric:read 空路径返回 null', async () => {
+    const result = await invoke('lyric:read', '')
+    expect(result).toBeNull()
+  })
+
+  it('lyric:read 未授权路径返回 null', async () => {
+    const result = await invoke('lyric:read', '/forbidden/song.lrc')
+    expect(result).toBeNull()
+  })
+})
+
+describe('托盘状态', () => {
+  it('tray:set-playing 无托盘时静默跳过', () => {
+    state.trayInstance = null
+    expect(() => emit('tray:set-playing', true)).not.toThrow()
+  })
+
+  it('tray:set-playing 播放态使用播放图标路径', () => {
+    const win = makeWindow({ setImage: vi.fn() })
+    state.trayInstance = win as never
+    state.trayPlayingIconPath = '/tray/playing.png'
+    emit('tray:set-playing', true)
+    // isPlaying=true 且有播放图标 → 使用 trayPlayingIconPath
+    expect(win.setImage).toHaveBeenCalledWith('/tray/playing.png')
+  })
+
+  it('tray:set-playing 非播放态回退到默认托盘图标', () => {
+    const win = makeWindow({ setImage: vi.fn() })
+    state.trayInstance = win as never
+    state.trayPlayingIconPath = '/tray/playing.png'
+    emit('tray:set-playing', false)
+    // isPlaying=false → getTrayIconPath('icon.png') = '/tray/icon.png'
+    expect(win.setImage).toHaveBeenCalledWith('/tray/icon.png')
+  })
+})
+
+describe('主进程广播白名单', () => {
+  it('main:broadcast 未知通道被拒绝', () => {
+    emit('main:broadcast', 'evil-channel', { data: 1 })
+    expect(runtimeSpies.warn).toHaveBeenCalledWith(
+      expect.stringContaining('rejected unknown channel: evil-channel'),
+    )
+  })
+
+  it('main:broadcast 非字符串通道被拒绝', () => {
+    emit('main:broadcast', 42 as never, {})
+    expect(runtimeSpies.warn).toHaveBeenCalled()
+  })
+
+  it('main:broadcast 白名单通道转发到所有窗口', () => {
+    const winA = makeWindow()
+    const winB = makeWindow()
+    // 动态注入两个窗口，getAllWindows 返回可变列表 windowList.list
+    windowList.list = [winA, winB]
+
+    emit('main:broadcast', 'audio-state:update', { currentTime: 0, isPlaying: true })
+    const sendA = (winA.webContents as { send: (...args: unknown[]) => void }).send
+    const sendB = (winB.webContents as { send: (...args: unknown[]) => void }).send
+    expect(sendA).toHaveBeenCalledWith('audio-state:update', { currentTime: 0, isPlaying: true })
+    expect(sendB).toHaveBeenCalledWith('audio-state:update', { currentTime: 0, isPlaying: true })
+  })
+})
+
+describe('迷你窗口播放控制白名单', () => {
+  it('mini:control 未知动作被拒绝', () => {
+    state.mainWindow = makeWindow() as never
+    emit('mini:control', 'evil-action', 1)
+    expect(runtimeSpies.warn).toHaveBeenCalledWith(
+      expect.stringContaining('rejected unknown action: evil-action'),
+    )
+  })
+
+  it('mini:control 非字符串动作被拒绝', () => {
+    state.mainWindow = makeWindow() as never
+    emit('mini:control', 99 as never, 1)
+    expect(runtimeSpies.warn).toHaveBeenCalled()
+  })
+
+  it('mini:control 白名单动作转发 seek 数值', () => {
+    const win = makeWindow()
+    state.mainWindow = win as never
+    emit('mini:control', 'seek', 30.5)
+    const send = (win.webContents as { send: (...args: unknown[]) => void }).send
+    expect(send).toHaveBeenCalledWith('audio-control', 'seek', 30.5)
+  })
+
+  it('mini:control 白名单动作忽略非数值 value', () => {
+    const win = makeWindow()
+    state.mainWindow = win as never
+    emit('mini:control', 'play-pause', 'not-a-number' as never)
+    const send = (win.webContents as { send: (...args: unknown[]) => void }).send
+    expect(send).toHaveBeenCalledWith('audio-control', 'play-pause', undefined)
+  })
+
+  it('mini:control 无主窗口时静默跳过', () => {
+    state.mainWindow = null
+    expect(() => emit('mini:control', 'play-pause')).not.toThrow()
+  })
+})

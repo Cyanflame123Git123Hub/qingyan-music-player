@@ -1,0 +1,144 @@
+/**
+ * 主进程 IPC API 类型声明
+ */
+
+import type { Song, ValidationResult, LibrarySnapshotInput } from './base'
+
+/**
+ * fs:stat-files 单条结果（A3 文件指纹 + 存在性）。
+ */
+export interface FileStatEntry {
+  exists: boolean
+  /** 最后修改时间（浮点毫秒，避免整数秒精度带来的跨平台差异） */
+  mtimeMs: number
+  /** 文件字节大小 */
+  size: number
+}
+
+/**
+ * 应用全局设置
+ */
+/** 主题模式：system 跟随操作系统（matchMedia prefers-color-scheme） */
+export type ThemeMode = 'dark' | 'light' | 'system'
+/** 主题预设（仅覆盖核心背景与 accent，见 index.css [data-preset] 块与 theme/presets.ts） */
+export type ThemePreset = 'default' | 'midnight' | 'forest' | 'sunset'
+/** 动态背景效果模式：blur 模糊 / clear 清晰压暗 / gradient 模糊+径向渐变 */
+export type DynBgEffect = 'blur' | 'clear' | 'gradient'
+
+export interface AppSettings {
+  theme: ThemeMode
+  /** 主题预设，默认 default（紫夜空） */
+  themePreset: ThemePreset
+  accentColor: string
+  language: 'zh-CN' | 'en-US'
+  rememberLastPosition: boolean
+  musicFolders: string[]
+  volume: number
+  globalShortcuts: Record<string, string>
+  /** 动态背景：当前播放歌曲封面作为应用背景（模糊 + 渐变叠加），默认开启 */
+  dynamicBackgroundEnabled: boolean
+  /** 动态背景模糊量 px（0-60，默认 40；与亮度同为默认值时回落主题感知滤镜） */
+  dynBgBlur: number
+  /** 动态背景亮度（0.3-1.2，默认 0.55） */
+  dynBgBrightness: number
+  /** 动态背景切换过渡时长 ms（400-1500，默认 800） */
+  dynBgTransitionMs: number
+  /** 动态背景效果模式（默认 blur） */
+  dynBgEffect: DynBgEffect
+  /** 动态背景音频律动（低频能量驱动呼吸缩放），默认关闭 */
+  dynBgPulse: boolean
+}
+
+/**
+ * 通过 contextBridge 暴露给渲染进程的 API
+ */
+export interface ElectronAPI {
+  // 窗口控制
+  minimizeWindow: () => void
+  maximizeWindow: () => void
+  closeWindow: () => void
+  toggleMiniWindow: () => void
+  closeMiniWindow: () => void
+
+  // 文件系统
+  openDirectory: (defaultPath?: string) => Promise<string | null>
+  /** C3：显式授权目录（持久化到 allowed-roots.json），由渲染进程在用户确认后调用 */
+  authorizeDirectory: (dirPath: string) => Promise<void>
+  openFiles: (
+    defaultPath?: string,
+    filters?: Record<string, string[]>
+  ) => Promise<string[]>
+  scanAudioFiles: (folderPath: string) => Promise<string[]>
+  /** 批量检查音频文件是否存在，返回 Map<原路径, { 是否存在, mtimeMs, size }>（A3 变更检测 / 清理残留用） */
+  statFiles: (paths: string[]) => Promise<Map<string, FileStatEntry>>
+  readAudioHeader: (filePath: string, bytes?: number) => Promise<ArrayBuffer | null>
+  readLyricFile: (filePath: string) => Promise<string | null>
+  /**
+   * 监听文件系统变更（chokidar 主进程监控广播）。
+   * 载荷为去抖聚合后的事件：added=新增音频文件、removed=删除的文件/目录、changed=内容变更。
+   * 返回清理函数。
+   */
+  onFsChanged: (
+    callback: (payload: { added: string[]; removed: string[]; changed: string[] }) => void
+  ) => () => void
+
+  // ===== 数据一致性定时巡检（D6）=====
+  /**
+   * 监听主进程定时巡检请求（每 30min 一次）。
+   * 渲染侧收到后运行 validateLibrary，再通过 reportInspectResult 回传结果。
+   * 返回清理函数。
+   */
+  onInspectRun: (callback: () => void) => () => void
+  /** 向主进程回传巡检结果（主进程负责日志与超阈值告警） */
+  reportInspectResult: (result: ValidationResult) => void
+  /**
+   * 监听主进程超阈值告警（孤儿 > 10 或封面失效 > 5）。
+   * 返回清理函数。
+   */
+  onInspectAlert: (callback: (result: ValidationResult) => void) => () => void
+
+  // 歌曲封面处理
+  saveSongCover: (songId: string, filePath: string) => Promise<string | null>
+
+  // ===== 曲库快照导出（D7）=====
+  /**
+   * 导出当前曲库快照为 JSON 文件（弹出保存对话框，由用户选择落盘位置）。
+   * generatedAt / appVersion 由主进程补齐；返回最终写入路径，取消返回 null。
+   */
+  exportLibrarySnapshot: (data: LibrarySnapshotInput) => Promise<string | null>
+
+  // 迷你窗口尺寸
+  setMiniWindowExpanded: (expanded: boolean) => void
+
+  // 迷你窗口位置
+  getMiniWindowPosition: () => Promise<{ x: number; y: number }>
+  saveMiniWindowPosition: (pos: { x: number; y: number }) => Promise<boolean>
+  /** 向迷你窗口发送事件（主窗口使用） */
+  sendToMiniWindow: (channel: string, data: unknown) => void
+  /** 监听音频状态广播（迷你窗口使用） */
+  onAudioStateUpdate: (
+    callback: (data: { currentTime: number; duration: number; isPlaying: boolean; volume: number; isMuted: boolean; song: Song | null }) => void
+  ) => () => void
+  /** 迷你窗口 → 主窗口：转发播放控制（seek/volume 需携带数值） */
+  sendAudioControl: (action: string, value?: number) => void
+  /** 主窗口监听来自迷你窗口的播放控制 */
+  onAudioControl: (callback: (action: string, value?: number) => void) => () => void
+
+  // 托盘事件
+  onTrayAction: (callback: (action: string) => void) => () => void
+  setTrayPlayingState: (isPlaying: boolean) => void
+
+  // 全局快捷键事件
+  onGlobalShortcut: (callback: (action: string) => void) => () => void
+
+  // 应用事件
+  /** 由操作系统转交的音频文件（双击文件关联、命令行参数），统一以数组形式投递 */
+  onOpenFiles: (callback: (paths: string[]) => void) => () => void
+}
+
+// 声明全局 window.electronAPI
+declare global {
+  interface Window {
+    electronAPI: ElectronAPI
+  }
+}

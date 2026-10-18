@@ -1,0 +1,102 @@
+# Dependencies
+node_modules/
+# 本项目使用 pnpm，锁文件必须入库以保证构建可复现
+# （pnpm-lock.yaml 不在此忽略；另两个是其他包管理器的锁文件，故忽略）
+package-lock.json
+yarn.lock
+
+# Build output
+dist/
+release/
+.out/
+# electron-builder 默认输出目录（根目录，assets/build 为图标源文件不可忽略）
+/build/
+# scripts/build-electron.cjs 生成的时间戳构建目录
+/build-*/
+
+# Electron build cache
+.electron-cache/
+.electron-builder/
+.build-cache/
+
+# 历史调试残留
+run-debug*.cjs
+test-app.ps1
+app-log.txt
+crash-log.txt
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Editor and IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Test coverage
+coverage/
+.nyc_output/
+
+# Playwright（E2E 运行产物：报告与快照）
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+# E2E 专用 Electron 用户数据目录（与真实用户配置隔离，见 tests/e2e/electron/fixtures）
+.e2e-userdata/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+
+# Debug scripts (development only, not for production)
+debug_*.js
+fix_*.js
+fix_*.py
+diagnose_*.js
+__tests__/
+mock/
+mock-music/
+
+# Cache
+.vite/
+.cache/
+.eslintcache
+
+# 源码事故恢复工作目录（_audit/ 下的 git index 解析与 blob 恢复脚本及报告，
+# 仅用于 2026-10-19 事故现场取证；如需留档可移除本行）
+_audit/
+
+# pnpm 内容寻址存储（本地依赖缓存，不可入库；体积巨大且跨机不可复用）
+.pnpm-store/
+
+# 事故诊断残留（_diag/ 下为 2026-10 事故期诊断产物，非源码）
+_diag/
+
+# TypeScript
+*.tsbuildinfo
+
+# Platform specific
+*.dmg
+*.exe
+*.AppImage
+*.deb
+*.rpm

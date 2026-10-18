@@ -1,0 +1,139 @@
+/**
+ * electron-builder 构建脚本
+ *
+ * 流程：图标生成 → ESM→CJS 转换 → 资源校验 → electron-builder 打包
+ *
+ * 离线构建：使用 --config.electronDist 直接指向本地 electron zip，
+ * 完全绕过 @electron/get 网络下载（实测 HTTP 镜像方式在 packaging 阶段卡住）。
+ */
+
+const { execSync } = require('child_process')
+const path = require('path')
+const fs = require('fs')
+
+// 项目根目录（必须在引用它的所有代码之前定义）
+const projectRoot = path.resolve(__dirname, '..')
+
+// ESM→CJS 转换（与 E2E 启动前共用同一实现，见 scripts/lib/esm-to-cjs.cjs）
+const { convertEsmToCjs } = require('./lib/esm-to-cjs.cjs')
+
+// 读取 electron 版本
+const electronPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'node_modules/electron/package.json'), 'utf8'))
+const electronVersion = electronPkg.version
+
+// 定位本地 electron zip（用于 --config.electronDist 离线构建）
+// 优先从 .electron-cache/mirror/{version}/ 取，其次从 AppData 缓存目录
+const mirrorZipPath = path.join(projectRoot, '.electron-cache', 'mirror', electronVersion, `electron-v${electronVersion}-win32-x64.zip`)
+let electronDist = null
+if (fs.existsSync(mirrorZipPath)) {
+  electronDist = mirrorZipPath
+} else {
+  // 回退到 AppData 缓存目录
+  const appdataCache = path.join(process.env.LOCALAPPDATA || '', 'electron', 'Cache')
+  if (fs.existsSync(appdataCache)) {
+    // 缓存目录结构: Cache/{hash}/electron-v{ver}-win32-x64.zip
+    for (const hashDir of fs.readdirSync(appdataCache)) {
+      const hashPath = path.join(appdataCache, hashDir)
+      if (fs.statSync(hashPath).isDirectory()) {
+        const zipInHash = path.join(hashPath, `electron-v${electronVersion}-win32-x64.zip`)
+        if (fs.existsSync(zipInHash)) {
+          electronDist = zipInHash
+          break
+        }
+      }
+    }
+  }
+}
+
+if (!electronDist) {
+  console.error(`\n✗ 未找到本地 Electron ${electronVersion} zip 文件`)
+  console.error(`  已尝试: ${mirrorZipPath}`)
+  console.error(`  请将 electron-v${electronVersion}-win32-x64.zip 复制到上述路径`)
+  process.exit(1)
+}
+console.log(`\n📦 Electron dist: ${electronDist}`)
+
+// 1. 生成图标资源
+console.log('\n🎨 Generating icon resources...')
+try {
+  execSync('node scripts/generate-icons.cjs', { cwd: projectRoot, stdio: 'inherit' })
+  console.log('✓ Icon resources generated')
+} catch (e) {
+  console.log('⚠ Icon generation skipped (canvas not available)')
+}
+
+// 2. 生成 ICO
+console.log('\n📦 Generating ICO...')
+try {
+  execSync('node scripts/generate-ico.cjs', { cwd: projectRoot, stdio: 'inherit' })
+  console.log('✓ ICO generated')
+} catch (e) {
+  console.log('⚠ ICO generation skipped')
+}
+
+// 3. ESM → CJS 转换（Electron 主进程/preload 在 asar 内以 CJS 加载，
+//    vite build 输出的产物却是 ESM 语法，必须先转换；实现见 scripts/lib/esm-to-cjs.cjs）
+console.log('\n🔄 Converting ESM → CJS...')
+convertEsmToCjs()
+
+// 4. 验证关键图标文件
+const requiredIcons = [
+  'assets/build/icon.ico',
+  'assets/build/icon-256x256.png',
+  'assets/build/logo.svg',
+  'assets/tray/icon.png',
+  'assets/tray/icon-playing.png',
+  'src/renderer/favicon.svg',
+  'src/renderer/favicon.ico',
+  'src/renderer/favicon-16x16.png',
+  'src/renderer/favicon-32x32.png',
+  'src/renderer/apple-touch-icon.png',
+  'src/renderer/site.webmanifest',
+]
+console.log('\n🔍 Verifying icon resources...')
+for (const icon of requiredIcons) {
+  const iconPath = path.join(projectRoot, icon)
+  if (fs.existsSync(iconPath)) {
+    const stat = fs.statSync(iconPath)
+    console.log(`  ✓ ${icon} (${(stat.size / 1024).toFixed(1)} KB)`)
+  } else {
+    console.error(`  ✗ MISSING: ${icon}`)
+  }
+}
+
+// 生成带时间戳的输出目录
+const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+const outputDir = `build-${timestamp}`
+
+// 5. electron-builder 打包（离线：electronDist 指向本地 zip，绕过网络下载）
+const env = {
+  ...process.env,
+  USE_SYSTEM_SIGNCODE: 'true',
+}
+
+try {
+  const cmd = `npx electron-builder --win --config.directories.output=${outputDir} --config.electronDist="${electronDist}" --publish=never`
+  console.log(`\n🔨 Building to: ${path.join(projectRoot, outputDir)}`)
+  execSync(cmd, {
+    cwd: projectRoot,
+    env,
+    stdio: 'inherit',
+    timeout: 600000,
+  })
+
+  // 复制最新构建到 release（如果未被锁定）
+  const releaseDir = path.join(projectRoot, 'release')
+  try {
+    if (fs.existsSync(releaseDir)) {
+      fs.rmSync(releaseDir, { recursive: true, force: true })
+    }
+    fs.cpSync(path.join(projectRoot, outputDir), releaseDir, { recursive: true })
+    console.log(`\n✓ Build complete! Output: ${releaseDir}`)
+  } catch (e) {
+    console.log(`\n✓ Build complete! Output: ${path.join(projectRoot, outputDir)}`)
+    console.log(`  (Could not sync to release/ due to file lock - this is normal in sandboxed environments)`)
+  }
+} catch (error) {
+  console.error('\n✗ Build failed:', error.message)
+  process.exit(1)
+}

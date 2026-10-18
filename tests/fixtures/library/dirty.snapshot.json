@@ -1,0 +1,89 @@
+{
+  "_meta": {
+    "description": "损坏曲库快照：五类完整性问题各恰好命中 1 次（orphan/dup/stale_duration/missing_meta/broken_cover）。每首歌的 _note 说明其预期触发的规则。",
+    "usage": "被 scripts/verify-library-integrity.cjs（--self-test 或直接审计）与 tests/unit/libraryFixtures.test.ts 共同消费。existingFiles 声明模拟文件系统视图：仅列出的路径被视为「存在」。注意 gone.mp3 与 missing-cover.jpg 刻意不在列表中，用于触发 orphan 与 broken_cover。",
+    "existingFiles": [
+      "/music/artist-a/song-a.mp3",
+      "/music/artist-a/song-a-copy.mp3",
+      "/music/unknown/track.mp3",
+      "/covers/song-a.jpg"
+    ],
+    "expect": {
+      "orphan": 1,
+      "dup": 1,
+      "stale_duration": 1,
+      "missing_meta": 1,
+      "broken_cover": 1
+    }
+  },
+  "generatedAt": "2026-10-14T00:00:00.000Z",
+  "appVersion": "2.0.0-alpha",
+  "songs": [
+    {
+      "_note": "基准正常歌曲：文件与封面均存在、元数据完整，不触发任何规则；同时作为 dup 的重复源（同名同长、addedAt 更早被保留）。",
+      "id": "1a2b3c4d5e6f0001",
+      "path": "/music/artist-a/song-a.mp3",
+      "title": "Song A",
+      "artist": "Artist A",
+      "album": "Album A",
+      "duration": 200,
+      "bitrate": 320,
+      "sampleRate": 44100,
+      "cover": "/covers/song-a.jpg",
+      "year": 2020,
+      "genre": "Pop",
+      "addedAt": 1000,
+      "updatedAt": 1000,
+      "fileMtime": 1728864000000,
+      "fileSize": 8388608
+    },
+    {
+      "_note": "触发 orphan：path 不在 existingFiles 中（文件已被删除/改名）。orphan 命中后跳过该条目的其余检查。",
+      "id": "1a2b3c4d5e6f0002",
+      "path": "/music/artist-a/gone.mp3",
+      "title": "Gone",
+      "artist": "Artist A",
+      "album": "Album A",
+      "duration": 120,
+      "bitrate": 320,
+      "sampleRate": 44100,
+      "addedAt": 2000,
+      "updatedAt": 2000,
+      "fileMtime": 1728864002000,
+      "fileSize": 5242880
+    },
+    {
+      "_note": "触发 dup：标题与 Song A 相同（忽略大小写）且时长差 ≤ 1s，addedAt 更晚故被判为重复条目。文件本身存在，确保不被 orphan 抢先命中。",
+      "id": "1a2b3c4d5e6f0003",
+      "path": "/music/artist-a/song-a-copy.mp3",
+      "title": "song a",
+      "artist": "Artist A Copy",
+      "album": "Album C",
+      "duration": 200,
+      "bitrate": 192,
+      "sampleRate": 44100,
+      "addedAt": 3000,
+      "updatedAt": 3000,
+      "fileMtime": 1728864003000,
+      "fileSize": 5242880
+    },
+    {
+      "_note": "同时触发 missing_meta（artist=未知艺术家）、stale_duration（duration=0）、broken_cover（cover 指向不存在的文件）。",
+      "id": "1a2b3c4d5e6f0004",
+      "path": "/music/unknown/track.mp3",
+      "title": "track",
+      "artist": "未知艺术家",
+      "album": "未知专辑",
+      "duration": 0,
+      "bitrate": 0,
+      "sampleRate": 44100,
+      "cover": "/covers/missing-cover.jpg",
+      "addedAt": 4000,
+      "updatedAt": 4000,
+      "fileMtime": 1728864004000,
+      "fileSize": 4194304
+    }
+  ],
+  "artists": [],
+  "albums": []
+}

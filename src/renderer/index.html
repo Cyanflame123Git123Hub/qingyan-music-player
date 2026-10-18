@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'sha256-vr/DEK2jluHplUoXM6NhYfSN20EezmDMsuUnN6zCXjY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' local-media: blob: data:; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>青焰音乐日记</title>
+  <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="./site.webmanifest" />
+  <meta name="theme-color" content="#7c6cf0" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <!-- 首帧背景：随 data-theme 立即着色，避免亮色用户启动暗闪 -->
+  <style>html{background:#08081a}html[data-theme='light']{background:#e8eaf6}</style>
+  <!-- 防闪烁：首帧前从持久化设置还原 data-theme/data-preset/--accent（CSP 哈希白名单） -->
+  <script>try{var s=JSON.parse(localStorage.getItem('qingyan-settings')||'{}').state||{};var t=s.theme||'dark';if(t==='system'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}var d=document.documentElement;d.setAttribute('data-theme',t);d.setAttribute('data-preset',s.themePreset||'default');if(s.accentColor){d.style.setProperty('--accent',s.accentColor)}}catch(e){}</script>
+</head>
+<body>
+  <div id="root">
+    <div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#7c6cf0;font:14px/1.5 system-ui,sans-serif;pointer-events:none;">正在加载…</div>
+  </div>
+  <script type="module" src="./main.tsx"></script>
+</body>
+</html>

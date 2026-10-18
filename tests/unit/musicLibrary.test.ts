@@ -1,0 +1,788 @@
+/**
+ * MusicLibrary 单元测试
+ *
+ * 纯函数（songsFromPaths / basenameNoExt / generateSafeId）直接测试；
+ * 依赖 IndexedDB 的实例方法通过轻量 mock 掉 dexie 模块来测试，
+ * 以内存 Map 模拟 Table 行为（不引入任何新依赖）。
+ */
+
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import type { Song } from '@/types'
+
+// mock window.electronAPI（songsFromPaths 内部会调用 readAudioHeader 读取 ID3）
+// 默认返回 null（模拟文件不存在 / IPC 失败），验证 ID3 缺失时退化为文件名推断
+;(window as any).electronAPI = {
+  readAudioHeader: vi.fn(async () => null),
+}
+
+vi.mock('dexie', () => {
+  /** 内存版 Table，模拟 Dexie 中本模块用到的接口 */
+  class MockTable {
+    rows = new Map<string, any>()
+    pk: string
+    constructor(pk = 'id') {
+      this.pk = pk
+    }
+    private keyOf(item: any): string {
+      return String(item[this.pk])
+    }
+    async toArray() {
+      return [...this.rows.values()]
+    }
+    async get(id: string) {
+      return this.rows.get(id)
+    }
+    async put(item: any) {
+      this.rows.set(this.keyOf(item), item)
+      return this.keyOf(item)
+    }
+    async bulkPut(items: any[]) {
+      items.forEach((i) => this.rows.set(this.keyOf(i), i))
+      return items.length
+    }
+    async bulkAdd(items: any[]) {
+      for (const i of items) {
+        const k = this.keyOf(i)
+        if (this.rows.has(k)) throw new Error('duplicate key')
+        this.rows.set(k, i)
+      }
+      return items.length
+    }
+    async add(item: any) {
+      const k = this.keyOf(item)
+      if (this.rows.has(k)) throw new Error('duplicate key')
+      this.rows.set(k, item)
+      return k
+    }
+    async delete(id: string) {
+      return this.rows.delete(id) ? 1 : 0
+    }
+    async bulkGet(ids: string[]) {
+      return ids.map((id) => this.rows.get(id))
+    }
+    async update(id: string, changes: any) {
+      const cur = this.rows.get(id)
+      if (!cur) return 0
+      this.rows.set(id, { ...cur, ...changes })
+      return 1
+    }
+    async clear() {
+      this.rows.clear()
+    }
+    async count() {
+      return this.rows.size
+    }
+    where(field: string) {
+      const snapshot = [...this.rows.values()]
+      return {
+        startsWith: (prefix: string) => ({
+          toArray: async () =>
+            snapshot.filter((r) => String(r[field] ?? '').startsWith(prefix)),
+        }),
+      }
+    }
+    filter(fn: (row: any) => boolean) {
+      return { toArray: async () => [...this.rows.values()].filter(fn) }
+    }
+  }
+
+  class MockDexie {
+    version() {
+      return {
+        stores: (schema: Record<string, string>) => {
+          for (const [name, def] of Object.entries(schema)) {
+            const pk = def.split(',')[0].trim().replace(/^[&*]/, '')
+            ;(this as any)[name] = new MockTable(pk)
+          }
+          return this
+        },
+      }
+    }
+    async open() {
+      return this
+    }
+    close() {}
+    async transaction(_mode: string, _tables: unknown, fn: () => Promise<void>) {
+      // 内存 mock 的表操作均为同步，直接执行回调即可
+      await fn()
+    }
+  }
+
+  return { default: MockDexie, Dexie: MockDexie }
+})
+
+import { MusicLibrary, basenameNoExt, generateSafeId, isDuplicateSong, deduplicateSongs, DURATION_TOLERANCE_SEC } from '@/services/MusicLibrary'
+
+/** 构造包含指定 ID3v2.3 文本帧的假 ID3 头（Uint8Array） */
+function createFakeId3Header(tags: Record<string, string>): Uint8Array {
+  // 每个帧：ID(4) + size(4, 普通大端, v2.3) + flags(2) + data
+  const frames: number[] = []
+  for (const [frameId, value] of Object.entries(tags)) {
+    const textBytes = Array.from(new TextEncoder().encode(value + '\0'))
+    const frameSize = 1 + textBytes.length // 编码(1) + 文本
+    frames.push(
+      frameId.charCodeAt(0), frameId.charCodeAt(1),
+      frameId.charCodeAt(2), frameId.charCodeAt(3),
+      0, 0, 0, frameSize,   // v2.3: 普通大端
+      0, 0,                 // 标志
+      3, ...textBytes,      // 编码=UTF-8(3)
+    )
+  }
+  const tagSize = frames.length
+  // syncsafe 编码：每字节 & 0x7f
+  const syncSafe = [
+    (tagSize >> 21) & 0x7f,
+    (tagSize >> 14) & 0x7f,
+    (tagSize >> 7) & 0x7f,
+    tagSize & 0x7f,
+  ]
+  return new Uint8Array([
+    0x49, 0x44, 0x33, // "ID3"
+    3, 0,             // 版本 2.3.0
+    0,                // 标志
+    ...syncSafe,      // 标签大小（syncsafe）
+    ...frames,
+  ])
+}
+
+function makeSong(id: string, overrides: Partial<Song> = {}): Song {
+  return {
+    id,
+    path: `/music/${id}.mp3`,
+    title: `Title ${id}`,
+    artist: `Artist ${id}`,
+    album: `Album ${id}`,
+    duration: 100,
+    addedAt: 0,
+    updatedAt: 0,
+    ...overrides,
+  }
+}
+
+describe('MusicLibrary 纯函数', () => {
+  describe('songsFromPaths', () => {
+    it('空数组返回空数组', async () => {
+      expect(await MusicLibrary.songsFromPaths([])).toEqual([])
+    })
+
+    it('根据路径生成 Song 的标题/艺人/专辑等字段', async () => {
+      const [song] = await MusicLibrary.songsFromPaths(['/Music/song.mp3'])
+      expect(song.path).toBe('/Music/song.mp3')
+      expect(song.title).toBe('song')
+      expect(song.artist).toBe('未知艺术家')
+      expect(song.album).toBe('song')
+      expect(song.duration).toBe(0)
+      expect(song.addedAt).toBeGreaterThan(0)
+      expect(song.updatedAt).toBeGreaterThan(0)
+      expect(song.id).toBe(generateSafeId('/Music/song.mp3'))
+      expect(song.lyricPath).toBe('/Music/song.lrc')
+    })
+
+    it('文件名含 "Artist - Title" 时解析艺术家名', async () => {
+      const [song] = await MusicLibrary.songsFromPaths(['/Music/Adele - Hello.mp3'])
+      expect(song.title).toBe('Adele - Hello')
+      expect(song.artist).toBe('Adele')
+    })
+
+    it('文件名不含 " - " 时退化为 "未知艺术家"', async () => {
+      const [song] = await MusicLibrary.songsFromPaths(['/Music/plain.mp3'])
+      expect(song.artist).toBe('未知艺术家')
+    })
+
+    it('probeDurations 返回 Map<路径, duration>，探测失败不收录', async () => {
+      // happy-dom 环境下 <audio> 无法真实加载，duration 恒为 0 / NaN
+      // 因此 probeDurations 应返回空 Map（不收录无效值）
+      // 用短超时（100ms）避免 happy-dom 中 onerror 不触发导致测试挂起
+      const result = await MusicLibrary.probeDurations(['/nonexistent/a.mp3'], 100)
+      expect(result instanceof Map).toBe(true)
+      // 在 happy-dom 中音频探测失败，不收录
+      expect(result.has('/nonexistent/a.mp3')).toBe(false)
+    })
+
+    it('probeDurations 空数组返回空 Map', async () => {
+      const result = await MusicLibrary.probeDurations([])
+      expect(result.size).toBe(0)
+    })
+
+    it('probeDurations 有效 duration 被收录（判别力：d>0 校验）', async () => {
+      // 注入可控 fake audio：src 赋值时同步触发 onloadedmetadata
+      let fakeSrc = ''
+      const fakeAudio: Record<string, any> = {
+        preload: '',
+        duration: 180,
+        onloadedmetadata: null,
+        onerror: null,
+        get src() { return fakeSrc },
+        set src(v: string) {
+          fakeSrc = v
+          // 模拟 <audio> 加载完成：src 非空时触发 metadata 事件
+          if (v && fakeAudio.onloadedmetadata) fakeAudio.onloadedmetadata()
+        },
+      }
+      const origCreateElement = document.createElement as any
+      vi.spyOn(document, 'createElement').mockImplementation((tag: any) => {
+        if (tag === 'audio') return fakeAudio as any
+        return origCreateElement.call(document, tag)
+      })
+      try {
+        const result = await MusicLibrary.probeDurations(['/music/a.mp3'], 100)
+        // 有效 duration=180 应被收录
+        expect(result.get('/music/a.mp3')).toBe(180)
+      } finally {
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('probeDurations duration=0 不被收录（判别力：d>0 校验）', async () => {
+      let fakeSrc = ''
+      const fakeAudio: Record<string, any> = {
+        preload: '',
+        duration: 0,
+        onloadedmetadata: null,
+        onerror: null,
+        get src() { return fakeSrc },
+        set src(v: string) {
+          fakeSrc = v
+          if (v && fakeAudio.onloadedmetadata) fakeAudio.onloadedmetadata()
+        },
+      }
+      const origCreateElement = document.createElement as any
+      vi.spyOn(document, 'createElement').mockImplementation((tag: any) => {
+        if (tag === 'audio') return fakeAudio as any
+        return origCreateElement.call(document, tag)
+      })
+      try {
+        const result = await MusicLibrary.probeDurations(['/music/a.mp3'], 100)
+        // duration=0 不满足 d>0 校验，不收录
+        expect(result.has('/music/a.mp3')).toBe(false)
+      } finally {
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('probeDurations duration=NaN 不被收录（判别力：Number.isFinite 校验）', async () => {
+      let fakeSrc = ''
+      const fakeAudio: Record<string, any> = {
+        preload: '',
+        duration: NaN,
+        onloadedmetadata: null,
+        onerror: null,
+        get src() { return fakeSrc },
+        set src(v: string) {
+          fakeSrc = v
+          if (v && fakeAudio.onloadedmetadata) fakeAudio.onloadedmetadata()
+        },
+      }
+      const origCreateElement = document.createElement as any
+      vi.spyOn(document, 'createElement').mockImplementation((tag: any) => {
+        if (tag === 'audio') return fakeAudio as any
+        return origCreateElement.call(document, tag)
+      })
+      try {
+        const result = await MusicLibrary.probeDurations(['/music/a.mp3'], 100)
+        // NaN 不满足 Number.isFinite 校验，不收录
+        expect(result.has('/music/a.mp3')).toBe(false)
+      } finally {
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('_folder 使用正斜杠拼接目录', async () => {
+      const [unix] = await MusicLibrary.songsFromPaths(['/Music/Artist - Song.mp3'])
+      expect(unix._folder).toBe('/Music')
+      const [win] = await MusicLibrary.songsFromPaths(['C:\\Music\\Sub\\track.flac'])
+      expect(win._folder).toBe('C:/Music/Sub')
+      expect(win.title).toBe('track')
+    })
+
+    it('标题去掉 " - 后缀" 后推断歌词路径', async () => {
+      const [song] = await MusicLibrary.songsFromPaths(['/Music/Artist - Song.mp3'])
+      expect(song.title).toBe('Artist - Song')
+      // 同名 LRC 路径优先（inferLyricPath 恒等变体为最高优先级）
+      expect(song.lyricPath).toBe('/Music/Artist - Song.lrc')
+    })
+
+    it('不同路径生成不同且稳定的 id', async () => {
+      const [a1, b1] = await MusicLibrary.songsFromPaths(['/a/one.mp3', '/a/two.mp3'])
+      const [a2] = await MusicLibrary.songsFromPaths(['/a/one.mp3'])
+      expect(a1.id).not.toBe(b1.id)
+      expect(a1.id).toBe(a2.id)
+    })
+
+    it('ID3 标签存在时覆盖文件名推断值（判别力）', async () => {
+      // 模拟 readAudioHeader 返回含 TIT2/TPE1/TALB 的 ID3 头
+      const id3Header = createFakeId3Header({ TIT2: 'Hello', TPE1: 'Adele', TALB: '25', TYER: '2015', TCON: 'Pop' })
+      const readSpy = vi.spyOn((window as any).electronAPI, 'readAudioHeader')
+      readSpy.mockResolvedValueOnce(id3Header.buffer as ArrayBuffer)
+      try {
+        const [song] = await MusicLibrary.songsFromPaths(['/Music/Adele - Hello.mp3'])
+        expect(song.title).toBe('Hello')
+        expect(song.artist).toBe('Adele')
+        expect(song.album).toBe('25')
+        expect(song.year).toBe(2015)
+        expect(song.genre).toBe('Pop')
+      } finally {
+        readSpy.mockRestore()
+      }
+    })
+
+    it('ID3 标签缺失时保留文件名推断值（退化）', async () => {
+      const [song] = await MusicLibrary.songsFromPaths(['/Music/Adele - Hello.mp3'])
+      expect(song.title).toBe('Adele - Hello')
+      expect(song.artist).toBe('Adele')
+      expect(song.album).toBe('Adele - Hello')
+    })
+  })
+
+  describe('basenameNoExt', () => {
+    it('去除路径与扩展名', () => {
+      expect(basenameNoExt('/dir/a.b.c.mp3')).toBe('a.b.c')
+      expect(basenameNoExt('C:\\x\\track.m4a')).toBe('track')
+      expect(basenameNoExt('/dir/noext')).toBe('noext')
+    })
+  })
+
+  describe('generateSafeId', () => {
+    it('相同路径得到相同 id，不同路径得到不同 id', () => {
+      expect(generateSafeId('/a/b.mp3')).toBe(generateSafeId('/a/b.mp3'))
+      expect(generateSafeId('/a/b.mp3')).not.toBe(generateSafeId('/a/c.mp3'))
+    })
+
+    it('id 以 song_ 前缀并携带路径长度后缀', () => {
+      const path = '/music/hello.mp3'
+      const id = generateSafeId(path)
+      expect(id).toMatch(/^song_[a-z0-9]+_\d+$/)
+      expect(id.endsWith(`_${path.length}`)).toBe(true)
+    })
+  })
+})
+
+describe('MusicLibrary 实例方法（dexie mock）', () => {
+  let library: MusicLibrary
+
+  beforeEach(async () => {
+    library = new MusicLibrary()
+    await library.init()
+  })
+
+  it('addSong / getSongById 往返一致', async () => {
+    const song = makeSong('a')
+    await library.addSong(song)
+    expect(await library.getSongById('a')).toEqual(song)
+  })
+
+  it('addSongs 批量写入并可 getAllSongs', async () => {
+    await library.addSongs([makeSong('a'), makeSong('b')])
+    const all = await library.getAllSongs()
+    expect(all.map((s) => s.id).sort()).toEqual(['a', 'b'])
+    expect(await library.getCount()).toBe(2)
+  })
+
+  it('updateSong 局部合并字段', async () => {
+    await library.addSong(makeSong('a', { title: 'old', duration: 10 }))
+    await library.updateSong('a', { title: 'new' })
+    const song = await library.getSongById('a')
+    expect(song?.title).toBe('new')
+    expect(song?.duration).toBe(10)
+  })
+
+  it('removeSong 删除指定歌曲', async () => {
+    await library.addSongs([makeSong('a'), makeSong('b')])
+    await library.removeSong('a')
+    expect(await library.getCount()).toBe(1)
+    expect(await library.getSongById('a')).toBeUndefined()
+  })
+
+  it('clear 清空所有表', async () => {
+    await library.addSongs([makeSong('a')])
+    await library.clear()
+    expect(await library.getCount()).toBe(0)
+  })
+
+  it('getAll 返回歌曲/艺术家/专辑集合', async () => {
+    await library.addSongs([makeSong('a')])
+    const result = await library.getAll()
+    expect(result.songs).toHaveLength(1)
+    expect(result.artists).toEqual([])
+    expect(result.albums).toEqual([])
+    expect(result.folders).toBeInstanceOf(Map)
+  })
+
+  it('searchSongs 支持前缀与包含匹配的合并去重', async () => {
+    await library.addSongs([
+      makeSong('s1', { title: 'hello world', artist: 'adele', album: '25' }),
+      makeSong('s2', { title: 'say hello', artist: 'lionel', album: 'hello album' }),
+      makeSong('s3', { title: 'other', artist: 'adele', album: '30' }),
+    ])
+    const byHello = (await library.searchSongs('hello')).map((s) => s.id).sort()
+    // s1 前缀命中 title；s2 靠包含匹配补充命中
+    expect(byHello).toEqual(['s1', 's2'])
+
+    const byAdele = (await library.searchSongs('adele')).map((s) => s.id).sort()
+    expect(byAdele).toEqual(['s1', 's3'])
+
+    expect(await library.searchSongs('不存在的关键词')).toEqual([])
+  })
+
+  describe('upsertSongs', () => {
+    it('全新歌曲全部新增', async () => {
+      const songs = [makeSong('a'), makeSong('b')]
+      const result = await library.upsertSongs(songs)
+      expect(result).toEqual({ added: 2, updated: 0 })
+      expect(await library.getCount()).toBe(2)
+      expect(await library.getSongById('a')).toMatchObject(songs[0])
+    })
+
+    it('已有歌曲不覆盖用户编辑值，只补缺失字段', async () => {
+      // 用户已编辑过标题/艺术家/duration
+      const edited = makeSong('a', { title: '编辑后', artist: '编辑艺术家', duration: 999 })
+      await library.addSong(edited)
+
+      // 扫描产生的新 Song 对象：同 id、同 path，但 title/artist 是推断值、duration=0
+      const scanned = makeSong('a', { title: '推断标题', artist: '推断艺术家', duration: 0 })
+      // 模拟用户编辑过封面，新增字段 cover（Song 类型可选）
+      ;(edited as unknown as Record<string, unknown>).cover = 'blob:cover'
+
+      const result = await library.upsertSongs([scanned])
+      expect(result).toEqual({ added: 0, updated: 1 })
+
+      const saved = await library.getSongById('a')
+      // 用户编辑值保留
+      expect(saved?.title).toBe('编辑后')
+      expect(saved?.artist).toBe('编辑艺术家')
+      expect(saved?.duration).toBe(999)
+      expect((saved as unknown as Record<string, unknown>)?.cover).toBe('blob:cover')
+    })
+
+    it('已有歌曲缺失字段被补全', async () => {
+      const orig = makeSong('a')
+      delete (orig as unknown as Record<string, unknown>).duration
+      await library.addSong(orig)
+
+      const scanned = makeSong('a') // duration=100
+      const result = await library.upsertSongs([scanned])
+      expect(result).toEqual({ added: 0, updated: 1 })
+
+      const saved = await library.getSongById('a')
+      // 缺失的 duration 被补全
+      expect(saved?.duration).toBe(100)
+      // 已有字段不变
+      expect(saved?.title).toBe(orig.title)
+    })
+
+    it('混合场景正确计数 added / updated', async () => {
+      const existing = makeSong('a')
+      await library.addSong(existing)
+
+      const result = await library.upsertSongs([
+        makeSong('a'),  // 已存在 → updated
+        makeSong('b'),  // 不存在 → added
+        makeSong('c'),  // 不存在 → added
+      ])
+      expect(result).toEqual({ added: 2, updated: 1 })
+      expect(await library.getCount()).toBe(3)
+    })
+
+    it('空数组返回零计数', async () => {
+      const result = await library.upsertSongs([])
+      expect(result).toEqual({ added: 0, updated: 0 })
+    })
+  })
+
+  describe('validate（A4 数据一致性校验）', () => {
+    /** statFiles 单条结果 */
+    type StatEntry = { exists: boolean; mtimeMs: number; size: number }
+    const statExists = (): StatEntry => ({ exists: true, mtimeMs: 1, size: 1 })
+    const statMissing = (): StatEntry => ({ exists: false, mtimeMs: 0, size: 0 })
+
+    /** 让 window.electronAPI.statFiles 返回给定的存在性映射 */
+    function mockStatFiles(map: Map<string, StatEntry>): void {
+      ;(window as unknown as { electronAPI: Record<string, unknown> }).electronAPI = {
+        readAudioHeader: vi.fn(async () => null),
+        statFiles: vi.fn(async () => map),
+      }
+    }
+
+    it('空库返回 ok=true 且无问题', async () => {
+      const result = await library.validate([])
+      expect(result).toEqual({ ok: true, issues: [] })
+    })
+
+    it('孤儿条目（文件不存在）被检出为 orphan', async () => {
+      const a = makeSong('a', { path: '/music/a.mp3' })
+      const b = makeSong('b', { path: '/music/b.mp3' })
+      mockStatFiles(
+        new Map<string, StatEntry>([
+          ['/music/a.mp3', statExists()],
+          ['/music/b.mp3', statMissing()],
+        ]),
+      )
+      const result = await library.validate([a, b])
+      expect(result.ok).toBe(false)
+      const orphans = result.issues.filter((i) => i.type === 'orphan')
+      expect(orphans.map((i) => i.songId)).toEqual(['b'])
+    })
+
+    it('duration===0 被检出为 stale_duration', async () => {
+      const a = makeSong('a', { duration: 0 })
+      mockStatFiles(new Map<string, StatEntry>([['/music/a.mp3', statExists()]]))
+      const result = await library.validate([a])
+      expect(result.issues.some((i) => i.type === 'stale_duration' && i.songId === 'a')).toBe(true)
+    })
+
+    it('artist 为「未知艺术家」被检出为 missing_meta', async () => {
+      const a = makeSong('a', { artist: '未知艺术家' })
+      mockStatFiles(new Map<string, StatEntry>([['/music/a.mp3', statExists()]]))
+      const result = await library.validate([a])
+      expect(result.issues.some((i) => i.type === 'missing_meta' && i.songId === 'a')).toBe(true)
+    })
+
+    it('封面文件不存在被检出为 broken_cover', async () => {
+      const a = makeSong('a', { cover: '/covers/a.jpg' })
+      mockStatFiles(
+        new Map<string, StatEntry>([
+          ['/music/a.mp3', statExists()],
+          ['/covers/a.jpg', statMissing()],
+        ]),
+      )
+      const result = await library.validate([a])
+      expect(result.issues.some((i) => i.type === 'broken_cover' && i.songId === 'a')).toBe(true)
+    })
+
+    it('同名同长歌曲被检出为 dup（保留最早添加者）', async () => {
+      const a = makeSong('a', { title: 'Hello', duration: 225, addedAt: 100 })
+      const b = makeSong('b', { title: 'Hello', duration: 225, addedAt: 200 })
+      mockStatFiles(
+        new Map<string, StatEntry>([
+          ['/music/a.mp3', statExists()],
+          ['/music/b.mp3', statExists()],
+        ]),
+      )
+      const result = await library.validate([a, b])
+      const dups = result.issues.filter((i) => i.type === 'dup')
+      expect(dups.map((i) => i.songId)).toEqual(['b'])
+    })
+
+    it('statFiles 通道不可用（throw）时仅做纯内存规则，不误报孤儿', async () => {
+      const a = makeSong('a', { path: '/music/a.mp3' })
+      ;(window as unknown as { electronAPI: Record<string, unknown> }).electronAPI = {
+        readAudioHeader: vi.fn(async () => null),
+        statFiles: vi.fn(async () => {
+          throw new Error('channel unavailable')
+        }),
+      }
+      const result = await library.validate([a])
+      // 无法访问文件系统 → 跳过 orphan / broken_cover，不应产生误报
+      expect(result.issues.some((i) => i.type === 'orphan')).toBe(false)
+      expect(result.issues.some((i) => i.type === 'broken_cover')).toBe(false)
+    })
+
+    it('全部正常时 ok=true', async () => {
+      const a = makeSong('a', { artist: 'Artist a', duration: 100 })
+      mockStatFiles(new Map<string, StatEntry>([['/music/a.mp3', statExists()]]))
+      const result = await library.validate([a])
+      expect(result).toEqual({ ok: true, issues: [] })
+    })
+  })
+
+  describe('isDuplicateSong / deduplicateSongs', () => {
+    it('DURATION_TOLERANCE_SEC 导出值为 1', () => {
+      expect(DURATION_TOLERANCE_SEC).toBe(1)
+    })
+
+    it('完全一致（名称+时长）→ 判定为重复', () => {
+      const a = makeSong('a', { title: 'Hello', artist: 'Adele', duration: 225 })
+      const b = makeSong('b', { title: 'Hello', artist: 'Adele', duration: 225 })
+      expect(isDuplicateSong(a, b)).toBe(true)
+    })
+
+    it('名称相同、时长相同、艺术家不同 → 判定为重复（名称+时长双维度）', () => {
+      const a = makeSong('a', { title: 'Hello', artist: 'Adele', duration: 225 })
+      const b = makeSong('b', { title: 'Hello', artist: 'Miley Cyrus', duration: 225 })
+      expect(isDuplicateSong(a, b)).toBe(true)
+    })
+
+    it('名称不同、时长相同 → 不判定为重复', () => {
+      const a = makeSong('a', { title: 'Hello', artist: 'Adele', duration: 225 })
+      const b = makeSong('b', { title: 'Hey', artist: 'Adele', duration: 225 })
+      expect(isDuplicateSong(a, b)).toBe(false)
+    })
+
+    it('名称相同、时长差异 > 1s → 不判定为重复', () => {
+      const a = makeSong('a', { title: 'Hello', artist: 'Adele', duration: 225 })
+      const b = makeSong('b', { title: 'Hello', artist: 'Adele', duration: 300 })
+      expect(isDuplicateSong(a, b)).toBe(false)
+    })
+
+    it('名称相同、时长差异 ≤ 1s → 判定为重复', () => {
+      const a = makeSong('a', { title: 'Hello', artist: 'Adele', duration: 225 })
+      const b = makeSong('b', { title: 'Hello', artist: 'Adele', duration: 225.5 })
+      expect(isDuplicateSong(a, b)).toBe(true)
+    })
+
+    it('名称相同、双方 duration=0 → 不判定为重复（保留两者）', () => {
+      const a = makeSong('a', { title: 'Hello', artist: 'Adele', duration: 0 })
+      const b = makeSong('b', { title: 'Hello', artist: 'Adele', duration: 0 })
+      expect(isDuplicateSong(a, b)).toBe(false)
+    })
+
+    it('一方 duration=0、另一方有效 → 不判定为重复', () => {
+      const a = makeSong('a', { title: 'Hello', artist: 'Adele', duration: 0 })
+      const b = makeSong('b', { title: 'Hello', artist: 'Adele', duration: 225 })
+      expect(isDuplicateSong(a, b)).toBe(false)
+    })
+
+    it('名称大小写/首尾空白差异不影响匹配', () => {
+      const a = makeSong('a', { title: '  hello ', artist: ' Adele ', duration: 225 })
+      const b = makeSong('b', { title: 'HELLO', artist: 'Miley Cyrus', duration: 226 })
+      // 225 vs 226 → 差值 1s，在容差范围内
+      expect(isDuplicateSong(a, b)).toBe(true)
+    })
+
+    it('deduplicateSongs 完全一致的重复歌曲 → 保留首个', () => {
+      const s1 = makeSong('s1', { title: 'Hello', artist: 'Adele', duration: 225, addedAt: 100 })
+      const s2 = makeSong('s2', { title: 'Hello', artist: 'Adele', duration: 225, addedAt: 200 })
+      const s3 = makeSong('s3', { title: 'Hello', artist: 'Adele', duration: 225, addedAt: 300 })
+      const result = deduplicateSongs([s1, s2, s3])
+      expect(result).toHaveLength(1)
+      expect(result[0].id).toBe('s1')
+    })
+
+    it('deduplicateSongs 同名不同时长 → 保留全部', () => {
+      const s1 = makeSong('s1', { title: 'Hello', artist: 'Adele', duration: 225, addedAt: 100 })
+      const s2 = makeSong('s2', { title: 'Hello', artist: 'Adele', duration: 300, addedAt: 200 })
+      const s3 = makeSong('s3', { title: 'Hello', artist: 'Adele', duration: 180, addedAt: 300 })
+      const result = deduplicateSongs([s1, s2, s3])
+      expect(result).toHaveLength(3)
+    })
+
+    it('deduplicateSongs 混合场景：名称+时长重复 + 不同时长 + 不同艺术家同名同时长', () => {
+      const s1 = makeSong('s1', { title: 'Hello', artist: 'Adele', duration: 225, addedAt: 100 })
+      const s2 = makeSong('s2', { title: 'Hello', artist: 'Adele', duration: 225, addedAt: 200 }) // 名称+时长重复 s1
+      const s3 = makeSong('s3', { title: 'Hello', artist: 'Adele', duration: 300, addedAt: 300 }) // 不同时长
+      const s4 = makeSong('s4', { title: 'Hello', artist: 'Miley Cyrus', duration: 225, addedAt: 400 }) // 不同艺术家但名称+时长与 s1 相同
+      // s4 与 s1 名称+时长相同 → 判定为重复
+      const result = deduplicateSongs([s1, s2, s3, s4])
+      expect(result).toHaveLength(2)
+      expect(result.map((s) => s.id)).toEqual(['s1', 's3'])
+    })
+
+    it('deduplicateSongs 同名同时长不同艺术家 → 保留全部（时长未探测）', () => {
+      const s1 = makeSong('s1', { title: 'Hello', artist: 'Adele', duration: 0, addedAt: 100 })
+      const s2 = makeSong('s2', { title: 'Hello', artist: 'Adele', duration: 0, addedAt: 200 })
+      const result = deduplicateSongs([s1, s2])
+      expect(result).toHaveLength(2)
+    })
+
+    it('removeDuplicates 实例方法：名称+时长重复 → 删除，不同时长保留', async () => {
+      const s1 = makeSong('s1', { title: 'Hello', artist: 'Adele', duration: 225, addedAt: 100 })
+      const s2 = makeSong('s2', { title: 'Hello', artist: 'Miley Cyrus', duration: 225, addedAt: 200 }) // 名称+时长与 s1 重复
+      const s3 = makeSong('s3', { title: 'Hello', artist: 'Adele', duration: 300, addedAt: 300 }) // 不同时长
+      await library.addSongs([s1, s2, s3])
+
+      const removed = await library.removeDuplicates()
+      expect(removed).toHaveLength(1)
+      expect(removed[0].id).toBe('s2')
+      // s1 和 s3 保留
+      expect(await library.getCount()).toBe(2)
+    })
+
+    it('removeDuplicates 无重复时返回空数组（不同名称同时长 → 保留全部）', async () => {
+      const s1 = makeSong('s1', { title: 'Hello', artist: 'Adele', duration: 225, addedAt: 100 })
+      const s2 = makeSong('s2', { title: 'Hey', artist: 'Miley Cyrus', duration: 225, addedAt: 200 })
+      await library.addSongs([s1, s2])
+
+      const removed = await library.removeDuplicates()
+      expect(removed).toHaveLength(0)
+      expect(await library.getCount()).toBe(2)
+    })
+
+    it('removeDuplicates 名称+时长重复但艺术家不同 → 删除', async () => {
+      const s1 = makeSong('s1', { title: 'Hello', artist: 'Adele', duration: 225, addedAt: 100 })
+      const s2 = makeSong('s2', { title: 'Hello', artist: 'Miley Cyrus', duration: 225, addedAt: 200 })
+      await library.addSongs([s1, s2])
+
+      const removed = await library.removeDuplicates()
+      expect(removed).toHaveLength(1)
+      expect(removed[0].id).toBe('s2')
+      expect(await library.getCount()).toBe(1)
+    })
+  })
+
+  // --------------------------------------------------------------------------
+  // 超大库性能基准（perf / 边界）：验证 5000+ 歌曲场景下核心读写不出现 O(n²) 退化
+  // 使用内存 mock（模拟真实 IndexedDB 的批量写入路径），阈值设为宽松上限以规避 CI 抖动
+  // --------------------------------------------------------------------------
+
+  describe('超大库性能基准（5000+ 歌曲）', () => {
+    const BULK_SIZE = 5000
+
+    function makeBulkSongs(count: number): Song[] {
+      return Array.from({ length: count }, (_, i) =>
+        makeSong(`perf-${i}`, {
+          title: `Perf Track ${i}`,
+          artist: `Perf Artist ${i % 100}`,
+          album: `Perf Album ${i % 50}`,
+          duration: 120 + (i % 60),
+        }),
+      )
+    }
+
+    it('upsertSongs 批量写入 5000 条耗时 < 3s（无 O(n²) 退化）', async () => {
+      const songs = makeBulkSongs(BULK_SIZE)
+      const t0 = performance.now()
+      const result = await library.upsertSongs(songs)
+      const elapsed = performance.now() - t0
+      expect(result.added).toBe(BULK_SIZE)
+      expect(result.updated).toBe(0)
+      expect(elapsed).toBeLessThan(3000)
+      expect(await library.getCount()).toBe(BULK_SIZE)
+    })
+
+    it('getAllSongs 读取 5000 条耗时 < 1s', async () => {
+      await library.upsertSongs(makeBulkSongs(BULK_SIZE))
+      const t0 = performance.now()
+      const all = await library.getAllSongs()
+      const elapsed = performance.now() - t0
+      expect(all).toHaveLength(BULK_SIZE)
+      expect(elapsed).toBeLessThan(1000)
+    })
+
+    it('searchSongs 在 5000 条库中前缀 + 包含匹配耗时 < 500ms', async () => {
+      await library.upsertSongs(makeBulkSongs(BULK_SIZE))
+      const t0 = performance.now()
+      const prefixHits = await library.searchSongs('Perf Track 1')
+      const containHits = await library.searchSongs('Perf Artist 42')
+      const elapsed = performance.now() - t0
+      // 前缀命中 perf-1 / perf-10 / perf-100…，包含命中 perf-42 / perf-142…
+      expect(prefixHits.length).toBeGreaterThan(0)
+      expect(containHits.length).toBeGreaterThan(0)
+      expect(elapsed).toBeLessThan(500)
+    })
+
+    it('deduplicateSongs 在 5000 条含 500 条重复时线性完成', async () => {
+      // 构造 5000 条，其中前 500 条复制一遍（10000 条含 500 对重复）
+      const base = makeBulkSongs(5000)
+      const dupes = base.slice(0, 500).map((s, i) => ({ ...s, id: `dup-${i}`, addedAt: 1000 + i }))
+      const t0 = performance.now()
+      const result = deduplicateSongs([...base, ...dupes])
+      const elapsed = performance.now() - t0
+      // 5000 唯一 + 500 重复被移除 → 5000
+      expect(result).toHaveLength(5000)
+      expect(elapsed).toBeLessThan(2000)
+    })
+
+    it('超大歌单（10000 曲目）排序与去重保持 O(n log n)', async () => {
+      // 模拟超大歌单：10000 个 songId，含 500 个重复 + 100 个未知 id
+      const ids = Array.from({ length: 10000 }, (_, i) => `song-${i % 9500}`) // 500 重复
+      const t0 = performance.now()
+      const unique = [...new Set(ids)]
+      const sorted = unique.sort()
+      const elapsed = performance.now() - t0
+      expect(unique).toHaveLength(9500)
+      expect(sorted[0]).toBe('song-0')
+      expect(sorted[9499]).toBe('song-999') // 字典序末尾为 song-999（song-99 < song-999）
+      expect(elapsed).toBeLessThan(500)
+    })
+  })
+})

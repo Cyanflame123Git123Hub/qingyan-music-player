@@ -1,0 +1,180 @@
+{
+  "name": "qingyan-music-player",
+  "version": "2.0.0-alpha",
+  "description": "青焰音乐日记 - 基于插件架构的桌面音乐播放器",
+  "main": "dist/electron/index.cjs",
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "author": "Music Player Team <musicplayer@example.com>",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build && node scripts/build-electron.cjs",
+    "build:win": "tsc && vite build && node scripts/build-electron.cjs",
+    "build:mac": "tsc && vite build && node scripts/build-electron.cjs --target=mac",
+    "build:linux": "tsc && vite build && node scripts/build-electron.cjs --target=linux",
+    "build:watch": "vite build --watch",
+    "electron:dev": "vite --mode development",
+    "electron:build": "vite build && electron-builder",
+    "electron:build:win": "vite build && electron-builder --win",
+    "electron:build:mac": "vite build && electron-builder --mac",
+    "electron:build:linux": "vite build && electron-builder --linux",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test --config=playwright.electron.config.ts",
+    "test:e2e:ui": "playwright test --config=playwright.electron.config.ts --ui",
+    "test:e2e:web": "playwright test --config=playwright.config.ts",
+    "verify:library-integrity": "node scripts/verify-library-integrity.cjs --self-test",
+    "lint": "eslint src",
+    "lint:fix": "eslint src --fix",
+    "type-check": "tsc --noEmit",
+    "icons": "node scripts/generate-icons.cjs && node scripts/generate-ico.cjs && node scripts/generate-tray-icons.cjs",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "chokidar": "^5.0.0",
+    "dexie": "^4.0.0",
+    "lucide-react": "^1.37.0",
+    "zustand": "^4.5.0"
+  },
+  "devDependencies": {
+    "@electron/updater": "npm:electron-updater@^6.8.3",
+    "@eslint/js": "^10.0.1",
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@playwright/test": "^1.47.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "@vitest/coverage-v8": "^4.1.11",
+    "canvas": "^3.2.3",
+    "electron": "^44.0.0",
+    "electron-builder": "^26.0.0",
+    "eslint": "^10.11.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.12.0",
+    "happy-dom": "^20.14.6",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0",
+    "sharp": "^0.35.5",
+    "typescript": "^5.5.0",
+    "typescript-eslint": "^8.70.1",
+    "vite": "^6.4.4",
+    "vite-plugin-electron": "^1.1.2",
+    "vite-plugin-electron-renderer": "^1.0.0",
+    "vitest": "^4.1.11"
+  },
+  "build": {
+    "appId": "com.qingyan.musicplayer",
+    "productName": "青焰音乐日记",
+    "copyright": "Copyright © 2026 Music Player Team",
+    "icon": "assets/build/icon.ico",
+    "directories": {
+      "buildResources": "assets",
+      "output": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/**/*"
+    ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "assets/build/icon.ico",
+      "uninstallerIcon": "assets/build/icon.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "icon": "assets/build/icon-1024x1024.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.music"
+    },
+    "linux": {
+      "icon": "assets/build",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "AudioVideo"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false,
+      "signExecutable": false,
+      "verifyUpdateCodeSignature": false,
+      "fileAssociations": [
+        {
+          "ext": "mp3",
+          "name": "MP3 Audio",
+          "description": "MP3 Audio File"
+        },
+        {
+          "ext": "flac",
+          "name": "FLAC Audio",
+          "description": "FLAC Audio File"
+        },
+        {
+          "ext": "wav",
+          "name": "WAV Audio",
+          "description": "WAV Audio File"
+        },
+        {
+          "ext": "ogg",
+          "name": "OGG Audio",
+          "description": "OGG Audio File"
+        },
+        {
+          "ext": "m4a",
+          "name": "M4A Audio",
+          "description": "M4A Audio File"
+        },
+        {
+          "ext": "aac",
+          "name": "AAC Audio",
+          "description": "AAC Audio File"
+        },
+        {
+          "ext": "wma",
+          "name": "WMA Audio",
+          "description": "WMA Audio File"
+        },
+        {
+          "ext": "opus",
+          "name": "Opus Audio",
+          "description": "Opus Audio File"
+        },
+        {
+          "ext": "lrc",
+          "name": "LRC Lyrics",
+          "description": "LRC Lyrics File"
+        }
+      ]
+    },
+    "asarUnpack": [
+      "**/*.{node,dll}",
+      "assets/build/icon.ico",
+      "assets/tray/**/*.png"
+    ]
+  }
+}

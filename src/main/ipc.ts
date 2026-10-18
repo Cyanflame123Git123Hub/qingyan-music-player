@@ -1,0 +1,303 @@
+/**
+ * 主进程 IPC 处理
+ *
+ * 集中注册所有 ipcMain 处理器：窗口控制、迷你窗口、文件系统（含路径白名单校验）、
+ * 歌词读取、托盘状态与主进程广播。
+ */
+
+import { ipcMain, dialog, BrowserWindow, app } from 'electron'
+import { promises as fsPromises } from 'fs'
+import { join, extname, dirname, relative, isAbsolute } from 'path'
+import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
+import { getTrayIconPath, warn, err } from './runtime'
+import { state } from './state'
+import { createMiniWindow, resizeMiniWindow, MINI_WIN_HEIGHT_COLLAPSED } from './windows'
+import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
+import { startInspection } from './inspection'
+
+export function registerIPCHandlers(): void {
+  // 窗口控制
+  ipcMain.on('window:minimize', () => state.mainWindow?.minimize())
+  ipcMain.on('window:maximize', () => {
+    if (state.mainWindow) {
+      if (state.mainWindow.isMaximized()) state.mainWindow.unmaximize()
+      else state.mainWindow.maximize()
+    }
+  })
+  ipcMain.on('window:close', () => state.mainWindow?.close())
+
+  // 迷你窗口控制
+  ipcMain.on('mini-window:toggle', () => {
+    if (state.miniWindow) {
+      if (state.miniWindow.isVisible()) state.miniWindow.hide()
+      else state.miniWindow.show()
+    } else {
+      createMiniWindow()
+    }
+  })
+  ipcMain.on('mini-window:close', () => state.miniWindow?.hide())
+  // 展开/收起迷你窗口（窗口随内容高度变化，避免展开态被裁剪）
+  ipcMain.on('mini-window:set-expanded', (_event, expanded: boolean) => resizeMiniWindow(!!expanded))
+  // 获取迷你窗口当前位置
+  ipcMain.handle('mini-window:get-position', () => {
+    if (!state.miniWindow) return { x: 0, y: 0 }
+    const [x, y] = state.miniWindow.getPosition()
+    return { x: Math.round(x), y: Math.round(y) }
+  })
+  // 保存迷你窗口位置偏好（debounce，避免高频磁盘写入）
+  let _savePosTimer: ReturnType<typeof setTimeout> | null = null
+  let _pendingPos: { x: number; y: number } | null = null
+  ipcMain.handle('mini-window:save-position', async (_event, pos: { x: number; y: number }) => {
+    // 归一化 y：窗口高度随展开态变化（150/96），而重启时按收起态高度重建，
+    // 若直接存展开态顶边会导致底边下移 54px。统一换算为「收起态等价顶边」再持久化。
+    const bounds = state.miniWindow?.getBounds()
+    _pendingPos = bounds
+      ? { x: pos.x, y: Math.round(bounds.y + bounds.height - MINI_WIN_HEIGHT_COLLAPSED) }
+      : pos
+    // 合并连续调用，50ms 内只写一次
+    if (_savePosTimer) clearTimeout(_savePosTimer)
+    _savePosTimer = setTimeout(async () => {
+      _savePosTimer = null
+      if (!_pendingPos) return
+      try {
+        // P3-4：使用顶部静态 import 的 app/fsPromises/join，避免动态 await import
+        const prefFile = join(app.getPath('userData'), 'mini-pos.json')
+        await fsPromises.writeFile(prefFile, JSON.stringify(_pendingPos), 'utf-8')
+        _pendingPos = null
+      } catch { /* ignore */ }
+    }, 50)
+    return true
+  })
+
+  // 文件系统（安全路径校验）
+  ipcMain.handle('fs:open-directory', async (_event, defaultPath?: string) => {
+    const result = await dialog.showOpenDialog(state.mainWindow!, {
+      properties: ['openDirectory'],
+      defaultPath,
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    // C3：仅返回目录路径，不再自动持久化授权。
+    // 持久化授权由渲染进程在用户确认"将授权读取以下目录"后
+    // 通过 fs:authorize-directory 显式触发，符合《个人信息保护法》最小必要原则。
+    return result.filePaths[0]
+  })
+
+  // C3：显式授权目录（用户确认后调用）
+  ipcMain.handle('fs:authorize-directory', (_event, dirPath: string) => {
+    if (dirPath && typeof dirPath === 'string') {
+      authorizeDir(dirPath)
+      // 新增持久授权目录：重建 chokidar 监控以纳入新目录
+      refreshFsWatcher()
+    }
+  })
+
+  // 启动 chokidar 监控：在 IPC 处理器注册完成后立即启动，
+  // 使渲染进程打开即监听已授权目录的文件变更
+  startFsWatcher()
+
+  // 启动数据一致性定时巡检（D6）：注册 inspect:result 处理器 + 30min 周期触发
+  startInspection()
+
+  ipcMain.handle('fs:open-files', async (_event, defaultPath?: string, filtersRaw?: Record<string, string[]>) => {
+    const filters = filtersRaw
+      ? Object.entries(filtersRaw).map(([name, extensions]) => ({ name, extensions }))
+      : undefined
+    const result = await dialog.showOpenDialog(state.mainWindow!, {
+      properties: ['openFile', 'multiSelections'],
+      defaultPath,
+      filters,
+    })
+    if (result.canceled) return []
+    // 仅本次会话授权其所在目录：本通道目前只用于「选一张封面图片」，
+    // 若持久化，用户的下载目录/桌面就会被永久写进白名单（之后重启仍可被读取任意文件）。
+    // 而源图在选定后即被复制进 covers 目录，下次启动无需再读原目录。
+    for (const p of result.filePaths) authorizeDirForSession(dirname(p))
+    return result.filePaths
+  })
+
+  // 读取歌词文件（限制路径在已知音乐库目录内）
+  ipcMain.handle('lyric:read', async (_event, filePath: string) => {
+    if (!filePath || typeof filePath !== 'string') return null
+    if (!isPathInAllowedRoot(filePath)) return null
+    try {
+      // 使用异步读取：readFileSync 会阻塞主进程事件循环（歌词位于网络盘/慢盘时尤其明显）
+      return await fsPromises.readFile(filePath, 'utf-8')
+    } catch {
+      return null
+    }
+  })
+
+  // 扫描文件夹中的音频文件（异步非阻塞，使用 fs.promises）
+  ipcMain.handle('fs:scan-audio-files', async (_event, folderPath: string) => {
+    if (!folderPath || typeof folderPath !== 'string') return []
+    // S-01: 扫描根目录必须在允许的目录内，防止越权扫描
+    if (!isPathInAllowedRoot(folderPath)) return []
+    const AUDIO_EXTS = new Set(['.mp3', '.flac', '.wav', '.ogg', '.m4a', '.aac', '.wma', '.opus'])
+    const files: string[] = []
+    // S-06: 累计计数器，用于周期性让出事件循环并向渲染进程推送进度
+    let processedCount = 0
+
+    async function walk(dir: string): Promise<void> {
+      // 直接以 readdir 的结果判断可读性：原实现先 existsSync 预检，
+      // 那是热路径上的同步 stat，会阻塞主进程事件循环
+      // 目录不存在 / 无权限 / 断链时视为空目录，单个子目录失败不再让整次扫描失败
+      const entries = await fsPromises
+        .readdir(dir, { withFileTypes: true })
+        .catch(() => null)
+      if (!entries) return
+      for (const entry of entries) {
+        const fullPath = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          await walk(fullPath)
+        } else if (entry.isFile() && AUDIO_EXTS.has(extname(fullPath).toLowerCase())) {
+          files.push(fullPath)
+          processedCount++
+          // S-06: 每扫描 200 个文件让出事件循环一次，避免主进程长时间阻塞
+          if (processedCount % 200 === 0) {
+            await new Promise<void>((resolve) => setImmediate(resolve))
+          }
+        }
+      }
+    }
+
+    await walk(folderPath)
+    return files
+  })
+
+  // 批量检查音频文件是否存在（供渲染进程清理"已改名/已删除目录"的残留条目、A3 变更检测）。
+  // 渲染进程把候选路径批量传入，主进程逐条 fs.stat 后返回
+  // Map<原路径, { exists, mtimeMs, size }>（A3：mtimeMs/size 作为文件指纹）。
+  // 路径必须全部位于已授权根目录内（与 scan-audio-files 同口径），防止越权探测文件系统。
+  // 批量接口避免 N 次独立 IPC 往返；单文件 stat 失败（不存在/权限/断链）一律记 exists=false。
+  ipcMain.handle('fs:stat-files', async (_event, paths: string[]) => {
+    const result = new Map<string, { exists: boolean; mtimeMs: number; size: number }>()
+    if (!Array.isArray(paths) || paths.length === 0) return result
+    for (const p of paths) {
+      if (typeof p !== 'string' || !isPathInAllowedRoot(p)) {
+        result.set(p, { exists: false, mtimeMs: 0, size: 0 })
+        continue
+      }
+      try {
+        const st = await fsPromises.stat(p)
+        result.set(p, { exists: true, mtimeMs: st.mtimeMs, size: st.size })
+      } catch {
+        result.set(p, { exists: false, mtimeMs: 0, size: 0 })
+      }
+    }
+    return result
+  })
+
+  // 读取音频文件头部字节（ID3v2 / FLAC Vorbis 标签解析用）
+  // 只读前 N 字节（默认 4KB），避免全文件扫描；路径白名单校验防止越权读取
+  ipcMain.handle('fs:read-audio-header', async (_event, filePath: string, bytes: number) => {
+    if (!filePath || typeof filePath !== 'string') return null
+    if (!isPathInAllowedRoot(filePath)) return null
+    const size = Math.min(Math.max(bytes || 4096, 1024), 16384)
+    let fd: import('fs').promises.FileHandle | null = null
+    try {
+      fd = await fsPromises.open(filePath, 'r')
+      const buf = Buffer.alloc(size)
+      const { bytesRead } = await fd.read(buf, 0, size, 0)
+      // 返回 ArrayBuffer（可经 structured clone 序列化），渲染侧再包装为 Uint8Array
+      return buf.buffer.slice(0, bytesRead)
+    } catch {
+      return null
+    } finally {
+      // 无论成功失败都要关闭文件描述符，避免句柄泄漏
+      if (fd) await fd.close()
+    }
+  })
+
+  // 托盘图标状态更新（播放/暂停切换）
+  ipcMain.on('tray:set-playing', (_event, isPlaying: boolean) => {
+    if (!state.trayInstance) return
+    const icon = isPlaying && state.trayPlayingIconPath
+      ? state.trayPlayingIconPath
+      : getTrayIconPath('icon.png')
+    state.trayInstance.setImage(icon)
+  })
+
+  // ===== 歌曲元数据封面处理 =====
+  ipcMain.handle('song:save-cover', async (_event, options: { songId: string; filePath: string }) => {
+    if (!options?.songId || !options?.filePath) return null
+    // 源图片必须位于已授权目录内，防止越权读取任意文件
+    if (!isPathInAllowedRoot(options.filePath)) return null
+    try {
+      // P3-4：使用顶部静态 import 的 app/join/extname/relative，避免动态 await import
+      const coversDir = join(app.getPath('userData'), 'covers')
+      await fsPromises.mkdir(coversDir, { recursive: true })
+      const ext = extname(options.filePath).toLowerCase()
+      if (!['.jpg', '.jpeg', '.png'].includes(ext)) return null
+      const dest = join(coversDir, `${options.songId}${ext}`)
+      // S-07: songId 由渲染进程提供，可能含 "../" 造成路径穿越并写出到 covers 目录之外，
+      // 故用相对路径做一次包含性校验，确保最终写入位置始终位于 covers 目录内。
+      const relToCovers = relative(coversDir, dest)
+      if (relToCovers === '' || relToCovers.startsWith('..') || isAbsolute(relToCovers)) return null
+      await fsPromises.copyFile(options.filePath, dest)
+      return dest
+    } catch {
+      return null
+    }
+  })
+
+  // ===== 曲库快照导出（D7）=====
+  // 渲染进程把当前内存库数据传入，主进程弹保存对话框并落盘为 JSON。
+  // 用途：交给 scripts/verify-library-integrity.cjs 做离线数据完整性审计。
+  // 注意：此处是「写用户选定路径」，不涉及读取校验，故不走 isPathInAllowedRoot。
+  ipcMain.handle('library:export-snapshot', async (_event, data: { songs?: unknown; artists?: unknown; albums?: unknown }) => {
+    if (!data || typeof data !== 'object') return null
+    const songs = Array.isArray(data.songs) ? data.songs : []
+    const artists = Array.isArray(data.artists) ? data.artists : []
+    const albums = Array.isArray(data.albums) ? data.albums : []
+    // P3-4：使用顶部静态 import 的 app，避免动态 await import
+    const today = new Date().toISOString().slice(0, 10)
+    const result = await dialog.showSaveDialog(state.mainWindow!, {
+      title: '导出曲库快照',
+      defaultPath: `library-snapshot-${today}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    })
+    if (result.canceled || !result.filePath) return null
+    const snapshot = {
+      generatedAt: new Date().toISOString(),
+      appVersion: app.getVersion(),
+      songs,
+      artists,
+      albums,
+    }
+    try {
+      await fsPromises.writeFile(result.filePath, JSON.stringify(snapshot, null, 2), 'utf-8')
+      return result.filePath
+    } catch (e) {
+      err(`[Main] library:export-snapshot 写入失败: ${String(e)}`)
+      return null
+    }
+  })
+
+  // ===== 主进程广播处理器 =====
+  // S-02: 通道白名单，防止渲染进程通过 main:broadcast 向任意通道发送数据
+  // 注意：preload 侧使用 ipcRenderer.send，此处必须用 ipcMain.on 接收（handle 无法接收 send）
+  const ALLOWED_BROADCAST_CHANNELS = new Set(['audio-state:update'])
+  ipcMain.on('main:broadcast', (_event, channel: string, data?: unknown) => {
+    if (typeof channel !== 'string' || !ALLOWED_BROADCAST_CHANNELS.has(channel)) {
+      warn(`[Main] main:broadcast rejected unknown channel: ${channel}`)
+      return
+    }
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send(channel, data)
+    }
+  })
+
+  // ===== 迷你窗口播放控制转发 =====
+  // 迷你窗口是纯镜像窗口，本身不持有 AudioService：其播放控制必须转发给主窗口执行。
+  // 与 main:broadcast 同理，这里对动作做白名单校验，避免渲染进程借此触发任意通道。
+  const ALLOWED_AUDIO_CONTROLS = new Set(['play-pause', 'prev', 'next', 'seek', 'volume', 'mute'])
+  ipcMain.on('mini:control', (_event, action: string, value?: number) => {
+    if (typeof action !== 'string' || !ALLOWED_AUDIO_CONTROLS.has(action)) {
+      warn(`[Main] mini:control rejected unknown action: ${action}`)
+      return
+    }
+    // seek/volume 需要有限数值，其余动作忽略 value
+    const payload = Number.isFinite(value) ? value : undefined
+    state.mainWindow?.webContents.send('audio-control', action, payload)
+  })
+}

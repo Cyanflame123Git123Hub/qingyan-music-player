@@ -1,0 +1,281 @@
+/**
+ * UnifiedPlayerBar - 统一底部播放控制栏
+ *
+ * 双态设计：
+ * - 折叠态（40px）：封面 + 歌曲名 + 播放控件 + 细进度条 + 展开按钮
+ * - 展开态（90px）：完整控制栏（进度条 + 音量 + 播放模式）
+ *
+ * 交互：
+ * - 点击右下角 chevron 按钮切换状态
+ * - 过渡动画 300ms ease
+ * - 进度条支持拖拽 seek
+ * - 统一使用 Icon 组件（lucide-react）
+ *
+ * 子组件：折叠态见 ./player-bar/CollapsedParts，展开态见 ./player-bar/ExpandedParts
+ */
+
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { PLAY_MODES } from '@/types'
+import { useAudioStore } from '@/stores/audioStore'
+import { useQueueStore } from '@/stores/queueStore'
+import { useUIStore } from '@/stores/uiStore'
+import { Icon } from '@/components/Icon'
+import {
+  CollapsedSongInfo,
+  CollapsedControls,
+  CollapsedProgressbar,
+  CollapsedVolume,
+} from './player-bar/CollapsedParts'
+import { UpbSongInfo, UpbControls, UpbVolume } from './player-bar/ExpandedParts'
+
+// ============================================================================
+// 主组件：UnifiedPlayerBar
+// ============================================================================
+
+export function UnifiedPlayerBar() {
+  const currentSong = useAudioStore((s) => s.currentSong)
+  const isPlaying = useAudioStore((s) => s.isPlaying)
+  const currentTime = useAudioStore((s) => s.currentTime)
+  const duration = useAudioStore((s) => s.duration)
+  const volume = useAudioStore((s) => s.volume)
+  const isMuted = useAudioStore((s) => s.isMuted)
+  const queueExhausted = useAudioStore((s) => s.queueExhausted)
+  const play = useAudioStore((s) => s.play)
+  const pause = useAudioStore((s) => s.pause)
+  const seek = useAudioStore((s) => s.seek)
+  const setVolume = useAudioStore((s) => s.setVolume)
+  const toggleMute = useAudioStore((s) => s.toggleMute)
+  const queueMode = useQueueStore((s) => s.mode)
+  const setQueueMode = useQueueStore((s) => s.setQueueMode)
+  const playerCollapsed = useUIStore((s) => s.playerCollapsed)
+  const togglePlayerCollapsed = useUIStore((s) => s.togglePlayerCollapsed)
+  const audioError = useUIStore((s) => s.audioError)
+  const clearAudioError = useUIStore((s) => s.clearAudioError)
+
+  const COLLAPSED_H = 40
+  const EXPANDED_H = 90
+  const TOGGLE_SIZE = 22 // 展开/折叠按钮边长
+  const curH = playerCollapsed ? COLLAPSED_H : EXPANDED_H
+
+  const cycleMode = useCallback(() => {
+    const currentIdx = PLAY_MODES.indexOf(queueMode)
+    const nextMode = PLAY_MODES[(currentIdx + 1) % PLAY_MODES.length]
+    setQueueMode(nextMode)
+  }, [queueMode, setQueueMode])
+
+  const togglePlayPause = useCallback(() => {
+    if (isPlaying) pause()
+    else play()
+  }, [isPlaying, play, pause])
+
+  // ── 播放列表边界反馈（Toast 提示） ──
+  const edgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [edgeFeedback, setEdgeFeedback] = useState<{ message: string; type: 'start' | 'end' } | null>(null)
+  const showEdgeFeedback = useCallback((type: 'start' | 'end') => {
+    if (edgeTimerRef.current) clearTimeout(edgeTimerRef.current)
+    setEdgeFeedback({ message: type === 'start' ? '已播放到第一首' : '播放列表已结束', type })
+    edgeTimerRef.current = setTimeout(() => setEdgeFeedback(null), 1800)
+  }, [])
+
+  const handlePlayPrev = useCallback(() => {
+    const qs = useQueueStore.getState()
+    const prev = qs.peekPrev()
+    if (!prev && qs.mode === 'sequential') { showEdgeFeedback('start'); return }
+    useAudioStore.getState().playPrev()
+  }, [showEdgeFeedback])
+
+  const handlePlayNext = useCallback(() => {
+    const qs = useQueueStore.getState()
+    const next = qs.peekNext()
+    if (!next && qs.mode === 'sequential') { showEdgeFeedback('end'); return }
+    useAudioStore.getState().playNext()
+  }, [showEdgeFeedback])
+
+  // 清理 edge feedback timer
+  useEffect(() => {
+    return () => { if (edgeTimerRef.current) clearTimeout(edgeTimerRef.current) }
+  }, [])
+
+  // 队列耗尽时自动显示 Toast（onEnded 自动续播到队尾时由 audioStore 触发）
+  // 延迟一帧执行，避免同步 setState 触发 lint react-hooks/set-state-in-effect
+  useEffect(() => {
+    if (queueExhausted) {
+      const id = setTimeout(() => showEdgeFeedback('end'), 0)
+      return () => clearTimeout(id)
+    }
+  }, [queueExhausted, showEdgeFeedback])
+
+  // P0-A: 播放/加载失败 Toast —— 3s 后自动清除
+  useEffect(() => {
+    if (!audioError) return
+    const id = setTimeout(() => clearAudioError(), 3000)
+    return () => clearTimeout(id)
+  }, [audioError, clearAudioError])
+
+  return (
+    <footer
+      className={`unified-player-bar ${playerCollapsed ? 'upb--collapsed' : 'upb--expanded'}`}
+      style={{
+        position: 'fixed',
+        bottom: 0,
+        left: 0,
+        right: 0,
+        height: curH,
+        background: 'var(--glass-panel)',
+        backdropFilter: 'blur(var(--blur-md))',
+        WebkitBackdropFilter: 'blur(var(--blur-md))',
+        borderTop: '1px solid var(--border-glass)',
+        display: 'flex',
+        flexDirection: 'column',
+        zIndex: 100,
+        boxShadow: '0 -4px 32px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.06)',
+        overflow: 'hidden',
+        transition: 'height var(--transition-normal)',
+      }}
+      role="region"
+      aria-label="播放控制"
+    >
+      {/* 主控制区 */}
+      <div style={{
+        flex: 1,
+        display: 'flex',
+        alignItems: 'center',
+        padding: playerCollapsed ? '0 10px' : '0 16px',
+        gap: 10,
+        minHeight: curH,
+        overflow: 'hidden',
+      }}>
+        {/* 左侧：歌曲信息 */}
+        {currentSong ? (
+          playerCollapsed ? (
+            <CollapsedSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} />
+          ) : (
+            <UpbSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} />
+          )
+        ) : playerCollapsed ? null : (
+          <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-md)', flex: 1 }}>未选择歌曲</span>
+        )}
+
+        {/* 中央：播放控件 */}
+        {currentSong ? (
+          playerCollapsed ? (
+            <CollapsedControls
+              isPlaying={isPlaying}
+              onPrev={handlePlayPrev}
+              onPlayPause={togglePlayPause}
+              onNext={handlePlayNext}
+              mode={queueMode}
+              onCycleMode={cycleMode}
+            />
+          ) : (
+            <UpbControls
+              isPlaying={isPlaying}
+              currentTime={currentTime}
+              duration={duration}
+              mode={queueMode}
+              onPrev={handlePlayPrev}
+              onPlayPause={togglePlayPause}
+              onNext={handlePlayNext}
+              onCycleMode={cycleMode}
+              onSeek={seek}
+            />
+          )
+        ) : null}
+
+        {/* 右侧：音量 */}
+        {playerCollapsed ? (
+          <CollapsedVolume volume={volume} isMuted={isMuted} onToggleMute={toggleMute} />
+        ) : (
+          <UpbVolume volume={volume} isMuted={isMuted} onVolumeChange={setVolume} onToggleMute={toggleMute} />
+        )}
+      </div>
+
+      {/* 折叠态细进度条 */}
+      {currentSong && playerCollapsed && (
+        <CollapsedProgressbar currentTime={currentTime} duration={duration} onSeek={seek} />
+      )}
+
+      {/* ── 展开/折叠切换按钮 ── */}
+      <button
+        onClick={togglePlayerCollapsed}
+        title={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
+        aria-label={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
+        style={{
+          position: 'absolute',
+          // 折叠态贴底、展开态贴顶，均距边缘 2px（footer 有 overflow:hidden，越界部分会被裁掉）
+          bottom: playerCollapsed ? 2 : EXPANDED_H - TOGGLE_SIZE - 2,
+          right: 10,
+          width: TOGGLE_SIZE,
+          height: TOGGLE_SIZE,
+          background: 'var(--glass-subtle)',
+          border: '1px solid var(--border-glass)',
+          borderRadius: 5,
+          cursor: 'pointer',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: 'var(--text-muted)',
+          transition: 'bottom var(--transition-normal), background var(--transition-fast), color var(--transition-fast)',
+          zIndex: 102,
+          padding: 0,
+        }}
+        onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-primary)' }}
+        onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-subtle)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)' }}
+      >
+        <Icon name={playerCollapsed ? 'ChevronUp' : 'ChevronDown'} size="sm" />
+      </button>
+
+      {/* ── 播放列表边界反馈 Toast ── */}
+      {edgeFeedback && (
+        <div style={{
+          position: 'absolute',
+          bottom: curH + 8,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          background: 'var(--glass-strong)',
+          backdropFilter: 'blur(12px)',
+          border: '1px solid var(--border-accent)',
+          borderRadius: 8,
+          padding: '6px 16px',
+          fontSize: 'var(--fs-sm)',
+          color: 'var(--accent)',
+          zIndex: 101,
+          pointerEvents: 'none',
+          whiteSpace: 'nowrap',
+          transition: 'bottom var(--transition-normal)',
+        }}>
+          {edgeFeedback.message}
+        </div>
+      )}
+
+      {/* ── P0-A: 播放/加载失败 Toast（audioError 非空时渲染） ── */}
+      {audioError && (
+        <div
+          role="alert"
+          style={{
+            position: 'absolute',
+            bottom: curH + 8,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'var(--glass-strong)',
+            backdropFilter: 'blur(12px)',
+            border: '1px solid var(--danger-border)',
+            borderRadius: 8,
+            padding: '6px 14px',
+            fontSize: 'var(--fs-sm)',
+            color: 'var(--danger)',
+            zIndex: 103,
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap',
+            maxWidth: 'min(80vw, 480px)',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+          title={audioError}
+        >
+          {audioError}
+        </div>
+      )}
+    </footer>
+  )
+}

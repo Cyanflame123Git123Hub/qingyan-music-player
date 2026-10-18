@@ -1,0 +1,121 @@
+/**
+ * 主进程运行时工具
+ *
+ * 提供构建产物目录、环境判断、页面地址拼接、图标路径与安全日志。
+ */
+
+import { app } from 'electron'
+import { pathToFileURL } from 'url'
+import { join } from 'path'
+import { mkdir as fsMkdir, stat as fsStat, rename as fsRename, appendFile as fsAppendFile } from 'fs/promises'
+
+/**
+ * 主进程构建产物目录的绝对路径（dist/electron）。
+ *
+ * 不使用 __dirname：Electron 加载 asar 内 CJS 时不注入 CJS 模块作用域的
+ * __dirname（Electron 用自定义模块系统加载 asar 内文件），导致 __dirname
+ * 回退为 '.'，HTML/preload 路径解析到 CWD 而非 app.asar 内。
+ *
+ * 用 app.getAppPath()（生产=resources/app.asar，dev=项目根）拼接绝对路径：
+ *   prod: E:/.../resources/app.asar/dist/electron
+ *   dev:  E:/.../dist/electron
+ * Electron 能透明解析 asar 路径中的文件读取，join 出的绝对路径同样可用。
+ */
+function resolveMainDir(): string {
+  return join(app.getAppPath(), 'dist', 'electron')
+}
+
+/** 主进程构建产物目录（dist/electron 绝对路径），用于拼接 preload 与资源路径 */
+export const MAIN_DIR = resolveMainDir()
+
+export function isDev(): boolean {
+  return process.env.NODE_ENV === 'development' || !app.isPackaged
+}
+
+/**
+ * 渲染页面入口在源码中的目录
+ *
+ * dev 模式下 Vite 以项目根为 root，页面实际由 /src/renderer/<file> 提供；
+ * 生产环境 vite rollupOptions.input 用绝对路径键 `src/renderer/index.html` 作输入，
+ * Vite 保留目录结构，HTML 落在 dist/src/renderer/。
+ */
+const DEV_RENDERER_DIR = 'src/renderer'
+
+export function getHTMLPath(filename: string): string {
+  if (isDev()) {
+    // 优先使用 vite-plugin-electron 注入的开发服务器地址（端口可能非 5173），
+    // 去掉尾部斜杠避免拼出双斜杠；两者都没有时回退默认端口
+    const devServer = (process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173').replace(/\/+$/, '')
+    return `${devServer}/${DEV_RENDERER_DIR}/${filename}`
+  }
+  // 生产环境：HTML 在 dist/src/renderer/（vite 保留输入目录结构），
+  // MAIN_DIR = app.getAppPath()/dist/electron，上级目录 dist/ 下含 src/renderer/
+  // Windows 路径含反斜杠/中文，必须经 pathToFileURL 百分号编码
+  return pathToFileURL(join(MAIN_DIR, '../src/renderer', filename)).href
+}
+
+/**
+ * 安全日志：
+ * - log / warn：生产环境静默（调试信息，避免泄露内部细节）；
+ * - err：生产环境保留 console.error（P1-3 故障可观测性：黑屏/无声/扫描失败时
+ *   主进程侧需留取证通道），并异步追加到 userData/logs/main-<day>.log。
+ */
+export const log = isDev() ? console.log : (() => {}) as (...args: unknown[]) => void
+export const warn = isDev() ? console.warn : (() => {}) as (...args: unknown[]) => void
+
+const MAX_LOG_SIZE = 5 * 1024 * 1024
+
+/** 生产环境 error 级日志：保留 console.error + 异步落文件（按天轮转，超限旧文件加 .old） */
+export const err = isDev()
+  ? console.error
+  : (...args: unknown[]): void => {
+      const msg = args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ')
+      console.error(msg)
+      appendMainLog(msg)
+    }
+
+async function appendMainLog(msg: string): Promise<void> {
+  try {
+    const day = new Date().toISOString().slice(0, 10)
+    const logDir = join(app.getPath('userData'), 'logs')
+    await fsMkdir(logDir, { recursive: true })
+    const file = join(logDir, `main-${day}.log`)
+    let st: import('fs').Stats | null = null
+    try {
+      st = await fsStat(file)
+    } catch {
+      st = null
+    }
+    if (st && st.size > MAX_LOG_SIZE) {
+      // 超限轮转：旧文件改名 .old（不阻塞，失败静默）
+      await fsRename(file, file + '.old').catch(() => {})
+    }
+    await fsAppendFile(file, new Date().toISOString() + ' ' + msg + '\n')
+  } catch {
+    // 取证通道非关键路径，落盘失败静默
+  }
+}
+
+/**
+ * 获取应用图标路径（用于任务栏 setIcon）
+ * dev: dist/electron/../../assets/build/icon.ico
+ * prod: resources/app.asar.unpacked/assets/build/icon.ico（asarUnpack）
+ */
+export function getTaskbarIconPath(): string {
+  const resourcesPath = process.resourcesPath || app.getAppPath()
+  return isDev()
+    ? join(MAIN_DIR, '../../assets/build/icon.ico')
+    : join(resourcesPath, 'app.asar.unpacked', 'assets', 'build', 'icon.ico')
+}
+
+/**
+ * 获取托盘图标路径
+ * dev: dist/electron/../../assets/tray/*.png
+ * prod: resources/app.asar.unpacked/assets/tray/*.png（asarUnpack）
+ */
+export function getTrayIconPath(fileName: string): string {
+  const resourcesPath = process.resourcesPath || app.getAppPath()
+  return isDev()
+    ? join(MAIN_DIR, '../../assets/tray', fileName)
+    : join(resourcesPath, 'app.asar.unpacked', 'assets', 'tray', fileName)
+}

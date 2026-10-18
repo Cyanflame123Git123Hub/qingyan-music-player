@@ -1,0 +1,161 @@
+/**
+ * 基础数据模型类型
+ */
+
+// ============================================================================
+// 歌曲 / 艺术家 / 专辑
+// ============================================================================
+
+export interface Song {
+  id: string
+  path: string
+  title: string
+  artist: string
+  album: string
+  albumId?: string
+  duration: number
+  bitrate?: number
+  sampleRate?: number
+  addedAt: number
+  updatedAt: number
+  /** 歌词文件路径（推断） */
+  lyricPath?: string
+  /** 内部字段：所属文件夹路径 */
+  _folder?: string
+  /** 发行年份（可选，从 ID3 读取或手动输入） */
+  year?: number
+  /** 流派（可选） */
+  genre?: string
+  /** 版权来源（可选，C1 合规字段：从 ID3 TCOP / FLAC COPYRIGHT 标签读取，或手动输入） */
+  copyright?: string
+  /** 封面图片绝对路径（由主进程复制到 appData 目录后写入） */
+  cover?: string
+  /** 检索键：小写拼接 `${title} ${artist} ${album}`，M3 用于 where 前缀搜索（IndexedDB 复合索引） */
+  searchKey?: string
+  /** A3 文件指纹：最后修改时间（mtimeMs 浮点毫秒），扫描时比对判定文件是否被修改 */
+  fileMtime?: number
+  /** A3 文件指纹：文件字节大小，与 fileMtime 联合判定文件是否被修改 */
+  fileSize?: number
+}
+
+// ============================================================================
+// 数据一致性校验（A4）
+// ============================================================================
+
+/** 校验问题类型：孤儿 / 元数据缺失 / 重复 / 时长过期 / 封面失效 */
+export type ValidationIssueType =
+  | 'orphan'
+  | 'missing_meta'
+  | 'dup'
+  | 'stale_duration'
+  | 'broken_cover'
+
+export interface ValidationIssue {
+  type: ValidationIssueType
+  songId: string
+  detail: string
+}
+
+export interface ValidationResult {
+  ok: boolean
+  issues: ValidationIssue[]
+}
+
+export interface Artist {
+  id: string
+  name: string
+  songCount?: number
+}
+
+export interface Album {
+  id: string
+  name: string
+  artistId?: string
+  songCount?: number
+  cover?: string
+}
+
+// ============================================================================
+// 曲库快照（D7：导出给 scripts/verify-library-integrity.cjs 做离线完整性校验）
+// ============================================================================
+
+/**
+ * 曲库快照：一次导出当前内存库的全部数据，供独立的 Node 校验脚本审计。
+ * 纯数据（无 Map / 无函数），可直接序列化为 JSON。
+ */
+export interface LibrarySnapshot {
+  /** 导出时间（ISO 字符串） */
+  generatedAt: string
+  /** 应用版本（取自 package.json 注入值，仅作溯源） */
+  appVersion: string
+  songs: Song[]
+  artists: Artist[]
+  albums: Album[]
+}
+
+/**
+ * 导出曲库快照的输入载荷：渲染进程只提供数据，
+ * generatedAt / appVersion 由主进程在写盘时补齐。
+ */
+export type LibrarySnapshotInput = Omit<LibrarySnapshot, 'generatedAt' | 'appVersion'>
+
+// ============================================================================
+// 播放状态
+// ============================================================================
+
+/**
+ * 播放模式。
+ *
+ * 类型与运行期清单同源：原先这个字面量联合在 types/base、types/models、
+ * UnifiedPlayerBar、ExpandedParts 各写了一份，增删模式时极易漏改。
+ */
+export const PLAY_MODES = ['sequential', 'single', 'loop', 'shuffle'] as const
+
+export type PlayMode = (typeof PLAY_MODES)[number]
+
+/**
+ * 运行期类型守卫。localStorage 持久化是唯一能绕过类型系统的入口：
+ * 残留的非法值会让 playNext 静默落进 default 分支（按顺序播放），
+ * 而 UI 侧 MODE_CONFIG 查不到该键、显示不出模式名。
+ */
+export function isPlayMode(value: unknown): value is PlayMode {
+  return typeof value === 'string' && (PLAY_MODES as readonly string[]).includes(value)
+}
+
+export interface PlayingState {
+  isPlaying: boolean
+  currentTime: number
+  duration: number
+  volume: number
+  isMuted: boolean
+  currentSong: Song | null
+}
+
+// ============================================================================
+// EQ 相关
+// ============================================================================
+
+export type EQPreset =
+  | 'default'
+  | 'bass'
+  | 'treble'
+  | 'rock'
+  | 'pop'
+  | 'classical'
+  | 'jazz'
+  | 'vocal'
+
+export interface EQBand {
+  frequency: number
+  gain: number
+}
+
+// ============================================================================
+// 历史记录
+// ============================================================================
+
+export interface HistoryEntry {
+  song: Song
+  playedAt: number
+  duration: number
+}

@@ -1,0 +1,111 @@
+/**
+ * Titlebar - 自定义标题栏（无边框窗口）
+ * 统一使用 SVG 图标替代 Unicode 字符，修复硬编码颜色。
+ */
+
+import { Icon, type IconName } from '@/components/Icon'
+
+/** Electron 无边框窗口拖拽区域样式（React.CSSProperties 未声明 -webkit-app-region） */
+interface DragStyle extends React.CSSProperties {
+  WebkitAppRegion?: 'drag' | 'no-drag'
+}
+const _webkitDrag: DragStyle = { WebkitAppRegion: 'drag' }
+const _webkitNoDrag: DragStyle = { WebkitAppRegion: 'no-drag' }
+
+export function Titlebar() {
+  return (
+    <div
+      className="titlebar"
+      style={{
+        height: '38px',
+        background: 'var(--glass-subtle)',
+        backdropFilter: 'blur(var(--blur-xs))',
+        WebkitBackdropFilter: 'blur(var(--blur-xs))',
+        borderBottom: '1px solid var(--border-subtle)',
+        display: 'flex',
+        alignItems: 'center',
+        padding: '0 12px',
+        // 抬升到动态背景层（z-index 0）之上，保证标题栏内容与拖拽区可交互
+        position: 'relative',
+        zIndex: 1,
+        ..._webkitDrag,
+        userSelect: 'none',
+      }}
+    >
+      {/* 左侧：Logo + 标题 */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, ..._webkitDrag }}>
+        <Icon name="Music" size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+        <span style={{ fontSize: 'var(--fs-md)', color: 'var(--text-secondary)', fontWeight: 500 }}>
+          青焰音乐日记
+        </span>
+      </div>
+
+      {/* 右侧：窗口控制按钮 */}
+      <div
+        style={{
+          ..._webkitNoDrag,
+          display: 'flex',
+          gap: '2px',
+          marginLeft: 'auto',
+        }}
+      >
+        <WindowBtn
+          icon="Minus"
+          onClick={() => window.electronAPI.minimizeWindow()}
+          tooltip="最小化"
+        />
+        <WindowBtn
+          icon="Square"
+          onClick={() => window.electronAPI.maximizeWindow()}
+          tooltip="最大化"
+        />
+        <WindowBtn
+          icon="X"
+          onClick={() => window.electronAPI.closeWindow()}
+          tooltip="关闭"
+          accent
+        />
+      </div>
+    </div>
+  )
+}
+
+function WindowBtn({
+  icon,
+  onClick,
+  tooltip,
+  accent = false,
+}: {
+  icon: string
+  onClick: () => void
+  tooltip: string
+  accent?: boolean
+}) {
+  return (
+    <button
+      onClick={onClick}
+      title={tooltip}
+      aria-label={tooltip}
+      style={{
+        width: '46px',
+        height: '38px',
+        border: 'none',
+        background: accent ? 'var(--danger)' : 'transparent',
+        color: accent ? 'var(--text-on-accent)' : 'var(--text-primary)',
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        transition: 'background var(--transition-fast)',
+      }}
+      onMouseEnter={(e) => {
+        if (!accent) (e.currentTarget as HTMLElement).style.background = 'var(--bg-hover)'
+      }}
+      onMouseLeave={(e) => {
+        if (!accent) (e.currentTarget as HTMLElement).style.background = accent ? 'var(--danger)' : 'transparent'
+      }}
+    >
+      <Icon name={icon as IconName} size="xs" />
+    </button>
+  )
+}

@@ -1,0 +1,15 @@
+<!--
+  青焰音乐日记 - 系统托盘图标（播放中状态）
+  渐变背景 + 白色播放三角符号
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="trayGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7c6cf0"/>
+      <stop offset="55%" stop-color="#a29bfe"/>
+      <stop offset="100%" stop-color="#fd79a8"/>
+    </linearGradient>
+  </defs>
+  <circle cx="12" cy="12" r="10" fill="url(#trayGrad)"/>
+  <polygon points="9,7 9,17 17,12" fill="#ffffff"/>
+</svg>

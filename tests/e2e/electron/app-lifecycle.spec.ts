@@ -1,0 +1,33 @@
+/**
+ * 应用启动 smoke：主窗口创建、渲染层挂载
+ *
+ * 断言面为窗口与 DOM 外壳，不涉及音频播放。
+ */
+import { expect, test } from './fixtures/electronApp'
+import { MAIN_PAGE_MARKER, readWindowInfo } from './fixtures/electronApp'
+
+test.describe('应用启动与主窗口', () => {
+  test('主窗口可见、标题与页面入口正确', async ({ electronApp, mainPage }) => {
+    await expect(mainPage).toHaveTitle('青焰音乐日记')
+    expect(mainPage.url()).toContain(MAIN_PAGE_MARKER)
+
+    const info = await readWindowInfo(electronApp, MAIN_PAGE_MARKER)
+    expect(info).not.toBeNull()
+    expect(info?.visible).toBe(true)
+    // 主窗口按 windows.ts 的 1200x800 创建，且不小于 minWidth/minHeight 900x600
+    expect(info?.bounds.width).toBeGreaterThanOrEqual(900)
+    expect(info?.bounds.height).toBeGreaterThanOrEqual(600)
+  })
+
+  test('渲染层完成挂载（欢迎页可见，点击「开始使用」进入应用外壳）', async ({ mainPage }) => {
+    // 首启进入 AppBoot 的欢迎页（main.tsx：started 初始为 false），
+    // 这一步即证明 React 已完成首次挂载并渲染出真实内容
+    await expect(mainPage.getByRole('heading', { name: '青焰音乐日记', level: 1 })).toBeVisible()
+    const rootText = await mainPage.locator('#root').innerText()
+    expect(rootText).not.toContain('正在加载…')
+
+    // 点击 CTA 切到 App（Shell 根节点为 .app-shell）
+    await mainPage.getByRole('button', { name: '开始使用' }).click()
+    await expect(mainPage.locator('.app-shell')).toBeVisible()
+  })
+})

@@ -1,0 +1,158 @@
+/**
+ * 预加载脚本 - 安全地暴露主进程 API 给渲染进程
+ */
+
+import { contextBridge, ipcRenderer } from 'electron'
+import type { ElectronAPI } from '../renderer/types/api'
+import type { Song, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
+
+// ============================================================================
+// 暴露给渲染进程的 API
+// ============================================================================
+
+contextBridge.exposeInMainWorld('electronAPI', {
+  // ===== 窗口控制 =====
+  minimizeWindow: () => ipcRenderer.send('window:minimize'),
+  maximizeWindow: () => ipcRenderer.send('window:maximize'),
+  closeWindow: () => ipcRenderer.send('window:close'),
+  toggleMiniWindow: () => ipcRenderer.send('mini-window:toggle'),
+  closeMiniWindow: () => ipcRenderer.send('mini-window:close'),
+  /** 通知主进程按展开/收起切换迷你窗口高度 */
+  setMiniWindowExpanded: (expanded: boolean) =>
+    ipcRenderer.send('mini-window:set-expanded', expanded),
+  getMiniWindowPosition: () =>
+    ipcRenderer.invoke('mini-window:get-position'),
+  saveMiniWindowPosition: (pos: { x: number; y: number }) =>
+    ipcRenderer.invoke('mini-window:save-position', pos),
+  /** 向迷你窗口发送音频状态更新（广播到所有窗口） */
+  sendToMiniWindow: (channel: string, data: unknown) =>
+    ipcRenderer.send('main:broadcast', channel, data),
+  /** 监听来自主窗口或主进程的音频状态广播 */
+  onAudioStateUpdate: (callback: (data: { currentTime: number; duration: number; isPlaying: boolean; volume: number; isMuted: boolean; song: Song | null }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, data: { currentTime: number; duration: number; isPlaying: boolean; volume: number; isMuted: boolean; song: Song | null }) => callback(data)
+    ipcRenderer.on('audio-state:update', handler)
+    return () => ipcRenderer.removeListener('audio-state:update', handler)
+  },
+  /** 迷你窗口 → 主窗口：转发播放控制（主进程校验动作白名单后转投主窗口执行） */
+  sendAudioControl: (action: string, value?: number) =>
+    ipcRenderer.send('mini:control', action, value),
+  /** 主窗口监听来自迷你窗口的播放控制 */
+  onAudioControl: (callback: (action: string, value?: number) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: string, value?: number) => callback(action, value)
+    ipcRenderer.on('audio-control', handler)
+    return () => ipcRenderer.removeListener('audio-control', handler)
+  },
+
+  // ===== 文件系统 =====
+  openDirectory: (defaultPath?: string) =>
+    ipcRenderer.invoke('fs:open-directory', defaultPath),
+  /** C3：显式授权目录（持久化），由渲染进程在用户确认后调用 */
+  authorizeDirectory: (dirPath: string) =>
+    ipcRenderer.invoke('fs:authorize-directory', dirPath),
+  openFiles: (defaultPath?: string, filters?: Record<string, string[]>) =>
+    ipcRenderer.invoke('fs:open-files', defaultPath, filters),
+  scanAudioFiles: (folderPath: string) =>
+    ipcRenderer.invoke('fs:scan-audio-files', folderPath),
+  /** 批量检查音频文件是否存在（清理已改名/已删除目录的残留条目） */
+  statFiles: (paths: string[]) =>
+    ipcRenderer.invoke('fs:stat-files', paths),
+  readAudioHeader: (filePath: string, bytes?: number) =>
+    ipcRenderer.invoke('fs:read-audio-header', filePath, bytes),
+
+  /**
+   * 监听文件系统变更事件（chokidar 监控广播）。
+   * 主进程在已授权目录发生音频文件新增/删除/变更时，200ms 去抖后广播。
+   * 返回清理函数，调用后停止监听。
+   */
+  onFsChanged: (
+    callback: (payload: { added: string[]; removed: string[]; changed: string[] }) => void
+  ) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: { added: string[]; removed: string[]; changed: string[] },
+    ) => callback(payload)
+    ipcRenderer.on('fs:changed', handler)
+    return () => ipcRenderer.removeListener('fs:changed', handler)
+  },
+
+  // ===== 数据一致性定时巡检（D6）=====
+  /** 监听主进程定时巡检请求（每 30min 一次），收到后由渲染侧运行校验 */
+  onInspectRun: (callback: () => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('inspect:run', handler)
+    return () => ipcRenderer.removeListener('inspect:run', handler)
+  },
+  /** 向主进程回传巡检结果（主进程负责日志与超阈值告警） */
+  reportInspectResult: (result: ValidationResult) => ipcRenderer.invoke('inspect:result', result),
+  /** 监听主进程超阈值告警（孤儿 / 封面失效超过阈值） */
+  onInspectAlert: (callback: (result: ValidationResult) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, result: ValidationResult) => callback(result)
+    ipcRenderer.on('inspect:alert', handler)
+    return () => ipcRenderer.removeListener('inspect:alert', handler)
+  },
+
+  // ===== 托盘事件 =====
+  onTrayAction: (callback: (action: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: string) => callback(action)
+    ipcRenderer.on('tray:play-pause', handler)
+    ipcRenderer.on('tray:prev', handler)
+    ipcRenderer.on('tray:next', handler)
+    // 返回清理函数
+    return () => {
+      ipcRenderer.removeListener('tray:play-pause', handler)
+      ipcRenderer.removeListener('tray:prev', handler)
+      ipcRenderer.removeListener('tray:next', handler)
+    }
+  },
+  setTrayPlayingState: (isPlaying: boolean) =>
+    ipcRenderer.send('tray:set-playing', isPlaying),
+
+  // ===== 应用事件 =====
+  /** 由操作系统转交的音频文件（双击文件关联、命令行参数），统一以数组形式投递 */
+  onOpenFiles: (callback: (paths: string[]) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, paths: string[]) => callback(paths)
+    ipcRenderer.on('app:open-files', handler)
+    return () => ipcRenderer.removeListener('app:open-files', handler)
+  },
+
+  // ===== 全局快捷键事件 =====
+  onGlobalShortcut: (callback: (action: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: string) => callback(action)
+    ipcRenderer.on('global-shortcut:play-pause', handler)
+    ipcRenderer.on('global-shortcut:prev', handler)
+    ipcRenderer.on('global-shortcut:next', handler)
+    ipcRenderer.on('global-shortcut:mute', handler)
+    ipcRenderer.on('global-shortcut:volume-up', handler)
+    ipcRenderer.on('global-shortcut:volume-down', handler)
+    return () => {
+      ipcRenderer.removeListener('global-shortcut:play-pause', handler)
+      ipcRenderer.removeListener('global-shortcut:prev', handler)
+      ipcRenderer.removeListener('global-shortcut:next', handler)
+      ipcRenderer.removeListener('global-shortcut:mute', handler)
+      ipcRenderer.removeListener('global-shortcut:volume-up', handler)
+      ipcRenderer.removeListener('global-shortcut:volume-down', handler)
+    }
+  },
+
+  // ===== 歌曲封面保存 =====
+  saveSongCover: (songId: string, filePath: string) =>
+    ipcRenderer.invoke('song:save-cover', { songId, filePath }),
+
+  // ===== 曲库快照导出（D7）=====
+  /** 导出曲库快照为 JSON（保存对话框由主进程弹出），返回写入路径或 null */
+  exportLibrarySnapshot: (data: LibrarySnapshotInput) =>
+    ipcRenderer.invoke('library:export-snapshot', data),
+
+  // ===== 歌词文件读取 =====
+  readLyricFile: (filePath: string) => ipcRenderer.invoke('lyric:read', filePath),
+})
+
+// ============================================================================
+// 类型声明（供 TypeScript 使用）
+// ============================================================================
+
+declare global {
+  interface Window {
+    electronAPI: ElectronAPI
+  }
+}

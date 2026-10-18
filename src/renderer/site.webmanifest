@@ -1,0 +1,16 @@
+{
+  "name": "青焰音乐日记",
+  "short_name": "青焰",
+  "description": "你的私人音乐空间",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#08081a",
+  "theme_color": "#7c6cf0",
+  "icons": [
+    { "src": "./favicon-16x16.png", "sizes": "16x16", "type": "image/png" },
+    { "src": "./favicon-32x32.png", "sizes": "32x32", "type": "image/png" },
+    { "src": "./favicon.ico", "sizes": "any", "type": "image/x-icon" },
+    { "src": "./apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "./icon-256x256.png", "sizes": "256x256", "type": "image/png" }
+  ]
+}

@@ -1,0 +1,645 @@
+/**
+ * SettingsView - 设置视图（完整实现）
+ *
+ * 包含：
+ * - 外观设置（主题、强调色）
+ * - 音乐文件夹管理
+ * - 均衡器（EQ）设置
+ * - 播放行为设置
+ */
+
+import React from 'react'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useAudioStore } from '@/stores/audioStore'
+import { useLibraryStore } from '@/stores/libraryStore'
+import { EQ_PRESETS, EQ_PRESET_NAMES, EQ_FREQUENCIES } from '@/utils/eqPresets'
+import { Icon } from '@/components/Icon'
+import { PluginManager } from '@/plugins/PluginManager'
+import { PluginStatus } from '@/plugins/interfaces'
+import { StatsPlugin } from '@/plugins/StatsPlugin'
+import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
+
+const EQ_BANDS = Array.from(EQ_FREQUENCIES)
+
+export function SettingsView() {
+  const theme = useSettingsStore((s) => s.theme)
+  const setTheme = useSettingsStore((s) => s.setTheme)
+  const themePreset = useSettingsStore((s) => s.themePreset)
+  const accentColor = useSettingsStore((s) => s.accentColor)
+  const setAccentColor = useSettingsStore((s) => s.setAccentColor)
+  const musicFolders = useSettingsStore((s) => s.musicFolders)
+  const setMusicFolders = useSettingsStore((s) => s.setMusicFolders)
+  const rememberLastPosition = useSettingsStore((s) => s.rememberLastPosition)
+  const dynamicBackgroundEnabled = useSettingsStore((s) => s.dynamicBackgroundEnabled)
+  const dynBgBlur = useSettingsStore((s) => s.dynBgBlur)
+  const dynBgBrightness = useSettingsStore((s) => s.dynBgBrightness)
+  const dynBgTransitionMs = useSettingsStore((s) => s.dynBgTransitionMs)
+  const dynBgEffect = useSettingsStore((s) => s.dynBgEffect)
+  const dynBgPulse = useSettingsStore((s) => s.dynBgPulse)
+  const updateSetting = useSettingsStore((s) => s.updateSetting)
+
+  const eqEnabled = useAudioStore((s) => s.eqEnabled)
+  const eqPreset = useAudioStore((s) => s.eqPreset)
+  const eqBands = useAudioStore((s) => s.eqBands)
+  const setEQEnabled = useAudioStore((s) => s.setEQEnabled)
+  const setEQPreset = useAudioStore((s) => s.setEQPreset)
+  const setEQBand = useAudioStore((s) => s.setEQBand)
+
+  const setFolders = useLibraryStore((s) => s.setFolders)
+  const scanFolder = useLibraryStore((s) => s.scanFolder)
+  const isLoading = useLibraryStore((s) => s.isLoading)
+
+  // D7：曲库快照导出（供 scripts/verify-library-integrity.cjs 离线校验）
+  const songs = useLibraryStore((s) => s.songs)
+  const artists = useLibraryStore((s) => s.artists)
+  const albums = useLibraryStore((s) => s.albums)
+  const [exportMsg, setExportMsg] = React.useState<string | null>(null)
+
+  // C3：授权确认状态（选到目录后、持久化授权前，向用户明示"将授权读取以下目录"）
+  const [pendingDir, setPendingDir] = React.useState<string | null>(null)
+
+  // 插件列表刷新计数器：切换开关后 +1 触发重渲染，重新读取状态
+  const [pluginRefresh, setPluginRefresh] = React.useState(0)
+  const pm = PluginManager.getInstance()
+  // 每次 refresh 后重新读取插件列表
+  const pluginList = pm.getAllPlugins()
+  void pluginRefresh
+
+  const handleTogglePlugin = async (id: string, enabled: boolean) => {
+    await pm.setEnabled(id, enabled)
+    setPluginRefresh((n) => n + 1)
+  }
+
+  // P1-#2: 插件启用失败后重试（重新走 onLoad + onEnable，并刷新列表）
+  const handleRetryPlugin = async (id: string) => {
+    await pm.setEnabled(id, true)
+    setPluginRefresh((n) => n + 1)
+  }
+
+  // P2-4: 播放统计数据（来自 StatsPlugin，仅用户手动启用时展示卡片）
+  const statsEnabled = pm.isEnabled('stats')
+  void pluginRefresh
+
+  const handleAddFolder = async () => {
+    const path = await window.electronAPI.openDirectory()
+    if (!path) return
+    // C3：不立即持久化授权，先向用户明示"将授权读取以下目录"
+    setPendingDir(path)
+  }
+
+  /** C3：用户确认授权后执行：显式持久化授权 → 添加到音乐文件夹 → 扫描入库 */
+  const handleConfirmAuthorization = async () => {
+    if (!pendingDir) return
+    const dir = pendingDir
+    setPendingDir(null)
+    await window.electronAPI.authorizeDirectory(dir)
+    const folders = [...musicFolders, dir]
+    setMusicFolders(folders)
+    setFolders(new Map(folders.map((f) => [f, []])))
+    await scanFolder(dir)
+  }
+
+  /** C3：用户取消授权，放弃该目录 */
+  const handleCancelAuthorization = () => {
+    setPendingDir(null)
+  }
+
+  /** D7：导出当前曲库快照为 JSON，供离线完整性校验脚本消费 */
+  const handleExportSnapshot = async () => {
+    const path = await window.electronAPI.exportLibrarySnapshot({
+      songs: Array.from(songs.values()),
+      artists: Array.from(artists.values()),
+      albums: Array.from(albums.values()),
+    })
+    setExportMsg(path ? `已导出：${path}` : '已取消导出')
+  }
+
+  const handleRemoveFolder = (index: number) => {
+    const folders = musicFolders.filter((_, i) => i !== index)
+    setMusicFolders(folders)
+    setFolders(new Map(folders.map((f) => [f, []])))
+  }
+
+  const handleEqPreset = (preset: string) => {
+    // setEQPreset 内部已批量写 10 个滤波器（AudioService.setPreset），
+    // 无需再逐频段 setEQBand（否则 11 次 store set + 11 遍滤波器写 + 11 次重渲染）
+    setEQPreset(preset as import('@/types').EQPreset)
+  }
+
+  const handleEqBand = (index: number, value: number) => {
+    setEQBand(index, value)
+  }
+
+  // ── 主题预设 & accent ──
+  const handlePresetSelect = (id: import('@/types').ThemePreset) => {
+    updateSetting('themePreset', id)
+    // 选择预设时同步 accent 为该预设的默认色（用户可再覆盖）
+    const meta = THEME_PRESETS.find((p) => p.id === id)
+    if (meta) setAccentColor(meta.accent)
+  }
+
+  // ── 主题导入 / 导出 ──
+  const handleExportTheme = async () => {
+    const s = useSettingsStore.getState()
+    const data = JSON.stringify({
+      theme: s.theme,
+      themePreset: s.themePreset,
+      accentColor: s.accentColor,
+      dynBgBlur: s.dynBgBlur,
+      dynBgBrightness: s.dynBgBrightness,
+      dynBgTransitionMs: s.dynBgTransitionMs,
+      dynBgEffect: s.dynBgEffect,
+      dynBgPulse: s.dynBgPulse,
+    }, null, 2)
+    const blob = new Blob([data], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'theme-settings.json'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const handleImportTheme = async () => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.json,application/json'
+    input.onchange = async () => {
+      const file = input.files?.[0]
+      if (!file) return
+      try {
+        const text = await file.text()
+        const data = JSON.parse(text) as Record<string, unknown>
+        const s = useSettingsStore.getState()
+        if (typeof data.theme === 'string') s.updateSetting('theme', data.theme as import('@/types').ThemeMode)
+        if (typeof data.themePreset === 'string') s.updateSetting('themePreset', data.themePreset as import('@/types').ThemePreset)
+        if (typeof data.accentColor === 'string') s.setAccentColor(data.accentColor)
+        if (typeof data.dynBgBlur === 'number') s.updateSetting('dynBgBlur', data.dynBgBlur)
+        if (typeof data.dynBgBrightness === 'number') s.updateSetting('dynBgBrightness', data.dynBgBrightness)
+        if (typeof data.dynBgTransitionMs === 'number') s.updateSetting('dynBgTransitionMs', data.dynBgTransitionMs)
+        if (typeof data.dynBgEffect === 'string') s.updateSetting('dynBgEffect', data.dynBgEffect as import('@/types').DynBgEffect)
+        if (typeof data.dynBgPulse === 'boolean') s.updateSetting('dynBgPulse', data.dynBgPulse)
+      } catch {
+        /* 无效 JSON 静默忽略 */
+      }
+    }
+    input.click()
+  }
+
+  const sections = [
+    {
+      title: '外观',
+      content: (
+        <>
+          {/* 主题模式三态 */}
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>主题模式</div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button onClick={() => setTheme('dark')} className={theme === 'dark' ? 'glass-btn glass-btn--accent' : 'glass-btn'}>
+                暗色
+              </button>
+              <button onClick={() => setTheme('light')} className={theme === 'light' ? 'glass-btn glass-btn--accent' : 'glass-btn'}>
+                亮色
+              </button>
+              <button onClick={() => setTheme('system')} className={theme === 'system' ? 'glass-btn glass-btn--accent' : 'glass-btn'}>
+                跟随系统
+              </button>
+            </div>
+          </div>
+
+          {/* 主题预设选择器 */}
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>主题预设</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {THEME_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => handlePresetSelect(p.id)}
+                  className={themePreset === p.id ? 'glass-btn glass-btn--accent' : 'glass-btn'}
+                  style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                >
+                  <span style={{
+                    width: 14, height: 14, borderRadius: '50%',
+                    background: p.accent, flexShrink: 0,
+                    border: themePreset === p.id ? '2px solid var(--text-on-accent, #fff)' : '1px solid var(--border-subtle)',
+                  }} />
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* accent 强调色板 */}
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>强调色</div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              {ACCENT_SWATCHES.map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setAccentColor(c)}
+                  style={{
+                    width: 24, height: 24, borderRadius: 6,
+                    background: c, cursor: 'pointer',
+                    border: accentColor === c ? '2px solid var(--text-on-accent, #fff)' : '1px solid var(--border-subtle)',
+                    outline: accentColor === c ? '2px solid var(--accent)' : 'none',
+                    outlineOffset: 2,
+                  }}
+                  title={c}
+                />
+              ))}
+              {/* 自定义色 */}
+              <label style={{
+                display: 'flex', alignItems: 'center', gap: 4,
+                fontSize: 'var(--fs-xs)', color: 'var(--text-muted)',
+                border: '1px dashed var(--border-subtle)',
+                borderRadius: 6, padding: '2px 8px', cursor: 'pointer',
+              }}>
+                <input
+                  type="color"
+                  value={accentColor}
+                  onChange={(e) => setAccentColor(e.target.value)}
+                  style={{ width: 18, height: 18, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+                />
+                自定义
+              </label>
+            </div>
+          </div>
+
+          {/* 导入 / 导出 */}
+          <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+            <button onClick={handleExportTheme} className="glass-btn glass-btn--sm">导出主题</button>
+            <button onClick={handleImportTheme} className="glass-btn glass-btn--sm">导入主题</button>
+          </div>
+
+          {/* 动态背景总开关 */}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={dynamicBackgroundEnabled}
+              onChange={(e) => updateSetting('dynamicBackgroundEnabled', e.target.checked)}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+            />
+            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
+              动态背景（播放时将当前歌曲封面作为应用背景）
+            </span>
+          </label>
+
+          {/* 动态背景参数（仅在启用时展开） */}
+          {dynamicBackgroundEnabled && (
+            <div style={{
+              display: 'flex', flexDirection: 'column', gap: 10,
+              padding: '10px 12px', borderRadius: 6,
+              background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
+              marginTop: 4,
+            }}>
+              {/* 效果模式 */}
+              <div>
+                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 }}>效果模式</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {([
+                    { id: 'blur', label: '模糊' },
+                    { id: 'clear', label: '清晰压暗' },
+                    { id: 'gradient', label: '渐变' },
+                  ] as const).map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => updateSetting('dynBgEffect', m.id)}
+                      className={dynBgEffect === m.id ? 'glass-btn glass-btn--sm glass-btn--accent' : 'glass-btn glass-btn--sm'}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 模糊量 */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>模糊量</span>
+                <input
+                  type="range" min={0} max={60} step={2}
+                  value={dynBgBlur}
+                  onChange={(e) => updateSetting('dynBgBlur', parseInt(e.target.value))}
+                  style={{ flex: 1, accentColor: 'var(--accent)' }}
+                />
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{dynBgBlur}px</span>
+              </div>
+
+              {/* 亮度 */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>亮度</span>
+                <input
+                  type="range" min={0.3} max={1.2} step={0.05}
+                  value={dynBgBrightness}
+                  onChange={(e) => updateSetting('dynBgBrightness', parseFloat(e.target.value))}
+                  style={{ flex: 1, accentColor: 'var(--accent)' }}
+                />
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{Math.round(dynBgBrightness * 100)}%</span>
+              </div>
+
+              {/* 过渡时长 */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>过渡时长</span>
+                <input
+                  type="range" min={400} max={1500} step={100}
+                  value={dynBgTransitionMs}
+                  onChange={(e) => updateSetting('dynBgTransitionMs', parseInt(e.target.value))}
+                  style={{ flex: 1, accentColor: 'var(--accent)' }}
+                />
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{dynBgTransitionMs}ms</span>
+              </div>
+
+              {/* 音频律动开关 */}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={dynBgPulse}
+                  onChange={(e) => updateSetting('dynBgPulse', e.target.checked)}
+                  style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+                />
+                <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>音频律动（低频驱动呼吸缩放）</span>
+              </label>
+            </div>
+          )}
+        </>
+      ),
+    },
+    {
+      title: '音乐文件夹',
+      content: (
+        <>
+          {musicFolders.map((folder, i) => (
+            <div key={i} style={folderStyle}>
+              <span style={{ flex: 1, fontSize: 'var(--fs-sm)', wordBreak: 'break-all' }}>{folder}</span>
+              <button onClick={() => handleRemoveFolder(i)} className="glass-btn glass-btn--danger glass-btn--sm"><Icon name="Trash2" size="xs" /></button>
+            </div>
+          ))}
+          {/* C3：授权确认条——选到目录后、持久化授权前，向用户明示"将授权读取以下目录" */}
+          {pendingDir && (
+            <div style={authConfirmStyle}>
+              <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', marginBottom: 8 }}>
+                将授权应用读取以下目录（重启后保持授权）：
+              </div>
+              <div style={{
+                fontSize: 'var(--fs-xs)', color: 'var(--text-primary)', background: 'var(--glass-base)',
+                borderRadius: 4, padding: '6px 10px', marginBottom: 8, wordBreak: 'break-all',
+                border: '1px solid var(--border-subtle)',
+              }}>
+                {pendingDir}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button onClick={handleConfirmAuthorization} className="glass-btn glass-btn--accent" style={{ flex: 1 }}>
+                  确认授权
+                </button>
+                <button onClick={handleCancelAuthorization} className="glass-btn" style={{ flex: 1 }}>
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+          <button onClick={handleAddFolder} style={addBtn} disabled={isLoading || !!pendingDir}>
+            {isLoading ? '扫描中...' : '+ 添加文件夹'}
+          </button>
+        </>
+      ),
+    },
+    {
+      title: '均衡器 (EQ)',
+      content: (
+        <>
+          {/* 预设选择 */}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+            {Object.keys(EQ_PRESETS).map((preset) => (
+              <button
+                key={preset}
+                onClick={() => handleEqPreset(preset)}
+                className={eqPreset === preset ? 'glass-btn glass-btn--sm glass-btn--accent' : 'glass-btn glass-btn--sm'}
+              >
+                {EQ_PRESET_NAMES[preset] || preset}
+              </button>
+            ))}
+          </div>
+          {/* EQ 开关 */}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }}>
+            <input type="checkbox" checked={eqEnabled} onChange={(e) => setEQEnabled(e.target.checked)} />
+            <span style={{ fontSize: 'var(--fs-md)' }}>启用均衡器</span>
+          </label>
+          {/* 频段滑条 */}
+          <div style={{ display: 'flex', gap: 4, alignItems: 'flex-end', height: 120 }}>
+            {EQ_BANDS.map((freq, i) => (
+              <div key={freq} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 1, gap: 4 }}>
+                <input
+                  type="range"
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  value={eqBands[i]?.gain ?? 0}
+                  onChange={(e) => handleEqBand(i, parseFloat(e.target.value))}
+                  disabled={!eqEnabled}
+                  style={{ writingMode: 'vertical-lr', direction: 'rtl', height: 80, accentColor: 'var(--accent)' }}
+                  title={`${freq}Hz: ${eqBands[i]?.gain ?? 0}dB`}
+                />
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                  {freq >= 1000 ? `${freq / 1000}k` : freq}
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      ),
+    },
+    {
+      title: '播放设置',
+      content: (
+        <>
+          <label style={labelStyle}>
+            <input type="checkbox" checked={rememberLastPosition} onChange={(e) => updateSetting('rememberLastPosition', e.target.checked)} />
+            记住最后播放位置
+          </label>
+        </>
+      ),
+    },
+    // P2-4: 播放统计卡片（仅 StatsPlugin 启用时展示）
+    ...(statsEnabled
+      ? [{
+          title: '播放统计',
+          content: (
+            (() => {
+              const p = pm.getPlugin<StatsPlugin>('stats')
+              const stats = p?.getStats()
+              const topSongs = p?.getTopSongs(5) ?? []
+              const topArtists = p?.getTopArtists(5) ?? []
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', gap: 16 }}>
+                    <div style={{ flex: 1, padding: '8px 12px', background: 'var(--glass-base)', borderRadius: 6, border: '1px solid var(--border-subtle)' }}>
+                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>总播放</div>
+                      <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>{stats?.totalPlays ?? 0}</div>
+                    </div>
+                    <div style={{ flex: 1, padding: '8px 12px', background: 'var(--glass-base)', borderRadius: 6, border: '1px solid var(--border-subtle)' }}>
+                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>总时长</div>
+                      <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>{p?.getFormattedTotalTime() ?? '0分钟'}</div>
+                    </div>
+                    <div style={{ flex: 1, padding: '8px 12px', background: 'var(--glass-base)', borderRadius: 6, border: '1px solid var(--border-subtle)' }}>
+                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>最常播放</div>
+                      <div style={{ fontSize: 'var(--fs-md)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {stats?.mostPlayed ? `${stats.mostPlayed.song}（${stats.mostPlayed.count}次）` : '—'}
+                      </div>
+                    </div>
+                  </div>
+                  {topSongs.length > 0 && (
+                    <div>
+                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 }}>热门歌曲</div>
+                      {topSongs.slice(0, 5).map((s) => (
+                        <div key={s.path} style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', padding: '2px 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {s.title} — {s.artist}（{s.count}次）
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {topArtists.length > 0 && (
+                    <div>
+                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 }}>热门艺术家</div>
+                      {topArtists.slice(0, 5).map((a) => (
+                        <div key={a.name} style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', padding: '2px 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {a.name}（{a.count}次）
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })()
+          ),
+        }]
+      : []),
+    {
+      title: '插件',
+      content: (
+        <>
+          {pluginList.map((p) => {
+            const isError = p.status === PluginStatus.ERROR
+            return (
+              <div key={p.id} style={labelStyle}>
+                <input
+                  type="checkbox"
+                  id={`plugin-toggle-${p.id}`}
+                  checked={p.status === PluginStatus.ENABLED}
+                  onChange={(e) => handleTogglePlugin(p.id, e.target.checked)}
+                />
+                <span style={{ fontSize: 'var(--fs-md)', flex: 1 }}>
+                  {p.name}（{p.version}）
+                </span>
+                {/* P1-#2: 启用失败 → 红色徽标 + 失败原因 + 重试按钮 */}
+                {isError && (
+                  <>
+                    <span style={{
+                      fontSize: 'var(--fs-xs)', padding: '1px 6px', borderRadius: 4,
+                      background: 'var(--danger-bg-strong)', color: 'var(--danger)',
+                      border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)',
+                    }}>
+                      启用失败
+                    </span>
+                    <button
+                      onClick={() => handleRetryPlugin(p.id)}
+                      title="重新启用该插件"
+                      style={{
+                        background: 'transparent', border: '1px solid var(--border-accent)',
+                        borderRadius: 4, color: 'var(--accent)', fontSize: 'var(--fs-xs)',
+                        padding: '2px 8px', cursor: 'pointer',
+                      }}
+                    >
+                      重试
+                    </button>
+                  </>
+                )}
+                {/* 失败原因：仅 ERROR 时展示，避免遮挡正常行 */}
+                {isError && p.error && (
+                  <div style={{
+                    fontSize: 'var(--fs-xs)', color: 'var(--danger)', background: 'var(--danger-bg)',
+                    borderRadius: 4, padding: '4px 8px', marginBottom: 4,
+                    border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)', wordBreak: 'break-all',
+                  }}
+                  title={p.error}
+                  >
+                    {p.error}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </>
+      ),
+    },
+    {
+      title: '数据维护',
+      content: (
+        <>
+          <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', marginBottom: 8, lineHeight: 1.5 }}>
+            导出曲库快照为 JSON 文件，可用 scripts/verify-library-integrity.cjs
+            离线校验数据完整性（孤儿条目 / 重复 / 元数据缺失等）。
+          </div>
+          <button onClick={handleExportSnapshot} style={addBtn} disabled={songs.size === 0}>
+            导出曲库快照（{songs.size} 首）
+          </button>
+          {exportMsg && (
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 8, wordBreak: 'break-all' }}>
+              {exportMsg}
+            </div>
+          )}
+        </>
+      ),
+    },
+    {
+      title: '关于',
+      content: (
+        <div>
+          <p style={{ color: 'var(--text-secondary)', margin: '4px 0' }}>青焰音乐日记 v2.0.0-alpha</p>
+          <p style={{ color: 'var(--text-muted)', margin: '4px 0', fontSize: 'var(--fs-sm)' }}>
+            基于 Electron + React + TypeScript 构建
+          </p>
+        </div>
+      ),
+    },
+  ]
+
+  return (
+    <div style={{ height: '100%', maxWidth: 640, paddingBottom: 'var(--player-bar-height)' }}>
+      <h2 style={{ marginBottom: 24 }}>设置</h2>
+      {sections.map((section) => (
+        <section key={section.title} style={{ marginBottom: 24 }}>
+          <h3 style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 12 }}>
+            {section.title}
+          </h3>
+          <div style={{ padding: '12px 16px', background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+            {section.content}
+          </div>
+        </section>
+      ))}
+    </div>
+  )
+}
+
+const folderStyle: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 8,
+  padding: '6px 8px', background: 'var(--glass-base)',
+  borderRadius: 4, marginBottom: 4,
+}
+
+const addBtn: React.CSSProperties = {
+  padding: '6px 14px', borderRadius: 6,
+  border: '1px dashed var(--border-glass)', background: 'transparent',
+  color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 'var(--fs-sm)', marginTop: 4,
+}
+
+// C3：授权确认条样式
+const authConfirmStyle: React.CSSProperties = {
+  padding: '10px 12px', borderRadius: 6,
+  border: '1px solid var(--border-accent)',
+  background: 'var(--accent-light)',
+  marginBottom: 8,
+}
+
+const labelStyle: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 8,
+  padding: '6px 0', cursor: 'pointer', fontSize: 'var(--fs-md)', color: 'var(--text-primary)',
+}

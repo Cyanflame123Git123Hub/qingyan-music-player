@@ -1,0 +1,25 @@
+/**
+ * Plugin Registry - 内置插件注册表
+ */
+
+import { PluginManager } from './PluginManager'
+import { StatsPlugin } from './StatsPlugin'
+import { ResumePlugin } from './ResumePlugin'
+
+/**
+ * 注册所有内置插件
+ */
+export function registerBuiltinPlugins(pm: PluginManager): void {
+  const plugins = [
+    new StatsPlugin(),
+    new ResumePlugin(),
+  ]
+
+  const result = pm.registerAll(plugins)
+  console.log(`[PluginRegistry] Registered ${result.registered.length} plugins, ${result.failed.length} failed`)
+  if (result.failed.length > 0) {
+    console.warn('[PluginRegistry] Failed plugins:', result.failed)
+  }
+}
+
+export const BUILTIN_PLUGINS = [StatsPlugin, ResumePlugin]

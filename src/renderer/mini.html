@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'sha256-vr/DEK2jluHplUoXM6NhYfSN20EezmDMsuUnN6zCXjY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' local-media: blob: data:; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>迷你播放器</title>
+  <!-- 防闪烁：首帧前从持久化设置还原 data-theme/data-preset/--accent（CSP 哈希白名单） -->
+  <script>try{var s=JSON.parse(localStorage.getItem('qingyan-settings')||'{}').state||{};var t=s.theme||'dark';if(t==='system'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}var d=document.documentElement;d.setAttribute('data-theme',t);d.setAttribute('data-preset',s.themePreset||'default');if(s.accentColor){d.style.setProperty('--accent',s.accentColor)}}catch(e){}</script>
+  <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: transparent;
+      font-family: system-ui, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #root { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./mini.tsx"></script>
+</body>
+</html>

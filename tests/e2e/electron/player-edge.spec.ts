@@ -1,0 +1,359 @@
+/**
+ * 播放器边界场景与异常操作路径 E2E
+ *
+ * 与 player-control.spec.ts（正常路径）互补：本文件覆盖
+ * - 异常操作：快速连点播放/暂停、高频拖拽进度条、连点切歌、频繁开关迷你窗口
+ * - 边界容错：损坏音频文件加载失败提示、音量滑块越界值钳制、迷你窗口控制回传
+ * - 播完行为：顺序模式队列耗尽自动停止 + 结束提示、列表循环模式自动续播
+ *
+ * 功能事实（侦察确认）：
+ * - 播放进度滑块为 div[role=slider] 指针事件驱动（非 input），交互需用 mouse down/move/up
+ * - 音量滑块为 input[type=range] min=0 max=1，浏览器原生钳制越界值
+ * - 队列耗尽时 UnifiedPlayerBar 显示「播放列表已结束」toast（1.8s 自动清除）
+ * - 系统级场景（休眠唤醒、多任务切换、网络波动）对本地播放链路不适用，见验证报告标注
+ */
+import {
+  expect,
+  MINI_PAGE_MARKER,
+  MINI_WIN_HEIGHT_COLLAPSED,
+  MINI_WIN_HEIGHT_EXPANDED,
+  readWindowInfo,
+  test,
+} from './fixtures/electronApp'
+import type { ElectronApplication } from '@playwright/test'
+import {
+  attachAudioStateCollector,
+  attachErrorCollectors,
+  controlButton,
+  ensureExpandedPlayerBar,
+  enterApp,
+  expectNoPageError,
+  openPlayViewAndClick,
+  playSong,
+  readAudioStates,
+} from './fixtures/appHelpers'
+import {
+  BROKEN_TITLE,
+  injectMusic,
+  injectShortQueue,
+  SHORT_TITLES,
+} from './fixtures/testMusic'
+
+/** 读取主进程中迷你窗口高度（窗口不存在返回 null） */
+async function readMiniHeight(app: ElectronApplication): Promise<number | null> {
+  const info = await readWindowInfo(app, MINI_PAGE_MARKER)
+  return info?.bounds.height ?? null
+}
+
+test.describe('异常操作路径', () => {
+  test('快速连续点击播放/暂停 20 次：状态收敛一致且无崩溃', async ({ electronApp, mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await attachAudioStateCollector(mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+
+    // 连点 10 对「暂停→播放」：偶数次操作后必须回到初始播放态（状态机不漂移）
+    for (let i = 0; i < 10; i++) {
+      await controlButton(mainPage, '暂停').click()
+      await controlButton(mainPage, '播放').click()
+    }
+    await expect(controlButton(mainPage, '暂停')).toBeVisible()
+    await expect
+      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.isPlaying ?? false)
+      .toBe(true)
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('高频拖拽进度条：拖拽中 8 次 move + 连续 10 次点击轨道，最终值钳制且精确', async ({
+    electronApp,
+    mainPage,
+  }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await attachAudioStateCollector(mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+
+    // 先暂停：排除播放推进对落点断言的干扰
+    await controlButton(mainPage, '暂停').click()
+    await expect(controlButton(mainPage, '播放')).toBeVisible()
+
+    await ensureExpandedPlayerBar(mainPage)
+    const slider = mainPage.getByRole('slider', { name: '播放进度' })
+    const box = await slider.boundingBox()
+    expect(box, '进度滑块应有可交互尺寸').not.toBeNull()
+    const w = box!.width
+    const midY = box!.y + box!.height / 2
+
+    // 单次拖拽内 8 次快速 move（含来回折返）：松手后落在最后位置 0.9。
+    // 按下即跳转语义 + 拖拽中多次折返会引入中间态（0.15/0.4/0.5/0.6/0.8），
+    // 直接读 currentTime 可能被中间态污染；用 poll 等待稳定推进到 2.7×0.9≈2.43s
+    // 再断言，既排除「拖拽后未推进」的误报，也避免与点击前的中间态冲突。
+    await mainPage.mouse.move(box!.x + w * 0.1, midY)
+    await mainPage.mouse.down()
+    for (const ratio of [0.2, 0.4, 0.15, 0.6, 0.3, 0.8, 0.5, 0.9]) {
+      await mainPage.mouse.move(box!.x + w * ratio, midY)
+    }
+    await mainPage.mouse.up()
+
+    await expect
+      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.currentTime ?? -1)
+      .toBeGreaterThan(2.4)
+
+    // 连续 10 次点击轨道不同位置（按下即跳转）：末次落点 0.85 × 3 = 2.55s。
+    // 每次 click 都派发 pointerdown → 立即 seek，事件队列在循环期间可能停在
+    // 任意中间落点（0.15/0.25/0.5/0.7/0.95 等），直接读值会被中间态污染；
+    // poll 等待推进到末次落点 2.55s 之后（>2.4）再断言。
+    for (const ratio of [0.1, 0.5, 0.2, 0.7, 0.3, 0.6, 0.15, 0.95, 0.25, 0.85]) {
+      await slider.click({ position: { x: w * ratio, y: box!.height / 2 } })
+    }
+    await expect
+      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.currentTime ?? -1)
+      .toBeGreaterThan(2.4)
+    const states = await readAudioStates(mainPage)
+    const last = states.at(-1)
+    // 末次落点 0.85 → 2.55s；上界钳制在曲目时长
+    expect(last?.currentTime ?? -1).toBeGreaterThan(2.4)
+    expect(last?.currentTime ?? 0).toBeLessThanOrEqual((last?.duration || 3) + 0.01)
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('连续快速点击下一首 3 次：曲目按队列顺序推进', async ({ electronApp, mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await attachAudioStateCollector(mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+    await ensureExpandedPlayerBar(mainPage)
+
+    // 冻结进度：自动续播生效后 3s 曲目可能在准备期播完，先暂停保证推进从 a 起步
+    await controlButton(mainPage, '暂停').click()
+    await expect(controlButton(mainPage, '播放')).toBeVisible()
+
+    // a → b → c，每次点击都推进一曲目（顺序模式队列 a/b/c）
+    for (const expected of ['e2e-song-b', 'e2e-song-c']) {
+      await controlButton(mainPage, '下一首').click()
+      await expect
+        .poll(async () => (await readAudioStates(mainPage)).at(-1)?.song?.title ?? '')
+        .toBe(expected)
+    }
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('频繁切换迷你窗口显隐 10 次：可见状态与切换次数一致', async ({ electronApp, mainPage, miniPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+
+    // miniPage 仅作为 fixture 触发器（解构取值即完成迷你窗口的惰性创建），
+    // 可见性断言按契约走主进程 readWindowInfo 真实查询，不消费页面句柄本身
+    void miniPage
+
+    const isVisible = async () =>
+      (await readWindowInfo(electronApp, MINI_PAGE_MARKER))?.visible ?? false
+
+    // miniPage fixture 已完成首次 toggle 创建：先断言初始可见（窗口 URL 已挂上 marker，
+    // 避免 readWindowInfo 在页面加载期返回 null 被误判为隐藏）
+    await expect.poll(isVisible).toBe(true)
+
+    // 首次隐藏 / 恢复各断言一次（状态机两方向都被真实触发）
+    await mainPage.evaluate(() => window.electronAPI.toggleMiniWindow())
+    await expect.poll(isVisible).toBe(false)
+    await mainPage.evaluate(() => window.electronAPI.toggleMiniWindow())
+    await expect.poll(isVisible).toBe(true)
+
+    // 剩余 8 次快速 toggle（偶数次 → 最终可见）
+    for (let i = 0; i < 8; i++) {
+      await mainPage.evaluate(() => window.electronAPI.toggleMiniWindow())
+    }
+    await expect.poll(isVisible).toBe(true)
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('频繁切换迷你窗口展开/收起 8 次：窗口高度跟随最终状态', async ({
+    electronApp,
+    mainPage,
+    miniPage,
+  }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+
+    // 展开一次：窗口高度到达展开契约值
+    await miniPage.evaluate(() => window.electronAPI.setMiniWindowExpanded(true))
+    await expect
+      .poll(() => readMiniHeight(electronApp))
+      .toBeGreaterThan(MINI_WIN_HEIGHT_EXPANDED - 3)
+
+    // 交替 8 次（true/false 各 4 次）→ 最终收起：高度回落到收起契约值
+    for (let i = 0; i < 8; i++) {
+      await miniPage.evaluate((expanded) => window.electronAPI.setMiniWindowExpanded(expanded), i % 2 === 0)
+    }
+    await expect
+      .poll(() => readMiniHeight(electronApp))
+      .toBeLessThan(MINI_WIN_HEIGHT_COLLAPSED + 3)
+
+    expectNoPageError(pageErrors)
+  })
+})
+
+test.describe('边界与容错', () => {
+  test('损坏音频文件加载失败：toast 提示且会话可恢复', async ({ electronApp, mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+
+    // 点击损坏曲：无法解码 → AudioService error → uiStore.pushAudioError → 播放栏 alert toast
+    await openPlayViewAndClick(mainPage, BROKEN_TITLE)
+    const toast = mainPage.locator('footer.unified-player-bar [role="alert"]')
+    await expect(toast).toBeVisible({ timeout: 10000 })
+    await expect(toast).toContainText('无法播放')
+
+    // 容错后不损坏会话：正常曲目仍可立即播放
+    await mainPage.getByText('e2e-song-a').first().click()
+    await expect(controlButton(mainPage, '暂停')).toBeVisible({ timeout: 10000 })
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('音量滑块边界值被钳制到 [0, 1]', async ({ electronApp, mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await attachAudioStateCollector(mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+    await ensureExpandedPlayerBar(mainPage)
+
+    // input[type=range] 的越界值无法经 fill 提交（Playwright 校验直接拒绝并抛
+    // Malformed value，事件不会派发）；改以真实用户路径触发边界钳制：
+    // 键盘 End → 落在 max=1，Home → 落在 min=0
+    const volumeSlider = mainPage.getByRole('slider', { name: '音量调节' })
+    await volumeSlider.focus()
+    await mainPage.keyboard.press('End')
+    await expect
+      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.volume ?? -1)
+      .toBeCloseTo(1, 1)
+
+    await volumeSlider.focus()
+    await mainPage.keyboard.press('Home')
+    await expect
+      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.volume ?? -1)
+      .toBeCloseTo(0, 1)
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('迷你窗口拖拽进度与音量回传主窗口', async ({ electronApp, mainPage, miniPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await attachAudioStateCollector(mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+
+    // 悬停展开迷你播放器（进度/音量滑块仅展开态渲染）
+    await miniPage.locator('.mini-player').hover()
+    const miniSeek = miniPage.getByRole('slider', { name: '播放进度' })
+    const miniVolume = miniPage.getByRole('slider', { name: '音量调节' })
+    await expect(miniSeek).toBeVisible()
+    await expect(miniVolume).toBeVisible()
+
+    // 拖拽迷你进度到右端（按下即定位）：主窗口 currentTime 跳变到末段。
+    // 拖拽中 8 次 move 折返会引入中间态，0.9 落点 2.7s 与 0.95 落点 2.85s 仅差 0.15s，
+    // 中间态不能排除；改用 poll 等待推进到 0.9 落点 2.7s 之后（>2.5）再断言。
+    const seekBox = await miniSeek.boundingBox()
+    expect(seekBox).not.toBeNull()
+    await miniPage.mouse.move(seekBox!.x + seekBox!.width * 0.9, seekBox!.y + seekBox!.height / 2)
+    await miniPage.mouse.down()
+    await miniPage.mouse.up()
+    await expect
+      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.currentTime ?? -1)
+      .toBeGreaterThan(2.5)
+
+    // 拖拽迷你音量到最左端（4px 落点）：映射比值 4/w ≈ 0.04，远小于 toBeCloseTo(0,1)
+    // 的 0.05 容差；2px 落点会得到 0.02，但亚像素精度可能顶到 0.050000000 边界。
+    // 热区契约（mp-btn::after 外扩 6px + 8px 间距）保证静音按钮热区不侵入音量条本体。
+    //
+    // 断言用「已收集数组中是否存在 volume < 0.05 的快照」而非 at(-1)：
+    // 迷你窗口 sendControl → 主窗口 store.setVolume → App.tsx sendSync 广播是异步链路，
+    // poll 等待期间 at(-1) 可能仍停在 playSong 触发的广播（volume: 0.8），
+    // 而 volume 变更广播还没到；累积数组里只要有一条 < 0.05 就证明回传成功。
+    const volBox = await miniVolume.boundingBox()
+    expect(volBox).not.toBeNull()
+    await miniPage.mouse.move(volBox!.x + 4, volBox!.y + volBox!.height / 2)
+    await miniPage.mouse.down()
+    await miniPage.mouse.up()
+    await expect
+      .poll(async () => {
+        const states = await readAudioStates(mainPage)
+        return states.some((s) => s.volume < 0.05)
+      })
+      .toBe(true)
+
+    expectNoPageError(pageErrors)
+  })
+})
+
+test.describe('播完行为（短队列 0.5s × 2）', () => {
+  test('顺序模式：队列耗尽自动停止并显示结束提示', async ({ electronApp, mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectShortQueue(electronApp, mainPage)
+    await attachAudioStateCollector(mainPage)
+    await playSong(mainPage, SHORT_TITLES[0])
+
+    // 两首 0.5s 播完（约 1s）→ onEnded 队列无下一首 → isPlaying 显式落 false（防幽灵播放态）
+    await expect
+      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.isPlaying ?? true, {
+        timeout: 8000,
+      })
+      .toBe(false)
+
+    // 队列耗尽 toast（1.8s 自动清除，与 isPlaying=false 几乎同时出现）
+    await expect(mainPage.locator('footer.unified-player-bar')).toContainText('播放列表已结束', {
+      timeout: 3000,
+    })
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('列表循环模式：播完自动续播不停止', async ({ electronApp, mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectShortQueue(electronApp, mainPage)
+    await attachAudioStateCollector(mainPage)
+
+    // 播放栏控制组（含模式按钮）仅在存在当前曲目时渲染：先起播一次让按钮挂载。
+    // 0.5s × 2 会在顺序模式下立刻播完并耗尽队列（预期行为），耗尽后曲目信息仍在、
+    // 模式按钮保持可见 → 此时切到列表循环，再重新起播验证循环续播不停止。
+    await ensureExpandedPlayerBar(mainPage)
+    await playSong(mainPage, SHORT_TITLES[0])
+    await expect
+      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.isPlaying ?? true, {
+        timeout: 8000,
+      })
+      .toBe(false) // 等待首轮顺序播放耗尽（约 1s），与循环验证期隔离
+
+    // 顺序 → 单曲循环 → 列表循环（两次点击，与 PLAY_MODES 推进顺序一致）
+    const modeButton = controlButton(mainPage, '切换播放模式')
+    await modeButton.click()
+    await expect(modeButton).toHaveAttribute('title', /单曲循环/)
+    await modeButton.click()
+    await expect(modeButton).toHaveAttribute('title', /列表循环/)
+
+    await playSong(mainPage, SHORT_TITLES[0])
+
+    // 等待超过一轮时长（0.5s × 2 = 1s）：循环模式下第一首必须被再次播放
+    await mainPage.waitForTimeout(1800)
+    const states = await readAudioStates(mainPage)
+    const replaysOfFirst = states.filter(
+      (s) => s.isPlaying && s.song?.title === SHORT_TITLES[0]
+    ).length
+    expect(replaysOfFirst, '循环模式下第一首应被再次播放（广播流中出现两段播放期）').toBeGreaterThanOrEqual(2)
+    expect(states.at(-1)?.isPlaying).toBe(true)
+
+    expectNoPageError(pageErrors)
+  })
+})

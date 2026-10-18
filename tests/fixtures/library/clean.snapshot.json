@@ -1,0 +1,64 @@
+{
+  "_meta": {
+    "description": "干净曲库快照：2 首元数据完整的歌曲，任何完整性规则都不应命中（问题数全 0）。",
+    "usage": "被 scripts/verify-library-integrity.cjs（--self-test 或直接审计）与 tests/unit/libraryFixtures.test.ts 共同消费。existingFiles 声明模拟文件系统视图：仅列出的路径被视为「存在」，从而在无真实音频文件的 CI 环境中确定性复现校验结果。",
+    "existingFiles": [
+      "/music/artist-a/song-a.mp3",
+      "/music/artist-b/song-b.flac",
+      "/covers/song-a.jpg"
+    ],
+    "expect": {
+      "orphan": 0,
+      "dup": 0,
+      "stale_duration": 0,
+      "missing_meta": 0,
+      "broken_cover": 0
+    }
+  },
+  "generatedAt": "2026-10-14T00:00:00.000Z",
+  "appVersion": "2.0.0-alpha",
+  "songs": [
+    {
+      "id": "1a2b3c4d5e6f0001",
+      "path": "/music/artist-a/song-a.mp3",
+      "title": "Song A",
+      "artist": "Artist A",
+      "album": "Album A",
+      "duration": 200,
+      "bitrate": 320,
+      "sampleRate": 44100,
+      "cover": "/covers/song-a.jpg",
+      "lyricPath": "/music/artist-a/song-a.lrc",
+      "year": 2020,
+      "genre": "Pop",
+      "addedAt": 1000,
+      "updatedAt": 1000,
+      "fileMtime": 1728864000000,
+      "fileSize": 8388608
+    },
+    {
+      "id": "1a2b3c4d5e6f0002",
+      "path": "/music/artist-b/song-b.flac",
+      "title": "Song B",
+      "artist": "Artist B",
+      "album": "Album B",
+      "duration": 180,
+      "bitrate": 910,
+      "sampleRate": 48000,
+      "year": 2021,
+      "genre": "Rock",
+      "addedAt": 2000,
+      "updatedAt": 2000,
+      "fileMtime": 1728864001000,
+      "fileSize": 20971520
+    }
+  ],
+  "artists": [
+    { "id": "artist_artist a", "name": "Artist A", "songCount": 1 },
+    { "id": "artist_artist b", "name": "Artist B", "songCount": 1 }
+  ],
+  "albums": [
+    { "id": "album_album a", "name": "Album A", "artistId": "artist_artist a", "songCount": 1, "cover": "/covers/song-a.jpg" },
+    { "id": "album_album b", "name": "Album B", "artistId": "artist_artist b", "songCount": 1 }
+  ]
+}

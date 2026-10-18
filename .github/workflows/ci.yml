@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    name: 代码检查、类型检查与单元测试
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          # 与本地生成 pnpm-lock.yaml 的版本保持一致，确保 --frozen-lockfile 可校验
+          version: 11
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      # 锁文件已入库，使用 frozen 模式保证依赖与 pnpm-lock.yaml 完全一致
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 代码检查
+        run: pnpm lint
+
+      - name: 类型检查
+        run: pnpm type-check
+
+      - name: 单元测试
+        run: pnpm test
+
+      # D7：曲库完整性校验脚本的规则引擎回归自检
+      # （真实曲库快照审计：node scripts/verify-library-integrity.cjs <snapshot.json>）
+      - name: 曲库完整性校验
+        run: pnpm verify:library-integrity

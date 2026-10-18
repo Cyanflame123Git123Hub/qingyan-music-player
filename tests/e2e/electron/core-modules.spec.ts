@@ -1,0 +1,228 @@
+/**
+ * 核心模块功能 E2E
+ *
+ * 逐模块验证应用「可用且不崩溃」：侧边栏导航、播放页搜索、设置页主题/均衡器、
+ * 播放控制栏折叠态、迷你窗口进度条、以及连续切换视图的健壮性。
+ *
+ * 环境事实：E2E 使用独立 userData 目录，音乐库默认为空，故断言均基于「空库」状态；
+ * 本地/CI 无稳定声卡，本文件只断言 UI 与状态，不断言真实出声。
+ */
+import { expect, test } from './fixtures/electronApp'
+import type { Page } from '@playwright/test'
+
+/** 侧边栏五个导航项（与 Sidebar.tsx 的 aria-label 一致） */
+const NAV_LABELS = ['播放', '歌单', '音乐库', '歌词', '设置'] as const
+type NavLabel = (typeof NAV_LABELS)[number]
+
+/** 点击「开始使用」从欢迎页进入应用外壳 */
+async function enterApp(page: Page): Promise<void> {
+  await expect(page.getByRole('heading', { name: '青焰音乐日记', level: 1 })).toBeVisible()
+  await page.getByRole('button', { name: '开始使用' }).click()
+  await expect(page.locator('.app-shell')).toBeVisible()
+}
+
+/**
+ * 挂载渲染层错误收集器。
+ *
+ * Electron 开发态会打印一些无害告警，因此仅把 pageerror（未捕获异常）视为失败，
+ * console error 只做记录、不断言失败，避免噪音误判。
+ */
+function attachErrorCollectors(page: Page): { pageErrors: string[]; consoleErrors: string[] } {
+  const pageErrors: string[] = []
+  const consoleErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text())
+  })
+  return { pageErrors, consoleErrors }
+}
+
+/** 断言渲染层未产生未捕获错误（pageerror 为空） */
+function expectNoPageError(pageErrors: string[]): void {
+  expect(pageErrors, `渲染层出现未捕获错误：\n${pageErrors.join('\n')}`).toEqual([])
+}
+
+/** 点击侧边栏导航项（aria-label 精确匹配，避免与「迷你播放器」按钮歧义） */
+async function clickNav(page: Page, label: NavLabel): Promise<void> {
+  await page.getByRole('button', { name: label, exact: true }).click()
+}
+
+/** 断言当前视图渲染出预期根元素/特征元素 */
+async function expectViewReady(page: Page, label: NavLabel): Promise<void> {
+  switch (label) {
+    case '播放':
+      // 播放页特征元素：搜索框 + 歌曲列表容器
+      await expect(page.locator('#search-input')).toBeVisible()
+      break
+    case '歌单':
+      // 歌单页：未选中歌单时的占位提示（空库下无歌单）
+      await expect(page.getByText('选择一个歌单开始管理')).toBeVisible()
+      break
+    case '音乐库':
+      // 音乐库空态（E2E 音乐库默认为空）
+      await expect(page.getByText('音乐库为空')).toBeVisible()
+      break
+    case '歌词':
+      // 歌词页：未选择歌曲时的提示
+      await expect(page.getByText('请先选择一首歌曲')).toBeVisible()
+      break
+    case '设置':
+      await expect(page.getByRole('heading', { name: '设置', level: 2 })).toBeVisible()
+      break
+  }
+}
+
+test.describe('核心模块功能', () => {
+  test('侧边栏五个导航项逐个可切换且视图正确渲染', async ({ mainPage }) => {
+    const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+
+    for (const label of NAV_LABELS) {
+      await clickNav(mainPage, label)
+      await expectViewReady(mainPage, label)
+      // 每次导航后立刻校验未产生渲染层未捕获错误
+      expectNoPageError(pageErrors)
+    }
+
+    // 设置页：四个分区三级标题
+    for (const section of ['外观', '音乐文件夹', '均衡器 (EQ)', '播放设置']) {
+      await expect(mainPage.getByRole('heading', { level: 3, name: section })).toBeVisible()
+    }
+
+    if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)
+    expectNoPageError(pageErrors)
+  })
+
+  test('播放页搜索：Ctrl+K 聚焦搜索框，输入不命中文本不崩溃', async ({ mainPage }) => {
+    const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+
+    await clickNav(mainPage, '播放')
+    await expect(mainPage.locator('#search-input')).toBeVisible()
+
+    // Ctrl+K 聚焦搜索框
+    await mainPage.keyboard.press('Control+k')
+    await expect(mainPage.locator('#search-input')).toBeFocused()
+
+    // 输入一段不可能命中的文本：列表应保持正常（空结果提示），不崩溃
+    const impossible = '这是一个绝对不存在的歌曲名zzzz'
+    await mainPage.locator('#search-input').fill(impossible)
+    await expect(mainPage.locator('#search-input')).toHaveValue(impossible)
+    // 空库 + 非空搜索词 → 空结果提示
+    await expect(mainPage.getByText('没有找到匹配的歌曲')).toBeVisible()
+    await expect(mainPage.locator('.app-shell')).toBeVisible()
+
+    if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)
+    expectNoPageError(pageErrors)
+  })
+
+  test('设置页主题三态切换正确写入 data-theme', async ({ mainPage }) => {
+    const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await clickNav(mainPage, '设置')
+
+    const readTheme = () =>
+      mainPage.evaluate(() => document.documentElement.getAttribute('data-theme'))
+
+    // 亮色
+    await mainPage.getByRole('button', { name: '亮色', exact: true }).click()
+    await expect.poll(readTheme).toBe('light')
+
+    // 暗色
+    await mainPage.getByRole('button', { name: '暗色', exact: true }).click()
+    await expect.poll(readTheme).toBe('dark')
+
+    // 跟随系统：data-theme 解析为 dark 或 light
+    await mainPage.getByRole('button', { name: '跟随系统', exact: true }).click()
+    await expect
+      .poll(async () => ['dark', 'light'].includes((await readTheme()) ?? ''))
+      .toBe(true)
+
+    // 恢复默认暗色
+    await mainPage.getByRole('button', { name: '暗色', exact: true }).click()
+    await expect.poll(readTheme).toBe('dark')
+
+    if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)
+    expectNoPageError(pageErrors)
+  })
+
+  test('设置页均衡器开关可点击且状态翻转', async ({ mainPage }) => {
+    const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await clickNav(mainPage, '设置')
+
+    const eqToggle = mainPage.getByRole('checkbox', { name: '启用均衡器' })
+    await expect(eqToggle).toBeVisible()
+
+    const before = await eqToggle.isChecked()
+    await eqToggle.click()
+    await expect(eqToggle).toBeChecked({ checked: !before })
+    // 元素仍在（未因切换而卸载/崩溃）
+    await expect(eqToggle).toBeVisible()
+
+    // 复位：显式回到 before 状态并确认
+    const target = before
+    if (await eqToggle.isChecked() !== target) {
+      await eqToggle.click()
+      await expect(eqToggle).toBeChecked({ checked: target })
+    }
+
+    if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)
+    expectNoPageError(pageErrors)
+  })
+
+  test('播放控制栏可见且折叠/展开按钮 aria-label 翻转', async ({ mainPage }) => {
+    const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+
+    await expect(mainPage.getByRole('region', { name: '播放控制' })).toBeVisible()
+
+    // 折叠/展开切换按钮是播放栏的直接子按钮（标题/aria-label 会随状态翻转）
+    const toggle = mainPage.locator('footer.unified-player-bar > button')
+    await expect(toggle).toBeVisible()
+
+    const before = await toggle.getAttribute('aria-label')
+    expect(['折叠播放栏', '展开播放栏']).toContain(before)
+
+    await toggle.click()
+    const expectedAfter = before === '折叠播放栏' ? '展开播放栏' : '折叠播放栏'
+    await expect(toggle).toHaveAttribute('aria-label', expectedAfter)
+
+    // 再点一次复位
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-label', before ?? '')
+
+    if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)
+    expectNoPageError(pageErrors)
+  })
+
+  test('迷你窗口进度条控件存在', async ({ mainPage, miniPage }) => {
+    const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+
+    // 迷你窗口进度条仅在展开态渲染：悬停播放器本体触发 mouseenter 展开
+    await miniPage.locator('.mini-player').hover()
+    await expect(miniPage.getByRole('slider', { name: '播放进度' })).toBeVisible()
+
+    if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)
+    expectNoPageError(pageErrors)
+  })
+
+  test('连续快速切换全部视图两轮不崩溃', async ({ mainPage }) => {
+    const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+
+    for (let round = 0; round < 2; round++) {
+      for (const label of NAV_LABELS) {
+        await clickNav(mainPage, label)
+        // 快速切换只断言外壳与主内容区仍在，详情在导航单独用例中断言
+        await expect(mainPage.locator('.app-shell')).toBeVisible()
+        await expect(mainPage.locator('main.app-main')).not.toBeEmpty()
+      }
+    }
+
+    await expect(mainPage.locator('.app-shell')).toBeVisible()
+    if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)
+    expectNoPageError(pageErrors)
+  })
+})

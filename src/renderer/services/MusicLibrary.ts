@@ -1,0 +1,698 @@
+/**
+ * MusicLibrary - 音乐库数据服务
+ *
+ * 使用 IndexedDB (Dexie) 持久化存储
+ * 提供歌曲、艺术家、专辑、文件夹的 CRUD 操作
+ */
+
+import Dexie, { type Table } from 'dexie'
+import type { Song, Artist, Album, ValidationIssue, ValidationResult } from '@/types'
+import { inferLyricPath } from '@/utils/inferLyricPath'
+import { toMediaUrl } from '@/utils/helpers'
+import { parseAudioHeader } from '@/parsers/Id3Parser'
+
+// ============================================================================
+// Database Schema
+// ============================================================================
+
+class MusicDatabase extends Dexie {
+  songs!: Table<Song, string>
+  artists!: Table<Artist, string>
+  albums!: Table<Album, string>
+
+  constructor() {
+    super('QingyanMusicDB')
+    this.version(1).stores({
+      songs: '&id, path, title, artist, album, albumId, year, genre, cover, addedAt, updatedAt',
+      artists: '&id, name',
+      albums: '&id, name, artistId',
+    })
+    // M3：v2 新增 searchKey 小写拼接索引（where 前缀搜索，避免全表遍历）
+    this.version(2).stores({
+      songs: '&id, path, title, artist, album, albumId, year, genre, cover, addedAt, updatedAt, searchKey',
+      artists: '&id, name',
+      albums: '&id, name, artistId',
+    })
+    // C1：v3 新增 copyright 字段（版权来源，从 ID3 TCOP / FLAC COPYRIGHT 标签读取）
+    this.version(3).stores({
+      songs: '&id, path, title, artist, album, albumId, year, genre, copyright, cover, addedAt, updatedAt, searchKey',
+      artists: '&id, name',
+      albums: '&id, name, artistId',
+    })
+  }
+}
+
+// ============================================================================
+// Service
+// ============================================================================
+
+export class MusicLibrary {
+  private db: MusicDatabase
+
+  constructor() {
+    this.db = new MusicDatabase()
+  }
+
+  // ========================================================================
+  // 初始化
+  // ========================================================================
+
+  async init(): Promise<void> {
+    await this.db.open()
+  }
+
+  // ========================================================================
+  // 歌曲操作
+  // ========================================================================
+
+  async getAllSongs(): Promise<Song[]> {
+    return this.db.songs.toArray()
+  }
+
+  async getSongById(id: string): Promise<Song | undefined> {
+    return this.db.songs.get(id)
+  }
+
+  async addSong(song: Song): Promise<void> {
+    await this.db.songs.put(song)
+  }
+
+  async addSongs(songs: Song[]): Promise<void> {
+    await this.db.songs.bulkPut(songs)
+  }
+
+  /**
+   * 批量 upsert 歌曲：
+   * - override = false（默认）：已存在的记录只补充 undefined 字段，不覆盖用户编辑值
+   * - override = true：已存在的记录用新值覆盖 ID3 标签来源字段（title/artist/album/year/genre/copyright），
+   *   用户手动编辑的封面/duration 等白名单字段永不覆盖
+   *
+   * 用于 scanFolder / importFiles 场景：重新扫描时不覆盖用户已编辑的值。
+   * handleFsChanged 的 changed 事件传 override=true，驱动 ID3 标签刷新。
+   */
+  async upsertSongs(
+    songs: Song[],
+    override: boolean = false,
+  ): Promise<{ added: number; updated: number }> {
+    if (songs.length === 0) return { added: 0, updated: 0 }
+    // 按 id 查已有记录
+    const existing = await this.db.songs.bulkGet(
+      songs.map((s) => s.id)
+    )
+    let added = 0
+    let updated = 0
+    const newSongs: Song[] = []
+    const updatedSongs: Song[] = []
+    for (let i = 0; i < songs.length; i++) {
+      const song = songs[i]
+      const cur = existing[i]
+      // M3：仅在入参未带 searchKey 时补，避免污染调用方对象
+      const withKey: Song = song.searchKey === undefined
+        ? { ...song, searchKey: generateSearchKey(song.title, song.artist, song.album) }
+        : song
+      if (cur) {
+        if (override) {
+          // 字段级覆盖：仅更新 ID3 标签来源字段，用户编辑字段（cover/duration/lyricPath）保留
+          const merged: Song = {
+            ...cur,
+            title: withKey.title,
+            artist: withKey.artist,
+            album: withKey.album,
+            year: withKey.year,
+            genre: withKey.genre,
+            copyright: withKey.copyright,
+            albumId: withKey.albumId,
+            searchKey: withKey.searchKey ?? cur.searchKey,
+            updatedAt: withKey.updatedAt,
+          }
+          updatedSongs.push(merged)
+        } else {
+          // 已有：只补充 undefined 字段（不覆盖用户编辑值）
+          const merged: Record<string, unknown> = { ...cur }
+          for (const key of Object.keys(withKey) as (keyof Song)[]) {
+            if (merged[key] === undefined && withKey[key] !== undefined) {
+              merged[key] = withKey[key]
+            }
+          }
+          updatedSongs.push(merged as unknown as Song)
+        }
+        updated++
+      } else {
+        newSongs.push(withKey)
+        added++
+      }
+    }
+    // 单事务内批量写（bulkAdd + bulkPut），避免逐条 1000 次 IndexedDB 事务
+    // Dexie 自动将同一事务内的多操作合并为一次底层写
+    await this.db.transaction('rw', this.db.songs, async () => {
+      if (newSongs.length > 0) await this.db.songs.bulkAdd(newSongs)
+      if (updatedSongs.length > 0) await this.db.songs.bulkPut(updatedSongs)
+    })
+    return { added, updated }
+  }
+
+  async removeSong(id: string): Promise<void> {
+    await this.db.songs.delete(id)
+  }
+
+  /**
+   * 批量删除歌曲条目（磁盘文件已不存在时的残留清理）。
+   * 传入要删除的歌曲 id 列表，在单个事务内批量移除，
+   * 返回实际删除的条目数。不存在的 id 静默忽略。
+   */
+  async removeStaleSongs(ids: string[]): Promise<number> {
+    if (ids.length === 0) return 0
+    let removed = 0
+    await this.db.transaction('rw', this.db.songs, async () => {
+      for (const id of ids) {
+        // 先确认条目存在再删除，计数只有实际被删的条目
+        const existing = await this.db.songs.get(id)
+        if (existing) {
+          await this.db.songs.delete(id)
+          removed++
+        }
+      }
+    })
+    return removed
+  }
+
+  /**
+   * F3：从歌曲列表派生 artists / albums 记录并写入 Dexie。
+   *
+   * artists/albums 表在 Dexie schema v3 中已定义，但全代码库此前无任何写入逻辑，
+   * 导致库内分类数据永远为空。本方法在歌曲入库 / 变更后调用，重建分类索引：
+   * - artists：按 artist 名称去重，id = `artist_${name}`（小写归一化）
+   * - albums：按 (album, artist) 组合去重，id = `album_${artist}__${album}`（小写归一化）
+   *
+   * 同时从 DB 全量读取现有 artists/albums，与本次派生结果做 diff：
+   * - 已存在的保留（更新 songCount）
+   * - 本次派生但 DB 中不存在的 → bulkAdd
+   * - DB 中存在但本次派生不含的 → 删除（歌曲已不存在于库中）
+   *
+   * 返回 { artists, albums } 供调用方直接替换内存 Map，避免二次全量读取。
+   */
+  async syncArtistsAndAlbums(songs: Song[]): Promise<{ artists: Artist[]; albums: Album[] }> {
+    // 1. 从 songs 派生 artists（按 artist 名称归一化去重）
+    const artistCount = new Map<string, { name: string; count: number }>()
+    for (const s of songs) {
+      const key = s.artist.trim().toLowerCase()
+      const entry = artistCount.get(key)
+      if (entry) {
+        entry.count++
+      } else {
+        artistCount.set(key, { name: s.artist, count: 1 })
+      }
+    }
+    const artists: Artist[] = []
+    for (const [key, { name, count }] of artistCount) {
+      artists.push({ id: `artist_${key}`, name, songCount: count })
+    }
+
+    // 2. 从 songs 派生 albums（按 (album, artist) 组合去重）
+    const albumCount = new Map<string, { name: string; artist: string; artistId: string; count: number; cover?: string }>()
+    for (const s of songs) {
+      const artistKey = s.artist.trim().toLowerCase()
+      const albumKey = s.album.trim().toLowerCase()
+      const key = `album_${artistKey}__${albumKey}`
+      const entry = albumCount.get(key)
+      if (entry) {
+        entry.count++
+        // cover 取最后一个非空值（同专辑歌曲通常共享封面，后写的同样有效）
+        if (s.cover) entry.cover = s.cover
+      } else {
+        albumCount.set(key, {
+          name: s.album,
+          artist: s.artist,
+          artistId: `artist_${artistKey}`,
+          count: 1,
+          cover: s.cover,
+        })
+      }
+    }
+    const albums: Album[] = []
+    for (const [key, { name, artistId, count, cover }] of albumCount) {
+      const album: Album = { id: key, name, artistId, songCount: count }
+      if (cover) album.cover = cover
+      albums.push(album)
+    }
+
+    // 3. 与 DB 现有记录做 diff，bulkPut 新/改 + bulkDelete 消失的
+    const [dbArtists, dbAlbums] = await Promise.all([
+      this.db.artists.toArray(),
+      this.db.albums.toArray(),
+    ])
+    const newArtistIds = new Set(artists.map((a) => a.id))
+    const newAlbumIds = new Set(albums.map((a) => a.id))
+    const staleArtistIds = dbArtists.filter((a) => !newArtistIds.has(a.id)).map((a) => a.id)
+    const staleAlbumIds = dbAlbums.filter((a) => !newAlbumIds.has(a.id)).map((a) => a.id)
+
+    await this.db.transaction('rw', [this.db.artists, this.db.albums], async () => {
+      if (artists.length > 0) await this.db.artists.bulkPut(artists)
+      if (albums.length > 0) await this.db.albums.bulkPut(albums)
+      if (staleArtistIds.length > 0) await this.db.artists.bulkDelete(staleArtistIds)
+      if (staleAlbumIds.length > 0) await this.db.albums.bulkDelete(staleAlbumIds)
+    })
+
+    return { artists, albums }
+  }
+
+  async updateSong(id: string, updates: Partial<Song>): Promise<void> {
+    await this.init()
+    await this.db.songs.update(id, updates)
+  }
+
+  async searchSongs(query: string): Promise<Song[]> {
+    const q = query.toLowerCase().trim()
+    if (!q) return []
+    const all = await this.db.songs.toArray()
+    // M3：优先走 searchKey（单字段 O(n)），避免对 3 字段各做一次 toLowerCase + includes（O(3n)）
+    const prefixHits = new Set<string>()
+    const result: Song[] = []
+    for (const s of all) {
+      const key = (s.searchKey ?? `${s.title} ${s.artist} ${s.album}`.toLowerCase())
+      if (!prefixHits.has(s.id) && key.includes(q)) {
+        prefixHits.add(s.id)
+        result.push(s)
+      }
+    }
+    return result
+  }
+
+  // ========================================================================
+  // 从文件路径列表生成歌曲元数据（先文件名推断，再 ID3 标签补全）
+  // ========================================================================
+
+  /**
+   * 根据音频文件路径列表生成 Song 对象数组。
+   * 先用文件名推断 title/artist/album（同原逻辑），
+   * 再异步读取每个文件头部的 ID3v2 / FLAC Vorbis 标签，
+   * 有真实标签时覆盖推断值（ID3 优先）。
+   *
+   * 读取失败（文件不存在 / 权限不足 / 非音频文件）时静默退化为推断值，不影响主流程。
+   * 并发限制 4，避免同时打开大量文件句柄。
+   *
+   * @param onFallback P2-#4 降级统计回调：本次扫描中"未能读取到 ID3/FLAC 标签、
+   *   只能用文件名推断元数据"的歌曲数量。调用方可据此在 UI 展示横幅。
+   *   降级原因包括：扩展名不支持（非 mp3/aac/flac）、文件无标签、文件不可读 / IPC 失败。
+   */
+  static async songsFromPaths(
+    paths: string[],
+    onProgress?: (done: number, total: number) => void,
+    onFallback?: (fallbackCount: number, total: number) => void,
+  ): Promise<Song[]> {
+    // 1) 先用文件名推断（同步，保证基本可用）
+    const songs: Song[] = paths.map((path) => {
+      const nameOnly = basenameNoExt(path)
+      const folder = path.split(/[\\/]/).slice(0, -1).join('/')
+      const dashMatch = nameOnly.match(/^(.+?)\s+-\s+(.+)$/)
+      const artist = dashMatch ? dashMatch[1].trim() : '未知艺术家'
+      return {
+        id: generateSafeId(path),
+        path,
+        title: nameOnly,
+        artist,
+        album: nameOnly,
+        duration: 0,
+        addedAt: Date.now(),
+        updatedAt: Date.now(),
+        lyricPath: inferLyricPath(path),
+        _folder: folder,
+        // M3：生成检索键（小写拼接），enrichWithId3Tags 覆盖 title/artist/album 后会重算
+        searchKey: generateSearchKey(nameOnly, artist, nameOnly),
+      }
+    })
+
+    // 2) 异步补全 ID3 标签（真实 title/artist/album/year/genre）
+    await MusicLibrary.enrichWithId3Tags(songs, onProgress, onFallback)
+
+    // 3) ID3 补全后重算 searchKey（title/artist/album 可能已被覆盖）
+    for (const s of songs) {
+      s.searchKey = generateSearchKey(s.title, s.artist, s.album)
+    }
+
+    return songs
+  }
+
+  /**
+   * 读取一批歌曲对应文件头部的 ID3 标签，覆盖文件名推断值。
+   * 并发 4；单文件失败时静默跳过，不影响其余歌曲。
+   * @param onProgress 可选进度回调（已完成数 / 总数），供 UI 展示扫描进度
+   * @param onFallback P2-#4 降级统计回调：统计"未能读取到任何标签"的歌曲数。
+   *   降级原因（扩展名不支持 / 无标签 / 读取失败）在实现内统一计数，调用方据此展示横幅。
+   */
+  static async enrichWithId3Tags(
+    songs: Song[],
+    onProgress?: (done: number, total: number) => void,
+    onFallback?: (fallbackCount: number, total: number) => void,
+  ): Promise<void> {
+    if (songs.length === 0) {
+      onFallback?.(0, 0)
+      return
+    }
+    const CONCURRENCY = 4
+    const total = songs.length
+    let head = 0 // 头指针替代 Array.shift（O(n)→O(1)，避免 O(n²) 退化）
+    let active = 0
+    let done = 0
+    // P2-#4: 统计"未能读取到标签"的歌曲数（降级为文件名推断）
+    let fallbackCount = 0
+
+    const enrichOne = async (song: Song): Promise<void> => {
+      let gotTags = false
+      try {
+        // H2 修复：首读提到 16KB（主进程 readAudioHeader 上限）。原 4KB 截断会导致
+        // 带大封面/长标签的 MP3（ID3 tag > 4KB）整包解析失败而全部丢失。
+        const header = await window.electronAPI?.readAudioHeader(song.path, 16384)
+        if (header) {
+          const meta = parseAudioHeader(new Uint8Array(header), song.path)
+          // 仅覆盖 ID3 标签中真实存在的字段（空对象 → 不改动）
+          if (Object.keys(meta).length > 0) {
+            for (const [key, value] of Object.entries(meta)) {
+              if (key === 'sortKey') continue // 排序键暂不映射到 Song 字段
+              ;(song as unknown as Record<string, unknown>)[key] = value
+            }
+            song.updatedAt = Date.now()
+            gotTags = true
+          }
+        }
+      } catch {
+        // 文件不可读 / IPC 失败：静默跳过，保留文件名推断值
+      } finally {
+        if (!gotTags) fallbackCount++
+        done++
+        onProgress?.(done, total)
+      }
+    }
+
+    await new Promise<void>((resolveAll) => {
+      const next = (): void => {
+        if (head >= total && active === 0) { resolveAll(); return }
+        while (active < CONCURRENCY && head < total) {
+          const song = songs[head++]
+          active++
+          enrichOne(song).finally(() => { active--; next() })
+        }
+      }
+      next()
+    }).then(() => {
+      // P2-#4: 全部完成后上报降级总数，供调用方决定是否展示横幅
+      onFallback?.(fallbackCount, total)
+    })
+  }
+
+  /**
+   * 用 <audio> 元素异步探测一批路径的真实 duration（秒）。
+   * 零依赖：走已注册的 local-media:// 协议，不引入 ID3 解析库。
+   * 返回 Map<原路径, duration>，探测失败（文件不存在 / 格式不支持）时不收录。
+   * 并发 4，避免同时打开大量 <audio> 标签耗尽系统资源。
+   *
+   * P1 修复：
+   * - 单次调用内的失败路径记入局部 Set，同一批次中的重复路径直接跳过，避免 8s 超时拖累；
+   *   黑名单不跨调用保留——磁盘临时不可用导致的失败会在下次扫描时重试（修复根因 4：
+   *   永久黑名单会把瞬时失败放大为本次会话永不重试）
+   * - <audio> 元素池复用（CONCURRENCY 个），避免反复创建/销毁 DOM 节点
+   * @param perSongTimeout 单首探测超时（ms），默认 8000
+   */
+  static async probeDurations(paths: string[], perSongTimeout: number = 8000): Promise<Map<string, number>> {
+    const CONCURRENCY = 4
+    const results = new Map<string, number>()
+    const total = paths.length
+    let head = 0 // 头指针替代 Array.shift（O(n)→O(1)）
+    let active = 0
+
+    // P1：本批次失败路径（局部 Set，不跨调用保留，瞬时失败可在下次扫描重试）
+    const failedPaths = new Set<string>()
+
+    // P1：<audio> 元素池复用（CONCURRENCY 个），避免反复创建 DOM 节点
+    const audioPool: HTMLAudioElement[] = []
+    for (let i = 0; i < CONCURRENCY; i++) {
+      const audio = document.createElement('audio')
+      audio.preload = 'metadata'
+      audioPool.push(audio)
+    }
+
+    const probeOne = (path: string, audio: HTMLAudioElement): Promise<void> =>
+      new Promise<void>((resolve) => {
+        // 本批次内同一路径已失败过则跳过
+        if (failedPaths.has(path)) {
+          resolve()
+          return
+        }
+        const timeout = setTimeout(() => {
+          failedPaths.add(path)
+          audio.src = ''
+          resolve()
+        }, perSongTimeout)
+        audio.onloadedmetadata = () => {
+          clearTimeout(timeout)
+          const d = audio.duration
+          if (d > 0 && Number.isFinite(d)) results.set(path, d)
+          else failedPaths.add(path)
+          audio.src = ''
+          resolve()
+        }
+        audio.onerror = () => {
+          clearTimeout(timeout)
+          failedPaths.add(path)
+          audio.src = ''
+          resolve()
+        }
+        audio.src = toMediaUrl(path)
+      })
+
+    return new Promise<void>((resolveAll) => {
+      const next = (): void => {
+        if (head >= total && active === 0) { resolveAll(); return }
+        while (active < CONCURRENCY && head < total) {
+          const path = paths[head++]
+          active++
+          const audio = audioPool[active % CONCURRENCY]
+          probeOne(path, audio).finally(() => { active--; next() })
+        }
+      }
+      next()
+    }).then(() => results)
+  }
+
+  /**
+   * M4：批量更新歌曲 duration + updatedAt。
+   * 在单个 rw 事务内逐条 update（避免每条各开独立事务导致多次提交开销，
+   * 同时保证原子性）。
+   * @param updates 歌曲 id → { duration, updatedAt } 映射
+   */
+  async updateDurations(updates: Map<string, { duration: number; updatedAt: number }>): Promise<void> {
+    if (updates.size === 0) return
+    const entries: Array<{ id: string; duration: number; updatedAt: number }> = []
+    for (const [id, val] of updates) {
+      entries.push({ id, duration: val.duration, updatedAt: val.updatedAt })
+    }
+    await this.db.transaction('rw', this.db.songs, async () => {
+      for (const e of entries) {
+        await this.db.songs.update(e.id, { duration: e.duration, updatedAt: e.updatedAt })
+      }
+    })
+  }
+
+  /**
+   * 对曲库中所有歌曲执行双维度去重（名称 + 时长），
+   * 删除重复条目（保留每组中首个出现的最早条目），返回被删除的歌曲列表。
+   *
+   * 去重规则：
+   * - 仅当 title（忽略大小写/首尾空白）相同，且时长差值 ≤ DURATION_TOLERANCE_SEC 时判定为重复
+   * - 不要求艺术家相同——同一歌曲可能由不同歌手翻唱，名称+时长一致即视为重复
+   * - 双方 duration 均为 0（未探测到时长）时不判定为重复，保留两者
+   * - 保留的是数组中首次出现的条目（按 addedAt 升序排序后，最早添加的优先保留）
+   */
+  async removeDuplicates(): Promise<Song[]> {
+    const all = await this.db.songs.toArray()
+    // 按 addedAt 升序排序，确保保留的是最早添加的条目
+    const sorted = [...all].sort((a, b) => a.addedAt - b.addedAt)
+    const kept = deduplicateSongs(sorted)
+    // deduplicateSongs 推入的是 all 中同一组对象引用，基于引用 O(n) 查找
+    const keptSet = new Set(kept)
+    const removed = all.filter((s) => !keptSet.has(s))
+    if (removed.length === 0) return []
+    await this.db.transaction('rw', this.db.songs, async () => {
+      for (const s of removed) {
+        await this.db.songs.delete(s.id)
+      }
+    })
+    return removed
+  }
+
+  // ========================================================================
+  // 数据一致性校验（A4）
+  // ========================================================================
+
+  /**
+   * A4：对给定歌曲列表做五类规则校验，返回结构化问题列表（纯检测，不修改数据）。
+   *
+   * 规则：
+   * 1) orphan          文件不存在（改名/删除的残留条目）
+   * 2) stale_duration  duration===0 且文件可读（时长未探测）
+   * 3) missing_meta    artist 为「未知艺术家」（ID3 标签缺失，退化为文件名推断）
+   * 4) broken_cover    cover 路径文件不存在
+   * 5) dup             与同名同长歌曲重复（复用 deduplicateSongs 的判定）
+   *
+   * 孤儿条目的实际清理由调用方（libraryStore.validateLibrary）复用 pruneStaleSongs 完成，
+   * 避免在此处重复实现删除逻辑。
+   */
+  async validate(songs: Song[]): Promise<ValidationResult> {
+    const issues: ValidationIssue[] = []
+    if (songs.length === 0) return { ok: true, issues }
+
+    // 一次 IPC 批量取「歌曲文件 + 封面文件」的指纹/存在性（statFiles 已含 covers 目录）
+    const targets: string[] = []
+    for (const s of songs) {
+      targets.push(s.path)
+      if (s.cover) targets.push(s.cover)
+    }
+    let stats = new Map<string, { exists: boolean; mtimeMs: number; size: number }>()
+    try {
+      stats = await window.electronAPI.statFiles(targets)
+    } catch {
+      // stat 通道不可用：跳过依赖文件系统的规则，仅做纯内存规则
+    }
+    const statAvailable = stats.size > 0
+    const fileExists = (p: string): boolean => stats.get(p)?.exists === true
+
+    for (const s of songs) {
+      if (statAvailable && !fileExists(s.path)) {
+        issues.push({ type: 'orphan', songId: s.id, detail: `文件不存在：${s.path}` })
+        continue
+      }
+      if (s.duration === 0) {
+        issues.push({ type: 'stale_duration', songId: s.id, detail: '时长未探测（duration=0）' })
+      }
+      if (s.artist === '未知艺术家') {
+        issues.push({ type: 'missing_meta', songId: s.id, detail: '艺术家标签缺失，已退化为文件名推断' })
+      }
+      if (statAvailable && s.cover && !fileExists(s.cover)) {
+        issues.push({ type: 'broken_cover', songId: s.id, detail: `封面文件不存在：${s.cover}` })
+      }
+    }
+
+    // 重复检测：与 removeDuplicates 同判定（保留最早添加者，其余记为重复）
+    const sorted = [...songs].sort((a, b) => a.addedAt - b.addedAt)
+    const keptSet = new Set(deduplicateSongs(sorted))
+    for (const s of songs) {
+      if (!keptSet.has(s)) {
+        issues.push({ type: 'dup', songId: s.id, detail: `与同名同长歌曲重复：${s.title}` })
+      }
+    }
+
+    return { ok: issues.length === 0, issues }
+  }
+
+  // ========================================================================
+  // 清理
+  // ========================================================================
+
+  async clear(): Promise<void> {
+    await this.db.songs.clear()
+    await this.db.artists.clear()
+    await this.db.albums.clear()
+  }
+
+  async getCount(): Promise<number> {
+    return this.db.songs.count()
+  }
+
+  // ========================================================================
+  // 导出全部数据
+  // ========================================================================
+
+  async getAll(): Promise<{
+    songs: Song[]
+    artists: Artist[]
+    albums: Album[]
+    folders: Map<string, Song[]>
+  }> {
+    return {
+      songs: await this.db.songs.toArray(),
+      artists: await this.db.artists.toArray(),
+      albums: await this.db.albums.toArray(),
+      folders: new Map(),
+    }
+  }
+}
+
+// ============================================================================
+// 工具函数
+// ============================================================================
+
+/** 从路径中提取不带扩展名的文件名 */
+export function basenameNoExt(path: string): string {
+  const base = path.split(/[\\/]/).pop() ?? path
+  return base.replace(/\.[^/.]+$/, '')
+}
+
+/**
+ * B4：生成安全 ID——64 位 FNV-1a 哈希（替代 32 位 JS 原生哈希，显著降低碰撞概率）。
+ * 保留路径长度后缀作为额外区分位。
+ */
+export function generateSafeId(path: string): string {
+  const offset = 0xcbf29ce484222325n
+  const prime = 0x00000100000001b3n
+  const mask = (1n << 64n) - 1n
+  let h = offset
+  for (let i = 0; i < path.length; i++) {
+    h ^= BigInt(path.charCodeAt(i))
+    h = (h * prime) & mask
+  }
+  const hex = h.toString(36).padStart(13, '0')
+  return 'song_' + hex + '_' + path.length
+}
+
+/**
+ * M3：生成检索键——小写拼接 `${title} ${artist} ${album}`，用于 where 前缀搜索。
+ * 在 upsertSongs / importFromPaths 生成歌曲时自动计算并写入。
+ */
+export function generateSearchKey(title: string, artist: string, album: string): string {
+  return `${title} ${artist} ${album}`.toLowerCase().trim()
+}
+
+/** 时长匹配容差（秒）：两个时长差值 ≤ 此值视为相同时长 */
+export const DURATION_TOLERANCE_SEC = 1
+
+/**
+ * 判断两首歌曲是否为重复（名称 + 时长 双维度匹配）。
+ *
+ * 匹配条件（同时满足）：
+ * 1. 歌曲名称相同（忽略大小写与首尾空白）
+ * 2. 时长相同（差值 ≤ DURATION_TOLERANCE_SEC）
+ *
+ * 注意：不要求艺术家相同——同一歌曲可能由不同歌手翻唱，名称+时长一致即视为重复。
+ * 双方 duration 均为 0（未探测到时长）时不判定为重复，保留两者。
+ */
+export function isDuplicateSong(a: Song, b: Song): boolean {
+  if (a.title.trim().toLowerCase() !== b.title.trim().toLowerCase()) return false
+  const da = a.duration, db = b.duration
+  // 双方均未探测到时长（duration === 0）→ 无法区分，保留两者
+  if (da === 0 && db === 0) return false
+  // 至少一方有有效时长时，必须差值在容差范围内
+  if (da === 0 || db === 0) return false
+  return Math.abs(da - db) <= DURATION_TOLERANCE_SEC
+}
+
+/**
+ * 对歌曲数组进行双维度去重（名称 + 时长）。
+ * 保留每组重复中首个出现的条目（最早 addedAt），跳过后续重复。
+ * 返回去重后的数组，调用方据此删除 IndexedDB / 内存 Map 中多余的条目。
+ */
+export function deduplicateSongs(songs: Song[]): Song[] {
+  const kept: Song[] = []
+  for (const s of songs) {
+    let isDup = false
+    for (const keptSong of kept) {
+      if (isDuplicateSong(s, keptSong)) {
+        isDup = true
+        break
+      }
+    }
+    if (!isDup) kept.push(s)
+  }
+  return kept
+}
+
+export default MusicLibrary

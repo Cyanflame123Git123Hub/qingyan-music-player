@@ -1,0 +1,69 @@
+/**
+ * Shell - 应用主布局框架
+ *
+ * 结构：
+ *  [标题栏]
+ *  ┌─────────┬──────────────────────────────┐
+ *  │ 侧边栏   │     主内容区                  │
+ *  │ (Nav)    │                              │
+ *  │          │                              │
+ *  └─────────┴──────────────────────────────┘
+ *  ┌────────────────────────────────────────┐
+ *  │           播放控制栏                    │
+ *  └────────────────────────────────────────┘
+ */
+
+import type { ReactNode } from 'react'
+import { Titlebar } from './Titlebar'
+import { Sidebar } from './Sidebar'
+import { DynamicBackground } from '@/components/DynamicBackground'
+import { useUIStore } from '@/stores/uiStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import type { ViewKey } from '@/stores/uiStore'
+
+interface ShellProps {
+  children: ReactNode
+  currentView: ViewKey
+  onNavigate: (view: string) => void
+}
+
+export function Shell({ children, currentView, onNavigate }: ShellProps) {
+  const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed)
+  const playerCollapsed = useUIStore((s) => s.playerCollapsed)
+  const dynamicBg = useSettingsStore((s) => s.dynamicBackgroundEnabled)
+
+  const mainPaddingBottom = playerCollapsed ? 56 : 106
+
+  return (
+    <div className="app-shell" style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-primary)', position: 'relative' }}>
+      {/* 动态背景层（封面模糊背景，z-index 0；内容区保持在其上方） */}
+      {dynamicBg && <DynamicBackground />}
+
+      {/* 标题栏 */}
+      <Titlebar />
+
+      {/* 主体区域：开启动态背景时透明化，让封面背景透过 app-main 的玻璃态显现 */}
+      <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: dynamicBg ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 1 }}>
+        {/* 侧边栏 */}
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          activeView={currentView}
+          onNavigate={onNavigate}
+        />
+
+        {/* 主内容区 */}
+        <main className="app-main" style={{
+          flex: 1,
+          overflow: 'auto',
+          padding: `16px 16px ${mainPaddingBottom}px`,
+          background: 'var(--glass-base)',
+          backdropFilter: 'blur(var(--blur-xs))',
+          WebkitBackdropFilter: 'blur(var(--blur-xs))',
+          transition: 'padding-bottom var(--transition-normal)',
+        }}>
+          {children}
+        </main>
+      </div>
+    </div>
+  )
+}

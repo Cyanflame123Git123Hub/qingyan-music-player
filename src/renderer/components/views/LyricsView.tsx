@@ -1,0 +1,313 @@
+/**
+ * LyricsView - 完整歌词视图
+ *
+ * 显示当前歌曲的全部歌词，支持：
+ * - 高亮当前播放行
+ * - 自动滚动到当前行
+ * - 显示/隐藏时间戳
+ * - 纯音乐提示
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useAudioStore } from '@/stores/audioStore'
+import { LyricSyncEngine } from '@/services/LyricSyncEngine'
+import { inferLyricPath } from '@/utils/inferLyricPath'
+import { formatDuration } from '@/utils/helpers'
+import { Icon } from '@/components/Icon'
+
+// ============================================================================
+// 进度条子组件：独立订阅 currentTime，避免歌词列表因每帧进度变化而重渲染
+// ============================================================================
+
+function LyricProgress() {
+  const currentTime = useAudioStore((s) => s.currentTime)
+  const duration = useAudioStore((s) => s.duration)
+  const seek = useAudioStore((s) => s.seek)
+  return (
+    <div style={{
+      padding: '12px 20px',
+      borderTop: '1px solid var(--border)',
+      display: 'flex',
+      alignItems: 'center',
+      gap: 12,
+    }}>
+      <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', width: 40 }}>
+        {formatDuration(currentTime)}
+      </span>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={0.1}
+        value={duration > 0 ? Math.min((currentTime / duration) * 100, 100) : 0}
+        onChange={(e) => {
+          const ratio = parseFloat(e.target.value) / 100
+          if (duration > 0) seek(ratio * duration)
+        }}
+        style={{ flex: 1, accentColor: 'var(--accent)' }}
+      />
+      <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', width: 40, textAlign: 'right' }}>
+        {formatDuration(duration)}
+      </span>
+    </div>
+  )
+}
+
+// 歌词文件内容缓存（避免同一歌曲多次切换时重复 IPC 调用）
+const lyricCache = new Map<string, string>()
+
+/** 缓存上限：单首歌词可达几十 KB，不设上限会在长会话中随播放曲目数持续堆积 */
+const LYRIC_CACHE_LIMIT = 30
+
+/** 写入缓存并按插入顺序淘汰最久未使用的一条（Map 迭代顺序即插入顺序） */
+function cacheLyric(path: string, text: string): void {
+  // 先删后插，把命中过的条目移到队尾，使淘汰接近 LRU 而非纯 FIFO
+  lyricCache.delete(path)
+  lyricCache.set(path, text)
+  if (lyricCache.size > LYRIC_CACHE_LIMIT) {
+    const oldest = lyricCache.keys().next().value
+    if (oldest !== undefined) lyricCache.delete(oldest)
+  }
+}
+
+/** 读缓存并刷新其使用顺序 */
+function getCachedLyric(path: string): string | undefined {
+  const text = lyricCache.get(path)
+  if (text !== undefined) cacheLyric(path, text)
+  return text
+}
+
+interface LyricLine {
+  time: number
+  text: string
+}
+
+export function LyricsView() {
+  const currentSong = useAudioStore((s) => s.currentSong)
+  const isPlaying = useAudioStore((s) => s.isPlaying)
+  const duration = useAudioStore((s) => s.duration)
+  const play = useAudioStore((s) => s.play)
+  const seek = useAudioStore((s) => s.seek)
+
+  const [lines, setLines] = useState<LyricLine[]>([])
+  const [currentIndex, setCurrentIndex] = useState(-1)
+  const [error, setError] = useState<string | null>(null)
+  const engineRef = useRef<LyricSyncEngine | null>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map())
+  /** 当前高亮行索引：与 state 同步写入 ref，供 tick 同帧比对，避免滚动滞后一帧 */
+  const currentIndexRef = useRef(-1)
+
+  // 滚动到指定歌词行（需先于同步循环 effect 声明，供其引用）
+  const scrollIntoView = useCallback((index: number) => {
+    if (index < 0 || !containerRef.current) return
+    const el = lineRefs.current.get(index)
+    if (el) {
+      // 使用 instant 模式避免每次滚动都触发 smooth 动画导致跳动
+      el.scrollIntoView({ block: 'center', behavior: 'instant' })
+    }
+  }, [])
+
+  // 初始化引擎并加载歌词
+  useEffect(() => {
+    const loadLyrics = async () => {
+      // 无歌曲时清空歌词状态（在异步函数内 setState，避免 effect 内同步级联渲染）
+      if (!currentSong) {
+        setLines([])
+        setError(null)
+        return
+      }
+
+      const engine = new LyricSyncEngine()
+      engineRef.current = engine
+
+      const path = inferLyricPath(currentSong.path)
+      if (!path) {
+        setError('未找到歌词文件')
+        return
+      }
+      // 检查缓存
+      const cachedText = getCachedLyric(path)
+      if (cachedText !== undefined) {
+        engine.loadFromLRC(cachedText)
+        setLines(engine.getLines())
+        setError(null)
+        return
+      }
+      try {
+        const text = await window.electronAPI.readLyricFile(path)
+        if (!text) {
+          setError('歌词文件为空')
+          return
+        }
+        // 存入缓存
+        cacheLyric(path, text)
+        engine.loadFromLRC(text)
+        setLines(engine.getLines())
+        setError(null)
+      } catch {
+        setError('歌词加载失败')
+      }
+    }
+
+    void loadLyrics()
+
+    return () => {
+      engineRef.current?.clear()
+      engineRef.current = null
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSong?.path])
+
+  // 歌词同步主循环
+  // 播放时间从 store 读取而非作为依赖：原先 currentTime 在依赖里，每次 timeupdate
+  // 都会销毁并重建 rAF 循环；同时索引写入 ref，使高亮与滚动在同一帧完成
+  // （原先 scrollIntoView 用的是闭包中上一帧的 currentIndex，滚动滞后一帧）
+  useEffect(() => {
+    if (!engineRef.current || !isPlaying) return
+
+    // 循环重建时重置索引，保证首帧必定重新定位并滚动（换歌、暂停后恢复播放）
+    currentIndexRef.current = -1
+
+    let rafId = 0
+    const tick = () => {
+      const now = useAudioStore.getState().currentTime
+      const result = engineRef.current?.getCurrentLine(now)
+      if (result?.line) {
+        // LRC 时间戳单调递增，currentIndex 即当前高亮行，比对时间戳即可确认同行，
+        // 避免每帧 O(n) findIndex；重复时间戳场景下不会错位
+        const lineTime = result.line.time
+        if (currentIndexRef.current >= 0 && lines[currentIndexRef.current]?.time !== lineTime) {
+          // 换行了：用 findIndex 定位新行（仅在换行时发生一次，不在每帧路径）
+          const newIdx = lines.findIndex((l) => l.time === lineTime)
+          if (newIdx !== -1) {
+            currentIndexRef.current = newIdx
+            setCurrentIndex(newIdx)
+            scrollIntoView(newIdx)
+          }
+        } else if (currentIndexRef.current < 0) {
+          // 首帧 / 刚重置：定位当前行
+          const newIdx = lines.findIndex((l) => l.time === lineTime)
+          if (newIdx !== -1) {
+            currentIndexRef.current = newIdx
+            setCurrentIndex(newIdx)
+            scrollIntoView(newIdx)
+          }
+        }
+      }
+      rafId = requestAnimationFrame(tick)
+    }
+
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
+  }, [isPlaying, lines, scrollIntoView])
+
+  const handleLineClick = (time: number) => {
+    seek(time)
+    // 播放中 seek 即可；未播放时才需要 play()。
+    // 使用 store 实时值判断（而非闭包 isPlaying）：暂停后 rAF 循环尚未被销毁时，
+    // 闭包中 isPlaying 仍为 true，play() 不会调用，点击歌词行无法恢复播放
+    if (!useAudioStore.getState().isPlaying) void play()
+  }
+
+  if (!currentSong) {
+    return (
+      <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
+        <div style={{ fontSize: 'var(--fs-4xl)', marginBottom: 16 }}><Icon name="Music" size="xl" style={{ opacity: 0.4 }} /></div>
+        <p>请先选择一首歌曲</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="lyrics-view" style={{ display: 'flex', flexDirection: 'column', height: '100%', paddingBottom: 'var(--player-bar-height)' }}>
+      {/* 歌曲信息头 */}
+      <div style={{
+        padding: '16px 20px',
+        borderBottom: '1px solid var(--border)',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+      }}>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>{currentSong.title}</div>
+          <div style={{ fontSize: 'var(--fs-md)', color: 'var(--text-secondary)', marginTop: 4 }}>
+            {currentSong.artist} · {currentSong.album}
+          </div>
+        </div>
+        <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
+          {duration > 0 ? formatDuration(duration) : '-:--'}
+        </div>
+      </div>
+
+      {/* 歌词列表 */}
+      <div
+        ref={containerRef}
+        style={{
+          flex: 1,
+          overflow: 'auto',
+          padding: '24px 20px',
+        }}
+      >
+        {error ? (
+          <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
+            <div style={{ fontSize: 'var(--fs-3xl)', marginBottom: 12 }}>📄</div>
+            <p>{error}</p>
+            <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8 }}>
+              请将 .lrc 歌词文件与音频文件放在同一目录，文件名保持一致
+            </p>
+          </div>
+        ) : lines.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
+            <div style={{ marginBottom: 12 }}><Icon name="Music" size="xl" style={{ opacity: 0.4 }} /></div>
+            <p>暂无歌词</p>
+            <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8 }}>
+              纯音乐或歌词文件尚未加载
+            </p>
+          </div>
+        ) : (
+          <div style={{ maxWidth: 600, margin: '0 auto' }}>
+            {lines.map((line, idx) => {
+              const isActive = idx === currentIndex
+              const isNear = idx === currentIndex - 1 || idx === currentIndex + 1
+              const fontSize = 'var(--fs-xl)'
+              // 邻行（当前行前后各 1 行）半透明，远处行更淡；当前行 accent + 微光
+              const opacity = isActive ? 1 : isNear ? 0.55 : 0.3
+              return (
+                <div
+                  key={idx}
+                  // el 为 null 表示该行已卸载：必须删除，否则换到行数更少的歌词后，
+                  // 多出来的索引会一直持有已脱离文档的节点
+                  ref={(el) => {
+                    if (el) lineRefs.current.set(idx, el)
+                    else lineRefs.current.delete(idx)
+                  }}
+                  onClick={() => handleLineClick(line.time)}
+                  style={{
+                    fontSize,
+                    lineHeight: 1.8,
+                    padding: '6px 12px',
+                    borderRadius: 8,
+                    cursor: 'pointer',
+                    color: isActive ? 'var(--accent-soft)' : 'var(--text-secondary)',
+                    fontWeight: isActive ? 700 : 400,
+                    transition: 'all var(--transition-slow)',
+                    background: isActive ? 'var(--accent-light)' : 'transparent',
+                    transform: isActive ? 'scale(1.05)' : 'scale(1)',
+                    opacity,
+                    textShadow: isActive ? '0 0 12px var(--accent-glow)' : 'none',
+                  }}
+                >
+                  {line.text || <Icon name="Music" size="xs" style={{ opacity: 0.3 }} />}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 底部进度控制：独立组件订阅 currentTime，避免歌词列表每帧重渲染 */}
+      {lines.length > 0 && <LyricProgress />}
+    </div>
+  )
+}

@@ -1,0 +1,332 @@
+/**
+ * Zustand Store - 音频播放状态
+ *
+ * 与 AudioService 紧密集成：
+ * - play/pause/seek/setVolume 直接调用 AudioService 实例
+ * - onPlay/onPause/onEnded/onTimeUpdate 由 AudioService 回调驱动
+ * - playNext/playPrev 从 queueStore 获取下一首并自动加载播放
+ */
+
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import type { PlayingState, EQBand, EQPreset, Song } from '@/types'
+import { AudioService } from '@/services/AudioService'
+import { useQueueStore } from './queueStore'
+import { useUIStore } from './uiStore'
+import { err } from '@/utils/helpers'
+
+// RAF 节流引用（模块级，避免在组件内创建）
+let rafTimerRef: number | null = null
+// 尚未落地的进度写入：只保留最新一次，配合上面的 RAF 形成「合并到每帧一次」的节流
+let pendingTime: { currentTime: number; duration: number } | null = null
+
+// 全局 AudioService 单例（确保播放器在整个应用中共享）
+let audioServiceInstance: AudioService | null = null
+
+/**
+ * F-02: 歌曲加载完成 hook，由 App.tsx 注入 ResumePlugin.resumePlayback()。
+ * 在 play/playNext/playPrev 成功 load 后触发，以便插件尝试恢复上次播放位置。
+ */
+type SongLoadedHook = (song: Song) => void | Promise<void>
+let _onSongLoadedHook: SongLoadedHook | null = null
+
+export function setSongLoadedHook(hook: SongLoadedHook | null): void {
+  _onSongLoadedHook = hook
+}
+
+export function getAudioService(): AudioService {
+  if (!audioServiceInstance) {
+    audioServiceInstance = new AudioService()
+    bindAudioEvents()
+  }
+  return audioServiceInstance
+}
+
+/**
+ * 将 AudioService 的事件绑定到 store actions
+ * 仅在 singleton 创建时调用一次
+ */
+function bindAudioEvents(): void {
+  const svc = audioServiceInstance!
+
+  svc.onPlay(() => {
+    useAudioStore.getState().onPlay()
+  })
+
+  svc.onPause(() => {
+    useAudioStore.getState().onPause()
+  })
+
+  svc.onEnded(() => {
+    useAudioStore.getState().onEnded()
+  })
+
+  svc.onTimeUpdate((currentTime, duration) => {
+    useAudioStore.getState().onTimeUpdate(currentTime, duration)
+  })
+
+  svc.onError((error) => {
+    err('[AudioService] playback error:', error)
+    useAudioStore.getState().onPause()
+    // 将播放/加载失败广播到 UI，避免生产环境静默
+    const currentSong = useAudioStore.getState().currentSong
+    const title = currentSong?.title || '未知歌曲'
+    useUIStore.getState().pushAudioError(`无法播放《${title}》：${error}`)
+  })
+}
+
+interface AudioStore extends PlayingState {
+  // EQ 相关
+  eqEnabled: boolean
+  eqPreset: EQPreset
+  eqBands: EQBand[]
+  crossfadeDuration: number
+  /** 内部字段：playNext 递归尝试计数，防止栈溢出 */
+  _playNextAttempts: number
+  /** 队列耗尽标志：onEnded 自动续播到队尾时无下一首可播，UI 据此显示提示 */
+  queueExhausted: boolean
+
+  // Actions
+  setSong: (song: Song | null) => void
+  play: () => Promise<void>
+  pause: () => void
+  seek: (time: number) => void
+  setVolume: (volume: number) => void
+  toggleMute: () => void
+  /** 播放下一首（从队列获取） */
+  playNext: () => void
+  /** 播放上一首（从队列获取） */
+  playPrev: () => void
+  setEQEnabled: (enabled: boolean) => void
+  setEQPreset: (preset: EQPreset) => void
+  setEQBand: (index: number, gain: number) => void
+  setCrossfadeDuration: (duration: number) => void
+  onTimeUpdate: (currentTime: number, duration: number) => void
+  onPlay: () => void
+  onPause: () => void
+  onEnded: () => void
+  /** 销毁 AudioService（应用退出时调用） */
+  destroy: () => void
+}
+
+export const useAudioStore = create<AudioStore>()(
+  persist(
+    (set, get) => ({
+      // 初始状态
+      isPlaying: false,
+      currentTime: 0,
+      duration: 0,
+      volume: 0.8,
+      isMuted: false,
+      currentSong: null,
+      eqEnabled: false,
+      eqPreset: 'default',
+      eqBands: Array(10).fill({ frequency: 0, gain: 0 }),
+      crossfadeDuration: 0,
+      _playNextAttempts: 0,
+      queueExhausted: false,
+
+      setSong: (song) => set({ currentSong: song }),
+
+      play: async () => {
+        const svc = getAudioService()
+        const { currentSong } = get()
+        if (!currentSong) return
+
+        try {
+          // 同一首歌暂停后恢复播放时跳过 load()：load 会重设 src 使进度归零，
+          // 原实现无条件 load 让「暂停→播放」退化成「整首从头加载」。
+          // 换歌（currentSong 已变）仍走 load；服务侧有 src 且非空才跳过。
+          const alreadyLoaded = svc.currentSong?.id === currentSong.id && svc.audioSrcReady()
+          if (alreadyLoaded) {
+            set({ _playNextAttempts: 0, queueExhausted: false })
+            void svc.play(currentSong).then((started) => {
+              set({ isPlaying: started })
+              if (started) void _onSongLoadedHook?.(currentSong)
+            })
+            return
+          }
+          // 已被后续切歌顶替时 load 返回 false：放弃本次写入，避免旧歌抢占播放状态
+          if (!(await svc.load(currentSong))) return
+          // 手动播放成功：上一轮自动续播的失败计数作废，避免残留计数让后续续播被误判为 exhausted
+          set({ _playNextAttempts: 0, queueExhausted: false })
+          // 以服务实际结果为准：未加载出音频时 play() 返回 false 且不派发任何事件，
+          // 原实现无条件置 true 会留下幽灵播放态
+          void svc.play(currentSong).then((started) => {
+            set({ isPlaying: started })
+            // F-02: 触发断点续播检查（hook 由 App.tsx 注入）
+            if (started) void _onSongLoadedHook?.(currentSong)
+          })
+        } catch (e) {
+          err('[AudioStore] play failed:', e)
+          set({ isPlaying: false })
+        }
+      },
+
+      pause: () => {
+        getAudioService().pause()
+        set({ isPlaying: false })
+      },
+
+      seek: (time) => {
+        // 作废尚未落地的旧进度写入：否则它会在下一帧把刚跳转到的位置覆盖回去，
+        // 拖动进度条时表现为指针被拽回原处
+        pendingTime = null
+        // 以服务实际落地的位置为准：入参非法或音频未就绪时服务会忽略本次 seek（返回 null），
+        // 原实现无条件写入调用方传入的原始值，会让进度条停在音频从未到达的位置
+        const applied = getAudioService().seek(time)
+        if (applied !== null) set({ currentTime: applied })
+      },
+
+      setVolume: (volume) => {
+        const svc = getAudioService()
+        // 以服务实际落地的音量为准：服务内部已夹紧到 [0, 1] 并同步静音状态，
+        // 原实现写入调用方传入的原始值，越界或 NaN 会让音量条画出界
+        const applied = svc.setVolume(volume)
+        if (applied !== null) set({ volume: applied, isMuted: applied === 0 })
+      },
+
+      toggleMute: () => {
+        const svc = getAudioService()
+        // 以服务实际落地的状态为准：原实现服务与 store 各自取反，只在初始状态一致时
+        // 才不漂移；一旦有路径单独改了其中一侧（如迷你窗口直接写 store），图标就会与实际相反
+        set({ isMuted: svc.toggleMute() })
+      },
+
+      playNext: () => {
+        const queueStore = useQueueStore.getState()
+        const next = queueStore.playNext()
+        if (!next) return
+
+        const svc = getAudioService()
+        // 记录已尝试的歌曲数量，防止递归栈溢出
+        const attempts = get()._playNextAttempts || 0
+        if (attempts >= queueStore.items.length) {
+          err('[AudioStore] playNext exhausted all tracks, stopping')
+          // 本轮续播链到此结束，计数归零，否则残留计数会让下一次自动续播一进判定就 exhausted
+          set({ _playNextAttempts: 0, isPlaying: false, queueExhausted: true })
+          return
+        }
+        // 先递增计数，避免 catch 中再次调用时双重递增
+        set({ _playNextAttempts: attempts + 1 })
+
+        svc.load(next.song).then((loaded) => {
+          // 过期加载（已被后续切歌顶替）：不覆盖当前状态，也不触发续播
+          if (!loaded) return
+          set({ _playNextAttempts: 0, currentSong: next.song, currentTime: 0, duration: 0, queueExhausted: false })
+          void svc.play(next.song).then((started) => {
+            set({ isPlaying: started })
+            // F-02: 下一首加载完成后触发断点续播检查
+            if (started) void _onSongLoadedHook?.(next.song)
+          })
+        }).catch((e) => {
+          err('[AudioStore] playNext failed:', e)
+          get().playNext()
+        })
+      },
+
+      playPrev: () => {
+        const queueStore = useQueueStore.getState()
+        const prev = queueStore.playPrev()
+        if (!prev) return
+
+        const svc = getAudioService()
+        svc.load(prev.song).then((loaded) => {
+          // 过期加载（已被后续切歌顶替）：不覆盖当前状态，也不触发续播
+          if (!loaded) return
+          set({ _playNextAttempts: 0, currentSong: prev.song, currentTime: 0, duration: 0, queueExhausted: false })
+          void svc.play(prev.song).then((started) => {
+            set({ isPlaying: started })
+            // F-02: 上一首加载完成后触发断点续播检查
+            if (started) void _onSongLoadedHook?.(prev.song)
+          })
+        }).catch((e) => {
+          err('[AudioStore] playPrev failed:', e)
+        })
+      },
+
+      setEQEnabled: (eqEnabled) => {
+        set({ eqEnabled })
+        if (eqEnabled && getAudioService()) {
+          getAudioService().setPreset(get().eqPreset)
+        }
+      },
+
+      setEQPreset: (eqPreset) => {
+        set({ eqPreset })
+        if (get().eqEnabled && getAudioService()) {
+          getAudioService().setPreset(eqPreset)
+        }
+      },
+
+      setEQBand: (index, gain) => {
+        set((s) => {
+          const bands = [...s.eqBands]
+          bands[index] = { ...bands[index], gain }
+          return { eqBands: bands }
+        })
+        if (get().eqEnabled && getAudioService()) {
+          getAudioService().setBand(index, gain)
+        }
+      },
+
+      setCrossfadeDuration: (crossfadeDuration) => {
+        set({ crossfadeDuration })
+        getAudioService().setCrossfadeDuration(crossfadeDuration)
+      },
+
+      onTimeUpdate: ((currentTime, duration) => {
+        // RAF 节流：把同一帧内的多次 timeupdate 合并成一次 store 写入，
+        // 避免每次音频 tick 都触发 React 重渲染，显著降低播放期间 CPU 占用。
+        // 始终覆盖为最新值：原实现窗口内是「首个值胜出」，后到的更新被静默丢弃；
+        // 且窗口隐藏时浏览器会挂起 rAF，恢复后写回的会是挂起前的陈旧进度。
+        pendingTime = { currentTime, duration }
+        if (rafTimerRef !== null) return
+        rafTimerRef = requestAnimationFrame(() => {
+          rafTimerRef = null
+          const next = pendingTime
+          pendingTime = null
+          if (next) set(next)
+        })
+      }) as AudioStore['onTimeUpdate'],
+
+      onPlay: () => set({ isPlaying: true }),
+      onPause: () => set({ isPlaying: false }),
+      onEnded: () => {
+        // sequential 模式播到队尾时 peekNext() 为 null，此时没有下一首可播，
+        // 必须显式落 isPlaying:false，否则界面停在"正在播放"的幽灵状态
+        if (!useQueueStore.getState().peekNext()) {
+          // 续播链自然结束：显式归零，避免计数残留污染下一次续播
+          set({ _playNextAttempts: 0, isPlaying: false, queueExhausted: true })
+          return
+        }
+        // 歌曲结束自动播放下一首
+        get().playNext()
+      },
+
+      destroy: () => {
+        // 取消等待执行的 RAF 回调，防止悬空引用
+        if (rafTimerRef !== null) {
+          cancelAnimationFrame(rafTimerRef)
+          rafTimerRef = null
+        }
+        pendingTime = null
+        if (audioServiceInstance) {
+          audioServiceInstance.destroy()
+          audioServiceInstance = null
+        }
+      },
+    }),
+    {
+      name: 'qingyan-audio',
+      partialize: (s) => ({
+        volume: s.volume,
+        isMuted: s.isMuted,
+        eqEnabled: s.eqEnabled,
+        eqPreset: s.eqPreset,
+        eqBands: s.eqBands,
+        crossfadeDuration: s.crossfadeDuration,
+      }),
+    }
+  )
+)

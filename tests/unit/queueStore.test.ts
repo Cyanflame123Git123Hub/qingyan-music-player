@@ -1,0 +1,321 @@
+/**
+ * useQueueStore 单元测试
+ *
+ * 重点覆盖 shuffle 随机播放的边界逻辑（F-03 修复项）：
+ * - 单曲队列不得死循环
+ * - 随机选曲必须排除当前索引
+ * - 播放历史上限（50 条）
+ */
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { useQueueStore } from '@/stores/queueStore'
+import type { Song } from '@/types'
+
+/** 构造一首测试歌曲 */
+function makeSong(id: string): Song {
+  return {
+    id,
+    path: `/music/${id}.mp3`,
+    title: `歌曲 ${id}`,
+    artist: '青焰',
+    album: '测试专辑',
+    duration: 100,
+    addedAt: 0,
+    updatedAt: 0,
+  }
+}
+
+/** 构造 n 首歌曲 */
+function makeSongs(n: number): Song[] {
+  return Array.from({ length: n }, (_, i) => makeSong(`s${i}`))
+}
+
+/** 重置 store 与持久化存储，保证用例之间隔离 */
+function resetStore(): void {
+  localStorage.clear()
+  useQueueStore.setState({
+    items: [],
+    currentIndex: 0,
+    mode: 'sequential',
+    history: [],
+  })
+}
+
+describe('useQueueStore', () => {
+  beforeEach(() => {
+    resetStore()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  describe('setQueue', () => {
+    it('应设置队列并将当前索引归零', () => {
+      useQueueStore.getState().setQueue(makeSongs(3))
+      const s = useQueueStore.getState()
+      expect(s.items).toHaveLength(3)
+      expect(s.currentIndex).toBe(0)
+      expect(s.history).toEqual([])
+    })
+
+    it('startIndex 超出范围应被钳制到最后一首', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 99)
+      expect(useQueueStore.getState().currentIndex).toBe(2)
+    })
+
+    it('startIndex 为负数应被钳制到 0', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), -5)
+      expect(useQueueStore.getState().currentIndex).toBe(0)
+    })
+
+    it('清空队列后 items 为空', () => {
+      useQueueStore.getState().setQueue(makeSongs(2))
+      useQueueStore.getState().setQueue([])
+      expect(useQueueStore.getState().items).toHaveLength(0)
+    })
+  })
+
+  describe('playNext / playPrev（顺序模式）', () => {
+    it('顺序模式返回下一首并推进索引', () => {
+      useQueueStore.getState().setQueue(makeSongs(3))
+      const next = useQueueStore.getState().playNext()
+      expect(next?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('顺序模式到末尾应返回 null 且索引不变', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 2)
+      const next = useQueueStore.getState().playNext()
+      expect(next).toBeNull()
+      expect(useQueueStore.getState().currentIndex).toBe(2)
+    })
+
+    it('空队列 playNext 返回 null', () => {
+      expect(useQueueStore.getState().playNext()).toBeNull()
+    })
+
+    it('playPrev 在首曲返回 null', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      expect(useQueueStore.getState().playPrev()).toBeNull()
+      expect(useQueueStore.getState().currentIndex).toBe(0)
+    })
+
+    it('playPrev 返回上一首并回退索引', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 2)
+      const prev = useQueueStore.getState().playPrev()
+      expect(prev?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+  })
+
+  describe('循环 / 单曲模式', () => {
+    it('loop 模式在末尾应回绕到首曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 2)
+      useQueueStore.getState().setQueueMode('loop')
+      const next = useQueueStore.getState().playNext()
+      expect(next?.song.id).toBe('s0')
+      expect(useQueueStore.getState().currentIndex).toBe(0)
+    })
+
+    it('single 模式应重复当前曲且索引不变', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 1)
+      useQueueStore.getState().setQueueMode('single')
+      const next = useQueueStore.getState().playNext()
+      expect(next?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+  })
+
+  describe('shuffle 随机模式边界', () => {
+    it('队列仅 1 首时 playNext 不得死循环，应返回同一首', () => {
+      useQueueStore.getState().setQueue(makeSongs(1))
+      useQueueStore.getState().setQueueMode('shuffle')
+      // 连续调用多次，验证不会卡死且行为稳定
+      for (let i = 0; i < 5; i++) {
+        const next = useQueueStore.getState().playNext()
+        expect(next?.song.id).toBe('s0')
+        expect(useQueueStore.getState().currentIndex).toBe(0)
+      }
+    })
+
+    it('单曲队列在顺序模式下到末尾应明确结束（返回 null）', () => {
+      useQueueStore.getState().setQueue(makeSongs(1))
+      expect(useQueueStore.getState().playNext()).toBeNull()
+    })
+
+    it('随机选曲必须排除当前索引（多次随机均不重复选到当前曲）', () => {
+      useQueueStore.getState().setQueue(makeSongs(5))
+      useQueueStore.getState().setQueueMode('shuffle')
+      for (let i = 0; i < 300; i++) {
+        const before = useQueueStore.getState().currentIndex
+        useQueueStore.getState().playNext()
+        expect(useQueueStore.getState().currentIndex).not.toBe(before)
+      }
+    })
+
+    it('Math.random 取最小边界时选中当前索引的下一首', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0)
+      useQueueStore.getState().setQueue(makeSongs(5), 2)
+      useQueueStore.getState().setQueueMode('shuffle')
+      const next = useQueueStore.getState().playNext()
+      expect(next?.song.id).toBe('s3')
+      expect(useQueueStore.getState().currentIndex).toBe(3)
+    })
+
+    it('Math.random 接近上界时应回绕且仍不等于当前索引', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.999999)
+      useQueueStore.getState().setQueue(makeSongs(5), 4)
+      useQueueStore.getState().setQueueMode('shuffle')
+      const next = useQueueStore.getState().playNext()
+      // (4 + 1 + 4) % 5 = 4 的前一首 => 索引 3
+      expect(useQueueStore.getState().currentIndex).toBe(3)
+      expect(next?.song.id).toBe('s3')
+    })
+
+    it('peekNext 只读预览，同样不得预览到当前曲且不推进索引', () => {
+      useQueueStore.getState().setQueue(makeSongs(4), 1)
+      useQueueStore.getState().setQueueMode('shuffle')
+      for (let i = 0; i < 100; i++) {
+        const peeked = useQueueStore.getState().peekNext()
+        expect(peeked?.song.id).not.toBe('s1')
+      }
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+  })
+
+  describe('播放历史', () => {
+    it('历史上限为 50 条，超出后丢弃最旧记录', () => {
+      useQueueStore.getState().setQueue(makeSongs(60))
+      useQueueStore.getState().setQueueMode('loop')
+      for (let i = 0; i < 60; i++) {
+        useQueueStore.getState().playNext()
+      }
+      const { history } = useQueueStore.getState()
+      expect(history).toHaveLength(50)
+      // 共推入 60 条（s0..s59），保留最后 50 条 => s10..s59
+      expect(history[0].song.id).toBe('s10')
+      expect(history[49].song.id).toBe('s59')
+    })
+
+    it('shuffle 模式下 playPrev 回溯真实播放历史，而非线性回退', () => {
+      useQueueStore.getState().setQueue(makeSongs(5))
+      useQueueStore.getState().setQueueMode('shuffle')
+      // Math.random=0.999999 => (0+1+3)%5 = 4，从 s0 跳到 s4
+      vi.spyOn(Math, 'random').mockReturnValue(0.999999)
+      useQueueStore.getState().playNext()
+      expect(useQueueStore.getState().currentIndex).toBe(4)
+      expect(useQueueStore.getState().history.map((i) => i.song.id)).toEqual(['s0'])
+
+      const prev = useQueueStore.getState().playPrev()
+      // 线性回退会得到 s3；正确行为应回到历史栈顶 s0，并弹出该历史
+      expect(prev?.song.id).toBe('s0')
+      expect(useQueueStore.getState().currentIndex).toBe(0)
+      expect(useQueueStore.getState().history).toEqual([])
+    })
+
+    it('peekPrev 与 playPrev 一致：优先预览历史栈顶且不改动状态', () => {
+      useQueueStore.getState().setQueue(makeSongs(5))
+      useQueueStore.getState().setQueueMode('shuffle')
+      vi.spyOn(Math, 'random').mockReturnValue(0.999999)
+      useQueueStore.getState().playNext() // -> 索引 4，历史 [s0]
+
+      const peeked = useQueueStore.getState().peekPrev()
+      expect(peeked?.song.id).toBe('s0')
+      expect(useQueueStore.getState().currentIndex).toBe(4) // 未推进
+      expect(useQueueStore.getState().history).toHaveLength(1) // 未弹出
+    })
+
+    it('clearHistory 清空历史', () => {
+      useQueueStore.getState().setQueue(makeSongs(3))
+      useQueueStore.getState().playNext()
+      expect(useQueueStore.getState().history).toHaveLength(1)
+      useQueueStore.getState().clearHistory()
+      expect(useQueueStore.getState().history).toEqual([])
+    })
+  })
+
+  describe('队列增删改', () => {
+    it('addToQueue 默认追加到末尾', () => {
+      useQueueStore.getState().setQueue(makeSongs(2))
+      useQueueStore.getState().addToQueue(makeSong('x'))
+      expect(useQueueStore.getState().items.map((i) => i.song.id)).toEqual(['s0', 's1', 'x'])
+    })
+
+    it('addToQueue 指定 afterIndex 时插入其后', () => {
+      useQueueStore.getState().setQueue(makeSongs(3))
+      useQueueStore.getState().addToQueue(makeSong('x'), 0)
+      expect(useQueueStore.getState().items.map((i) => i.song.id)).toEqual(['s0', 'x', 's1', 's2'])
+    })
+
+    it('removeFromQueue 移除元素并修正当前索引', () => {
+      useQueueStore.getState().setQueue(makeSongs(4), 3)
+      useQueueStore.getState().removeFromQueue(0)
+      const s = useQueueStore.getState()
+      expect(s.items.map((i) => i.song.id)).toEqual(['s1', 's2', 's3'])
+      expect(s.currentIndex).toBe(2)
+    })
+
+    it('moveInQueue 交换位置并跟随当前曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().moveInQueue(0, 2)
+      const s = useQueueStore.getState()
+      expect(s.items.map((i) => i.song.id)).toEqual(['s1', 's0', 's2'])
+      expect(s.currentIndex).toBe(1)
+    })
+  })
+
+  describe('playPrev 无历史时按模式回退', () => {
+    it('loop 模式在首曲可回绕到末曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().setQueueMode('loop')
+      const prev = useQueueStore.getState().playPrev()
+      expect(prev?.song.id).toBe('s2')
+      expect(useQueueStore.getState().currentIndex).toBe(2)
+    })
+
+    it('single 模式重播当前曲且索引不变', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 1)
+      useQueueStore.getState().setQueueMode('single')
+      const prev = useQueueStore.getState().playPrev()
+      expect(prev?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('历史栈顶歌曲已被移出队列时，忽略失效历史并按模式回退', () => {
+      useQueueStore.getState().setQueue(makeSongs(4))
+      useQueueStore.getState().playNext() // 索引 1，历史 [s0]
+      useQueueStore.getState().playNext() // 索引 2，历史 [s0, s1]
+      useQueueStore.getState().removeFromQueue(1) // 移除 s1，队列变为 [s0, s2, s3]，索引 2 -> 1
+      const prev = useQueueStore.getState().playPrev()
+      // 历史栈顶 s1 已不在队列，顺序模式应回退到索引 0 的 s0
+      expect(prev?.song.id).toBe('s0')
+      expect(useQueueStore.getState().currentIndex).toBe(0)
+    })
+  })
+
+  describe('持久化模式的运行期校验', () => {
+    /** 写入一条 zustand persist 形状的持久化数据 */
+    function seedPersisted(payload: unknown): void {
+      localStorage.setItem('qingyan-queue', JSON.stringify(payload))
+    }
+
+    it('持久化中的非法模式在 rehydrate 时回退为 sequential', async () => {
+      seedPersisted({ state: { mode: 'bogus' }, version: 0 })
+      await useQueueStore.persist.rehydrate()
+      expect(useQueueStore.getState().mode).toBe('sequential')
+    })
+
+    it('持久化中的合法模式在 rehydrate 时原样保留', async () => {
+      seedPersisted({ state: { mode: 'shuffle' }, version: 0 })
+      await useQueueStore.persist.rehydrate()
+      expect(useQueueStore.getState().mode).toBe('shuffle')
+    })
+
+    it('持久化数据缺少 mode 时保持当前值，不被置空', async () => {
+      seedPersisted({ state: {}, version: 0 })
+      await useQueueStore.persist.rehydrate()
+      expect(useQueueStore.getState().mode).toBe('sequential')
+    })
+  })
+})
