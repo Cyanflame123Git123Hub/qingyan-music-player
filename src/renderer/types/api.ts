@@ -3,6 +3,7 @@
  */
 
 import type { Song, ValidationResult, LibrarySnapshotInput } from './base'
+import type { RealtimeWatcherConfig } from './governance'
 
 /**
  * fs:stat-files 单条结果（A3 文件指纹 + 存在性）。
@@ -72,6 +73,8 @@ export interface ElectronAPI {
   /** 批量检查音频文件是否存在，返回 Map<原路径, { 是否存在, mtimeMs, size }>（A3 变更检测 / 清理残留用） */
   statFiles: (paths: string[]) => Promise<Map<string, FileStatEntry>>
   readAudioHeader: (filePath: string, bytes?: number) => Promise<ArrayBuffer | null>
+  /** 读取音频文件全部字节（ArrayBuffer），供构造 Blob objectURL 同源播放；越权/失败返回 null */
+  readAudioFile: (filePath: string) => Promise<ArrayBuffer | null>
   readLyricFile: (filePath: string) => Promise<string | null>
   /**
    * 监听文件系统变更（chokidar 主进程监控广播）。
@@ -79,8 +82,22 @@ export interface ElectronAPI {
    * 返回清理函数。
    */
   onFsChanged: (
-    callback: (payload: { added: string[]; removed: string[]; changed: string[] }) => void
+    callback: (payload: {
+      added: string[]
+      removed: string[]
+      changed: string[]
+      /** 主进程最早检测到事件的时间（epoch ms） */
+      detectedAt: number
+      /** 主进程广播时间（epoch ms） */
+      emittedAt: number
+    }) => void
   ) => () => void
+
+  /**
+   * 数据治理：下发实时采集参数（去抖窗口 / 写入稳定阈值 / 单批上限）。
+   * 主进程会再次夹紧并返回实际生效值。
+   */
+  configureRealtimeSync: (config: RealtimeWatcherConfig) => Promise<RealtimeWatcherConfig>
 
   // ===== 数据一致性定时巡检（D6）=====
   /**

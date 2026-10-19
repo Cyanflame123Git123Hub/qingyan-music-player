@@ -159,6 +159,30 @@ function buildManualAudio(): void {
     get buffered() {
       return state.buffered
     }
+    get oncanplaythrough() {
+      return state.oncanplaythrough
+    }
+    set oncanplaythrough(handler: (() => void) | null) {
+      state.oncanplaythrough = handler
+    }
+    get oncanplay() {
+      return state.oncanplay
+    }
+    set oncanplay(handler: (() => void) | null) {
+      state.oncanplay = handler
+    }
+    get onloadedmetadata() {
+      return state.onloadedmetadata
+    }
+    set onloadedmetadata(handler: (() => void) | null) {
+      state.onloadedmetadata = handler
+    }
+    get onerror() {
+      return state.onerror
+    }
+    set onerror(handler: (() => void) | null) {
+      state.onerror = handler
+    }
     addEventListener(...args: unknown[]) {
       state.addEventListener(...(args as [string, () => void]))
     }

@@ -51,6 +51,7 @@ const windowList = vi.hoisted(() => ({ list: [] as unknown[] }))
 /** 日志替身（避免真实 console.warn 在测试中产生噪音） */
 const runtimeSpies = vi.hoisted(() => ({
   warn: vi.fn(),
+  err: vi.fn(),
   log: vi.fn(),
   getTrayIconPath: vi.fn((name: string) => `/tray/${name}`),
 }))
@@ -96,11 +97,13 @@ vi.mock('@main/windows', () => ({
 
 vi.mock('@main/runtime', () => ({
   warn: runtimeSpies.warn,
+  err: runtimeSpies.err,
   log: runtimeSpies.log,
   getTrayIconPath: runtimeSpies.getTrayIconPath,
 }))
 
 import { registerIPCHandlers } from '@main/ipc'
+import { getRealtimeConfig, resetRealtimeConfig } from '@main/realtime-config'
 import { dialog } from 'electron'
 
 /** 触发某个已注册的 handle 型处理器 */
@@ -275,6 +278,31 @@ describe('文件系统', () => {
     expect(pathAuth.authorizeDir).not.toHaveBeenCalled()
   })
 
+  it('data:configure-realtime 对不可信参数再次夹紧并写入主进程配置', async () => {
+    resetRealtimeConfig()
+    try {
+      const applied = (await invoke('data:configure-realtime', {
+        enabled: true,
+        debounceMs: 999,
+        stabilityThresholdMs: 999,
+        pollIntervalMs: 1,
+        maxBatch: 0,
+      })) as {
+        debounceMs: number
+        stabilityThresholdMs: number
+        pollIntervalMs: number
+        maxBatch: number
+      }
+      expect(applied.debounceMs).toBe(80)
+      expect(applied.debounceMs + applied.stabilityThresholdMs).toBeLessThanOrEqual(90)
+      expect(applied.pollIntervalMs).toBe(10)
+      expect(applied.maxBatch).toBe(1)
+      expect(getRealtimeConfig()).toMatchObject(applied)
+    } finally {
+      resetRealtimeConfig()
+    }
+  })
+
   it('fs:open-files 取消时返回空数组', async () => {
     state.mainWindow = makeWindow() as never
     vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: true, filePaths: [] } as never)
@@ -389,7 +417,7 @@ describe('曲库快照导出（D7）', () => {
       filePath: join(tmpdir(), 'no-such-dir-xyz', 'out.json'),
     } as never)
     expect(await invoke('library:export-snapshot', { songs: [] })).toBeNull()
-    expect(runtimeSpies.warn).toHaveBeenCalled()
+    expect(runtimeSpies.err).toHaveBeenCalled()
   })
 })
 

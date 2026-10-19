@@ -79,6 +79,11 @@ pnpm dev
 
 # 构建
 pnpm build
+# Windows 安装包（release/）
+pnpm build:win
+
+# 代码签名 / SmartScreen 说明见 docs/SIGNING.md
+# 未配置 CSC_LINK 时产物为未签名版本，SmartScreen 会提示“发布者未知”
 
 # 测试
 pnpm test          # 运行所有测试

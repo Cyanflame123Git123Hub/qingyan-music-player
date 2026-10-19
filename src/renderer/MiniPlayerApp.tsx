@@ -152,10 +152,10 @@ export function MiniPlayerApp() {
           borderRadius: 14,
           // 拖拽时阴影明显增强（浮起感）
           boxShadow: isDragging
-            ? '0 16px 56px var(--scrim), 0 0 0 1px var(--accent-glow), 0 0 30px var(--accent-light), inset 0 1px 0 rgba(255,255,255,0.08)'
+            ? '0 16px 56px var(--scrim), 0 0 0 1px var(--accent-glow), 0 0 30px var(--accent-light), inset 0 1px 0 var(--inset-highlight)'
             : expanded
-              ? '0 8px 40px var(--scrim), 0 0 0 1px var(--accent-glow), inset 0 1px 0 rgba(255,255,255,0.06)'
-              : '0 4px 24px var(--scrim), inset 0 1px 0 rgba(255,255,255,0.06)',
+              ? '0 8px 40px var(--scrim), 0 0 0 1px var(--accent-glow), inset 0 1px 0 var(--inset-highlight)'
+              : '0 4px 24px var(--scrim), inset 0 1px 0 var(--inset-highlight)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

@@ -14,6 +14,8 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useGovernanceStore, _resetGovernanceScheduler } from '@/stores/governanceStore'
+import { requestChangeCleanup } from '@/services/governance/triggers'
 import { err } from '@/utils/helpers'
 import { PluginManager } from '@/plugins/PluginManager'
 import { registerBuiltinPlugins } from '@/plugins/registry'
@@ -118,6 +120,8 @@ export function App() {
 
     // 只恢复用户上次启用的插件，而不是无条件启用所有已注册插件
     void pm.restoreEnabled()
+    // 数据治理：加载配置、注册变更触发处理器、启动周期检测
+    void useGovernanceStore.getState().init()
     loadLibrary()
       .then(async () => {
         // F1：启动后自动清理孤儿条目（磁盘文件已改名/删除的残留歌曲）
@@ -128,6 +132,8 @@ export function App() {
         // A4：启动时运行一次数据一致性校验（孤儿已在上一步清理，此处主要检出
         // 元数据缺失 / 重复 / 时长过期 / 封面失效等问题）
         await useLibraryStore.getState().validateLibrary()
+        // 数据治理：启动清理（延迟到首帧渲染完成后，避免与列表挂载争抢主线程）
+        void useGovernanceStore.getState().startupCleanup()
       })
       .catch((e) => err('[App] loadLibrary 失败:', e))
 
@@ -181,7 +187,16 @@ export function App() {
     const cleanupFsChanged = window.electronAPI.onFsChanged((payload) => {
       void (async () => {
         try {
-          await useLibraryStore.getState().handleFsChanged(payload)
+          const result = await useLibraryStore.getState().handleFsChanged(payload)
+          // 可观测性钩子：把“结构刷新完成”的时刻暴露给 E2E / 诊断工具，
+          // 用于计算 detectedAt → 渲染数据源刷新的真实端到端延迟。
+          window.dispatchEvent(
+            new CustomEvent('qy:fs-applied', {
+              detail: { ...payload, result, appliedAt: Date.now() },
+            }),
+          )
+          // 变更触发式校验：清理失效引用 / 重复条目（受冷却窗口与配置开关约束）
+          requestChangeCleanup('fs-change')
         } catch (e) {
           err('[App] handleFsChanged 失败:', e)
         }
@@ -220,6 +235,7 @@ export function App() {
       cleanupFsChanged()
       cleanupInspectRun()
       cleanupInspectAlert()
+      _resetGovernanceScheduler()
       destroyAudio()
     }
   }, [])

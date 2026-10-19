@@ -10,6 +10,16 @@ import type { Song, Artist, Album, ValidationIssue, ValidationResult } from '@/t
 import { inferLyricPath } from '@/utils/inferLyricPath'
 import { toMediaUrl } from '@/utils/helpers'
 import { parseAudioHeader } from '@/parsers/Id3Parser'
+import {
+  DURATION_TOLERANCE_SEC,
+  deduplicateSongs,
+  findDuplicateSongs,
+  isDuplicateSong,
+} from '@/utils/songIdentity'
+import { assertEntityVersion, entityMutex, entityVersion } from '@/services/governance/versioning'
+
+// 保持 MusicLibrary 既有的公开 API：去重判定与工具供测试 / 治理引擎共用同一实现
+export { DURATION_TOLERANCE_SEC, deduplicateSongs, isDuplicateSong }
 
 // ============================================================================
 // Database Schema
@@ -124,6 +134,7 @@ export class MusicLibrary {
             albumId: withKey.albumId,
             searchKey: withKey.searchKey ?? cur.searchKey,
             updatedAt: withKey.updatedAt,
+            version: entityVersion(cur) + 1,
           }
           updatedSongs.push(merged)
         } else {
@@ -134,11 +145,12 @@ export class MusicLibrary {
               merged[key] = withKey[key]
             }
           }
+          merged.version = entityVersion(cur) + 1
           updatedSongs.push(merged as unknown as Song)
         }
         updated++
       } else {
-        newSongs.push(withKey)
+        newSongs.push({ ...withKey, version: entityVersion(withKey) })
         added++
       }
     }
@@ -157,20 +169,36 @@ export class MusicLibrary {
 
   /**
    * 批量删除歌曲条目（磁盘文件已不存在时的残留清理）。
-   * 传入要删除的歌曲 id 列表，在单个事务内批量移除，
-   * 返回实际删除的条目数。不存在的 id 静默忽略。
+   * 兼容入口：不带版本快照，等价于 removeStaleSongsVersioned(ids)。
    */
   async removeStaleSongs(ids: string[]): Promise<number> {
+    return this.removeStaleSongsVersioned(ids)
+  }
+
+  /**
+   * 带版本快照的批量删除（数据治理 / 文件变更严格路径）。
+   * @param expectedVersions 提供时逐条 CAS 校验，任一版本不一致即抛
+   *   VersionConflictError（不删除任何条目）。
+   */
+  async removeStaleSongsVersioned(
+    ids: string[],
+    expectedVersions?: Map<string, number>,
+  ): Promise<number> {
     if (ids.length === 0) return 0
     let removed = 0
     await this.db.transaction('rw', this.db.songs, async () => {
-      for (const id of ids) {
-        // 先确认条目存在再删除，计数只有实际被删的条目
-        const existing = await this.db.songs.get(id)
-        if (existing) {
-          await this.db.songs.delete(id)
-          removed++
-        }
+      const existing = await this.db.songs.bulkGet(ids)
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i]
+        const cur = existing[i]
+        if (!cur) continue
+        const expected = expectedVersions?.get(id)
+        assertEntityVersion('song', id, expected, entityVersion(cur))
+      }
+      for (let i = 0; i < ids.length; i++) {
+        if (!existing[i]) continue
+        await this.db.songs.delete(ids[i])
+        removed++
       }
     })
     return removed
@@ -256,9 +284,63 @@ export class MusicLibrary {
     return { artists, albums }
   }
 
-  async updateSong(id: string, updates: Partial<Song>): Promise<void> {
+  /**
+   * 更新单首歌曲（带版本号 CAS）。
+   *
+   * @param expectedVersion 调用方读取到的版本；不匹配即抛 VersionConflictError。
+   *   所有用户编辑、清理回滚均走此入口，配合 KeyedMutex 串行化，
+   *   避免同一进程内并发读改写导致丢更新。
+   */
+  async updateSong(
+    id: string,
+    updates: Partial<Song>,
+    expectedVersion?: number,
+  ): Promise<void> {
     await this.init()
-    await this.db.songs.update(id, updates)
+    await entityMutex.run(`song:${id}`, async () => {
+      await this.db.transaction('rw', this.db.songs, async () => {
+        const current = await this.db.songs.get(id)
+        if (!current) return
+        const actual = entityVersion(current)
+        assertEntityVersion('song', id, expectedVersion, actual)
+        await this.db.songs.update(id, {
+          ...updates,
+          version: actual + 1,
+          updatedAt: updates.updatedAt ?? Date.now(),
+        })
+      })
+    })
+  }
+
+  /**
+   * 批量清空封面字段（保留歌曲本身）。
+   * 用于"封面文件不存在"的脏数据清理；逐条 CAS 校验，冲突即中止整个事务。
+   */
+  async clearSongCovers(items: Array<{ songId: string; version: number }>): Promise<number> {
+    if (items.length === 0) return 0
+    await this.init()
+    return entityMutex.run('song:covers', async () => {
+      let cleared = 0
+      await this.db.transaction('rw', this.db.songs, async () => {
+        const existing = await this.db.songs.bulkGet(items.map((item) => item.songId))
+        for (let i = 0; i < items.length; i++) {
+          const cur = existing[i]
+          if (!cur) continue
+          assertEntityVersion('song', items[i].songId, items[i].version, entityVersion(cur))
+        }
+        for (let i = 0; i < items.length; i++) {
+          const cur = existing[i]
+          if (!cur) continue
+          await this.db.songs.update(items[i].songId, {
+            cover: '',
+            version: entityVersion(cur) + 1,
+            updatedAt: Date.now(),
+          })
+          cleared++
+        }
+      })
+      return cleared
+    })
   }
 
   async searchSongs(query: string): Promise<Song[]> {
@@ -301,7 +383,27 @@ export class MusicLibrary {
     onFallback?: (fallbackCount: number, total: number) => void,
   ): Promise<Song[]> {
     // 1) 先用文件名推断（同步，保证基本可用）
-    const songs: Song[] = paths.map((path) => {
+    const songs = MusicLibrary.inferSongsFromPaths(paths)
+
+    // 2) 异步补全 ID3 标签（真实 title/artist/album/year/genre）
+    await MusicLibrary.enrichWithId3Tags(songs, onProgress, onFallback)
+
+    // 3) ID3 补全后重算 searchKey（title/artist/album 可能已被覆盖）
+    for (const s of songs) {
+      s.searchKey = generateSearchKey(s.title, s.artist, s.album)
+    }
+
+    return songs
+  }
+
+  /**
+   * 仅按文件名同步推断 Song（不读 ID3）。
+   *
+   * 用途：文件系统新增事件要求 100ms 内可见。主流程先用本方法生成占位条目
+   * 立即写入渲染数据源，再由 songsFromPaths 异步补全标签后替换。
+   */
+  static inferSongsFromPaths(paths: string[]): Song[] {
+    return paths.map((path) => {
       const nameOnly = basenameNoExt(path)
       const folder = path.split(/[\\/]/).slice(0, -1).join('/')
       const dashMatch = nameOnly.match(/^(.+?)\s+-\s+(.+)$/)
@@ -319,18 +421,9 @@ export class MusicLibrary {
         _folder: folder,
         // M3：生成检索键（小写拼接），enrichWithId3Tags 覆盖 title/artist/album 后会重算
         searchKey: generateSearchKey(nameOnly, artist, nameOnly),
+        version: 1,
       }
     })
-
-    // 2) 异步补全 ID3 标签（真实 title/artist/album/year/genre）
-    await MusicLibrary.enrichWithId3Tags(songs, onProgress, onFallback)
-
-    // 3) ID3 补全后重算 searchKey（title/artist/album 可能已被覆盖）
-    for (const s of songs) {
-      s.searchKey = generateSearchKey(s.title, s.artist, s.album)
-    }
-
-    return songs
   }
 
   /**
@@ -505,12 +598,8 @@ export class MusicLibrary {
    */
   async removeDuplicates(): Promise<Song[]> {
     const all = await this.db.songs.toArray()
-    // 按 addedAt 升序排序，确保保留的是最早添加的条目
-    const sorted = [...all].sort((a, b) => a.addedAt - b.addedAt)
-    const kept = deduplicateSongs(sorted)
-    // deduplicateSongs 推入的是 all 中同一组对象引用，基于引用 O(n) 查找
-    const keptSet = new Set(kept)
-    const removed = all.filter((s) => !keptSet.has(s))
+    // 与治理引擎共用 findDuplicateSongs：保留最早添加的条目
+    const removed = findDuplicateSongs(all)
     if (removed.length === 0) return []
     await this.db.transaction('rw', this.db.songs, async () => {
       for (const s of removed) {
@@ -650,49 +739,6 @@ export function generateSafeId(path: string): string {
  */
 export function generateSearchKey(title: string, artist: string, album: string): string {
   return `${title} ${artist} ${album}`.toLowerCase().trim()
-}
-
-/** 时长匹配容差（秒）：两个时长差值 ≤ 此值视为相同时长 */
-export const DURATION_TOLERANCE_SEC = 1
-
-/**
- * 判断两首歌曲是否为重复（名称 + 时长 双维度匹配）。
- *
- * 匹配条件（同时满足）：
- * 1. 歌曲名称相同（忽略大小写与首尾空白）
- * 2. 时长相同（差值 ≤ DURATION_TOLERANCE_SEC）
- *
- * 注意：不要求艺术家相同——同一歌曲可能由不同歌手翻唱，名称+时长一致即视为重复。
- * 双方 duration 均为 0（未探测到时长）时不判定为重复，保留两者。
- */
-export function isDuplicateSong(a: Song, b: Song): boolean {
-  if (a.title.trim().toLowerCase() !== b.title.trim().toLowerCase()) return false
-  const da = a.duration, db = b.duration
-  // 双方均未探测到时长（duration === 0）→ 无法区分，保留两者
-  if (da === 0 && db === 0) return false
-  // 至少一方有有效时长时，必须差值在容差范围内
-  if (da === 0 || db === 0) return false
-  return Math.abs(da - db) <= DURATION_TOLERANCE_SEC
-}
-
-/**
- * 对歌曲数组进行双维度去重（名称 + 时长）。
- * 保留每组重复中首个出现的条目（最早 addedAt），跳过后续重复。
- * 返回去重后的数组，调用方据此删除 IndexedDB / 内存 Map 中多余的条目。
- */
-export function deduplicateSongs(songs: Song[]): Song[] {
-  const kept: Song[] = []
-  for (const s of songs) {
-    let isDup = false
-    for (const keptSong of kept) {
-      if (isDuplicateSong(s, keptSong)) {
-        isDup = true
-        break
-      }
-    }
-    if (!isDup) kept.push(s)
-  }
-  return kept
 }
 
 export default MusicLibrary

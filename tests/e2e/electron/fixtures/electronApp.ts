@@ -82,6 +82,10 @@ function buildLaunchEnv(userDataDir: string): Record<string, string> {
   }
   // 指向 dist 根目录：主进程会拼出 file://<dist>/src/renderer/<file>
   env.VITE_DEV_SERVER_URL = pathToFileURL(join(PROJECT_ROOT, 'dist')).href
+  // 某些宿主 / CI 环境会设置 ELECTRON_RUN_AS_NODE=1；此时 electron.exe 以纯 Node
+  // 运行，会把 Playwright 注入的 --remote-debugging-port 当成非法参数而启动失败。
+  // E2E 必须运行真正的 Electron 主进程，这里显式移除该变量。
+  delete env.ELECTRON_RUN_AS_NODE
   // Electron 层 userData 重定向：主进程 ready 前 setPath('userData')，使 DevToolsActivePort、
   // GPU ShaderCache、mini-pos.json 等全部写入收敛到本目录（与 --user-data-dir 双通道隔离）
   env.QYMP_E2E_USER_DATA_DIR = userDataDir
@@ -116,7 +120,14 @@ export async function launchElectronApp(): Promise<ElectronApplication> {
     // 2) QYMP_E2E_USER_DATA_DIR 让主进程 ready 前 setPath('userData')，隔离 DevToolsActivePort、
     //    GPU ShaderCache、mini-pos.json 等 Electron 层写入，同时避免受限运行环境（沙箱）
     //    拦截 %APPDATA% 写入导致主进程无法启动
-    args: ['.', `--user-data-dir=${userDataDir}`],
+    args: [
+      '.',
+      `--user-data-dir=${userDataDir}`,
+      // 受限宿主 / 无 GPU 的 CI 环境：Electron 默认沙箱与 GPU 初始化可能直接崩溃
+      // （Windows 上表现为 0x80000003）。E2E 只断言窗口与 IPC，不需要 GPU。
+      '--no-sandbox',
+      '--disable-gpu',
+    ],
     cwd: PROJECT_ROOT,
     env: buildLaunchEnv(userDataDir),
   })

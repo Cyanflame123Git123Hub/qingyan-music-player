@@ -106,17 +106,35 @@ const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
 const outputDir = `build-${timestamp}`
 
 // 5. electron-builder 打包（离线：electronDist 指向本地 zip，绕过网络下载）
-const env = {
-  ...process.env,
-  USE_SYSTEM_SIGNCODE: 'true',
+//
+// 签名策略：
+// - 未提供证书：signExecutable=false（保留 icon/版本元数据编辑，仅跳过代码签名）
+// - 提供 CSC_LINK / WIN_CSC_LINK / CSC_KEY_PASSWORD / Azure 凭据：
+//   自动启用签名，并要求更新包校验签名
+const signingConfigured = Boolean(
+  process.env.CSC_LINK ||
+    process.env.WIN_CSC_LINK ||
+    process.env.CSC_KEY_PASSWORD ||
+    process.env.WIN_CSC_KEY_PASSWORD ||
+    process.env.AZURE_TENANT_ID
+)
+const signingArgs = signingConfigured
+  ? '--config.win.signExecutable=true --config.win.verifyUpdateCodeSignature=true'
+  : '--config.win.signExecutable=false'
+if (signingConfigured) {
+  console.log('\n🔐 检测到签名凭据：启用代码签名（安装包 + 主程序）')
+  console.log('   证书来源：CSC_LINK / WIN_CSC_LINK / Azure Trusted Signing')
+} else {
+  console.log('\n⚠️  未配置代码签名证书：本次产物为未签名版本')
+  console.log('   Windows SmartScreen 会显示“发布者未知”；发行前请配置 CSC_LINK 后重新构建')
 }
 
 try {
-  const cmd = `npx electron-builder --win --config.directories.output=${outputDir} --config.electronDist="${electronDist}" --publish=never`
+  const cmd = `npx electron-builder --win --config.directories.output=${outputDir} --config.electronDist="${electronDist}" ${signingArgs} --publish=never`
   console.log(`\n🔨 Building to: ${path.join(projectRoot, outputDir)}`)
   execSync(cmd, {
     cwd: projectRoot,
-    env,
+    env: process.env,
     stdio: 'inherit',
     timeout: 600000,
   })

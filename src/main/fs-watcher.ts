@@ -19,6 +19,7 @@ import { existsSync } from 'fs'
 import { BrowserWindow } from 'electron'
 import { getWatchableRoots, isPathInAllowedRoot } from './path-auth'
 import { log, err } from './runtime'
+import { getRealtimeConfig } from './realtime-config'
 
 /** 音频文件扩展名白名单（与 fs:scan-audio-files 通道保持一致） */
 const AUDIO_EXTS = new Set([
@@ -34,14 +35,13 @@ export interface FsChangedPayload {
   removed: string[]
   /** 内容变更的文件路径（同文件 change 事件） */
   changed: string[]
+  /** 最早事件被检测到的时间（epoch ms），用于渲染侧端到端 100ms 度量 */
+  detectedAt: number
+  /** 本次广播时间（epoch ms） */
+  emittedAt: number
 }
 
 type FsChangeType = 'add' | 'addDir' | 'change' | 'unlink' | 'unlinkDir'
-
-/** 去抖窗口：同窗口内事件合并为一次广播 */
-const WATCH_DEBOUNCE_MS = 200
-/** 单次广播每类事件上限，防止大目录风暴 */
-const MAX_EVENT_BATCH = 200
 
 /** 当前活跃 watcher 实例（null = 未启用） */
 let watcher: FSWatcher | null = null
@@ -53,6 +53,8 @@ let debounceTimer: ReturnType<typeof setTimeout> | null = null
  * unlink→add 会合并为"无变化"；unlink 单独则记为删除）。
  */
 let pendingEvents: Map<string, Set<FsChangeType>> = new Map()
+/** 每个路径最早事件时间，用于度量采集侧延迟 */
+let pendingFirstEventAt = new Map<string, number>()
 
 function isAudioFile(filePath: string): boolean {
   return AUDIO_EXTS.has(extname(filePath).toLowerCase())
@@ -83,6 +85,7 @@ function bufferEvent(type: FsChangeType, filePath: string): void {
     set.add(type)
   } else {
     pendingEvents.set(filePath, new Set<FsChangeType>([type]))
+    pendingFirstEventAt.set(filePath, Date.now())
   }
 }
 
@@ -90,7 +93,13 @@ function bufferEvent(type: FsChangeType, filePath: string): void {
 function flushPendingEvents(): void {
   if (pendingEvents.size === 0) return
 
-  const payload: FsChangedPayload = { added: [], removed: [], changed: [] }
+  const payload: FsChangedPayload = {
+    added: [],
+    removed: [],
+    changed: [],
+    detectedAt: 0,
+    emittedAt: 0,
+  }
   for (const [filePath, types] of pendingEvents) {
     if (!isWatchable(filePath)) continue
     // 删除优先：窗口内出现过 unlink/unlinkDir 即视为"已删除"
@@ -103,7 +112,15 @@ function flushPendingEvents(): void {
       payload.added.push(filePath)
     }
   }
+  const emittedAt = Date.now()
+  let detectedAt = emittedAt
+  for (const firstAt of pendingFirstEventAt.values()) {
+    if (firstAt > 0 && firstAt < detectedAt) detectedAt = firstAt
+  }
+  payload.detectedAt = detectedAt
+  payload.emittedAt = emittedAt
   pendingEvents = new Map()
+  pendingFirstEventAt = new Map()
 
   // 全空载荷不广播（避免无意义 IPC）
   if (
@@ -112,10 +129,13 @@ function flushPendingEvents(): void {
     payload.changed.length === 0
   ) return
 
+  const config = getRealtimeConfig()
   const batch: FsChangedPayload = {
-    added: payload.added.slice(0, MAX_EVENT_BATCH),
-    removed: payload.removed.slice(0, MAX_EVENT_BATCH),
-    changed: payload.changed.slice(0, MAX_EVENT_BATCH),
+    added: payload.added.slice(0, config.maxBatch),
+    removed: payload.removed.slice(0, config.maxBatch),
+    changed: payload.changed.slice(0, config.maxBatch),
+    detectedAt: payload.detectedAt,
+    emittedAt: payload.emittedAt,
   }
   log(
     `[FsWatcher] flush: +${batch.added.length} ~${batch.changed.length} -${batch.removed.length}`
@@ -125,13 +145,14 @@ function flushPendingEvents(): void {
   }
 }
 
-/** 启动去抖定时器（幂等） */
+/** 启动去抖定时器（幂等）：窗口长度来自可配置实时参数 */
 function scheduleFlush(): void {
   if (debounceTimer) return
+  const { debounceMs } = getRealtimeConfig()
   debounceTimer = setTimeout(() => {
     debounceTimer = null
     flushPendingEvents()
-  }, WATCH_DEBOUNCE_MS)
+  }, Math.max(0, debounceMs))
 }
 
 /**
@@ -140,6 +161,11 @@ function scheduleFlush(): void {
  */
 export function startFsWatcher(): void {
   stopFsWatcher()
+  const config = getRealtimeConfig()
+  if (!config.enabled) {
+    log('[FsWatcher] disabled by realtime config')
+    return
+  }
   const roots = getWatchableRoots().filter((r) => {
     if (!r) return false
     try {
@@ -158,10 +184,10 @@ export function startFsWatcher(): void {
     watcher = watch(roots, {
       // 启动时不回放历史事件：库已在 IndexedDB 中，回放只会造成大量无谓增量
       ignoreInitial: true,
-      // 写入完成判定：等待 100ms 内无新增写入视为完成，避免捕获中间态
+      // 写入完成判定：阈值来自可配置实时参数，与事件去抖共同受 90ms 采集预算约束
       awaitWriteFinish: {
-        stabilityThreshold: 100,
-        pollInterval: 40,
+        stabilityThreshold: config.stabilityThresholdMs,
+        pollInterval: config.pollIntervalMs,
       },
       // 忽略系统隐藏文件与常见临时文件，减少噪音
       ignored: [
@@ -212,6 +238,7 @@ export function stopFsWatcher(): void {
     debounceTimer = null
   }
   pendingEvents = new Map()
+  pendingFirstEventAt = new Map()
   if (watcher) {
     try {
       void watcher.close()

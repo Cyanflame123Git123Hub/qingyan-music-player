@@ -1,12 +1,18 @@
 /**
  * PlaylistService - 歌单数据服务
  *
- * 使用 IndexedDB (Dexie) 持久化存储歌单数据
- * 提供完整的 CRUD 操作
+ * 使用 IndexedDB (Dexie) 持久化存储歌单数据，提供完整 CRUD。
+ *
+ * 并发控制：
+ * - 每个歌单携带 version，所有写操作都接受 expectedVersion；
+ * - 读-比较-写经 entityMutex 串行化（同进程内无交错窗口）；
+ * - 版本不匹配抛 VersionConflictError，由 store 重读后重试 / 提示，
+ *   从机制上避免多端 / 多操作并发造成丢更新。
  */
 
 import Dexie, { type Table } from 'dexie'
 import type { Playlist } from '@/types/playlist'
+import { assertEntityVersion, entityMutex, entityVersion } from '@/services/governance/versioning'
 
 // ============================================================================
 // Database Schema
@@ -68,49 +74,159 @@ export class PlaylistService {
       songIds: [...initialSongIds],
       createdAt: now,
       updatedAt: now,
+      version: 1,
     }
     await this.db.playlists.add(playlist)
     return playlist
   }
 
+  /**
+   * 串行化的 CAS 读改写。
+   * @returns 更新后的歌单；歌单不存在返回 undefined
+   * @throws VersionConflictError 版本不匹配
+   */
+  private mutate(
+    id: string,
+    expectedVersion: number | undefined,
+    mutator: (current: Playlist, version: number) => Playlist,
+  ): Promise<Playlist | undefined> {
+    return entityMutex.run(`playlist:${id}`, async () => {
+      await this.init()
+      const current = await this.db.playlists.get(id)
+      if (!current) return undefined
+      const actual = entityVersion(current)
+      assertEntityVersion('playlist', id, expectedVersion, actual)
+      const next = mutator(current, actual + 1)
+      await this.db.playlists.update(id, {
+        name: next.name,
+        songIds: next.songIds,
+        updatedAt: next.updatedAt,
+        version: next.version,
+      })
+      return next
+    })
+  }
+
   // ── 更新 ──────────────────────────────────────────────────────────────────
 
-  async updateName(id: string, name: string): Promise<void> {
-    await this.db.playlists.update(id, { name, updatedAt: Date.now() })
+  async updateName(
+    id: string,
+    name: string,
+    expectedVersion?: number,
+  ): Promise<Playlist | undefined> {
+    return this.mutate(id, expectedVersion, (current, version) => ({
+      ...current,
+      name,
+      updatedAt: Date.now(),
+      version,
+    }))
   }
 
-  async updateSongList(id: string, songIds: string[]): Promise<void> {
-    await this.db.playlists.update(id, { songIds, updatedAt: Date.now() })
+  async updateSongList(
+    id: string,
+    songIds: string[],
+    expectedVersion?: number,
+  ): Promise<Playlist | undefined> {
+    return this.mutate(id, expectedVersion, (current, version) => ({
+      ...current,
+      songIds: [...songIds],
+      updatedAt: Date.now(),
+      version,
+    }))
   }
 
-  async addSong(id: string, songId: string): Promise<void> {
-    const playlist = await this.db.playlists.get(id)
-    if (!playlist) return
-    const newIds = playlist.songIds.includes(songId) ? playlist.songIds : [...playlist.songIds, songId]
-    await this.db.playlists.update(id, { songIds: newIds, updatedAt: Date.now() })
+  async addSong(
+    id: string,
+    songId: string,
+    expectedVersion?: number,
+  ): Promise<Playlist | undefined> {
+    return this.mutate(id, expectedVersion, (current, version) => ({
+      ...current,
+      songIds: current.songIds.includes(songId)
+        ? current.songIds
+        : [...current.songIds, songId],
+      updatedAt: Date.now(),
+      version,
+    }))
   }
 
-  async removeSong(id: string, songId: string): Promise<void> {
-    const playlist = await this.db.playlists.get(id)
-    if (!playlist) return
-    await this.db.playlists.update(id, { songIds: playlist.songIds.filter((sid) => sid !== songId), updatedAt: Date.now() })
+  async removeSong(
+    id: string,
+    songId: string,
+    expectedVersion?: number,
+  ): Promise<Playlist | undefined> {
+    return this.mutate(id, expectedVersion, (current, version) => ({
+      ...current,
+      songIds: current.songIds.filter((sid) => sid !== songId),
+      updatedAt: Date.now(),
+      version,
+    }))
   }
 
-  async moveSong(id: string, songId: string, toIndex: number): Promise<void> {
-    const playlist = await this.db.playlists.get(id)
-    if (!playlist) return
-    const newIds = [...playlist.songIds]
-    const fromIndex = newIds.indexOf(songId)
-    if (fromIndex === -1) return
-    newIds.splice(fromIndex, 1)
-    newIds.splice(Math.min(toIndex, newIds.length), 0, songId)
-    await this.db.playlists.update(id, { songIds: newIds, updatedAt: Date.now() })
+  /**
+   * 批量移除失效歌曲引用（数据治理清理入口）。
+   * 与 removeSong 的区别：一次过滤多个 id，仍走 CAS。
+   */
+  async removeSongIds(
+    id: string,
+    songIds: string[],
+    expectedVersion?: number,
+  ): Promise<Playlist | undefined> {
+    const removeSet = new Set(songIds)
+    return this.mutate(id, expectedVersion, (current, version) => ({
+      ...current,
+      songIds: current.songIds.filter((sid) => !removeSet.has(sid)),
+      updatedAt: Date.now(),
+      version,
+    }))
+  }
+
+  async moveSong(
+    id: string,
+    songId: string,
+    toIndex: number,
+    expectedVersion?: number,
+  ): Promise<Playlist | undefined> {
+    return this.mutate(id, expectedVersion, (current, version) => {
+      const newIds = [...current.songIds]
+      const fromIndex = newIds.indexOf(songId)
+      if (fromIndex === -1) {
+        return { ...current, updatedAt: Date.now(), version }
+      }
+      newIds.splice(fromIndex, 1)
+      newIds.splice(Math.min(Math.max(0, toIndex), newIds.length), 0, songId)
+      return { ...current, songIds: newIds, updatedAt: Date.now(), version }
+    })
   }
 
   // ── 删除 ──────────────────────────────────────────────────────────────────
 
-  async delete(id: string): Promise<void> {
-    await this.db.playlists.delete(id)
+  /**
+   * 删除歌单（可选 CAS）：expectedVersion 提供时先校验版本，
+   * 避免删除一个已被其他操作修改过的歌单。
+   */
+  async delete(id: string, expectedVersion?: number): Promise<void> {
+    await entityMutex.run(`playlist:${id}`, async () => {
+      await this.init()
+      const current = await this.db.playlists.get(id)
+      if (!current) return
+      assertEntityVersion('playlist', id, expectedVersion, entityVersion(current))
+      await this.db.playlists.delete(id)
+    })
+  }
+
+  /**
+   * 恢复歌单（清理回滚入口）：以快照中的完整对象覆盖写回，保留原 version。
+   * 使用独立锁避免与正在进行的编辑交错。
+   */
+  async restore(playlists: Playlist[]): Promise<void> {
+    if (playlists.length === 0) return
+    await this.init()
+    for (const playlist of playlists) {
+      await entityMutex.run(`playlist:${playlist.id}`, async () => {
+        await this.db.playlists.put(playlist)
+      })
+    }
   }
 
   // ── 元数据 ────────────────────────────────────────────────────────────────

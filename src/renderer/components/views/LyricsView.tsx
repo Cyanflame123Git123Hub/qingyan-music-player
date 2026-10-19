@@ -8,7 +8,7 @@
  * - 纯音乐提示
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
 import { LyricSyncEngine } from '@/services/LyricSyncEngine'
 import { inferLyricPath } from '@/utils/inferLyricPath'
@@ -82,12 +82,56 @@ interface LyricLine {
   text: string
 }
 
+interface LyricLineRowProps {
+  line: LyricLine
+  index: number
+  isActive: boolean
+  isNear: boolean
+  onSeek: (time: number) => void
+  registerRef: (index: number, el: HTMLDivElement | null) => void
+}
+
+/**
+ * 单行歌词（memo）：高亮切换时只重渲染受影响的行，避免整份歌词逐行重建样式对象。
+ * onSeek / registerRef 必须是稳定引用，否则 memo 失效。
+ */
+const LyricLineRow = memo(function LyricLineRow({
+  line,
+  index,
+  isActive,
+  isNear,
+  onSeek,
+  registerRef,
+}: LyricLineRowProps) {
+  const opacity = isActive ? 1 : isNear ? 0.55 : 0.3
+  return (
+    <div
+      ref={(el) => registerRef(index, el)}
+      onClick={() => onSeek(line.time)}
+      style={{
+        fontSize: 'var(--fs-xl)',
+        lineHeight: 1.8,
+        padding: '6px 12px',
+        borderRadius: 8,
+        cursor: 'pointer',
+        color: isActive ? 'var(--accent-soft)' : 'var(--text-secondary)',
+        fontWeight: isActive ? 700 : 400,
+        transition: 'all var(--transition-slow)',
+        background: isActive ? 'var(--accent-light)' : 'transparent',
+        transform: isActive ? 'scale(1.05)' : 'scale(1)',
+        opacity,
+        textShadow: isActive ? '0 0 12px var(--accent-glow)' : 'none',
+      }}
+    >
+      {line.text || <Icon name="Music" size="xs" style={{ opacity: 0.3 }} />}
+    </div>
+  )
+})
+
 export function LyricsView() {
   const currentSong = useAudioStore((s) => s.currentSong)
   const isPlaying = useAudioStore((s) => s.isPlaying)
   const duration = useAudioStore((s) => s.duration)
-  const play = useAudioStore((s) => s.play)
-  const seek = useAudioStore((s) => s.seek)
 
   const [lines, setLines] = useState<LyricLine[]>([])
   const [currentIndex, setCurrentIndex] = useState(-1)
@@ -97,6 +141,19 @@ export function LyricsView() {
   const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map())
   /** 当前高亮行索引：与 state 同步写入 ref，供 tick 同帧比对，避免滚动滞后一帧 */
   const currentIndexRef = useRef(-1)
+
+  // 稳定引用：传给 memo 行组件，避免每次父组件渲染都使 memo 失效
+  const registerLineRef = useCallback((index: number, el: HTMLDivElement | null) => {
+    if (el) lineRefs.current.set(index, el)
+    else lineRefs.current.delete(index)
+  }, [])
+
+  const handleLineSeek = useCallback((time: number) => {
+    const store = useAudioStore.getState()
+    store.seek(time)
+    // 使用 store 实时值判断：暂停后 rAF 循环尚未销毁时闭包 isPlaying 仍为 true
+    if (!store.isPlaying) void store.play()
+  }, [])
 
   // 滚动到指定歌词行（需先于同步循环 effect 声明，供其引用）
   const scrollIntoView = useCallback((index: number) => {
@@ -202,14 +259,6 @@ export function LyricsView() {
     return () => cancelAnimationFrame(rafId)
   }, [isPlaying, lines, scrollIntoView])
 
-  const handleLineClick = (time: number) => {
-    seek(time)
-    // 播放中 seek 即可；未播放时才需要 play()。
-    // 使用 store 实时值判断（而非闭包 isPlaying）：暂停后 rAF 循环尚未被销毁时，
-    // 闭包中 isPlaying 仍为 true，play() 不会调用，点击歌词行无法恢复播放
-    if (!useAudioStore.getState().isPlaying) void play()
-  }
-
   if (!currentSong) {
     return (
       <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
@@ -267,41 +316,17 @@ export function LyricsView() {
           </div>
         ) : (
           <div style={{ maxWidth: 600, margin: '0 auto' }}>
-            {lines.map((line, idx) => {
-              const isActive = idx === currentIndex
-              const isNear = idx === currentIndex - 1 || idx === currentIndex + 1
-              const fontSize = 'var(--fs-xl)'
-              // 邻行（当前行前后各 1 行）半透明，远处行更淡；当前行 accent + 微光
-              const opacity = isActive ? 1 : isNear ? 0.55 : 0.3
-              return (
-                <div
-                  key={idx}
-                  // el 为 null 表示该行已卸载：必须删除，否则换到行数更少的歌词后，
-                  // 多出来的索引会一直持有已脱离文档的节点
-                  ref={(el) => {
-                    if (el) lineRefs.current.set(idx, el)
-                    else lineRefs.current.delete(idx)
-                  }}
-                  onClick={() => handleLineClick(line.time)}
-                  style={{
-                    fontSize,
-                    lineHeight: 1.8,
-                    padding: '6px 12px',
-                    borderRadius: 8,
-                    cursor: 'pointer',
-                    color: isActive ? 'var(--accent-soft)' : 'var(--text-secondary)',
-                    fontWeight: isActive ? 700 : 400,
-                    transition: 'all var(--transition-slow)',
-                    background: isActive ? 'var(--accent-light)' : 'transparent',
-                    transform: isActive ? 'scale(1.05)' : 'scale(1)',
-                    opacity,
-                    textShadow: isActive ? '0 0 12px var(--accent-glow)' : 'none',
-                  }}
-                >
-                  {line.text || <Icon name="Music" size="xs" style={{ opacity: 0.3 }} />}
-                </div>
-              )
-            })}
+            {lines.map((line, idx) => (
+              <LyricLineRow
+                key={idx}
+                line={line}
+                index={idx}
+                isActive={idx === currentIndex}
+                isNear={idx === currentIndex - 1 || idx === currentIndex + 1}
+                onSeek={handleLineSeek}
+                registerRef={registerLineRef}
+              />
+            ))}
           </div>
         )}
       </div>

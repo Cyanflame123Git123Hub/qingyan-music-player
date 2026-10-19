@@ -38,6 +38,9 @@
   --shadow-glass-md: 0 8px 32px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow-glass-lg: 0 16px 64px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --shadow-accent: 0 4px 20px rgba(108, 92, 231, 0.35);
+  /* 语义令牌：内高光 / 外部深阴影（组件不得硬编码 alpha 通道） */
+  --inset-highlight: rgba(255, 255, 255, 0.06);
+  --shadow-deep: rgba(0, 0, 0, 0.35);
 
   /* ── 文字（确保 ≥4.5:1 对比度） ── */
   --text-primary: #ede9fe;   /* ~13:1 vs #08081a */
@@ -142,6 +145,8 @@
   --shadow-glass-md: 0 8px 32px rgba(30, 30, 60, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.8);
   --shadow-glass-lg: 0 16px 64px rgba(30, 30, 60, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --shadow-accent: 0 4px 20px rgba(63, 81, 181, 0.20);
+  --inset-highlight: rgba(255, 255, 255, 0.80);
+  --shadow-deep: rgba(30, 30, 60, 0.18);
 
   --text-primary: #1e1e3a;
   --text-secondary: #4a4a70;

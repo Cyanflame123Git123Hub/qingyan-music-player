@@ -128,7 +128,7 @@ export function UnifiedPlayerBar() {
         display: 'flex',
         flexDirection: 'column',
         zIndex: 100,
-        boxShadow: '0 -4px 32px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.06)',
+        boxShadow: '0 -4px 32px var(--shadow-deep), inset 0 1px 0 var(--inset-highlight)',
         overflow: 'hidden',
         transition: 'height var(--transition-normal)',
       }}

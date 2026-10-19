@@ -47,8 +47,10 @@ export class LyricParser {
         const match = timeMatches[0]
         const minutes = parseInt(match[1], 10)
         const seconds = parseInt(match[2], 10)
-        const milliseconds = parseInt(match[3], 10)
-        const time = minutes * 60 + seconds + milliseconds / 1000
+        // LRC 小数位长度不固定：.5 / .50 / .500 均表示半秒，
+        // 必须按位数缩放（原实现一律 /1000，把 .50 解析成 0.05 秒）。
+        const fraction = match[3]
+        const time = minutes * 60 + seconds + parseInt(fraction, 10) / 10 ** fraction.length
         const text = trimmed.replace(/\[\d+:\d+\.\d+\]/g, '').trim()
         if (text) {
           lines.push({ time, text })

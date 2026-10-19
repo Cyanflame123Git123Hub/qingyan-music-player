@@ -5,6 +5,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ElectronAPI } from '../renderer/types/api'
 import type { Song, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
+import type { RealtimeWatcherConfig } from '../renderer/types/governance'
 
 // ============================================================================
 // 暴露给渲染进程的 API
@@ -58,22 +59,42 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('fs:stat-files', paths),
   readAudioHeader: (filePath: string, bytes?: number) =>
     ipcRenderer.invoke('fs:read-audio-header', filePath, bytes),
+  /** 读取音频文件全部字节（ArrayBuffer，供渲染侧构造 Blob objectURL 同源播放，修复 Web Audio tainted） */
+  readAudioFile: (filePath: string) =>
+    ipcRenderer.invoke('fs:read-audio-file', filePath),
 
   /**
    * 监听文件系统变更事件（chokidar 监控广播）。
-   * 主进程在已授权目录发生音频文件新增/删除/变更时，200ms 去抖后广播。
+   * 主进程在已授权目录发生音频文件新增/删除/变更时，按可配置去抖窗口聚合后广播，
+   * 载荷携带 detectedAt/emittedAt 供渲染侧校验 100ms 端到端时限。
    * 返回清理函数，调用后停止监听。
    */
   onFsChanged: (
-    callback: (payload: { added: string[]; removed: string[]; changed: string[] }) => void
+    callback: (payload: {
+      added: string[]
+      removed: string[]
+      changed: string[]
+      detectedAt: number
+      emittedAt: number
+    }) => void
   ) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
-      payload: { added: string[]; removed: string[]; changed: string[] },
+      payload: {
+        added: string[]
+        removed: string[]
+        changed: string[]
+        detectedAt: number
+        emittedAt: number
+      },
     ) => callback(payload)
     ipcRenderer.on('fs:changed', handler)
     return () => ipcRenderer.removeListener('fs:changed', handler)
   },
+
+  /** 数据治理：把实时采集参数（去抖 / 稳定阈值 / 单批上限）下发主进程 */
+  configureRealtimeSync: (config: RealtimeWatcherConfig) =>
+    ipcRenderer.invoke('data:configure-realtime', config),
 
   // ===== 数据一致性定时巡检（D6）=====
   /** 监听主进程定时巡检请求（每 30min 一次），收到后由渲染侧运行校验 */

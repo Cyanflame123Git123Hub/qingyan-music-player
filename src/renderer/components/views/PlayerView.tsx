@@ -7,12 +7,13 @@
  * - 空状态提示
  */
 
-import React, { useEffect, useState, useMemo, useRef, useDeferredValue } from 'react'
+import React, { useEffect, useState, useMemo, useRef, useLayoutEffect, useDeferredValue } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
-import { useLibraryStore } from '@/stores/libraryStore'
+import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { formatDuration } from '@/utils/helpers'
+import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
 import { SpectrumVisualizer } from './SpectrumVisualizer'
 import { Icon } from '@/components/Icon'
 
@@ -59,7 +60,10 @@ export function PlayerView() {
 
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
-  const songs = useMemo(() => Array.from(songsMap.values()), [songsMap])
+  const songs = useMemo(
+    () => Array.from(songsMap.values()).sort(compareSongsByTitle),
+    [songsMap],
+  )
   const isLoading = useLibraryStore((s) => s.isLoading)
   const loadLibrary = useLibraryStore((s) => s.loadLibrary)
   const searchQuery = useUIStore((s) => s.searchQuery)
@@ -84,6 +88,43 @@ export function PlayerView() {
       (s) => (s.searchKey ?? `${s.title} ${s.artist} ${s.album}`.toLowerCase()).includes(q)
     )
   }, [songs, deferredQuery])
+
+  // ===== 虚拟滚动：曲库上千时整表 map 会阻塞主线程数百毫秒 =====
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportHeight, setViewportHeight] = useState(0)
+  const pendingScrollTop = useRef(0)
+  const rafId = useRef<number | null>(null)
+  const hasRows = filteredSongs.length > 0
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const measure = () => setViewportHeight(el.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasRows])
+
+  useEffect(() => () => {
+    if (rafId.current !== null) cancelAnimationFrame(rafId.current)
+  }, [])
+
+  const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    pendingScrollTop.current = event.currentTarget.scrollTop
+    if (rafId.current !== null) return
+    rafId.current = requestAnimationFrame(() => {
+      rafId.current = null
+      setScrollTop(pendingScrollTop.current)
+    })
+  }
+
+  const { start, end, topPad, bottomPad } = computeVirtualWindow(
+    scrollTop,
+    viewportHeight,
+    filteredSongs.length,
+  )
 
   const handlePlay = (song: typeof currentSong) => {
     if (!song) return
@@ -126,6 +167,8 @@ export function PlayerView() {
 
       {/* 歌曲列表 */}
       <div
+        ref={scrollRef}
+        onScroll={handleScroll}
         style={{
           flex: 1,
           overflow: 'auto',
@@ -161,7 +204,13 @@ export function PlayerView() {
               </tr>
             </thead>
             <tbody>
-              {filteredSongs.map((song, idx) => {
+              {topPad > 0 && (
+                <tr style={{ height: topPad }}>
+                  <td colSpan={5} style={spacerCellStyle} />
+                </tr>
+              )}
+              {filteredSongs.slice(start, end).map((song, i) => {
+                const idx = start + i
                 const isActive = currentSong?.id === song.id
                 return (
                   <tr
@@ -169,6 +218,7 @@ export function PlayerView() {
                     onClick={() => handlePlay(song)}
                     style={{
                       ...trStyle,
+                      height: ROW_HEIGHT,
                       background: isActive ? 'var(--accent-light)' : 'transparent',
                       cursor: 'pointer',
                     }}
@@ -208,6 +258,11 @@ export function PlayerView() {
                   </tr>
                 )
               })}
+              {bottomPad > 0 && (
+                <tr style={{ height: bottomPad }}>
+                  <td colSpan={5} style={spacerCellStyle} />
+                </tr>
+              )}
             </tbody>
           </table>
         )}
@@ -228,6 +283,9 @@ const thStyle: React.CSSProperties = {
 const trStyle: React.CSSProperties = {
   transition: 'background var(--transition-fast)',
 }
+
+/** 虚拟滚动占位行单元格：不能有 padding/border，否则占位行会被撑高 */
+const spacerCellStyle: React.CSSProperties = { padding: 0, border: 'none' }
 
 const tdStyle: React.CSSProperties = {
   borderBottom: '1px solid var(--border-subtle)',

@@ -97,6 +97,19 @@ function resolveRange(rangeHeader: string | null, size: number): { start: number
   return { start, end }
 }
 
+/**
+ * CORS 响应头（P-无声/无频谱 辅助方案，仅作兜底保留）。
+ *
+ * 真正的根因修复在渲染侧：本地文件改走 Blob objectURL（同源），不再依赖
+ * local-media:// 的跨源 CORS。本 CORS 头保留用于 <audio> 直接加载
+ * local-media:// 时的兜底（readAudioFile 失败的回退路径）。
+ * 注：Chromium 不支持自定义协议的 crossOrigin='anonymous' 媒体加载，
+ * 故此头对 Web Audio taint 的解除无效，仅对未来标准协议场景保留。
+ */
+function corsHeaders(): Record<string, string> {
+  return { 'Access-Control-Allow-Origin': '*' }
+}
+
 /** app ready 之后调用：注册协议处理器 */
 export function registerMediaProtocolHandler(): void {
   protocol.handle(LOCAL_MEDIA_SCHEME, async (request) => {
@@ -104,7 +117,7 @@ export function registerMediaProtocolHandler(): void {
     // 与其它 IPC 一致：只允许读取白名单（音乐库 / 封面缓存 / 系统音乐目录）内的文件
     if (!filePath || !isPathInAllowedRoot(filePath)) {
       warn(`[Main] local-media rejected: ${request.url}`)
-      return new Response('Forbidden', { status: 403 })
+      return new Response('Forbidden', { status: 403, headers: corsHeaders() })
     }
 
     try {
@@ -114,7 +127,7 @@ export function registerMediaProtocolHandler(): void {
       if (!range) {
         return new Response('Range Not Satisfiable', {
           status: 416,
-          headers: { 'Content-Range': `bytes */${size}` },
+          headers: { 'Content-Range': `bytes */${size}`, ...corsHeaders() },
         })
       }
 
@@ -125,6 +138,8 @@ export function registerMediaProtocolHandler(): void {
         'Content-Length': String(end - start + 1),
         // 必须显式声明支持分片：Chromium 媒体栈靠它决定能否拖动进度
         'Accept-Ranges': 'bytes',
+        // 允许 Web Audio 图读取本地音频（见 corsHeaders 注释）
+        ...corsHeaders(),
       }
       if (partial) headers['Content-Range'] = `bytes ${start}-${end}/${size}`
 
@@ -137,7 +152,7 @@ export function registerMediaProtocolHandler(): void {
       })
     } catch (e) {
       warn(`[Main] local-media read failed: ${filePath} (${e})`)
-      return new Response('Not Found', { status: 404 })
+      return new Response('Not Found', { status: 404, headers: corsHeaders() })
     }
   })
 }

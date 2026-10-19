@@ -59,6 +59,26 @@ export class AudioService {
   /** 本次会话累计卡顿次数与总时长（供验收量化） */
   private _stallCount = 0
   private _stallTotalMs = 0
+  /**
+   * P-无声/无频谱 根因修复：本地音频以 Blob objectURL 同源加载。
+   * local-media:// 与页面（http dev / file prod）跨源，createMediaElementSource 后
+   * 媒体源 tainted → Web Audio 图输出 0（"MediaElementAudioSource outputs zeroes
+   * due to CORS access restrictions"），声音走 analyser→destination 链路时表现为
+   * 无声 + 无频谱双症状。blob: URL 继承页面 origin（同源），不 tainted，
+   * 频谱与声音同时恢复。每次 load 覆盖旧 URL，切歌/destroy 时 revoke 释放内存。
+   */
+  private _blobObjectUrl: string | null = null
+  /** 本地文件扩展名 → MIME（与主进程 media-protocol AUDIO_MIME 保持一致） */
+  private static readonly AUDIO_MIME: Record<string, string> = {
+    '.mp3': 'audio/mpeg',
+    '.flac': 'audio/flac',
+    '.wav': 'audio/wav',
+    '.ogg': 'audio/ogg',
+    '.opus': 'audio/ogg',
+    '.m4a': 'audio/mp4',
+    '.aac': 'audio/aac',
+    '.wma': 'audio/x-ms-wma',
+  }
   private _bufferingListeners = new Set<(buffering: boolean) => void>()
 
   // 事件订阅：每个事件可被多方订阅（store 的状态同步 + 插件的统计/恢复逻辑）
@@ -278,6 +298,34 @@ export class AudioService {
   }
 
   // ====================================================================
+  // 本地文件 → Blob objectURL（P-无声/无频谱 根因修复）
+  // ====================================================================
+
+  /**
+   * 读取本地音频文件全部字节，供构造同源 Blob objectURL。
+   *
+   * 经由主进程 IPC（fs:read-audio-file，路径白名单校验）读取，避免渲染进程
+   * 直接触碰文件。文件不存在 / 越权 / 读取失败返回 null（调用方回退 local-media://）。
+   */
+  private async _readLocalFileBytes(filePath: string): Promise<ArrayBuffer | null> {
+    const api = window.electronAPI
+    if (!api?.readAudioFile) return null
+    try {
+      return await api.readAudioFile(filePath)
+    } catch {
+      return null
+    }
+  }
+
+  /** 撤销旧的 blob objectURL（切歌 / 重载 / destroy 时调用，避免内存泄漏） */
+  private _revokeBlobUrl(): void {
+    if (this._blobObjectUrl) {
+      URL.revokeObjectURL(this._blobObjectUrl)
+      this._blobObjectUrl = null
+    }
+  }
+
+  // ====================================================================
   // 播放控制
   // ====================================================================
 
@@ -310,13 +358,42 @@ export class AudioService {
     }
 
     this._currentSong = song
-    // 远程/内存来源才开 CORS，避免 file:// 下 createMediaElementSource 触发 tainted
-    const isRemote = /^(https?|blob|data):/i.test(song.path)
-    this.audio.crossOrigin = isRemote ? 'anonymous' : null
     // 本地文件必须经 local-media:// 协议加载：dev 下页面来自 http 源，
     // 直接给 file:// 会被 Chromium 的 URL 安全校验拦下（见 src/main/media-protocol.ts）
-    this.audio.src = isRemote ? song.path : toMediaUrl(song.path)
-    this._audioSrc = this.audio.src
+    const isRemote = /^(https?|blob|data):/i.test(song.path)
+    // 远程（http/https）走 crossOrigin='anonymous'；本地走 blob:（同源，无需 CORS）
+    this.audio.crossOrigin = isRemote ? 'anonymous' : null
+    if (isRemote) {
+      // 远程 / 内存来源：直接用原 path
+      this._revokeBlobUrl()
+      this.audio.src = song.path
+      this._audioSrc = this.audio.src
+    } else {
+      // 本地文件：P-无声/无频谱 根因修复。
+      // local-media:// 与页面跨源，createMediaElementSource 后媒体源 tainted，
+      // Web Audio 图（source→EQ→gain→analyser→destination）输出恒 0 → 无声 + 无频谱。
+      // 改为读全文件字节 → Blob → objectURL（blob: 继承页面 origin，同源不 tainted），
+      // Web Audio 图正常工作，声音与频谱同时恢复。
+      const bytes = await this._readLocalFileBytes(song.path)
+      // destroy() / 后续 load() 可能在读文件期间发生：此时代数令牌已变化，
+      // 不能再写 src / _audioSrc，否则销毁后的实例会“复活”成可播放状态。
+      if (token !== this._loadToken) return false
+      if (bytes === null) {
+        // 文件不可读（被删除 / 越权）：回退 local-media:// 让 <audio> 报 onerror，
+        // 保留原有错误上报路径，不因修复引入新的静默失败
+        this._revokeBlobUrl()
+        this.audio.src = toMediaUrl(song.path)
+        this._audioSrc = this.audio.src
+      } else {
+        const ext = (song.path.split('.').pop() || '').toLowerCase()
+        const mime = AudioService.AUDIO_MIME['.' + ext] ?? 'application/octet-stream'
+        this._revokeBlobUrl()
+        const blob = new Blob([bytes], { type: mime })
+        this._blobObjectUrl = URL.createObjectURL(blob)
+        this.audio.src = this._blobObjectUrl
+        this._audioSrc = this._blobObjectUrl
+      }
+    }
     this._currentTime = 0
     // 清掉上一首时长：否则在新曲加载完成前 seek() 会拿旧时长夹紧
     this._duration = 0
@@ -343,33 +420,87 @@ export class AudioService {
       this._emitEnded(this._currentSong ?? { id: '', path: '', title: '', artist: '', album: '', duration: 0, addedAt: 0, updatedAt: 0 })
     }
 
+    const bindPlaybackListeners = (): void => {
+      // 先移除旧监听器再添加，确保不会累积
+      this.audio.removeEventListener('timeupdate', onTimeUpdate)
+      this.audio.removeEventListener('ended', onEnded)
+      this.audio.addEventListener('timeupdate', onTimeUpdate)
+      this.audio.addEventListener('ended', onEnded)
+    }
+
     const loaded = await new Promise<boolean>((resolve, reject) => {
       this._pendingLoad = { token, resolve }
+      let finished = false
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null
+
+      const finish = (value: boolean): void => {
+        if (finished) return
+        finished = true
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer)
+          fallbackTimer = null
+        }
+        resolve(value)
+      }
+      const fail = (error: Error): void => {
+        if (finished) return
+        finished = true
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer)
+          fallbackTimer = null
+        }
+        reject(error)
+      }
+
       this.audio.oncanplaythrough = () => {
         // 已被后续切歌顶替：不写状态、不挂监听器，直接放行
         if (token !== this._loadToken) {
-          resolve(false)
+          finish(false)
           return
         }
         this._duration = this.audio.duration
-        // 先移除旧监听器再添加，确保不会累积
-        this.audio.removeEventListener('timeupdate', onTimeUpdate)
-        this.audio.removeEventListener('ended', onEnded)
-        this.audio.addEventListener('timeupdate', onTimeUpdate)
-        this.audio.addEventListener('ended', onEnded)
-        resolve(true)
+        bindPlaybackListeners()
+        finish(true)
       }
       this.audio.onerror = () => {
         // 被顶替时的报错属于已废弃的加载，不上报也不抛出，避免误触发重试逻辑
         if (token !== this._loadToken) {
-          resolve(false)
+          finish(false)
           return
         }
-        const msg =
-          this.audio.error?.message || '无法加载音频文件'
+        const msg = this.audio.error?.message || '无法加载音频文件'
         this._emitError(msg)
-        reject(new Error(msg))
+        fail(new Error(msg))
       }
+
+      // 兜底：部分格式 / 网络盘上 canplaythrough 可能永不触发（readyState 已足够但无事件），
+      // 仅靠事件会让 load() 永久挂起、切歌卡死。
+      // 每 1.2s 检查一次：readyState≥2 视为可用并补齐监听器；最多等约 9.6s，
+      // 仍未就绪则返回 false（避免慢速远程源被 1.2s 过早判死）。
+      let fallbackAttempts = 0
+      const armFallback = (): void => {
+        fallbackTimer = setTimeout(() => {
+          fallbackTimer = null
+          if (token !== this._loadToken) {
+            finish(false)
+            return
+          }
+          if (this.audio.readyState >= 2) {
+            this._duration = this.audio.duration
+            bindPlaybackListeners()
+            finish(true)
+            return
+          }
+          fallbackAttempts++
+          if (fallbackAttempts >= 8) {
+            finish(false)
+            return
+          }
+          armFallback()
+        }, 1200)
+      }
+      armFallback()
+
       this.audio.load()
     })
 
@@ -695,6 +826,8 @@ export class AudioService {
     this._loadToken++
     this._pendingLoad?.resolve(false)
     this._pendingLoad = null
+    // P-无声/无频谱：释放本地文件 Blob objectURL（切歌/销毁时回收内存）
+    this._revokeBlobUrl()
     // 卸载缓冲监控监听器 + 清空缓冲订阅（跨实例防泄漏）
     this._detachBufferMonitor()
     this._bufferingListeners.clear()

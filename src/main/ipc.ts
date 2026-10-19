@@ -14,6 +14,7 @@ import { state } from './state'
 import { createMiniWindow, resizeMiniWindow, MINI_WIN_HEIGHT_COLLAPSED } from './windows'
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
 import { startInspection } from './inspection'
+import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
 
 export function registerIPCHandlers(): void {
   // 窗口控制
@@ -97,6 +98,20 @@ export function registerIPCHandlers(): void {
 
   // 启动数据一致性定时巡检（D6）：注册 inspect:result 处理器 + 30min 周期触发
   startInspection()
+
+  // ===== 数据治理：实时采集参数下发 =====
+  // 渲染侧设置面板保存后调用。主进程对载荷再次夹紧（信任边界），
+  // 仅在影响 watcher 构建的字段变化时重建 chokidar，避免滑条拖动导致频繁重启。
+  ipcMain.handle('data:configure-realtime', (_event, patch: unknown) => {
+    const before = getRealtimeConfig()
+    const applied = setRealtimeConfig(patch)
+    const needsRestart =
+      before.enabled !== applied.enabled ||
+      before.stabilityThresholdMs !== applied.stabilityThresholdMs ||
+      before.pollIntervalMs !== applied.pollIntervalMs
+    if (needsRestart) refreshFsWatcher()
+    return applied
+  })
 
   ipcMain.handle('fs:open-files', async (_event, defaultPath?: string, filtersRaw?: Record<string, string[]>) => {
     const filters = filtersRaw
@@ -205,6 +220,24 @@ export function registerIPCHandlers(): void {
     } finally {
       // 无论成功失败都要关闭文件描述符，避免句柄泄漏
       if (fd) await fd.close()
+    }
+  })
+
+  // 读取音频文件全部字节（供渲染侧构造 Blob objectURL，使 <audio> 同源加载，
+  // 解除 createMediaElementSource 的跨源 tainted → 修复「无声 + 无频谱」双症状）。
+  // 路径必须位于已授权根目录内（与 scan/stat 同口径），防止越权读取任意文件。
+  // 返回 ArrayBuffer（可经 structured clone 序列化），读取失败/越权返回 null。
+  // 注意：一次性读全文件到内存。本地音频单曲体积有限（典型 < 100MB），
+  // 桌面应用可承受；若未来需要支持 GB 级文件再改为流式 Range 方案。
+  ipcMain.handle('fs:read-audio-file', async (_event, filePath: string) => {
+    if (!filePath || typeof filePath !== 'string') return null
+    if (!isPathInAllowedRoot(filePath)) return null
+    try {
+      const buf = await fsPromises.readFile(filePath)
+      // 复制出独立 ArrayBuffer（buf.buffer 可能是更大池化内存的子视图）
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+    } catch {
+      return null
     }
   })
 

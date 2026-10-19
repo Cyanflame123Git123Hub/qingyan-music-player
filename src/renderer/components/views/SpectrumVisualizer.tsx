@@ -35,13 +35,21 @@ interface AudioSnapshot {
 /** 非波形模式 / 无分析器时共用的空缓冲，避免每帧分配零长数组 */
 const EMPTY_AUDIO_DATA = new Uint8Array(0)
 
+/** 判断分析器是否有有效信号：提前退出循环，避免 every(callback) 每帧新建闭包 */
+function hasAudioSignal(data: Uint8Array): boolean {
+  for (let i = 0; i < data.length; i++) {
+    if (data[i] >= 2) return true
+  }
+  return false
+}
+
 function getAudioSnapshot(mode: SpectrumMode): AudioSnapshot {
   const svc = getAudioService()
   if (!svc) return { dataArray: EMPTY_AUDIO_DATA, waveArray: EMPTY_AUDIO_DATA, isEmpty: true }
   // 仅调用当前模式实际需要的分析器方法，wave 模式用 waveArray，其他用 dataArray
   // 但 isEmpty 检查需要 dataArray，所以优先取 dataArray
   const dataArray = svc.getAnalyserData()
-  const isEmpty = dataArray.length === 0 || dataArray.every((v) => v < 2)
+  const isEmpty = dataArray.length === 0 || !hasAudioSignal(dataArray)
   // 仅在 wave 模式下才获取波形数据，避免不必要的 GPU/CPU 开销
   const waveArray = mode === 'wave' ? svc.getWaveformData() : EMPTY_AUDIO_DATA
   return { dataArray, waveArray, isEmpty }
@@ -222,6 +230,8 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   const lastDrawTime = useRef<number>(0)
   /** 柱体渐变缓存（跨帧复用，见 drawBars） */
   const gradientCacheRef = useRef<BarGradientCache>({ height: 0, color: '', map: new Map() })
+  /** 静音基线签名：签名未变时不重复绘制静态基线，降低缓冲期无效重绘 */
+  const baselineSignatureRef = useRef<string>('')
 
   const draw = useCallback(() => {
     const now = performance.now()
@@ -249,6 +259,8 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
     // prefers-reduced-motion：绘制静态帧（非循环动画），暂停时冻结最后一帧
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (reducedMotion) {
+      // reduced-motion 切换会改变渲染策略，显式失效基线签名
+      baselineSignatureRef.current = ''
       if (snap.isEmpty) {
         ctx.fillStyle = color + '22'
         ctx.fillRect(w * 0.1, h / 2, w * 0.8, 1.5)
@@ -264,13 +276,19 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
     }
 
     if (snap.isEmpty) {
-      // 静止状态：绘制一条低幅度基线
-      ctx.fillStyle = color + '22'
-      ctx.fillRect(w * 0.1, h / 2, w * 0.8, 1.5)
+      // 静止状态：仅在尺寸 / 颜色变化时重绘一次基线，避免缓冲期每帧重复清屏绘制
+      const sig = `${w}x${h}:${color}`
+      if (baselineSignatureRef.current !== sig) {
+        ctx.fillStyle = color + '22'
+        ctx.fillRect(w * 0.1, h / 2, w * 0.8, 1.5)
+        baselineSignatureRef.current = sig
+      }
       animFrameRef.current = requestAnimationFrame(draw)
       return
     }
 
+    // 有信号时必须清空基线签名：下一次静音时才能重新绘制基线
+    baselineSignatureRef.current = ''
     switch (mode) {
       case 'bars':
         drawBars(ctx, w, h, snap.dataArray, barCount, color, gradientCacheRef.current)
@@ -291,6 +309,8 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
     if (!canvas) return
 
     const resize = () => {
+      // 画布尺寸变化后基线坐标失效，下一次静音必须重绘
+      baselineSignatureRef.current = ''
       const rect = canvas.getBoundingClientRect()
       canvas.width = rect.width * window.devicePixelRatio
       canvas.height = rect.height * window.devicePixelRatio

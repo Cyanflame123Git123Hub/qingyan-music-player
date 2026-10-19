@@ -24,8 +24,8 @@ describe('useSettingsStore', () => {
     it('应提供正确的默认设置', () => {
       const s = useSettingsStore.getState()
       expect(s.theme).toBe('dark')
-      // 空串 = 自动模式：跟随主题令牌（暗 #7c6cf0 / 亮 #3f51b5），不写内联覆写
-      expect(s.accentColor).toBe('')
+      // 默认与主题预设 default 的 accent 一致（#6c5ce7）
+      expect(s.accentColor).toBe('#6c5ce7')
       expect(s.language).toBe('zh-CN')
       expect(s.volume).toBe(0.8)
       expect(s.musicFolders).toEqual([])
@@ -95,8 +95,8 @@ describe('useSettingsStore', () => {
 
       const s = useSettingsStore.getState()
       expect(s.theme).toBe('dark')
-      // 重置后回到自动模式空值（与默认值用例同语义）
-      expect(s.accentColor).toBe('')
+      // 重置后回到默认 accent（与默认值用例同语义）
+      expect(s.accentColor).toBe('#6c5ce7')
       expect(s.volume).toBe(0.8)
     })
   })

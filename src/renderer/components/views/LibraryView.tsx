@@ -3,7 +3,7 @@
  */
 
 import React, { useRef, useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import { useLibraryStore } from '@/stores/libraryStore'
+import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -77,7 +77,10 @@ export function LibraryView() {
   // 刷新列表（保存后调用）
   const refresh = () => { setEditingSong(null); loadLibrary() }
 
-  const songList = useMemo(() => Array.from(songs.values()), [songs])
+  const songList = useMemo(
+    () => Array.from(songs.values()).sort(compareSongsByTitle),
+    [songs],
+  )
 
   // ===== 虚拟滚动：只渲染可视区 ± OVERSCAN 行 =====
   // 曲目上千时，整表一次性挂载会在主线程上阻塞数百毫秒到数秒（并占用数百 MB），

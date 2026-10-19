@@ -8,6 +8,10 @@ import type { Song, Artist, Album, ValidationResult, FileStatEntry } from '@/typ
 import { MusicLibrary } from '@/services/MusicLibrary'
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
+import { err } from '@/utils/helpers'
+import { syncMonitor } from '@/services/governance/realtime'
+import { entityVersion, VersionConflictError } from '@/services/governance/versioning'
+import { requestChangeCleanup } from '@/services/governance/triggers'
 
 /**
  * MusicLibrary 单例：Dexie 数据库连接池有限（每个实例都打开一个 DB 连接），
@@ -20,6 +24,29 @@ function getLibrary(): MusicLibrary {
   return _library
 }
 
+/** 供数据治理宿主 / 回滚流程复用同一个 Dexie 连接 */
+export function getMusicLibrary(): MusicLibrary {
+  return getLibrary()
+}
+
+/**
+ * 优先使用带版本快照的删除入口；测试 / 旧实现未提供该能力时退回兼容入口。
+ * 生产环境会走 CAS，测试替身仍可保持单参数契约。
+ */
+async function removeSongsVersioned(
+  library: MusicLibrary,
+  ids: string[],
+  versions: Map<string, number>,
+): Promise<number> {
+  const candidate = library as unknown as {
+    removeStaleSongsVersioned?: (ids: string[], versions: Map<string, number>) => Promise<number>
+  }
+  if (typeof candidate.removeStaleSongsVersioned === 'function') {
+    return candidate.removeStaleSongsVersioned(ids, versions)
+  }
+  return library.removeStaleSongs(ids)
+}
+
 /**
  * 曲库稳定展示序比较器：按标题（中文 locale）排序，标题相同时按路径兜底。
  *
@@ -28,6 +55,14 @@ function getLibrary(): MusicLibrary {
  */
 export function compareSongsByTitle(a: Song, b: Song): number {
   return a.title.localeCompare(b.title, 'zh') || a.path.localeCompare(b.path)
+}
+
+/** 音频扩展名（与主进程 scan / watcher 白名单一致） */
+const AUDIO_FILE_RE = /\.(mp3|flac|wav|ogg|m4a|aac|wma|opus)$/i
+
+/** 统一路径分隔符，保证 Windows 反斜杠路径可按目录前缀匹配 */
+function normalizePath(path: string): string {
+  return path.replace(/\\/g, '/')
 }
 
 // ============================================================================
@@ -74,6 +109,8 @@ interface LibraryStore {
   setSongs: (songs: Song[]) => void
   addSongs: (songs: Song[]) => void
   removeSong: (id: string) => void
+  /** 批量删除歌曲（数据治理 / 文件变更共用）：DB + 内存 + 队列 + 当前播放一次性收敛 */
+  removeSongsByIds: (ids: string[]) => Promise<void>
   updateSong: (id: string, updates: Partial<Song>) => Promise<void>
   setArtists: (artists: Artist[]) => void
   setAlbums: (albums: Album[]) => void
@@ -117,6 +154,10 @@ interface LibraryStore {
     added: string[]
     removed: string[]
     changed: string[]
+    /** 主进程最早检测到事件的时间（epoch ms），用于端到端 100ms SLA 度量 */
+    detectedAt?: number
+    /** 主进程广播时间（epoch ms） */
+    emittedAt?: number
   }) => Promise<{
     addedCount: number
     removedCount: number
@@ -289,19 +330,104 @@ export const useLibraryStore = create<LibraryStore>()(
           return { songs: newSongs }
         }),
 
-      updateSong: async (id, updates) => {
-        // 先落库再刷新内存：若只写内存 Map，LibraryView 的 refresh()（loadLibrary 从
-        // IndexedDB 重载）会在 600ms 后把刚保存的编辑整体还原，且封面引用永不落盘
+      /**
+       * 批量删除歌曲（数据治理清理 / 文件系统删除事件共用）。
+       * 一次性同步完成内存视图、播放队列与当前播放的收敛，再异步落库，
+       * 避免逐条删除造成列表长时间停留在旧状态。
+       */
+      removeSongsByIds: async (ids) => {
+        if (ids.length === 0) return
+        const idSet = new Set(ids)
         const library = getLibrary()
-        await library.updateSong(id, updates)
+        const versions = new Map(
+          ids.map((id) => [id, entityVersion(get().songs.get(id))]),
+        )
+        try {
+          await library.init()
+          await removeSongsVersioned(library, ids, versions)
+        } catch {
+          // 持久层失败不阻断内存收敛；下次启动 pruneStaleSongs 会再次校准
+        }
         set((s) => {
-          const song = s.songs.get(id)
-          if (!song) return s
-          return { songs: new Map(s.songs).set(id, { ...song, ...updates }) }
+          const newSongs = new Map(s.songs)
+          for (const id of ids) newSongs.delete(id)
+          return { songs: newSongs, lastScanTime: Date.now() }
         })
+        useQueueStore.setState((state) => {
+          const newItems = state.items.filter((item) => !idSet.has(item.song.id))
+          return {
+            items: newItems,
+            currentIndex: Math.min(state.currentIndex, Math.max(0, newItems.length - 1)),
+          }
+        })
+        const currentSong = useAudioStore.getState().currentSong
+        if (currentSong && idSet.has(currentSong.id)) {
+          useAudioStore.setState({ currentSong: null, isPlaying: false })
+        }
+        const remaining = Array.from(get().songs.values())
+        if (remaining.length > 0) void syncArtistsAlbumsInMemory(remaining, library)
+        else useLibraryStore.setState({ artists: new Map(), albums: new Map() })
+      },
+
+      /**
+       * 更新单曲元数据（乐观更新 + 版本号 CAS）。
+       *
+       * 1. 立即写内存（渲染数据源）→ 满足 100ms 可见性；
+       * 2. 以读取到的 version 作为 expectedVersion 落库；
+       * 3. 冲突时重读最新记录、合并本次修改后重试一次（不丢更新）；
+       * 4. 非冲突错误回滚内存并抛出。
+       */
+      updateSong: async (id, updates) => {
+        const library = getLibrary()
+        const beforeSongs = get().songs
+        const before = beforeSongs.get(id)
+        if (!before) return
+        const expected = entityVersion(before)
+        const tx = syncMonitor.begin('library', 'update', 'user')
+        set((s) => {
+          const newSongs = new Map(s.songs)
+          newSongs.set(id, {
+            ...before,
+            ...updates,
+            version: expected + 1,
+            updatedAt: updates.updatedAt ?? Date.now(),
+          })
+          return { songs: newSongs }
+        })
+        tx.commit(1)
+
+        try {
+          await library.updateSong(id, updates, expected)
+        } catch (error) {
+          if (error instanceof VersionConflictError) {
+            const canonical = await library.getSongById(id)
+            if (canonical) {
+              set((s) => {
+                const newSongs = new Map(s.songs)
+                newSongs.set(id, {
+                  ...canonical,
+                  ...updates,
+                  version: entityVersion(canonical) + 1,
+                  updatedAt: updates.updatedAt ?? Date.now(),
+                })
+                return { songs: newSongs }
+              })
+              try {
+                await library.updateSong(id, updates, entityVersion(canonical))
+              } catch {
+                // 二次冲突：保留内存中的合并结果，等待下次扫描 / 清理校准
+              }
+            }
+          } else {
+            set({ songs: beforeSongs })
+            throw error
+          }
+        }
+
         // F3 补齐：手动编辑 artist/album/title 后同步派生分类表，
         // 否则 artists/albums 会残留编辑前的旧名称
         void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
+        requestChangeCleanup('mutation')
       },
 
       setArtists: (artists) =>
@@ -398,7 +524,9 @@ export const useLibraryStore = create<LibraryStore>()(
         const library = getLibrary()
         try {
           await library.init()
-          await library.removeStaleSongs(stale.map((s) => s.id))
+          // 携带读取到的版本快照，避免删除与用户编辑并发时静默覆盖
+          const versions = new Map(stale.map((song) => [song.id, entityVersion(song)]))
+          await removeSongsVersioned(library, stale.map((s) => s.id), versions)
         } catch {
           // 持久层删除失败不影响内存一致性，继续移除内存条目
         }
@@ -618,42 +746,41 @@ export const useLibraryStore = create<LibraryStore>()(
       /**
        * 处理 chokidar 文件系统变更事件（主进程 fs:changed 广播）。
        *
-       * 三类事件互不影响，各自独立处理：
-       * - added：增量扫描新增文件（songsFromPaths + upsert + 异步探测 duration）
-       * - removed：删除对应条目（IndexedDB + 内存 Map + 队列引用）
-       * - changed：重读 ID3 标签并字段级覆盖（仅覆盖 ID3 标签来源字段，
-       *   用户手动编辑的封面/版权等白名单字段永不覆盖）
-       *
-       * 返回值供 UI 反馈（如 Toast "自动同步 +3 -2"）。
+       * 100ms 实时链路：
+       * 1) removed：同步从内存 / 播放队列 / 当前播放移除，立即 commit 遥测；
+       * 2) added：同步写入文件名推断的占位条目（列表立即可见），再异步补全 ID3；
+       * 3) changed：元数据补全属于后台 enrich，不计入 100ms 结构同步时限。
+       * 持久化与 ID3 解析全部在 commit 之后异步执行，不阻塞首次可见刷新。
        */
       handleFsChanged: async (payload) => {
         const result = { addedCount: 0, removedCount: 0, changedCount: 0 }
         const library = getLibrary()
         await library.init()
 
-        // ===== removed：删除对应歌曲条目 =====
+        const occurredAt = payload.detectedAt ?? payload.emittedAt ?? Date.now()
+        const tx = syncMonitor.begin('library', 'replace', 'fs', occurredAt)
+
+        // ===== removed：先从内存视图移除（同步，满足 100ms） =====
+        const staleIds: string[] = []
+        let staleVersions = new Map<string, number>()
         if (payload.removed.length > 0) {
           // removed 可能是文件或目录路径；歌曲条目按 path 精确匹配
-          const removedPathSet = new Set(payload.removed)
-          const songs = Array.from(get().songs.values())
-          const staleIds: string[] = []
-          for (const s of songs) {
-            // 精确匹配（文件删除）或前缀匹配（目录删除：路径包含被删目录）
-            if (
-              removedPathSet.has(s.path) ||
-              payload.removed.some((rp) => s.path.startsWith(rp.endsWith('/') ? rp : rp + '/'))
-            ) {
-              staleIds.push(s.id)
-            }
+          const removedPathSet = new Set(payload.removed.map(normalizePath))
+          for (const s of get().songs.values()) {
+            const songPath = normalizePath(s.path)
+            const hit =
+              removedPathSet.has(songPath) ||
+              payload.removed.some((rp) => {
+                const dir = normalizePath(rp).replace(/\/+$/, '')
+                return songPath === dir || songPath.startsWith(dir + '/')
+              })
+            if (hit) staleIds.push(s.id)
           }
           if (staleIds.length > 0) {
             const staleSet = new Set(staleIds)
-            try {
-              await library.removeStaleSongs(staleIds)
-            } catch {
-              // 持久层删除失败不影响内存一致性
-            }
-            // 内存 Map 删除（copy-on-write）
+            staleVersions = new Map(
+              staleIds.map((id) => [id, entityVersion(get().songs.get(id))]),
+            )
             set((s) => {
               const newSongs = new Map(s.songs)
               for (const id of staleIds) newSongs.delete(id)
@@ -673,47 +800,82 @@ export const useLibraryStore = create<LibraryStore>()(
               useAudioStore.setState({ currentSong: null, isPlaying: false })
             }
             result.removedCount = staleIds.length
-            // F3：歌曲删除后同步 artists/albums，移除已无歌曲的分类条目
-            const remaining = Array.from(get().songs.values())
-            if (remaining.length > 0) {
-              void syncArtistsAlbumsInMemory(remaining, library)
-            } else {
-              useLibraryStore.setState({ artists: new Map(), albums: new Map() })
-            }
           }
         }
 
-        // ===== added：增量扫描新增文件 =====
+        // ===== added：同步写入占位条目（列表立即可见） =====
+        let newPaths: string[] = []
+        let placeholders: Song[] = []
         if (payload.added.length > 0) {
-          // 过滤已在库中的路径（added 可能包含目录，需判断）
           const existingPathSet = new Set(
-            Array.from(get().songs.values()).map((s) => s.path),
+            Array.from(get().songs.values()).map((s) => normalizePath(s.path)),
           )
-          const newPaths = payload.added.filter((p) => !existingPathSet.has(p))
+          newPaths = payload.added.filter(
+            (p) => AUDIO_FILE_RE.test(p) && !existingPathSet.has(normalizePath(p)),
+          )
           if (newPaths.length > 0) {
+            placeholders = MusicLibrary.inferSongsFromPaths(newPaths)
+            get().addSongs(placeholders)
+            result.addedCount = placeholders.length
+          }
+        }
+
+        // 结构变更已全部反映到渲染数据源：提交 100ms SLA 采样
+        // changed 单独出现时没有结构变更，不产生一次空采样（其补全走 enrich 通道）
+        if (result.removedCount + result.addedCount > 0) {
+          tx.commit(result.removedCount + result.addedCount)
+        }
+
+        // ===== 异步持久化 / 元数据补全（不阻塞首帧可见性） =====
+        if (staleIds.length > 0) {
+          try {
+            await removeSongsVersioned(library, staleIds, staleVersions)
+          } catch {
+            // 持久层删除失败不影响内存一致性；下次启动 pruneStaleSongs 校准
+          }
+          const remaining = Array.from(get().songs.values())
+          if (remaining.length > 0) void syncArtistsAlbumsInMemory(remaining, library)
+          else useLibraryStore.setState({ artists: new Map(), albums: new Map() })
+        }
+
+        if (newPaths.length > 0) {
+          try {
             const newSongs = await MusicLibrary.songsFromPaths(
               newPaths,
               undefined,
               (fallbackCount) => set({ id3Fallback: fallbackCount }),
             )
+            await attachFingerprints(newSongs)
             await library.upsertSongs(newSongs)
-            get().addSongs(newSongs)
-            result.addedCount = newSongs.length
-            // A3：新增文件写入指纹，后续扫描可据此判定是否被修改
-            void attachFingerprints(newSongs)
+            // 用补全后的条目替换占位条目（保留 addedAt，避免列表顺序跳动）
+            const byId = new Map(newSongs.map((song) => [song.id, song]))
+            set((s) => {
+              const newMap = new Map(s.songs)
+              for (const [id, song] of byId) {
+                const cur = newMap.get(id)
+                if (!cur) continue
+                newMap.set(id, { ...cur, ...song, addedAt: cur.addedAt })
+              }
+              return { songs: newMap }
+            })
             // 异步补全 duration（不阻塞本次事件处理）
             void enrichDurations(newSongs, library)
             // F3：新增歌曲后同步 artists/albums 表
             void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
+          } catch (e) {
+            // 解析失败时保留占位条目，下次扫描会重试
+            err('[libraryStore] 新增文件元数据补全失败:', e)
           }
         }
 
-        // ===== changed：重读 ID3 标签，字段级覆盖 =====
+        // ===== changed：重读 ID3 标签，字段级覆盖（后台 enrich，不计 SLA） =====
         if (payload.changed.length > 0) {
+          const enrichTx = syncMonitor.begin('library', 'enrich', 'fs', Date.now(), false)
           // 仅处理已在库中的歌曲（path 精确匹配）
-          const changedPathSet = new Set(payload.changed)
-          const songs = Array.from(get().songs.values())
-          const affected = songs.filter((s) => changedPathSet.has(s.path))
+          const changedPathSet = new Set(payload.changed.map(normalizePath))
+          const affected = Array.from(get().songs.values()).filter((s) =>
+            changedPathSet.has(normalizePath(s.path)),
+          )
           if (affected.length > 0) {
             // 重读 ID3 标签：用 songsFromPaths 解析（含 ID3 补全），
             // F2：用 upsertSongs(override=true) 覆盖 ID3 标签来源字段
@@ -744,6 +906,7 @@ export const useLibraryStore = create<LibraryStore>()(
                     fileMtime: fresh.fileMtime,
                     fileSize: fresh.fileSize,
                     updatedAt: Date.now(),
+                    version: entityVersion(cur) + 1,
                   })
                 }
               }
@@ -753,6 +916,7 @@ export const useLibraryStore = create<LibraryStore>()(
             // F3：元数据变更后同步 artists/albums 表
             void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
           }
+          enrichTx.commit(result.changedCount)
         }
 
         return result

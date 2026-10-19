@@ -256,12 +256,13 @@ describe('useQueueStore', () => {
       expect(s.currentIndex).toBe(2)
     })
 
-    it('moveInQueue 交换位置并跟随当前曲', () => {
+    it('moveInQueue 按“移除后插入目标索引”语义移动并跟随当前曲', () => {
       useQueueStore.getState().setQueue(makeSongs(3), 0)
       useQueueStore.getState().moveInQueue(0, 2)
       const s = useQueueStore.getState()
-      expect(s.items.map((i) => i.song.id)).toEqual(['s1', 's0', 's2'])
-      expect(s.currentIndex).toBe(1)
+      // 与 PlaylistService.moveSong 同一语义：先移除，再插入 toIndex
+      expect(s.items.map((i) => i.song.id)).toEqual(['s1', 's2', 's0'])
+      expect(s.currentIndex).toBe(2)
     })
   })
 

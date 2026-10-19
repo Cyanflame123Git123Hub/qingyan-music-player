@@ -1,7 +1,15 @@
 /**
  * Zustand Store - 歌单状态
  *
- * 使用 PlaylistService（Dexie 持久化）管理歌单数据
+ * 使用 PlaylistService（Dexie 持久化）管理歌单数据。
+ *
+ * 实时性（≤100ms）：
+ * - 所有写操作先做乐观内存更新（渲染数据源），再异步落库；
+ * - 落库失败 / 版本冲突时回滚或重载，保证内存与持久层最终一致。
+ *
+ * 一致性：
+ * - 每次写入携带当前 version（CAS），冲突时重读最新记录并重试一次；
+ * - 重试仍冲突则重载列表，避免多端并发导致覆盖写。
  */
 
 import { create } from 'zustand'
@@ -11,6 +19,9 @@ import type { Playlist, PlaylistSort } from '@/types/playlist'
 import { useQueueStore } from './queueStore'
 import { useAudioStore } from './audioStore'
 import { err } from '@/utils/helpers'
+import { syncMonitor } from '@/services/governance/realtime'
+import { entityVersion, VersionConflictError } from '@/services/governance/versioning'
+import { requestChangeCleanup } from '@/services/governance/triggers'
 
 interface PlaylistStore {
   // State
@@ -21,6 +32,8 @@ interface PlaylistStore {
   createFormVisible: boolean
   editingId: string | null
   editingName: string
+  /** 最近一次并发冲突时间（供治理面板 / 诊断展示，null 表示无冲突） */
+  lastConflictAt: number | null
 
   // Actions
   loadPlaylists: () => Promise<void>
@@ -40,8 +53,70 @@ interface PlaylistStore {
   finishEdit: (id: string) => Promise<void>
 }
 
-export const usePlaylistStore = create<PlaylistStore>()(
-  (set, get) => ({
+export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
+  /** 用服务端返回的完整对象替换本地乐观对象 */
+  const applyPersisted = (updated: Playlist): void => {
+    set((s) => ({
+      playlists: s.playlists.map((p) => (p.id === updated.id ? updated : p)),
+    }))
+  }
+
+  /**
+   * 乐观更新 + CAS 落库 + 冲突重试。
+   * @param playlistId 目标歌单 id
+   * @param optimistic 立即写入内存的更新函数（必须自行递增 version）
+   * @param persist 实际落库；参数是本次使用的 expectedVersion
+   */
+  const commitMutation = async (
+    playlistId: string,
+    domainKind: 'add' | 'remove' | 'update' | 'reorder',
+    optimistic: (current: Playlist) => Playlist,
+    persist: (expectedVersion: number) => Promise<Playlist | undefined>,
+  ): Promise<void> => {
+    const before = get().playlists
+    const current = before.find((p) => p.id === playlistId)
+    if (!current) return
+    const expectedVersion = entityVersion(current)
+    const tx = syncMonitor.begin('playlist', domainKind, 'user')
+
+    set((s) => ({
+      playlists: s.playlists.map((p) => (p.id === playlistId ? optimistic(p) : p)),
+    }))
+    tx.commit(1)
+
+    try {
+      const updated = await persist(expectedVersion)
+      if (updated) applyPersisted(updated)
+      requestChangeCleanup('mutation')
+    } catch (error) {
+      if (error instanceof VersionConflictError) {
+        set({ lastConflictAt: Date.now() })
+        try {
+          const fresh = await getPlaylistService().getById(error.entityId)
+          if (fresh) {
+            const retried = await persist(entityVersion(fresh))
+            if (retried) {
+              applyPersisted(retried)
+              return
+            }
+          }
+        } catch {
+          // 重试仍失败：走统一重载
+        }
+        await get().loadPlaylists()
+        return
+      }
+      // 非版本冲突（磁盘 / 事务失败）：回滚内存并重载持久层
+      set({ playlists: before })
+      err('[PlaylistStore] 写操作失败，已回滚：', error)
+      await get().loadPlaylists()
+    }
+  }
+
+  const currentById = (id: string): Playlist | undefined =>
+    get().playlists.find((p) => p.id === id)
+
+  return {
     playlists: [],
     activeId: null,
     isLoading: false,
@@ -49,6 +124,7 @@ export const usePlaylistStore = create<PlaylistStore>()(
     createFormVisible: false,
     editingId: null,
     editingName: '',
+    lastConflictAt: null,
 
     loadPlaylists: async () => {
       set({ isLoading: true })
@@ -66,64 +142,97 @@ export const usePlaylistStore = create<PlaylistStore>()(
 
     createPlaylist: async (name) => {
       const svc = getPlaylistService()
+      const tx = syncMonitor.begin('playlist', 'add', 'user')
       const playlist = await svc.create(name.trim())
       set((s) => ({
         playlists: [playlist, ...s.playlists],
         activeId: playlist.id,
         createFormVisible: false,
       }))
+      tx.commit(1)
+      requestChangeCleanup('mutation')
     },
 
     renamePlaylist: async (id, name) => {
-      const svc = getPlaylistService()
-      await svc.updateName(id, name.trim())
-      set((s) => ({
-        playlists: s.playlists.map((p) =>
-          p.id === id ? { ...p, name: name.trim(), updatedAt: Date.now() } : p
-        ),
-        editingId: null,
-      }))
+      const cur = currentById(id)
+      if (!cur) return
+      const next = name.trim()
+      await commitMutation(
+        id,
+        'update',
+        (playlist) => ({
+          ...playlist,
+          name: next,
+          updatedAt: Date.now(),
+          version: entityVersion(playlist) + 1,
+        }),
+        (expected) => getPlaylistService().updateName(id, next, expected),
+      )
+      set({ editingId: null })
     },
 
     deletePlaylist: async (id) => {
-      const svc = getPlaylistService()
-      await svc.delete(id)
+      const before = get().playlists
+      const cur = before.find((p) => p.id === id)
+      const tx = syncMonitor.begin('playlist', 'remove', 'user')
       set((s) => ({
         playlists: s.playlists.filter((p) => p.id !== id),
         activeId: s.activeId === id ? null : s.activeId,
       }))
+      tx.commit(1)
+      try {
+        await getPlaylistService().delete(id, cur ? entityVersion(cur) : undefined)
+        requestChangeCleanup('mutation')
+      } catch (e) {
+        set({ playlists: before })
+        err('[PlaylistStore] delete failed:', e)
+      }
     },
 
     addSong: async (playlistId, song) => {
-      const svc = getPlaylistService()
-      await svc.addSong(playlistId, song.id)
-      set((s) => ({
-        playlists: s.playlists.map((p) =>
-          p.id === playlistId
-            ? { ...p, songIds: p.songIds.includes(song.id) ? p.songIds : [...p.songIds, song.id], updatedAt: Date.now() }
-            : p
-        ),
-      }))
+      await commitMutation(
+        playlistId,
+        'add',
+        (playlist) => ({
+          ...playlist,
+          songIds: playlist.songIds.includes(song.id)
+            ? playlist.songIds
+            : [...playlist.songIds, song.id],
+          updatedAt: Date.now(),
+          version: entityVersion(playlist) + 1,
+        }),
+        (expected) => getPlaylistService().addSong(playlistId, song.id, expected),
+      )
     },
 
     removeSong: async (playlistId, songId) => {
-      const svc = getPlaylistService()
-      await svc.removeSong(playlistId, songId)
-      set((s) => ({
-        playlists: s.playlists.map((p) =>
-          p.id === playlistId
-            ? { ...p, songIds: p.songIds.filter((sid) => sid !== songId), updatedAt: Date.now() }
-            : p
-        ),
-      }))
+      await commitMutation(
+        playlistId,
+        'remove',
+        (playlist) => ({
+          ...playlist,
+          songIds: playlist.songIds.filter((sid) => sid !== songId),
+          updatedAt: Date.now(),
+          version: entityVersion(playlist) + 1,
+        }),
+        (expected) => getPlaylistService().removeSong(playlistId, songId, expected),
+      )
     },
 
     moveSong: async (playlistId, songId, toIndex) => {
-      const svc = getPlaylistService()
-      await svc.moveSong(playlistId, songId, toIndex)
-      // 重新加载以获取最新顺序
-      const playlists = await svc.getAll(get().sortBy)
-      set({ playlists })
+      await commitMutation(
+        playlistId,
+        'reorder',
+        (playlist) => {
+          const ids = [...playlist.songIds]
+          const from = ids.indexOf(songId)
+          if (from === -1) return playlist
+          ids.splice(from, 1)
+          ids.splice(Math.min(Math.max(0, toIndex), ids.length), 0, songId)
+          return { ...playlist, songIds: ids, updatedAt: Date.now(), version: entityVersion(playlist) + 1 }
+        },
+        (expected) => getPlaylistService().moveSong(playlistId, songId, toIndex, expected),
+      )
     },
 
     playPlaylist: async (playlistId, allSongs, startIndex = 0) => {
@@ -152,7 +261,7 @@ export const usePlaylistStore = create<PlaylistStore>()(
 
     startEdit: (id, name) => set({ editingId: id, editingName: name }),
 
-    setEditingName: (name: string) => set({ editingName: name }),
+    setEditingName: (name) => set({ editingName: name }),
 
     cancelEdit: () => set({ editingId: null, editingName: '' }),
 
@@ -164,5 +273,5 @@ export const usePlaylistStore = create<PlaylistStore>()(
         set({ editingId: null, editingName: '' })
       }
     },
-  })
-)
+  }
+})

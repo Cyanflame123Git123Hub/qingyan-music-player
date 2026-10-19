@@ -52,6 +52,8 @@ yarn-error.log*
 # Test coverage
 coverage/
 .nyc_output/
+# test:baseline 生成的 Vitest JSON（运行时产物，不入库）
+vitest-results.json
 
 # Playwright（E2E 运行产物：报告与快照）
 test-results/
@@ -60,6 +62,9 @@ blob-report/
 .playwright/
 # E2E 专用 Electron 用户数据目录（与真实用户配置隔离，见 tests/e2e/electron/fixtures）
 .e2e-userdata/
+# E2E 程序化生成的音频夹具（prepareMusicFiles 每次重建）
+.e2e-music/
+.e2e-music-short/
 
 # Temporary files
 tmp/
@@ -90,6 +95,10 @@ _audit/
 
 # 事故诊断残留（_diag/ 下为 2026-10 事故期诊断产物，非源码）
 _diag/
+
+# Vite dev 产物与 vite-plugin-electron 生成的 mock 入口（非源码）
+/mock-index.html
+_electron-helper.ts
 
 # TypeScript
 *.tsbuildinfo

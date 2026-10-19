@@ -12,12 +12,15 @@ import React from 'react'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { useGovernanceStore } from '@/stores/governanceStore'
+import { CLEANUP_RULE_META, SYNC_HARD_BUDGET_MS } from '@/services/governance/config'
 import { EQ_PRESETS, EQ_PRESET_NAMES, EQ_FREQUENCIES } from '@/utils/eqPresets'
 import { Icon } from '@/components/Icon'
 import { PluginManager } from '@/plugins/PluginManager'
 import { PluginStatus } from '@/plugins/interfaces'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
+import type { CleanupRuleId, CleanupTrigger } from '@/types'
 
 const EQ_BANDS = Array.from(EQ_FREQUENCIES)
 
@@ -37,6 +40,53 @@ export function SettingsView() {
   const dynBgEffect = useSettingsStore((s) => s.dynBgEffect)
   const dynBgPulse = useSettingsStore((s) => s.dynBgPulse)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
+
+  // ===== 数据治理（实时同步 / 清理规则 / 保留期 / 审计回滚）=====
+  const govConfig = useGovernanceStore((s) => s.config)
+  const updateGovConfig = useGovernanceStore((s) => s.updateConfig)
+  const resetGovConfig = useGovernanceStore((s) => s.resetConfig)
+  const runGovCleanup = useGovernanceStore((s) => s.runCleanup)
+  const rollbackGovLog = useGovernanceStore((s) => s.rollback)
+  const govReport = useGovernanceStore((s) => s.lastReport)
+  const govLogs = useGovernanceStore((s) => s.logs)
+  const govMetrics = useGovernanceStore((s) => s.metrics)
+  const govRunning = useGovernanceStore((s) => s.isRunning)
+  const govError = useGovernanceStore((s) => s.error)
+  const [govMsg, setGovMsg] = React.useState<string | null>(null)
+
+  const handleRunCleanup = async (trigger: CleanupTrigger = 'manual') => {
+    setGovMsg(null)
+    const report = await runGovCleanup(trigger)
+    if (!report) {
+      setGovMsg('清理未执行（可能正在运行或曲库加载中）')
+      return
+    }
+    setGovMsg(
+      `清理完成：删除 ${report.counts.removedSongs} 首、修正 ${report.counts.playlistsUpdated} 个歌单、` +
+        `清空 ${report.counts.coversCleared} 个失效封面、淘汰 ${report.counts.logsPruned} 条旧日志`,
+    )
+  }
+
+  const handleRollback = async (logId: string) => {
+    const ok = await rollbackGovLog(logId)
+    setGovMsg(ok ? '回滚完成：已按清理快照恢复数据' : '回滚失败，请查看错误信息')
+  }
+
+  const updateRealtime = (patch: Partial<typeof govConfig.realtime>) => {
+    updateGovConfig({ realtime: { ...govConfig.realtime, ...patch } })
+  }
+  const updateSchedule = (patch: Partial<typeof govConfig.schedule>) => {
+    updateGovConfig({ schedule: { ...govConfig.schedule, ...patch } })
+  }
+  const updateRetention = (patch: Partial<typeof govConfig.retention>) => {
+    updateGovConfig({ retention: { ...govConfig.retention, ...patch } })
+  }
+  const updatePerformance = (patch: Partial<typeof govConfig.performance>) => {
+    updateGovConfig({ performance: { ...govConfig.performance, ...patch } })
+  }
+  const toggleRule = (ruleId: CleanupRuleId, enabled: boolean) => {
+    updateGovConfig({ rules: { ...govConfig.rules, [ruleId]: { enabled } } })
+  }
 
   const eqEnabled = useAudioStore((s) => s.eqEnabled)
   const eqPreset = useAudioStore((s) => s.eqPreset)
@@ -571,6 +621,282 @@ export function SettingsView() {
       ),
     },
     {
+      title: '数据治理',
+      content: (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* 实时同步指标（SLA 100ms） */}
+          <div style={{ display: 'flex', gap: 10 }}>
+            <div style={govMetricStyle}>
+              <div style={govMetricLabelStyle}>同步 P95</div>
+              <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>
+                {govMetrics.p95LatencyMs.toFixed(1)}ms
+              </div>
+            </div>
+            <div style={govMetricStyle}>
+              <div style={govMetricLabelStyle}>最大延迟</div>
+              <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>
+                {govMetrics.maxLatencyMs.toFixed(1)}ms
+              </div>
+            </div>
+            <div style={govMetricStyle}>
+              <div style={govMetricLabelStyle}>超时次数</div>
+              <div style={{
+                fontSize: 'var(--fs-xl)', fontWeight: 600,
+                color: govMetrics.violations > 0 ? 'var(--danger)' : 'var(--success)',
+              }}>
+                {govMetrics.violations}/{govMetrics.total}
+              </div>
+            </div>
+            <div style={govMetricStyle}>
+              <div style={govMetricLabelStyle}>清理切片峰值</div>
+              <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>
+                {(govReport?.maxSliceMs ?? 0).toFixed(1)}ms
+              </div>
+            </div>
+          </div>
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            硬性指标：数据变更 → 视图 / 缓存刷新 ≤ {SYNC_HARD_BUDGET_MS}ms；
+            单次清理切片 ≤ {govConfig.performance.taskBudgetMs}ms（上限 50ms）。
+          </div>
+
+          {/* 实时同步配置 */}
+          <div>
+            <div style={govSubTitleStyle}>实时数据更新</div>
+            <label style={labelStyle}>
+              <input
+                type="checkbox"
+                checked={govConfig.realtime.enabled}
+                onChange={(e) => updateRealtime({ enabled: e.target.checked })}
+              />
+              启用文件系统实时同步（chokidar）
+            </label>
+            <div style={govRowStyle}>
+              <span style={govRowLabelStyle}>事件去抖</span>
+              <input
+                type="range" min={0} max={80} step={5}
+                value={govConfig.realtime.debounceMs}
+                onChange={(e) => updateRealtime({ debounceMs: parseInt(e.target.value) })}
+                style={govSliderStyle}
+              />
+              <span style={govValueStyle}>{govConfig.realtime.debounceMs}ms</span>
+            </div>
+            <div style={govRowStyle}>
+              <span style={govRowLabelStyle}>写入稳定阈值</span>
+              <input
+                type="range" min={0} max={80} step={5}
+                value={govConfig.realtime.stabilityThresholdMs}
+                onChange={(e) => updateRealtime({ stabilityThresholdMs: parseInt(e.target.value) })}
+                style={govSliderStyle}
+              />
+              <span style={govValueStyle}>{govConfig.realtime.stabilityThresholdMs}ms</span>
+            </div>
+            <div style={govRowStyle}>
+              <span style={govRowLabelStyle}>同步硬时限</span>
+              <input
+                type="range" min={50} max={SYNC_HARD_BUDGET_MS} step={1}
+                value={govConfig.realtime.latencyBudgetMs}
+                onChange={(e) => updateRealtime({ latencyBudgetMs: parseInt(e.target.value) })}
+                style={govSliderStyle}
+              />
+              <span style={govValueStyle}>{govConfig.realtime.latencyBudgetMs}ms</span>
+            </div>
+            <label style={labelStyle}>
+              <input
+                type="checkbox"
+                checked={govConfig.realtime.onFsChangeCleanup}
+                onChange={(e) => updateRealtime({ onFsChangeCleanup: e.target.checked })}
+              />
+              文件变更后触发校验清理
+            </label>
+            <label style={labelStyle}>
+              <input
+                type="checkbox"
+                checked={govConfig.realtime.onMutationCleanup}
+                onChange={(e) => updateRealtime({ onMutationCleanup: e.target.checked })}
+              />
+              用户操作（歌单 / 编辑）后触发校验清理
+            </label>
+            <label style={labelStyle}>
+              <input
+                type="checkbox"
+                checked={govConfig.realtime.onStartupCleanup}
+                onChange={(e) => updateRealtime({ onStartupCleanup: e.target.checked })}
+              />
+              启动后执行一次清理
+            </label>
+          </div>
+
+          {/* 周期检测 */}
+          <div>
+            <div style={govSubTitleStyle}>周期检测</div>
+            <label style={labelStyle}>
+              <input
+                type="checkbox"
+                checked={govConfig.schedule.enabled}
+                onChange={(e) => updateSchedule({ enabled: e.target.checked })}
+              />
+              启用定时清理（与变更触发构成双重机制）
+            </label>
+            <div style={govRowStyle}>
+              <span style={govRowLabelStyle}>检测间隔</span>
+              <select
+                value={govConfig.schedule.intervalMs}
+                onChange={(e) => updateSchedule({ intervalMs: parseInt(e.target.value) })}
+                style={govSelectStyle}
+              >
+                {[5, 15, 30, 60, 180].map((min) => (
+                  <option key={min} value={min * 60 * 1000}>{min} 分钟</option>
+                ))}
+              </select>
+            </div>
+            <div style={govRowStyle}>
+              <span style={govRowLabelStyle}>变更合并窗口</span>
+              <input
+                type="range" min={1} max={120} step={1}
+                value={Math.round(govConfig.schedule.changeCooldownMs / 1000)}
+                onChange={(e) => updateSchedule({ changeCooldownMs: parseInt(e.target.value) * 1000 })}
+                style={govSliderStyle}
+              />
+              <span style={govValueStyle}>{Math.round(govConfig.schedule.changeCooldownMs / 1000)}s</span>
+            </div>
+          </div>
+
+          {/* 清理规则 */}
+          <div>
+            <div style={govSubTitleStyle}>清理规则</div>
+            {(Object.keys(CLEANUP_RULE_META) as CleanupRuleId[]).map((ruleId) => (
+              <label key={ruleId} style={labelStyle} title={CLEANUP_RULE_META[ruleId].description}>
+                <input
+                  type="checkbox"
+                  checked={govConfig.rules[ruleId].enabled}
+                  onChange={(e) => toggleRule(ruleId, e.target.checked)}
+                />
+                <span style={{ flex: 1 }}>{CLEANUP_RULE_META[ruleId].label}</span>
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', maxWidth: 260 }}>
+                  {CLEANUP_RULE_META[ruleId].description}
+                </span>
+              </label>
+            ))}
+          </div>
+
+          {/* 保留期 */}
+          <div>
+            <div style={govSubTitleStyle}>数据过期阈值</div>
+            <div style={govNumberGridStyle}>
+              <label style={govNumberStyle}>
+                <span>播放统计（天）</span>
+                <input
+                  type="number" min={1} max={3650}
+                  value={govConfig.retention.playbackStatsDays}
+                  onChange={(e) => updateRetention({ playbackStatsDays: parseInt(e.target.value) || 1 })}
+                  style={govNumberInputStyle}
+                />
+              </label>
+              <label style={govNumberStyle}>
+                <span>续播记录（天）</span>
+                <input
+                  type="number" min={1} max={3650}
+                  value={govConfig.retention.resumeRecordDays}
+                  onChange={(e) => updateRetention({ resumeRecordDays: parseInt(e.target.value) || 1 })}
+                  style={govNumberInputStyle}
+                />
+              </label>
+              <label style={govNumberStyle}>
+                <span>审计日志（天）</span>
+                <input
+                  type="number" min={1} max={3650}
+                  value={govConfig.retention.auditLogDays}
+                  onChange={(e) => updateRetention({ auditLogDays: parseInt(e.target.value) || 1 })}
+                  style={govNumberInputStyle}
+                />
+              </label>
+              <label style={govNumberStyle}>
+                <span>审计日志上限（条）</span>
+                <input
+                  type="number" min={20} max={2000}
+                  value={govConfig.retention.auditLogMaxEntries}
+                  onChange={(e) => updateRetention({ auditLogMaxEntries: parseInt(e.target.value) || 20 })}
+                  style={govNumberInputStyle}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* 性能预算 */}
+          <div>
+            <div style={govSubTitleStyle}>非阻塞性能</div>
+            <div style={govRowStyle}>
+              <span style={govRowLabelStyle}>单切片预算</span>
+              <input
+                type="range" min={5} max={50} step={1}
+                value={govConfig.performance.taskBudgetMs}
+                onChange={(e) => updatePerformance({ taskBudgetMs: parseInt(e.target.value) })}
+                style={govSliderStyle}
+              />
+              <span style={govValueStyle}>{govConfig.performance.taskBudgetMs}ms</span>
+            </div>
+            <div style={govRowStyle}>
+              <span style={govRowLabelStyle}>批处理条数</span>
+              <input
+                type="range" min={10} max={500} step={10}
+                value={govConfig.performance.chunkSize}
+                onChange={(e) => updatePerformance({ chunkSize: parseInt(e.target.value) })}
+                style={govSliderStyle}
+              />
+              <span style={govValueStyle}>{govConfig.performance.chunkSize}</span>
+            </div>
+          </div>
+
+          {/* 操作 & 审计日志 */}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              onClick={() => void handleRunCleanup('manual')}
+              disabled={govRunning}
+              className="glass-btn glass-btn--accent glass-btn--sm"
+            >
+              {govRunning ? '清理中…' : '立即执行清理'}
+            </button>
+            <button onClick={resetGovConfig} className="glass-btn glass-btn--sm">
+              恢复默认配置
+            </button>
+          </div>
+          {(govMsg || govError) && (
+            <div style={{
+              fontSize: 'var(--fs-xs)',
+              color: govError ? 'var(--danger)' : 'var(--text-secondary)',
+              wordBreak: 'break-all',
+            }}>
+              {govError ?? govMsg}
+            </div>
+          )}
+
+          {govLogs.length > 0 && (
+            <div>
+              <div style={govSubTitleStyle}>最近清理日志（可回滚）</div>
+              {govLogs.slice(0, 3).map((log) => (
+                <div key={log.id} style={govLogRowStyle}>
+                  <span style={{ flex: 1, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+                    {new Date(log.startedAt).toLocaleString()} · {log.trigger} ·{' '}
+                    删除 {log.counts.removedSongs} · 歌单 {log.counts.playlistsUpdated} · 切片{' '}
+                    {log.maxSliceMs.toFixed(1)}ms
+                    {log.status === 'partial' ? ' · 部分完成' : ''}
+                  </span>
+                  <button
+                    onClick={() => void handleRollback(log.id)}
+                    disabled={govRunning || log.status === 'rolled_back'}
+                    className="glass-btn glass-btn--sm"
+                    title={log.status === 'rolled_back' ? '该次清理已回滚' : '按快照恢复本次清理的数据'}
+                  >
+                    {log.status === 'rolled_back' ? '已回滚' : '回滚'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
       title: '数据维护',
       content: (
         <>
@@ -642,4 +968,95 @@ const authConfirmStyle: React.CSSProperties = {
 const labelStyle: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 8,
   padding: '6px 0', cursor: 'pointer', fontSize: 'var(--fs-md)', color: 'var(--text-primary)',
+}
+
+// ===== 数据治理面板样式 =====
+
+const govMetricStyle: React.CSSProperties = {
+  flex: 1,
+  padding: '8px 10px',
+  background: 'var(--glass-base)',
+  borderRadius: 6,
+  border: '1px solid var(--border-subtle)',
+}
+
+const govMetricLabelStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-xs)',
+  color: 'var(--text-muted)',
+  marginBottom: 2,
+}
+
+const govSubTitleStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-xs)',
+  color: 'var(--text-muted)',
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+  marginBottom: 6,
+}
+
+const govRowStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
+  padding: '4px 0',
+}
+
+const govRowLabelStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-xs)',
+  color: 'var(--text-muted)',
+  minWidth: 92,
+}
+
+const govSliderStyle: React.CSSProperties = {
+  flex: 1,
+  accentColor: 'var(--accent)',
+}
+
+const govValueStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-xs)',
+  color: 'var(--text-secondary)',
+  minWidth: 48,
+  textAlign: 'right',
+}
+
+const govSelectStyle: React.CSSProperties = {
+  padding: '4px 8px',
+  borderRadius: 6,
+  border: '1px solid var(--border-subtle)',
+  background: 'var(--glass-base)',
+  color: 'var(--text-primary)',
+  fontSize: 'var(--fs-sm)',
+}
+
+const govNumberGridStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '1fr 1fr',
+  gap: 8,
+}
+
+const govNumberStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 8,
+  fontSize: 'var(--fs-xs)',
+  color: 'var(--text-secondary)',
+}
+
+const govNumberInputStyle: React.CSSProperties = {
+  width: 80,
+  padding: '4px 6px',
+  borderRadius: 6,
+  border: '1px solid var(--border-subtle)',
+  background: 'var(--glass-base)',
+  color: 'var(--text-primary)',
+  fontSize: 'var(--fs-sm)',
+}
+
+const govLogRowStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  padding: '4px 0',
+  borderBottom: '1px solid var(--border-subtle)',
 }
