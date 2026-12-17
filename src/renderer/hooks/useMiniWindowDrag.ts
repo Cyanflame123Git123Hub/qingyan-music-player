@@ -99,12 +99,10 @@ export function useMiniWindowDrag(): MiniWindowDrag {
   }, [handleDragStart])
 
   const onDragAreaMouseUp = useCallback((e: React.MouseEvent) => {
-    if (isDraggingRef.current) {
-      ;(e.currentTarget as HTMLDivElement).style.cursor = 'grabbing'
-      isDraggingRef.current = false
-    } else {
-      ;(e.currentTarget as HTMLDivElement).style.cursor = 'grab'
-    }
+    // 松开即恢复常态光标：无论本次是否真正发生过拖拽，mouseup 后都应为 'grab'。
+    // 原实现按 isDraggingRef 分两支、真拖拽后误设为 'grabbing'（且与窗口级 mouseup
+    // 的 handleDragEnd 时序交织），表现为松手后标题栏光标长时间停留在「抓握」态。
+    ;(e.currentTarget as HTMLDivElement).style.cursor = 'grab'
   }, [])
 
   return {
