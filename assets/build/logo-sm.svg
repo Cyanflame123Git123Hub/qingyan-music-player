@@ -1,0 +1,35 @@
+<!--
+  青焰音乐日记 - 统一品牌主图标（小尺寸版，用于 16–48px）
+  ============================================================
+  与 logo.svg 同一造型语言，但按小尺寸优化：
+    - 火焰放大加粗（占画面比例更高），描边加粗
+    - 去掉内焰高光与装饰火花，避免糊成一团
+    - 音符只保留符头（实心圆），与火焰底部相切
+    - 圆角 rx = 20% 画布（48 → 10）
+  用途：系统托盘 / 窗口小图标 / 任务栏小尺寸 / favicon 小尺寸
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="flameGradSm" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7c6cf0"/>
+      <stop offset="55%" stop-color="#a29bfe"/>
+      <stop offset="100%" stop-color="#fd79a8"/>
+    </linearGradient>
+    <linearGradient id="noteGradSm" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#a29bfe"/>
+      <stop offset="100%" stop-color="#7c6cf0"/>
+    </linearGradient>
+    <clipPath id="smClip">
+      <rect width="48" height="48" rx="10"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#smClip)">
+    <!-- 深色底 -->
+    <rect width="48" height="48" fill="#08081a"/>
+    <!-- 火焰（放大、简化为单块渐变） -->
+    <path d="M24 6 C17 15 13 20 13 27 A11 11 0 0 0 35 27 C35 20 31 15 24 6 Z"
+          fill="url(#flameGradSm)"/>
+    <!-- 音符符头（实心，与火焰右下弧相切） -->
+    <circle cx="30.5" cy="36" r="5.5" fill="url(#noteGradSm)"/>
+  </g>
+</svg>

@@ -1,6 +1,8 @@
 <!--
   青焰音乐日记 - 系统托盘图标（播放中状态）
-  渐变背景 + 白色播放三角符号
+  ============================================================
+  与 tray/icon.svg 完全同底同火焰，仅把音符符头替换为
+  「渐变圆 + 深色播放三角」，表示正在播放。
 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
   <defs>
@@ -9,7 +11,17 @@
       <stop offset="55%" stop-color="#a29bfe"/>
       <stop offset="100%" stop-color="#fd79a8"/>
     </linearGradient>
+    <clipPath id="trayClip">
+      <rect width="24" height="24" rx="5"/>
+    </clipPath>
   </defs>
-  <circle cx="12" cy="12" r="10" fill="url(#trayGrad)"/>
-  <polygon points="9,7 9,17 17,12" fill="#ffffff"/>
+  <g clip-path="url(#trayClip)">
+    <rect width="24" height="24" fill="#08081a"/>
+    <!-- 火焰（与 logo-sm / tray icon 等比） -->
+    <path d="M12 3 C8.5 7.5 7 10 7 13 A5 5 0 0 0 17 13 C17 10 15.5 7.5 12 3 Z"
+          fill="url(#trayGrad)"/>
+    <!-- 播放态符头：渐变圆 + 深色播放三角 -->
+    <circle cx="15.5" cy="17" r="3" fill="url(#trayGrad)"/>
+    <polygon points="14.6,15.6 14.6,18.4 17.2,17" fill="#08081a"/>
+  </g>
 </svg>

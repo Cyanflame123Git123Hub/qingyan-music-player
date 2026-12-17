@@ -1,8 +1,12 @@
 /**
- * 托盘图标生成脚本
+ * 托盘图标生成脚本（canvas fallback）
  *
  * 使用 Canvas API 在 Node.js 环境下绘制托盘图标，
  * 输出 16/20/24/32/48/64px 的 PNG 文件。
+ *
+ * 造型与统一设计源保持一致（assets/tray/icon.svg 的小尺寸造型）：
+ * 深色圆角底 + 渐变火焰（泪滴顶 + 半圆底）+ 实心音符符头。
+ * 无 sharp 时本脚本作为 fallback；有 sharp 时 generate-icons.cjs 已直接渲染 SVG。
  *
  * 用法：node scripts/generate-tray-icons.cjs
  */
@@ -31,43 +35,48 @@ const BRAND = {
 }
 
 function drawTrayIcon(size) {
+  const k = size / 24 // 以 24px 设计源等比缩放
   const canvas = createCanvas(size, size)
   const ctx = canvas.getContext('2d')
 
-  // 圆角矩形背景
-  const radius = size * 0.2
-  const padding = size * 0.12
-  const w = size - padding * 2
-  const h = size - padding * 2
-
+  // 圆角矩形深色底（与 logo-sm / tray SVG 同底）
+  const r = 5 * k
   ctx.beginPath()
-  ctx.moveTo(padding + radius, padding)
-  ctx.lineTo(padding + w - radius, padding)
-  ctx.quadraticCurveTo(padding + w, padding, padding + w, padding + radius)
-  ctx.lineTo(padding + w, padding + h - radius)
-  ctx.quadraticCurveTo(padding + w, padding + h, padding + w - radius, padding + h)
-  ctx.lineTo(padding + radius, padding + h)
-  ctx.quadraticCurveTo(padding, padding + h, padding, padding + h - radius)
-  ctx.lineTo(padding, padding + radius)
-  ctx.quadraticCurveTo(padding, padding, padding + radius, padding)
+  ctx.moveTo(r, 0)
+  ctx.arcTo(size, 0, size, size, r)
+  ctx.arcTo(size, size, 0, size, r)
+  ctx.arcTo(0, size, 0, 0, r)
+  ctx.arcTo(0, 0, size, 0, r)
   ctx.closePath()
+  ctx.fillStyle = '#08081a'
+  ctx.fill()
+  ctx.save()
+  ctx.clip()
 
-  // 渐变填充
-  const grad = ctx.createLinearGradient(padding, padding, padding + w, padding + h)
-  grad.addColorStop(0, BRAND.primary)
-  grad.addColorStop(0.6, BRAND.secondary)
-  grad.addColorStop(1, BRAND.accent)
-  ctx.fillStyle = grad
+  // 火焰：泪滴顶 + 半圆底（24 设计坐标：M12 3 C8.5 7.5 7 10 7 13 A5 5 0 0 0 17 13 C17 10 15.5 7.5 12 3）
+  ctx.beginPath()
+  ctx.moveTo(12 * k, 3 * k)
+  ctx.bezierCurveTo(8.5 * k, 7.5 * k, 7 * k, 10 * k, 7 * k, 13 * k)
+  ctx.arc(12 * k, 13 * k, 5 * k, Math.PI, Math.PI * 2, false)
+  ctx.bezierCurveTo(17 * k, 10 * k, 15.5 * k, 7.5 * k, 12 * k, 3 * k)
+  ctx.closePath()
+  const flameGrad = ctx.createLinearGradient(0, 0, size, size)
+  flameGrad.addColorStop(0, BRAND.primary)
+  flameGrad.addColorStop(0.55, BRAND.secondary)
+  flameGrad.addColorStop(1, BRAND.accent)
+  ctx.fillStyle = flameGrad
   ctx.fill()
 
-  // 音符符号（简化版）
-  const fontSize = size * 0.5
-  ctx.fillStyle = '#ffffff'
-  ctx.font = `bold ${fontSize}px serif`
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText('♪', size / 2, size / 2 + size * 0.02)
+  // 实心音符符头（与火焰右下弧相切）
+  ctx.beginPath()
+  ctx.arc(15.5 * k, 17 * k, 3 * k, 0, Math.PI * 2)
+  const noteGrad = ctx.createLinearGradient(0, (14) * k, 0, (20) * k)
+  noteGrad.addColorStop(0, BRAND.secondary)
+  noteGrad.addColorStop(1, BRAND.primary)
+  ctx.fillStyle = noteGrad
+  ctx.fill()
 
+  ctx.restore()
   return canvas.toBuffer('image/png')
 }
 

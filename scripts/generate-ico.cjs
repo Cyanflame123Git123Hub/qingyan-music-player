@@ -13,12 +13,19 @@ const zlib = require('zlib')
 
 const OUTPUT_DIR = path.join(__dirname, '../assets/build')
 const SIZES = [16, 20, 24, 32, 48, 64, 128, 256]
+// 统一设计源（与 scripts/generate-icons.cjs 同一造型语言）：
+//   ≤48px 用小尺寸版 logo-sm.svg（大火焰 + 实心音符头，避免小尺寸糊掉）
+//   >48px 用完整版 logo.svg（火焰 + 音符头/干/尾）
 const BRAND = {  primary: [124, 108, 240],  accent: [253, 121, 168],  bg: [8, 8, 26],}
 let sharp = null
 try { sharp = require('sharp') }
 catch (e) { /* sharp 不可用，使用纯 JS fallback */ }
 
-console.log(sharp ? 'Generating ICO (sharp mode)...' : 'Generating ICO (pure JS fallback mode)...')
+function sourceForSize(size) {
+  return path.join(OUTPUT_DIR, size <= 48 ? 'logo-sm.svg' : 'logo.svg')
+}
+
+console.log(sharp ? 'Generating ICO (sharp mode, unified design)...' : 'Generating ICO (pure JS fallback mode)...')
 console.log('Sizes:', SIZES.join(', '))
 
 // ICO 文件头
@@ -118,14 +125,14 @@ function assembleICO(pngBuffers, outputPath) {
 
 async function main() {
   const outputPath = path.join(OUTPUT_DIR, 'icon.ico')
-  const logoSvg = path.join(OUTPUT_DIR, 'logo.svg')
 
   if (sharp) {
     const pngBuffers = []
     for (const size of SIZES) {
       try {
-        const buf = await sharp(logoSvg)
-          .resize(size, size, { fit: 'contain', background: { r: 8, g: 8, b: 26, alpha: 1 } })
+        // 按尺寸选择设计源（≤48 小尺寸版 / >48 完整版），与 generate-icons.cjs 保持一致
+        const buf = await sharp(sourceForSize(size))
+          .resize(size, size, { fit: 'cover' })
           .png().toBuffer()
         pngBuffers.push(buf)
       } catch (err) {
@@ -134,7 +141,7 @@ async function main() {
       }
     }
     assembleICO(pngBuffers, outputPath)
-    console.log('  ✓ Generated from SVG via sharp')
+    console.log('  ✓ Generated from unified SVG design via sharp')
   } else {
     const pngBuffers = SIZES.map(size => generateGradientPNG(size))
     assembleICO(pngBuffers, outputPath)
