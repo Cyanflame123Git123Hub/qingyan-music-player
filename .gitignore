@@ -17,7 +17,12 @@ release/
 # Electron build cache
 .electron-cache/
 .electron-builder/
+.eb-cache/
+.electron-builder-cache/
 .build-cache/
+
+# 本地代码签名证书（CSC_LINK 源，绝不入库）
+.secrets/
 
 # 历史调试残留
 run-debug*.cjs
