@@ -191,6 +191,11 @@ function Progressbar({
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 4px' }}>
       <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 36, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{formattedCurrent}</span>
       <div
+        role="slider"
+        aria-label="播放进度"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(duration * 100) / 100}
+        aria-valuenow={Math.round(currentTime * 100) / 100}
         onPointerDown={handlePointerDown}
         style={{
           flex: 1, height: 4, background: 'var(--glass-subtle)',

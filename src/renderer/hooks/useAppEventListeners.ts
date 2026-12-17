@@ -1,0 +1,159 @@
+/**
+ * useAppEventListeners - 应用事件监听器（托盘 / 快捷键 / 文件关联 / FS 变更 / 巡检）
+ *
+ * 把 App.tsx 里「监听 IPC 事件并驱动业务逻辑」的逻辑抽离成独立 hook，
+ * 降低 App.tsx 单文件复杂度；副作用只在首次挂载时执行一次（deps []）。
+ *
+ * 返回清理函数数组，由 App.tsx 统一在 useEffect 卸载时调用。
+ */
+
+import { useEffect } from 'react'
+import { useAudioStore } from '@/stores/audioStore'
+import { useLibraryStore } from '@/stores/libraryStore'
+import { useQueueStore } from '@/stores/queueStore'
+import { useUIStore } from '@/stores/uiStore'
+import type { ViewKey } from '@/stores/uiStore'
+import { requestChangeCleanup } from '@/services/governance/triggers'
+import { err } from '@/utils/helpers'
+
+/** 统一的播放控制回调，避免重复代码 */
+export function handleTrayOrShortcut(action: string, value?: number): void {
+  const store = useAudioStore.getState()
+  switch (action) {
+    case 'prev': store.playPrev(); break
+    case 'next': store.playNext(); break
+    case 'play-pause':
+    case 'playpause': {
+      const { isPlaying } = store
+      if (isPlaying) store.pause()
+      else void store.play()
+      break
+    }
+    case 'mute': store.toggleMute(); break
+    case 'volume-up': {
+      const { volume } = store
+      store.setVolume(Math.min(1, volume + 0.1))
+      break
+    }
+    case 'volume-down': {
+      const { volume } = store
+      store.setVolume(Math.max(0, volume - 0.1))
+      break
+    }
+    // 迷你窗口转发的绝对值控制（托盘/快捷键不用绝对值）
+    case 'volume':
+      if (typeof value === 'number') store.setVolume(value)
+      break
+    case 'seek':
+      if (typeof value === 'number') store.seek(value)
+      break
+  }
+}
+
+interface UseAppEventListenersOptions {
+  navigate: (view: ViewKey) => void
+}
+
+export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
+  const { navigate } = opts
+
+  useEffect(() => {
+    // 监听托盘操作事件
+    const cleanupTray = window.electronAPI.onTrayAction((action: string) => {
+      handleTrayOrShortcut(action)
+    })
+
+    // 监听全局快捷键事件（媒体控制）
+    const cleanupShortcut = window.electronAPI.onGlobalShortcut((action: string) => {
+      handleTrayOrShortcut(action)
+    })
+
+    // 监听页面导航快捷键（Alt+数字）
+    const navMap: Record<string, ViewKey> = {
+      'nav-player': 'player',
+      'nav-playlist': 'playlist',
+      'nav-library': 'library',
+      'nav-lyrics': 'lyrics',
+      'nav-settings': 'settings',
+    }
+    const cleanupNav = window.electronAPI.onGlobalShortcut((action: string) => {
+      const view = navMap[action]
+      if (view) navigate(view)
+    })
+
+    // 监听迷你窗口转发来的播放控制（迷你窗口自身不持有 AudioService）
+    const cleanupMiniControl = window.electronAPI.onAudioControl((action, value) => {
+      handleTrayOrShortcut(action, value)
+    })
+
+    // 文件关联：外部打开音频文件（双击文件、命令行参数）→ 导入音乐库并立即播放
+    const cleanupOpenFiles = window.electronAPI.onOpenFiles((paths) => {
+      void (async () => {
+        try {
+          const songs = await useLibraryStore.getState().importFiles(paths)
+          if (songs.length === 0) return
+          useQueueStore.getState().setQueue(songs, 0)
+          useAudioStore.getState().setSong(songs[0])
+          await useAudioStore.getState().play()
+        } catch (e) {
+          err('[App] 打开外部文件失败:', e)
+          // 生产环境 err 静默，需主动通知用户导入失败
+          const reason = e instanceof Error ? e.message : '未知错误'
+          useUIStore.getState().pushAudioError(`导入文件失败：${reason}`)
+        }
+      })()
+    })
+
+    // A2：监听主进程 chokidar 文件系统变更广播，驱动音乐库增量更新
+    const cleanupFsChanged = window.electronAPI.onFsChanged((payload) => {
+      void (async () => {
+        try {
+          const result = await useLibraryStore.getState().handleFsChanged(payload)
+          // 可观测性钩子：把"结构刷新完成"的时刻暴露给 E2E / 诊断工具，
+          // 用于计算 detectedAt → 渲染数据源刷新的真实端到端延迟。
+          window.dispatchEvent(
+            new CustomEvent('qy:fs-applied', {
+              detail: { ...payload, result, appliedAt: Date.now() },
+            }),
+          )
+          // 变更触发式校验：清理失效引用 / 重复条目（受冷却窗口与配置开关约束）
+          requestChangeCleanup('fs-change')
+        } catch (e) {
+          err('[App] handleFsChanged 失败:', e)
+        }
+      })()
+    })
+
+    // D6：主进程定时巡检 —— 收到巡检请求后运行数据一致性校验并回传结果
+    const cleanupInspectRun = window.electronAPI.onInspectRun(() => {
+      void (async () => {
+        try {
+          const result = await useLibraryStore.getState().validateLibrary()
+          window.electronAPI.reportInspectResult(result)
+        } catch (e) {
+          err('[App] 定时巡检校验失败:', e)
+        }
+      })()
+    })
+
+    // D6：主进程超阈值告警（孤儿 > 10 或封面失效 > 5）→ 提示用户
+    const cleanupInspectAlert = window.electronAPI.onInspectAlert((result) => {
+      const orphans = result.issues.filter((i) => i.type === 'orphan').length
+      const brokenCovers = result.issues.filter((i) => i.type === 'broken_cover').length
+      useUIStore.getState().pushAudioError(
+        `曲库自检发现异常：${orphans} 个失效条目、${brokenCovers} 个封面失效，已尝试自动清理`,
+      )
+    })
+
+    return () => {
+      cleanupTray()
+      cleanupShortcut()
+      cleanupNav()
+      cleanupMiniControl()
+      cleanupOpenFiles()
+      cleanupFsChanged()
+      cleanupInspectRun()
+      cleanupInspectAlert()
+    }
+  }, [navigate])
+}

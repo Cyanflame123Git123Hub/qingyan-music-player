@@ -152,18 +152,19 @@ export function registerIPCHandlers(): void {
     // S-06: 累计计数器，用于周期性让出事件循环并向渲染进程推送进度
     let processedCount = 0
 
-    async function walk(dir: string): Promise<void> {
-      // 直接以 readdir 的结果判断可读性：原实现先 existsSync 预检，
-      // 那是热路径上的同步 stat，会阻塞主进程事件循环
-      // 目录不存在 / 无权限 / 断链时视为空目录，单个子目录失败不再让整次扫描失败
+    // 迭代式遍历：显式栈替代递归，避免目录嵌套很深（网络盘/符号链接循环）时
+    // 触发调用栈溢出；每层只压入待访问子目录，不保留父调用帧。
+    const dirStack: string[] = [folderPath]
+    while (dirStack.length > 0) {
+      const dir = dirStack.pop()!
       const entries = await fsPromises
         .readdir(dir, { withFileTypes: true })
         .catch(() => null)
-      if (!entries) return
+      if (!entries) continue
       for (const entry of entries) {
         const fullPath = join(dir, entry.name)
         if (entry.isDirectory()) {
-          await walk(fullPath)
+          dirStack.push(fullPath)
         } else if (entry.isFile() && AUDIO_EXTS.has(extname(fullPath).toLowerCase())) {
           files.push(fullPath)
           processedCount++
@@ -174,8 +175,6 @@ export function registerIPCHandlers(): void {
         }
       }
     }
-
-    await walk(folderPath)
     return files
   })
 
@@ -227,12 +226,18 @@ export function registerIPCHandlers(): void {
   // 解除 createMediaElementSource 的跨源 tainted → 修复「无声 + 无频谱」双症状）。
   // 路径必须位于已授权根目录内（与 scan/stat 同口径），防止越权读取任意文件。
   // 返回 ArrayBuffer（可经 structured clone 序列化），读取失败/越权返回 null。
-  // 注意：一次性读全文件到内存。本地音频单曲体积有限（典型 < 100MB），
-  // 桌面应用可承受；若未来需要支持 GB 级文件再改为流式 Range 方案。
+  // 大文件保护：超过上限（默认 256MB）返回 null，渲染侧回退 local-media:// 流式加载，
+  // 避免「Buffer + 渲染进程 ArrayBuffer + Blob 拷贝」三份内存叠加造成内存峰值过高。
+  const READ_AUDIO_FILE_MAX_BYTES = 256 * 1024 * 1024
   ipcMain.handle('fs:read-audio-file', async (_event, filePath: string) => {
     if (!filePath || typeof filePath !== 'string') return null
     if (!isPathInAllowedRoot(filePath)) return null
     try {
+      const st = await fsPromises.stat(filePath)
+      if (st.size > READ_AUDIO_FILE_MAX_BYTES) {
+        warn(`[Main] fs:read-audio-file skipped (${Math.round(st.size / 1024 / 1024)}MB > 256MB limit), caller should fall back to local-media://`)
+        return null
+      }
       const buf = await fsPromises.readFile(filePath)
       // 复制出独立 ArrayBuffer（buf.buffer 可能是更大池化内存的子视图）
       return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)

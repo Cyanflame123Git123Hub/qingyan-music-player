@@ -1,0 +1,85 @@
+/**
+ * useAppBootstrap - 应用启动时的一次性初始化
+ *
+ * 把 App.tsx 里「初始化插件系统 / 治理 / 曲库加载」的逻辑抽离成独立 hook，
+ * 降低 App.tsx 单文件复杂度；副作用只在首次挂载时执行一次（deps []）。
+ *
+ * 注意：store action（loadLibrary 等）是 zustand 持久化创建的稳定引用，
+ * 因此不放入依赖数组不会造成 stale closure。
+ */
+
+import { useEffect } from 'react'
+import { useAudioStore, getAudioService, setSongLoadedHook } from '@/stores/audioStore'
+import { useLibraryStore } from '@/stores/libraryStore'
+import { useGovernanceStore } from '@/stores/governanceStore'
+import { PluginManager } from '@/plugins/PluginManager'
+import { registerBuiltinPlugins } from '@/plugins/registry'
+import type { BasePlugin, PluginAppContext } from '@/plugins/PluginBase'
+import type { ResumePlugin } from '@/plugins/ResumePlugin'
+import { err } from '@/utils/helpers'
+
+export function useAppBootstrap(): void {
+  const loadLibrary = useLibraryStore((s) => s.loadLibrary)
+
+  useEffect(() => {
+    const pm = PluginManager.getInstance()
+    registerBuiltinPlugins(pm)
+
+    // 获取 AudioService 单例并注入到插件
+    const svc = getAudioService()
+    const pluginContext: PluginAppContext = {
+      audioService: svc,
+      resumeFromPosition: (songPath: string, position: number) => {
+        const store = useAudioStore.getState()
+        const song = store.currentSong
+        if (song?.path === songPath) {
+          store.seek(position)
+          return true
+        }
+        return false
+      },
+      // 注入插件管理器事件总线，使 BasePlugin.on/emit/off 生效
+      $pluginManager: pm,
+    }
+
+    // 向所有已注册插件注入应用上下文
+    pm.getAllPlugins().forEach((p) => {
+      const plugin = pm.getPlugin<BasePlugin>(p.id)
+      if (plugin) {
+        plugin.injectApp(pluginContext)
+      }
+    })
+
+    // F-02: 注入 songLoaded hook，让 ResumePlugin 在每首歌曲 load 完成后尝试自动恢复
+    const resumePlugin = pm.getPlugin<ResumePlugin>('resume')
+    if (resumePlugin) {
+      setSongLoadedHook(() => {
+        void resumePlugin.resumePlayback()
+      })
+    }
+
+    // 只恢复用户上次启用的插件，而不是无条件启用所有已注册插件
+    void pm.restoreEnabled()
+    // 数据治理：加载配置、注册变更触发处理器、启动周期检测
+    void useGovernanceStore.getState().init()
+    loadLibrary()
+      .then(async () => {
+        // F1：启动后自动清理孤儿条目（磁盘文件已改名/删除的残留歌曲）
+        // loadLibrary 完成后立即 prune，确保首帧列表不含失效条目
+        const { songs, isLoading } = useLibraryStore.getState()
+        if (isLoading || songs.size === 0) return
+        await useLibraryStore.getState().pruneStaleSongs()
+        // A4：启动时运行一次数据一致性校验（孤儿已在上一步清理，此处主要检出
+        // 元数据缺失 / 重复 / 时长过期 / 封面失效等问题）
+        await useLibraryStore.getState().validateLibrary()
+        // 数据治理：启动清理（延迟到首帧渲染完成后，避免与列表挂载争抢主线程）
+        void useGovernanceStore.getState().startupCleanup()
+      })
+      .catch((e) => err('[App] loadLibrary 失败:', e))
+
+    return () => {
+      setSongLoadedHook(null)
+      pm.destroy()
+    }
+  }, [loadLibrary])
+}

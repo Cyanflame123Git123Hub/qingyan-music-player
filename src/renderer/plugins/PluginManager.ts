@@ -315,16 +315,27 @@ export class PluginManager {
   }
 
   private async _runHook(pluginId: string, hookName: string, fn: () => Promise<void>): Promise<boolean> {
-    const timeout = setTimeout(() => {
-      throw new Error(`Hook "${hookName}" timed out after ${HOOK_TIMEOUT}ms`)
-    }, HOOK_TIMEOUT)
+    // 用 Promise.race 而非在 setTimeout 里 throw：
+    // setTimeout 内的 throw 发生在非 async 上下文，无法被 await 捕获（unhandled rejection），
+    // 原实现超时后 Promise 永远挂起。改为 race 后超时路径以 rejected Promise 收敛，
+    // 被 catch 正常处理；fn 仍在后台执行（无法取消），但调用方不再被阻塞。
+    // 注意：fn 完成时必须 clearTimeout，否则超时 Promise 在 3s 后 reject 无人观察，
+    // Node 15+ 将 unhandled rejection 视为致命错误导致进程崩溃。
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`Hook "${hookName}" timed out after ${HOOK_TIMEOUT}ms`))
+      }, HOOK_TIMEOUT)
+      // 避免 Node 进程因该定时器挂起而无法退出（测试 / 退出阶段）
+      ;(timer as { unref?: () => void }).unref?.()
+    })
 
     try {
-      await fn()
-      clearTimeout(timeout)
+      await Promise.race([fn(), timeout])
+      if (timer) clearTimeout(timer)
       return true
     } catch (error) {
-      clearTimeout(timeout)
+      if (timer) clearTimeout(timer)
       const record = this.getRecord(pluginId)
       if (record) {
         record.error = error instanceof Error ? error.message : String(error)

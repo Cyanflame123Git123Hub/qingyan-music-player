@@ -42,3 +42,71 @@ jobs:
       # （真实曲库快照审计：node scripts/verify-library-integrity.cjs <snapshot.json>）
       - name: 曲库完整性校验
         run: pnpm verify:library-integrity
+
+  # 跨平台打包构建验证：确保 electron-builder 在三大平台均能正常打包
+  # 构建耗时较长（各约 5~15 分钟），仅在 push 到主分支时触发，避免 PR 等待过久
+  build:
+    name: 跨平台构建 (${{ matrix.os }})
+    needs: verify
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            target: linux
+          - os: macos-latest
+            target: mac
+          - os: windows-latest
+            target: win
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      # electron-builder 按目标平台调用 --win / --mac / --linux
+      # 未配置签名凭据时 signExecutable=false，产物仍可生成（未签名）
+      - name: 构建（${{ matrix.target }}）
+        run: |
+          if [ "${{ matrix.target }}" = "win" ]; then
+            npx electron-builder --win \
+              --config.directories.output=build-ci \
+              --config.win.signExecutable=false \
+              --publish=never
+          elif [ "${{ matrix.target }}" = "mac" ]; then
+            npx electron-builder --mac \
+              --config.directories.output=build-ci \
+              --publish=never
+          else
+            npx electron-builder --linux \
+              --config.directories.output=build-ci \
+              --publish=never
+          fi
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+      - name: 上传构建产物（供下载验证）
+        if: matrix.target != 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.target }}
+          path: build-ci/*
+          retention-days: 7

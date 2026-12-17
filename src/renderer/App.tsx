@@ -6,21 +6,22 @@
  *  View Router    - 视图路由管理
  *  Store          - Zustand 状态管理（audio/library/queue/ui/settings）
  *  Plugin System  - 插件管理
+ *
+ * 初始化逻辑拆分：
+ *  useAppBootstrap      - 插件系统 / 治理 / 曲库加载（src/renderer/hooks/useAppBootstrap.ts）
+ *  useAppEventListeners - 托盘 / 快捷键 / 文件关联 / FS 变更 / 巡检监听
+ *    （src/renderer/hooks/useAppEventListeners.ts）
  */
 
-import { useEffect } from 'react'
-import { useAudioStore, getAudioService, setSongLoadedHook } from '@/stores/audioStore'
-import { useLibraryStore } from '@/stores/libraryStore'
+import { useCallback, useEffect } from 'react'
+import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useGovernanceStore, _resetGovernanceScheduler } from '@/stores/governanceStore'
-import { requestChangeCleanup } from '@/services/governance/triggers'
-import { err } from '@/utils/helpers'
-import { PluginManager } from '@/plugins/PluginManager'
-import { registerBuiltinPlugins } from '@/plugins/registry'
-import type { BasePlugin, PluginAppContext } from '@/plugins/PluginBase'
-import type { ResumePlugin } from '@/plugins/ResumePlugin'
+import { _resetGovernanceScheduler } from '@/stores/governanceStore'
+import { useAppBootstrap } from '@/hooks/useAppBootstrap'
+import { useAppEventListeners } from '@/hooks/useAppEventListeners'
+import type { ViewKey } from '@/stores/uiStore'
 import { Shell } from '@/components/layout/Shell'
 import { PlayerView } from '@/components/views/PlayerView'
 import { PlaylistView } from '@/components/views/PlaylistView'
@@ -30,215 +31,32 @@ import { LyricsView } from '@/components/views/LyricsView'
 import { UnifiedPlayerBar } from '@/components/layout/UnifiedPlayerBar'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 
-type ViewKey = 'player' | 'playlist' | 'library' | 'settings' | 'lyrics'
-
-/** 统一的播放控制回调，避免重复代码 */
-function handleTrayOrShortcut(action: string, value?: number): void {
-  const store = useAudioStore.getState()
-  switch (action) {
-    case 'prev': store.playPrev(); break
-    case 'next': store.playNext(); break
-    case 'play-pause':
-    case 'playpause': {
-      const { isPlaying } = store
-      if (isPlaying) store.pause()
-      else store.play()
-      break
-    }
-    case 'mute': store.toggleMute(); break
-    case 'volume-up': {
-      const { volume } = store
-      store.setVolume(Math.min(1, volume + 0.1))
-      break
-    }
-    case 'volume-down': {
-      const { volume } = store
-      store.setVolume(Math.max(0, volume - 0.1))
-      break
-    }
-    // 迷你窗口转发的绝对值控制（托盘/快捷键不用绝对值）
-    case 'volume':
-      if (typeof value === 'number') store.setVolume(value)
-      break
-    case 'seek':
-      if (typeof value === 'number') store.seek(value)
-      break
-  }
-}
-
 export function App() {
   const activeTab = useUIStore((s) => s.activeTab)
   const setTab = useUIStore((s) => s.setTab)
-  const loadLibrary = useLibraryStore((s) => s.loadLibrary)
   const destroyAudio = useAudioStore((s) => s.destroy)
 
   // 当前视图直接派生自 uiStore.activeTab，不再维护一份与 store 重复的本地副本
   const currentView: ViewKey = activeTab ?? 'player'
 
   /** 切换视图（写入 uiStore，渲染视图由其派生） */
-  const navigate = (view: ViewKey) => {
+  const navigate = useCallback((view: ViewKey) => {
     setTab(view)
-  }
+  }, [setTab])
 
-  // 初始化插件系统 + 通知服务
+  // 初始化插件系统 / 治理 / 曲库加载
+  useAppBootstrap()
+
+  // 监听托盘 / 快捷键 / 文件关联 / FS 变更 / 巡检事件
+  useAppEventListeners({ navigate })
+
+  // 应用卸载时：重置治理调度器 + 销毁音频服务（插件系统销毁由 useAppBootstrap 清理函数负责）
   useEffect(() => {
-    const pm = PluginManager.getInstance()
-    registerBuiltinPlugins(pm)
-
-    // 获取 AudioService 单例并注入到插件
-    const svc = getAudioService()
-    const pluginContext: PluginAppContext = {
-      audioService: svc,
-      resumeFromPosition: (songPath: string, position: number) => {
-        const store = useAudioStore.getState()
-        const song = store.currentSong
-        if (song?.path === songPath) {
-          store.seek(position)
-          return true
-        }
-        return false
-      },
-      // 注入插件管理器事件总线，使 BasePlugin.on/emit/off 生效
-      $pluginManager: pm,
-    }
-
-    // 向所有已注册插件注入应用上下文
-    pm.getAllPlugins().forEach((p) => {
-      const plugin = pm.getPlugin<BasePlugin>(p.id)
-      if (plugin) {
-        plugin.injectApp(pluginContext)
-      }
-    })
-
-    // F-02: 注入 songLoaded hook，让 ResumePlugin 在每首歌曲 load 完成后尝试自动恢复
-    const resumePlugin = pm.getPlugin<ResumePlugin>('resume')
-    if (resumePlugin) {
-      setSongLoadedHook(() => {
-        void resumePlugin.resumePlayback()
-      })
-    }
-
-    // 只恢复用户上次启用的插件，而不是无条件启用所有已注册插件
-    void pm.restoreEnabled()
-    // 数据治理：加载配置、注册变更触发处理器、启动周期检测
-    void useGovernanceStore.getState().init()
-    loadLibrary()
-      .then(async () => {
-        // F1：启动后自动清理孤儿条目（磁盘文件已改名/删除的残留歌曲）
-        // loadLibrary 完成后立即 prune，确保首帧列表不含失效条目
-        const { songs, isLoading } = useLibraryStore.getState()
-        if (isLoading || songs.size === 0) return
-        await useLibraryStore.getState().pruneStaleSongs()
-        // A4：启动时运行一次数据一致性校验（孤儿已在上一步清理，此处主要检出
-        // 元数据缺失 / 重复 / 时长过期 / 封面失效等问题）
-        await useLibraryStore.getState().validateLibrary()
-        // 数据治理：启动清理（延迟到首帧渲染完成后，避免与列表挂载争抢主线程）
-        void useGovernanceStore.getState().startupCleanup()
-      })
-      .catch((e) => err('[App] loadLibrary 失败:', e))
-
-    // 监听托盘操作事件
-    const cleanupTray = window.electronAPI.onTrayAction((action: string) => {
-      handleTrayOrShortcut(action)
-    })
-
-    // 监听全局快捷键事件（媒体控制）
-    const cleanupShortcut = window.electronAPI.onGlobalShortcut((action: string) => {
-      handleTrayOrShortcut(action)
-    })
-
-    // 监听页面导航快捷键（Alt+数字）
-    const navMap: Record<string, ViewKey> = {
-      'nav-player': 'player',
-      'nav-playlist': 'playlist',
-      'nav-library': 'library',
-      'nav-lyrics': 'lyrics',
-      'nav-settings': 'settings',
-    }
-    const cleanupNav = window.electronAPI.onGlobalShortcut((action: string) => {
-      const view = navMap[action]
-      if (view) navigate(view)
-    })
-
-    // 监听迷你窗口转发来的播放控制（迷你窗口自身不持有 AudioService）
-    const cleanupMiniControl = window.electronAPI.onAudioControl((action, value) => {
-      handleTrayOrShortcut(action, value)
-    })
-
-    // 文件关联：外部打开音频文件（双击文件、命令行参数）→ 导入音乐库并立即播放
-    const cleanupOpenFiles = window.electronAPI.onOpenFiles((paths) => {
-      void (async () => {
-        try {
-          const songs = await useLibraryStore.getState().importFiles(paths)
-          if (songs.length === 0) return
-          useQueueStore.getState().setQueue(songs, 0)
-          useAudioStore.getState().setSong(songs[0])
-          await useAudioStore.getState().play()
-        } catch (e) {
-          err('[App] 打开外部文件失败:', e)
-          // 生产环境 err 静默，需主动通知用户导入失败
-          const reason = e instanceof Error ? e.message : '未知错误'
-          useUIStore.getState().pushAudioError(`导入文件失败：${reason}`)
-        }
-      })()
-    })
-
-    // A2：监听主进程 chokidar 文件系统变更广播，驱动音乐库增量更新
-    const cleanupFsChanged = window.electronAPI.onFsChanged((payload) => {
-      void (async () => {
-        try {
-          const result = await useLibraryStore.getState().handleFsChanged(payload)
-          // 可观测性钩子：把“结构刷新完成”的时刻暴露给 E2E / 诊断工具，
-          // 用于计算 detectedAt → 渲染数据源刷新的真实端到端延迟。
-          window.dispatchEvent(
-            new CustomEvent('qy:fs-applied', {
-              detail: { ...payload, result, appliedAt: Date.now() },
-            }),
-          )
-          // 变更触发式校验：清理失效引用 / 重复条目（受冷却窗口与配置开关约束）
-          requestChangeCleanup('fs-change')
-        } catch (e) {
-          err('[App] handleFsChanged 失败:', e)
-        }
-      })()
-    })
-
-    // D6：主进程定时巡检 —— 收到巡检请求后运行数据一致性校验并回传结果
-    const cleanupInspectRun = window.electronAPI.onInspectRun(() => {
-      void (async () => {
-        try {
-          const result = await useLibraryStore.getState().validateLibrary()
-          window.electronAPI.reportInspectResult(result)
-        } catch (e) {
-          err('[App] 定时巡检校验失败:', e)
-        }
-      })()
-    })
-
-    // D6：主进程超阈值告警（孤儿 > 10 或封面失效 > 5）→ 提示用户
-    const cleanupInspectAlert = window.electronAPI.onInspectAlert((result) => {
-      const orphans = result.issues.filter((i) => i.type === 'orphan').length
-      const brokenCovers = result.issues.filter((i) => i.type === 'broken_cover').length
-      useUIStore.getState().pushAudioError(
-        `曲库自检发现异常：${orphans} 个失效条目、${brokenCovers} 个封面失效，已尝试自动清理`,
-      )
-    })
-
     return () => {
-      setSongLoadedHook(null)
-      pm.destroy()
-      cleanupTray()
-      cleanupShortcut()
-      cleanupNav()
-      cleanupMiniControl()
-      cleanupOpenFiles()
-      cleanupFsChanged()
-      cleanupInspectRun()
-      cleanupInspectAlert()
       _resetGovernanceScheduler()
       destroyAudio()
     }
-  }, [])
+  }, [destroyAudio])
 
   // P2-1/P2-2：窗口内键盘快捷键（Space/←/→/M/R/F + Ctrl+K 聚焦搜索）
   useEffect(() => {
@@ -351,6 +169,7 @@ export function App() {
   useEffect(() => {
     let lastSent = 0
     let timer: ReturnType<typeof setTimeout> | null = null
+    let lastIsPlaying: boolean | null = null
     const THROTTLE = 250
     const pushState = () => {
       lastSent = Date.now()
@@ -366,9 +185,18 @@ export function App() {
         song: currentSong,
       })
     }
-    // 尾沿补发：窗口期内的变更只推迟不丢弃。原实现直接 return 丢弃，
-    // 暂停（无 timeupdate 驱动）时最后一次状态可能永远传不到迷你窗口，图标停在旧值
-    const sendSync = () => {
+    // 尾沿补发：窗口期内的变更只推迟不丢弃。
+    // 关键修复：isPlaying 状态翻转（false→true 或 true→false）必须立即广播、绕过 250ms 去抖，
+    // 否则「快速播放→立即暂停」时中间态 isPlaying=true 会被随后的 false 顶替而永远丢失，
+    // 迷你窗口（及 E2E 的 audio-state 收集器）就收不到「正在播放」的广播。
+    const sendSync = (state = useAudioStore.getState()) => {
+      if (lastIsPlaying !== null && state.isPlaying !== lastIsPlaying) {
+        // 播放态翻转：立即广播，不进尾沿补发
+        if (timer) { clearTimeout(timer); timer = null }
+        pushState()
+        lastIsPlaying = state.isPlaying
+        return
+      }
       if (timer) {
         clearTimeout(timer)
         timer = null
@@ -382,11 +210,12 @@ export function App() {
           pushState()
         }, wait)
       }
+      lastIsPlaying = state.isPlaying
     }
     // 初始广播
     sendSync()
     // 订阅变化
-    const unsub = useAudioStore.subscribe(sendSync)
+    const unsub = useAudioStore.subscribe((state) => sendSync(state))
     return () => {
       unsub()
       if (timer) clearTimeout(timer)

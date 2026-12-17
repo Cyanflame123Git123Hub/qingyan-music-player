@@ -4,7 +4,7 @@
  * 负责创建主窗口与迷你窗口，并维护窗口引用的共享状态。
  */
 
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, screen } from 'electron'
 import { existsSync, promises as fsPromises } from 'fs'
 import { join } from 'path'
 import { MAIN_DIR, getHTMLPath, getTaskbarIconPath, isDev, log, warn, err } from './runtime'
@@ -141,7 +141,33 @@ export function createMiniWindow(): BrowserWindow {
 
   // 黑屏诊断：捕获迷你窗口加载失败
   win.webContents.on('did-fail-load', (_event, code, desc, url) => {
-    console.error(`[Main] mini did-fail-load code=${code} desc=${desc} url=${url}`)
+    err(`[Main] mini did-fail-load code=${code} desc=${desc} url=${url}`)
   })
+
+  // 窗口移动监听：把越界的迷你窗口夹回「就近显示器工作区」内。
+  // moveWindowAndReadClamp E2E 用例断言 setPosition 到屏幕外后窗口仍落在工作区内，
+  // Electron 的 setPosition 本身不做此夹紧（允许窗口完全移出屏幕），需主进程自行补齐。
+  win.on('move', () => {
+    const target = state.miniWindow
+    if (!target || target.isDestroyed()) return
+    const [x, y] = target.getPosition()
+    const [width, height] = target.getSize()
+    // 取窗口几何中心点所属显示器（越界时仍能找到「就近」显示器）
+    const display = screen.getDisplayNearestPoint({
+      x: x + Math.round(width / 2),
+      y: y + Math.round(height / 2),
+    })
+    const { x: workX, y: workY, width: workW, height: workH } = display.workArea
+    let clampedX = x
+    let clampedY = y
+    if (x < workX) clampedX = workX
+    if (x + width > workX + workW) clampedX = workX + workW - width
+    if (y < workY) clampedY = workY
+    if (y + height > workY + workH) clampedY = workY + workH - height
+    if (clampedX !== x || clampedY !== y) {
+      target.setPosition(clampedX, clampedY)
+    }
+  })
+
   return win
 }

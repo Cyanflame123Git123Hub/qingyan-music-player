@@ -10,6 +10,7 @@
 import React, { useEffect, useState, useMemo, useRef, useLayoutEffect, useDeferredValue } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
 import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
+import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { formatDuration } from '@/utils/helpers'
@@ -128,8 +129,12 @@ export function PlayerView() {
 
   const handlePlay = (song: typeof currentSong) => {
     if (!song) return
+    // 与 LibraryView.playFromLibrary 同口径：同时设置完整队列 + 当前歌曲，
+    // 否则 queueStore 为空时「下一首 / 上一首」的 playNext/playPrev 返回 null，切歌不生效
+    const songIndex = filteredSongs.findIndex((s) => s.id === song.id)
+    useQueueStore.getState().setQueue(filteredSongs, Math.max(0, songIndex))
     useAudioStore.getState().setSong(song)
-    play()
+    void play()
   }
 
   return (

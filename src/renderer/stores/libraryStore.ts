@@ -764,17 +764,17 @@ export const useLibraryStore = create<LibraryStore>()(
         const staleIds: string[] = []
         let staleVersions = new Map<string, number>()
         if (payload.removed.length > 0) {
-          // removed 可能是文件或目录路径；歌曲条目按 path 精确匹配
+          // removed 可能是文件或目录路径；歌曲条目按 path 精确匹配，
+          // 目录路径按前缀匹配。预计算目录前缀集合替代逐条 O(n×m) 遍历。
           const removedPathSet = new Set(payload.removed.map(normalizePath))
+          const removedDirPrefixes = payload.removed
+            .map((rp) => normalizePath(rp).replace(/\/+$/, '') + '/')
+            .filter((p) => p.length > 1)
           for (const s of get().songs.values()) {
             const songPath = normalizePath(s.path)
-            const hit =
-              removedPathSet.has(songPath) ||
-              payload.removed.some((rp) => {
-                const dir = normalizePath(rp).replace(/\/+$/, '')
-                return songPath === dir || songPath.startsWith(dir + '/')
-              })
-            if (hit) staleIds.push(s.id)
+            const exactHit = removedPathSet.has(songPath)
+            const dirHit = removedDirPrefixes.some((prefix) => songPath.startsWith(prefix))
+            if (exactHit || dirHit) staleIds.push(s.id)
           }
           if (staleIds.length > 0) {
             const staleSet = new Set(staleIds)
@@ -805,7 +805,6 @@ export const useLibraryStore = create<LibraryStore>()(
 
         // ===== added：同步写入占位条目（列表立即可见） =====
         let newPaths: string[] = []
-        let placeholders: Song[] = []
         if (payload.added.length > 0) {
           const existingPathSet = new Set(
             Array.from(get().songs.values()).map((s) => normalizePath(s.path)),
@@ -814,7 +813,7 @@ export const useLibraryStore = create<LibraryStore>()(
             (p) => AUDIO_FILE_RE.test(p) && !existingPathSet.has(normalizePath(p)),
           )
           if (newPaths.length > 0) {
-            placeholders = MusicLibrary.inferSongsFromPaths(newPaths)
+            const placeholders = MusicLibrary.inferSongsFromPaths(newPaths)
             get().addSongs(placeholders)
             result.addedCount = placeholders.length
           }

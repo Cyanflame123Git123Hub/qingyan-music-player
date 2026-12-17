@@ -6,7 +6,7 @@
 
 import { app, Menu, Tray } from 'electron'
 import { existsSync } from 'fs'
-import { getTrayIconPath, log, warn } from './runtime'
+import { getTrayIconPath, log, warn, err } from './runtime'
 import { state } from './state'
 
 export function createTray(): Tray | null {
@@ -68,8 +68,8 @@ export function createTray(): Tray | null {
     })
 
     return state.trayInstance
-  } catch (err) {
-    console.error('[Main] Failed to create tray:', err)
+  } catch (err2) {
+    err('[Main] Failed to create tray:', err2)
     return null
   }
 }
