@@ -79,7 +79,14 @@ export function useMiniWindowDrag(): MiniWindowDrag {
   useEffect(() => {
     const onMouseUp = () => handleDragEnd()
     window.addEventListener('mouseup', onMouseUp)
-    return () => window.removeEventListener('mouseup', onMouseUp)
+    // 双保险：拖拽中指针移出窗口松开时，窗口收不到 mouseup（浏览器 mouseup
+    // 不跟随捕获跨窗口传递），拖拽态会卡死、200ms 位置轮询泄漏。
+    // 窗口失焦（blur）必然发生在指针离开窗口的时刻，据此收尾兜底。
+    window.addEventListener('blur', onMouseUp)
+    return () => {
+      window.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('blur', onMouseUp)
+    }
   }, [handleDragEnd])
 
   // ── 拖拽时跟踪鼠标位置 ──

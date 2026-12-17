@@ -158,12 +158,16 @@ export function MiniPlayerApp() {
                 : 'var(--glass-hover)'
           }`,
           borderRadius: 14,
-          // 拖拽时阴影明显增强（浮起感）
+          // 阴影明显增强（浮起感）。
+          // 窗口四周仅 20px 透明边距（360-320 / 96-56），scrim 阴影的
+          // offset+blur 若超过 20px 会在窗口边被裁断。这里把核心阴影压到
+          // 边距内（外圈渐隐被裁不可见），拖拽/展开态尤甚：
+          //   收起 3+14=17px / 展开 5+20=25px / 拖拽 8+28=36px（原 28/48/72px）
           boxShadow: isDragging
-            ? '0 16px 56px var(--scrim), 0 0 0 1px var(--accent-glow), 0 0 30px var(--accent-light), inset 0 1px 0 var(--inset-highlight)'
+            ? '0 8px 28px var(--scrim), 0 0 0 1px var(--accent-glow), 0 0 18px var(--accent-light), inset 0 1px 0 var(--inset-highlight)'
             : expanded
-              ? '0 8px 40px var(--scrim), 0 0 0 1px var(--accent-glow), inset 0 1px 0 var(--inset-highlight)'
-              : '0 4px 24px var(--scrim), inset 0 1px 0 var(--inset-highlight)',
+              ? '0 5px 20px var(--scrim), 0 0 0 1px var(--accent-glow), inset 0 1px 0 var(--inset-highlight)'
+              : '0 3px 14px var(--scrim), inset 0 1px 0 var(--inset-highlight)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
