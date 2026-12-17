@@ -67,14 +67,14 @@ class MiniErrorBoundary extends React.Component<{ children: React.ReactNode }, {
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
           gap: 4, borderRadius: 14, background: 'var(--glass-strong, #1a1a2e)',
           border: '1px solid var(--border-subtle, #333)',
-          color: 'var(--text-muted, #aaa)', fontSize: 12, userSelect: 'none',
+          color: 'var(--text-muted, #aaa)', fontSize: 'var(--fs-sm)', userSelect: 'none',
         }}>
           <span>迷你播放器异常，请重试</span>
           <button
             onClick={() => window.location.reload()}
             style={{
               background: 'none', border: '1px solid var(--border-subtle, #333)', borderRadius: 12,
-              color: 'var(--text-primary, #fff)', fontSize: 11, padding: '2px 14px', cursor: 'pointer',
+              color: 'var(--text-primary, #fff)', fontSize: 'var(--fs-xs)', padding: '2px 14px', cursor: 'pointer',
             }}
           >
             重试

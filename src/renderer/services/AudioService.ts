@@ -656,15 +656,19 @@ export class AudioService {
       return filter
     })
 
-    // 连接：source → EQ filters → gain → analyser → destination
+    // 连接：source → EQ filters → analyser → gain → destination
+    // analyser 必须接在 gainNode 上游（EQ 出口侧）：
+    // gainNode.gain 是最终音量/静音控制，若 analyser 在其下游，
+    // 用户静音或音量=0 时 analyser 拿到全零 → 频谱/波形恒静止（“播放时可视化看不到”的根因）。
+    // 旁路后 analyser 始终能反映当前信号，gainNode 单独控制实际输出音量。
     let chain: AudioNode = this.sourceNode
     this.eqFilters.forEach((filter) => {
       chain.connect(filter)
       chain = filter
     })
-    chain.connect(this.gainNode)
-    this.gainNode.connect(this.analyser)
-    this.analyser.connect(this.audioContext!.destination)
+    chain.connect(this.analyser)
+    this.analyser.connect(this.gainNode)
+    this.gainNode.connect(this.audioContext!.destination)
 
     // 初始化时一并同步元素级静音，保证两条通路上电即一致
     this._applyMuteVolume()
