@@ -6,7 +6,7 @@
  */
 
 import { ipcMain, dialog, BrowserWindow, app } from 'electron'
-import { promises as fsPromises, existsSync } from 'fs'
+import { promises as fsPromises } from 'fs'
 import { join, extname, dirname, relative, isAbsolute } from 'path'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { getTrayIconPath, warn, err } from './runtime'
@@ -247,17 +247,14 @@ export function registerIPCHandlers(): void {
   })
 
   // 托盘图标状态更新（播放/暂停切换）
-  // 防御：便携版惰性解压时目标图标文件可能尚未就绪，setImage 原生加载缺失文件
-  // 会抛异常并使主进程崩溃；此处做存在性校验 + 回退 + try/catch，绝不崩主进程。
+  // 防御：便携版（7zip SFX 惰性解压）在切换时图标文件可能尚未解压到位，
+  // setImage 加载缺失图像文件会抛异常；若无兜底则冒泡成主进程崩溃。
+  // 故 try/catch 兜底：加载失败仅 warn 不崩，下次切换/就绪时会再次尝试。
   ipcMain.on('tray:set-playing', (_event, isPlaying: boolean) => {
     if (!state.trayInstance) return
-    let icon = isPlaying && state.trayPlayingIconPath
+    const icon = isPlaying && state.trayPlayingIconPath
       ? state.trayPlayingIconPath
       : getTrayIconPath('icon.png')
-    if (!existsSync(icon)) {
-      icon = getTrayIconPath('icon.png')
-      if (!existsSync(icon)) return
-    }
     try {
       state.trayInstance.setImage(icon)
     } catch (e2) {
