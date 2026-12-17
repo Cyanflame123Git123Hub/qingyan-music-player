@@ -139,6 +139,13 @@ export function createMiniWindow(): BrowserWindow {
 
   win.loadURL(getHTMLPath('mini.html'))
 
+  // 窗口销毁时回收 state.miniWindow 引用（对齐主窗口 closed 行为）：
+  // 异常销毁路径后若引用残留，后续 get-position / set-expanded 访问 destroyed 窗口会抛错，
+  // 置 null 后 IPC 处理器与托盘菜单的 state.miniWindow?.xxx 守卫即可安全跳过
+  win.on('closed', () => {
+    if (state.miniWindow === win) state.miniWindow = null
+  })
+
   // 黑屏诊断：捕获迷你窗口加载失败
   win.webContents.on('did-fail-load', (_event, code, desc, url) => {
     err(`[Main] mini did-fail-load code=${code} desc=${desc} url=${url}`)

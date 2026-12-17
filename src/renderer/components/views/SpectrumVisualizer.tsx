@@ -330,7 +330,7 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
     return () => {
       cancelAnimationFrame(animFrameRef.current)
       resizeObserver.disconnect()
-      window.removeEventListener('resize', resize)
+      // 注：尺寸监听走 ResizeObserver（resize 函数本身不再挂 window，无监听可移除）
     }
   }, [draw])
 
