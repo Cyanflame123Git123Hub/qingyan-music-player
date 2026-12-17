@@ -484,6 +484,14 @@ export const useLibraryStore = create<LibraryStore>()(
             if (songs.length > 0) {
               void syncArtistsAlbumsInMemory(songs, library)
             }
+            // 时长回填：启动时探测仍为 0 的歌曲。duration 唯一来源是 probeDurations，
+            // 任何曾探测失败（<audio> 解码不了 / 超时 / 文件当时被占用）而以 0 持久化的歌，
+            // 否则每次启动都停留在 0:00。此处给它们一次自愈机会（enrichDurations 自守卫、
+            // 异步非阻塞，写回 IndexedDB + 内存 Map，UI 即时看到真实时长）。
+            const staleSongs = songs.filter((s) => s.duration <= 0)
+            if (staleSongs.length > 0) {
+              void enrichDurations(staleSongs, library)
+            }
           } catch (error) {
             set({
               error: error instanceof Error ? error.message : '加载音乐库失败',

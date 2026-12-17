@@ -486,6 +486,43 @@ describe('useLibraryStore', () => {
       expect(s.isLoading).toBe(false)
     })
 
+    it('loadLibrary 启动回填：对仍为 0 时长的歌曲触发探测（0:00 自愈）', async () => {
+      const stale = makeSong('a', { duration: 0 })
+      const ok = makeSong('b', { duration: 200 })
+      libMocks.getAll.mockResolvedValue({
+        songs: [stale, ok],
+        artists: [],
+        albums: [],
+        folders: new Map(),
+      })
+      // 探测返回有效时长 → 应写回内存 Map
+      libMocks.probeDurations.mockResolvedValue(new Map([[stale.path, 180]]))
+      await useLibraryStore.getState().loadLibrary()
+      await vi.waitFor(() => {
+        expect(libMocks.probeDurations).toHaveBeenCalledTimes(1)
+      })
+      // 只探测 duration<=0 的歌，不重复探测已有时长的歌
+      expect(libMocks.probeDurations).toHaveBeenCalledWith([stale.path])
+      // 探测结果写回内存（异步 fire-and-forget，等待落定）
+      await vi.waitFor(() => {
+        expect(useLibraryStore.getState().songs.get(stale.id)?.duration).toBe(180)
+      })
+      expect(useLibraryStore.getState().songs.get(ok.id)?.duration).toBe(200)
+    })
+
+    it('loadLibrary 无 0 时长歌曲时不触发回填探测', async () => {
+      libMocks.getAll.mockResolvedValue({
+        songs: [makeSong('a', { duration: 200 })],
+        artists: [],
+        albums: [],
+        folders: new Map(),
+      })
+      await useLibraryStore.getState().loadLibrary()
+      // 等待异步链路排空，确认全程未调用探测
+      await new Promise((r) => setTimeout(r, 20))
+      expect(libMocks.probeDurations).not.toHaveBeenCalled()
+    })
+
     it('clearLibrary 清空所有数据', async () => {
       useLibraryStore.getState().setSongs([makeSong('a')])
       await useLibraryStore.getState().clearLibrary()
