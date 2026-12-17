@@ -6,7 +6,7 @@
 
 import { app, Menu, Tray } from 'electron'
 import { existsSync } from 'fs'
-import { getTrayIconPath, log, warn, err } from './runtime'
+import { getTrayIconPath, log, warn, err, safeSend } from './runtime'
 import { state } from './state'
 
 export function createTray(): Tray | null {
@@ -24,15 +24,15 @@ export function createTray(): Tray | null {
     const trayMenu = Menu.buildFromTemplate([
       {
         label: '播放',
-        click: () => state.mainWindow?.webContents.send('tray:play-pause'),
+        click: () => safeSend(state.mainWindow?.webContents, 'tray:play-pause'),
       },
       {
         label: '上一首',
-        click: () => state.mainWindow?.webContents.send('tray:prev'),
+        click: () => safeSend(state.mainWindow?.webContents, 'tray:prev'),
       },
       {
         label: '下一首',
-        click: () => state.mainWindow?.webContents.send('tray:next'),
+        click: () => safeSend(state.mainWindow?.webContents, 'tray:next'),
       },
       { type: 'separator' },
       {

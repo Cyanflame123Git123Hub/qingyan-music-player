@@ -136,11 +136,17 @@ export function App() {
   const accentColor = useSettingsStore((s) => s.accentColor)
   useEffect(() => {
     document.documentElement.style.setProperty('--accent', accentColor)
-    // 生成 hover 色：调亮 15%
-    const r = Math.min(255, parseInt(accentColor.slice(1, 3), 16) + 20)
-    const g = Math.min(255, parseInt(accentColor.slice(3, 5), 16) + 20)
-    const b = Math.min(255, parseInt(accentColor.slice(5, 7), 16) + 20)
-    document.documentElement.style.setProperty('--accent-hover', `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b.toString(16).padStart(2,'0')}`)
+    // 生成 hover 色：调亮 ~8%。仅当 accentColor 是合法 6 位 #RRGGBB 时计算，
+    // 否则（被手改的 3 位 hex / 非法值）跳过 hover 覆写，避免 parseInt 出 NaN
+    // 写进 CSS 变量产生 '#nan' 使 --accent-hover 失效。
+    if (/^#[0-9a-fA-F]{6}$/.test(accentColor)) {
+      const r = Math.min(255, parseInt(accentColor.slice(1, 3), 16) + 20)
+      const g = Math.min(255, parseInt(accentColor.slice(3, 5), 16) + 20)
+      const b = Math.min(255, parseInt(accentColor.slice(5, 7), 16) + 20)
+      document.documentElement.style.setProperty('--accent-hover', `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b.toString(16).padStart(2,'0')}`)
+    } else {
+      document.documentElement.style.removeProperty('--accent-hover')
+    }
   }, [accentColor])
 
   // A3: 动态背景可调参写入 CSS 变量；默认值时移除覆写，回落主题感知令牌（暗 .55 / 亮 1.06）

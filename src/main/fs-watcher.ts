@@ -18,7 +18,7 @@ import { extname } from 'path'
 import { existsSync } from 'fs'
 import { BrowserWindow } from 'electron'
 import { getWatchableRoots, isPathInAllowedRoot } from './path-auth'
-import { log, err } from './runtime'
+import { log, err, safeSend } from './runtime'
 import { getRealtimeConfig } from './realtime-config'
 
 /** 音频文件扩展名白名单（与 fs:scan-audio-files 通道保持一致） */
@@ -141,7 +141,7 @@ function flushPendingEvents(): void {
     `[FsWatcher] flush: +${batch.added.length} ~${batch.changed.length} -${batch.removed.length}`
   )
   for (const win of BrowserWindow.getAllWindows()) {
-    win.webContents.send('fs:changed', batch)
+    safeSend(win.webContents, 'fs:changed', batch)
   }
 }
 

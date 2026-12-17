@@ -17,7 +17,7 @@ import { autoUpdater } from '@electron/updater'
 import { dirname, join } from 'path'
 import { authorizeDirForSession, loadAuthorizedRoots } from './path-auth'
 import { registerMediaProtocolHandler, registerMediaScheme } from './media-protocol'
-import { isDev, log, warn } from './runtime'
+import { isDev, log, warn, err, safeSend } from './runtime'
 import { state } from './state'
 import { createMainWindow } from './windows'
 import { createTray } from './tray'
@@ -25,6 +25,35 @@ import { registerIPCHandlers } from './ipc'
 import { audioFilesFromCommandLine, createOpenFileQueue } from './open-files'
 import { stopFsWatcher } from './fs-watcher'
 import { stopInspection } from './inspection'
+
+// ============================================================================
+// 主进程全局异常兜底
+//
+// 主进程此前无任何 uncaughtException / unhandledRejection 处理器：任何一次未捕获
+// 的同步异常（典型是「窗口已销毁仍 webContents.send」「globalShortcut 回调抛错」）
+// 都会让主进程直接崩溃、应用整体退出。桌面应用宜「记录取证后尽力继续」，把偶发竞态
+// 从「应用崩溃」降级为「一条 err 日志」，由渲染侧 ErrorBoundary 与各模块的
+// isDestroyed 守卫兜住后续状态。必须在模块加载期（早于 app ready）挂上。
+// ============================================================================
+function installGlobalProcessGuards(): void {
+  process.on('uncaughtException', (error: unknown) => {
+    // err 在 app ready 之前调用 app.getPath 会失败，故再包一层兜底到 console.error
+    try {
+      err('[Main] uncaughtException (kept running):', error)
+    } catch {
+      console.error('[Main] uncaughtException:', error)
+    }
+  })
+  process.on('unhandledRejection', (reason: unknown) => {
+    try {
+      err('[Main] unhandledRejection:', reason instanceof Error ? reason : new Error(String(reason)))
+    } catch {
+      console.error('[Main] unhandledRejection:', reason)
+    }
+  })
+}
+
+installGlobalProcessGuards()
 
 // 必须在 app ready 之前声明自定义媒体协议（见 media-protocol.ts）
 registerMediaScheme()
@@ -64,7 +93,7 @@ function setupAutoUpdater(): void {
 // ============================================================================
 
 const openFileQueue = createOpenFileQueue((files) => {
-  state.mainWindow?.webContents.send('app:open-files', files)
+  safeSend(state.mainWindow?.webContents, 'app:open-files', files)
 })
 
 /**
@@ -164,7 +193,7 @@ app.whenReady().then(async () => {
       // 备用：CmdOrCtrl 组合键（兼容跨平台已注册 Ctrl+数字的冲突场景）
       const fallback = `CmdOrCtrl+Shift+${key}`
       registerWithFallback(primary, fallback, () => {
-        state.mainWindow?.webContents.send(event)
+        safeSend(state.mainWindow?.webContents, event)
       }, `media-${key}`)
     }
 
@@ -173,7 +202,7 @@ app.whenReady().then(async () => {
         ? `CommandOption+${key}`   // Cmd+Option+数字
         : `Alt+${key}`            // Alt+数字
       registerWithFallback(accel, null, () => {
-        state.mainWindow?.webContents.send(event)
+        safeSend(state.mainWindow?.webContents, event)
       }, `nav-${key}`)
     }
   }

@@ -56,16 +56,26 @@ export class PluginStorage {
   }
 }
 
-/** 追踪定时器防止泄漏 */
+/**
+ * 追踪定时器防止泄漏。
+ *
+ * 定时器回调包一层 try/catch：插件（第三方代码）的定时回调若抛错，
+ * setInterval 场景下会反复冒泡成未捕获全局异常、持续制造噪音甚至拖累主线程。
+ * 统一在此隔离，记 warn 不崩渲染进程。label（插件 id）用于日志定位来源。
+ */
 export class TimerTracker {
   private readonly timers = new Map<number, number>()
   private counter = 0
+
+  constructor(private readonly label = '') {
+    // label 仅用于日志前缀，无副作用
+  }
 
   setTimeout(fn: () => void, delay: number): number {
     const id = ++this.counter
     const timerId = window.setTimeout(() => {
       this.timers.delete(id)
-      fn()
+      this._run(fn, 'setTimeout')
     }, delay)
     this.timers.set(id, timerId)
     return id
@@ -73,9 +83,20 @@ export class TimerTracker {
 
   setInterval(fn: () => void, delay: number): number {
     const id = ++this.counter
-    const timerId = window.setInterval(fn, delay)
+    const timerId = window.setInterval(() => {
+      this._run(fn, 'setInterval')
+    }, delay)
     this.timers.set(id, timerId)
     return id
+  }
+
+  /** 定时回调异常统一兜底：记 warn 不崩进程（destroyAll 已清理，不会重复报） */
+  private _run(fn: () => void, kind: string): void {
+    try {
+      fn()
+    } catch (e) {
+      logger.warn(`[Sandbox${this.label ? `:${this.label}` : ''}] ${kind} 回调异常（已隔离）:`, e)
+    }
   }
 
   clearTimeout(id: number): void {
@@ -112,7 +133,7 @@ export class TimerTracker {
  */
 export function createSandbox(pluginId: string) {
   const storage = new PluginStorage(pluginId)
-  const timers = new TimerTracker()
+  const timers = new TimerTracker(pluginId)
 
   return {
     storage,

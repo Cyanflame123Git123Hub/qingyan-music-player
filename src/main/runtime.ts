@@ -10,6 +10,30 @@ import { join } from 'path'
 import { mkdir as fsMkdir, stat as fsStat, rename as fsRename, appendFile as fsAppendFile } from 'fs/promises'
 
 /**
+ * 安全的 webContents.send 守卫。
+ *
+ * Electron 中 BrowserWindow 销毁后其 webContents 进入 destroyed 态，此时调用
+ * send 会抛出 "Object has been destroyed"。主进程有多处向渲染侧广播的调用点
+ * （托盘菜单、全局快捷键、fs 变更、巡检、文件关联），若调用瞬间窗口恰好已销毁
+ * （快速关窗 / 切换工作区 / 迷你窗口竞态），同步异常在旧实现下会直接崩掉主进程。
+ * 本守卫在发送前检查 isDestroyed，窗口已销毁时静默丢弃（事件已无接收方），
+ * 作为全局异常兜底之外的第一道防线。webContents 引用为可选，传 null 时直接返回。
+ */
+export function safeSend(
+  webContents: { isDestroyed?: () => boolean; send: (channel: string, ...args: unknown[]) => void } | null | undefined,
+  channel: string,
+  ...args: unknown[]
+): void {
+  if (!webContents) return
+  if (typeof webContents.isDestroyed === 'function' && webContents.isDestroyed()) return
+  try {
+    webContents.send(channel, ...args)
+  } catch {
+    // 竞态兜底：即便 isDestroyed 检查通过，发送途中窗口仍可能销毁，不崩主进程
+  }
+}
+
+/**
  * 主进程构建产物目录的绝对路径（dist/electron）。
  *
  * 不使用 __dirname：Electron 加载 asar 内 CJS 时不注入 CJS 模块作用域的

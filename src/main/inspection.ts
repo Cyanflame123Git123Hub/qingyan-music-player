@@ -12,7 +12,7 @@
 
 import { ipcMain } from 'electron'
 import { state } from './state'
-import { warn } from './runtime'
+import { warn, safeSend } from './runtime'
 
 /** 巡检周期：30 分钟 */
 export const INSPECT_INTERVAL_MS = 30 * 60 * 1000
@@ -66,7 +66,7 @@ export function handleInspectResult(result: unknown): void {
   }
 
   if (orphanCount > ORPHAN_ALERT_THRESHOLD || brokenCoverCount > BROKEN_COVER_ALERT_THRESHOLD) {
-    state.mainWindow?.webContents.send('inspect:alert', result)
+    safeSend(state.mainWindow?.webContents, 'inspect:alert', result)
   }
 }
 
