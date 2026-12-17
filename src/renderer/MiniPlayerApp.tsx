@@ -159,14 +159,14 @@ export function MiniPlayerApp() {
           }`,
           borderRadius: 14,
           // 阴影明显增强（浮起感）。
-          // 窗口四周仅 20px 透明边距（360-320 / 96-56），scrim 阴影的
-          // offset+blur 若超过 20px 会在窗口边被裁断。这里把核心阴影压到
-          // 边距内（外圈渐隐被裁不可见），拖拽/展开态尤甚：
-          //   收起 3+14=17px / 展开 5+20=25px / 拖拽 8+28=36px（原 28/48/72px）
+          // 窗口四周仅 20px 透明边距（360-320 / 96-56 / 150-110），scrim 阴影的
+          // 垂直下扩 = offset + blur，超过 20px 会在窗口边被截断。三态均压进 20px 内：
+          //   收起 3+14=17px / 展开 4+16=20px / 拖拽 4+16=20px（原 28/48/72px）
+          // 拖拽态的浮起感改由 accent 光晕承担（0 0 14px ≤ 20px 边距），不靠放大 scrim。
           boxShadow: isDragging
-            ? '0 8px 28px var(--scrim), 0 0 0 1px var(--accent-glow), 0 0 18px var(--accent-light), inset 0 1px 0 var(--inset-highlight)'
+            ? '0 4px 16px var(--scrim), 0 0 0 1px var(--accent-glow), 0 0 14px var(--accent-light), inset 0 1px 0 var(--inset-highlight)'
             : expanded
-              ? '0 5px 20px var(--scrim), 0 0 0 1px var(--accent-glow), inset 0 1px 0 var(--inset-highlight)'
+              ? '0 4px 16px var(--scrim), 0 0 0 1px var(--accent-glow), inset 0 1px 0 var(--inset-highlight)'
               : '0 3px 14px var(--scrim), inset 0 1px 0 var(--inset-highlight)',
           display: 'flex',
           flexDirection: 'column',
