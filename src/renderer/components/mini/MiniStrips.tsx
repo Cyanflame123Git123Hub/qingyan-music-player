@@ -73,6 +73,21 @@ export function ProgressStrip({ currentTime, duration, onSeek, expanded }: Progr
         aria-valuemin={0}
         aria-valuemax={Math.round(duration)}
         aria-valuenow={Math.round(currentTime)}
+        aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (!duration || duration <= 0) return
+          const step = 5
+          let next: number | null = null
+          if (e.key === 'ArrowRight') next = currentTime + step
+          else if (e.key === 'ArrowLeft') next = currentTime - step
+          else if (e.key === 'Home') next = 0
+          else if (e.key === 'End') next = duration
+          if (next !== null) {
+            e.preventDefault()
+            onSeek(Math.max(0, Math.min(duration, next)))
+          }
+        }}
         onPointerDown={handlePointerDown}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -83,8 +98,11 @@ export function ProgressStrip({ currentTime, duration, onSeek, expanded }: Progr
           borderRadius: 2,
           cursor: 'pointer',
           position: 'relative',
+          outline: 'none',
           transition: 'height var(--transition-fast)',
         }}
+        onFocus={(e) => { e.currentTarget.style.outline = '2px solid var(--accent)'; e.currentTarget.style.outlineOffset = '2px' }}
+        onBlur={(e) => { e.currentTarget.style.outline = 'none' }}
       >
         <div style={{
           height: '100%',
@@ -201,6 +219,20 @@ export function VolumeStrip({ volume, isMuted, onVolumeChange, onToggleMute, exp
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(effectiveVol * 100)}
+        aria-valuetext={`${Math.round(effectiveVol * 100)}%`}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          const step = 0.1
+          let next: number | null = null
+          if (e.key === 'ArrowUp' || e.key === 'ArrowRight') next = Math.min(1, volume + step)
+          else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') next = Math.max(0, volume - step)
+          else if (e.key === 'Home') next = 0
+          else if (e.key === 'End') next = 1
+          if (next !== null) {
+            e.preventDefault()
+            onVolumeChange(Math.round(next * 100) / 100)
+          }
+        }}
         onPointerDown={handlePointerDown}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -211,8 +243,11 @@ export function VolumeStrip({ volume, isMuted, onVolumeChange, onToggleMute, exp
           borderRadius: 2,
           cursor: 'pointer',
           position: 'relative',
+          outline: 'none',
           transition: 'height var(--transition-fast)',
         }}
+        onFocus={(e) => { e.currentTarget.style.outline = '2px solid var(--accent)'; e.currentTarget.style.outlineOffset = '2px' }}
+        onBlur={(e) => { e.currentTarget.style.outline = 'none' }}
       >
         <div style={{
           height: '100%',

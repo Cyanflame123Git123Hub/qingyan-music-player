@@ -24,6 +24,14 @@ import { MiniDragOverlay } from '@/components/mini/MiniDragOverlay'
 import { useMiniWindowDrag } from '@/hooks/useMiniWindowDrag'
 import { useMiniAudioSync } from '@/hooks/useMiniAudioSync'
 
+// ─── 原生拖拽区样式（Electron -webkit-app-region）────────────────────
+// 标题栏 / 外层为 drag 区（可移动窗口）；交互控件必须标 no-drag，
+// 否则点击 X 按钮 / 拖进度 / 拖音量时会被原生窗口拖拽吞掉（对照 Titlebar.tsx 既有模式）。
+interface DragStyle extends React.CSSProperties {
+  WebkitAppRegion?: 'drag' | 'no-drag'
+}
+const webkitNoDrag: DragStyle = { WebkitAppRegion: 'no-drag' }
+
 // ─── 常量 ────────────────────────────────────────────────────
 const COLLAPSE_DELAY = 3000 // 鼠标离开后自动收起时间
 const RESIZE_DELAY   = 260  // 收窄窗口前等待本体高度过渡（0.25s）结束
@@ -266,8 +274,8 @@ export function MiniPlayerApp() {
             <Icon name="Play" size="xs" style={{ color: isPlaying ? (isDragging ? 'var(--accent-soft)' : 'var(--accent)') : 'var(--text-muted)', flexShrink: 0, marginLeft: 2 }} />
           </span>
 
-          {/* 窗口控制按钮 */}
-          <div data-no-drag style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
+          {/* 窗口控制按钮（no-drag：否则点按 X 会被标题栏 drag 区吞掉） */}
+          <div data-no-drag style={{ display: 'flex', gap: 2, flexShrink: 0, ...webkitNoDrag }}>
             <button
               onClick={handleClose}
               title="关闭迷你播放器"
@@ -299,8 +307,8 @@ export function MiniPlayerApp() {
           </div>
         </div>
 
-        {/* 内容区 */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* 内容区（no-drag：进度/音量/播放控件区不参与窗口拖拽） */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', ...webkitNoDrag }}>
           {/* 进度条 */}
           <ProgressStrip
             currentTime={currentTime}

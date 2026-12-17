@@ -41,8 +41,55 @@ window.addEventListener('storage', (e) => {
   if (e.key === 'qingyan-settings') applyThemeFromStorage()
 })
 
+/**
+ * 迷你窗口专用错误边界（紧凑版）。
+ *
+ * 主窗口的 ErrorBoundary 是全屏 UI（100vh + 重试按钮），在 360×96 的迷你窗口里
+ * 会溢出/裁切。迷你窗口只做镜像展示，崩溃时降级为一条紧凑提示 + 重载即可，
+ * 避免白屏且保留最小可恢复路径（与 main.tsx 的全局 error 监听同口径）。
+ */
+class MiniErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean }> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props)
+    this.state = { hasError: false }
+  }
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true }
+  }
+  componentDidCatch(error: unknown): void {
+    console.error('[Mini] render error:', error)
+  }
+  render(): React.ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div style={{
+          position: 'fixed', bottom: 20, right: 20, width: 320, height: 56,
+          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+          gap: 4, borderRadius: 14, background: 'var(--glass-strong, #1a1a2e)',
+          border: '1px solid var(--border-subtle, #333)',
+          color: 'var(--text-muted, #aaa)', fontSize: 12, userSelect: 'none',
+        }}>
+          <span>迷你播放器异常，请重试</span>
+          <button
+            onClick={() => window.location.reload()}
+            style={{
+              background: 'none', border: '1px solid var(--border-subtle, #333)', borderRadius: 12,
+              color: 'var(--text-primary, #fff)', fontSize: 11, padding: '2px 14px', cursor: 'pointer',
+            }}
+          >
+            重试
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <MiniPlayerApp />
+    <MiniErrorBoundary>
+      <MiniPlayerApp />
+    </MiniErrorBoundary>
   </React.StrictMode>,
 )

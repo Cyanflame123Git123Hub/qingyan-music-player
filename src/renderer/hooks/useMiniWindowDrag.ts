@@ -7,8 +7,11 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react'
 
-// ~60fps 最大位置上报频率
-const DRAG_THROTTLE = 16
+// 拖拽中位置持久化的轮询间隔（ms）。
+// 原 16ms（~62 次/秒 × get/save 两次 invoke ≈ 124 IPC/秒）对位置持久化而言过度：
+// 位置持久化只为重启恢复，拖拽结束时 handleDragEnd 已有一次最终 save 兜底，
+// 轮询只是「拖拽中被强杀」的安全网。降到 200ms（~5 次/秒，~10 IPC/秒）减少 98% 负载。
+const DRAG_THROTTLE = 200
 
 export interface MiniWindowDrag {
   isDragging: boolean

@@ -17,17 +17,19 @@ interface MiniDragOverlayProps {
   currentSong: Song | null
 }
 
-export function MiniDragOverlay({ isDragging, dragOrigin, dragMousePos, expanded, ripples, currentSong }: MiniDragOverlayProps) {
+export function MiniDragOverlay({ isDragging, dragMousePos, expanded, ripples, currentSong }: MiniDragOverlayProps) {
   return (
     <>
       {/* ── 幽灵占位（拖拽时在原位置显示轮廓） ── */}
-      {isDragging && dragOrigin && (
+      {/* 定位用播放器实际 CSS 位置（bottom:20, right:20, 320×56/110），
+          而非鼠标按下坐标 dragOrigin——后者在鼠标点标题栏边缘时会让幽灵偏离原位 */}
+      {isDragging && (
         <div
           data-no-drag
           style={{
             position: 'fixed',
-            left: dragOrigin.x - 160, // 320/2
-            top:  dragOrigin.y - (expanded ? 55 : 28), // 根据展开态动态计算中心点
+            bottom: 20,
+            right: 20,
             width: 320,
             height: expanded ? 110 : 56,
             border: '1.5px dashed var(--accent-glow)',
