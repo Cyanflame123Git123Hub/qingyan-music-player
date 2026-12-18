@@ -10,6 +10,7 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: 'html',
   use: {
+    baseURL: 'http://localhost:5173',
     trace: 'on-first-retry',
   },
   projects: [
@@ -20,7 +21,9 @@ export default defineConfig({
   ],
   webServer: {
     command: 'npm run dev',
-    url: 'http://localhost:5173',
+    // 应用入口在 src/renderer/index.html（根 index.html 仅为 vite-plugin-electron 占位页），
+    // dev 与 vite preview（dist 产物）均以该路径提供应用，探测此 URL 判定服务器就绪
+    url: 'http://localhost:5173/src/renderer/index.html',
     reuseExistingServer: !process.env.CI,
   },
 })

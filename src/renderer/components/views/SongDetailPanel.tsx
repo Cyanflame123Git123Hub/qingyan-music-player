@@ -80,7 +80,7 @@ function CoverSection({ song, onChange, onError }: CoverSectionProps) {
   }
 
   return (
-    <div style={{ position: 'relative', width: 180, height: 180, flexShrink: 0 }}>
+    <div className="song-detail-cover" style={{ position: 'relative', width: 180, height: 180, flexShrink: 0 }}>
       <div
         role="button"
         tabIndex={0}
@@ -356,7 +356,8 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
           top: '50%',
           left: '50%',
           transform: 'translate(-50%, -50%)',
-          width: 480,
+          // 响应式：窄窗（<520px 视口）收窄为 94vw，避免面板溢出屏幕两侧
+          width: 'min(480px, 94vw)',
           maxHeight: '85vh',
           background: 'var(--glass-panel)',
           backdropFilter: 'blur(var(--blur-lg))',
@@ -404,8 +405,12 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
           </button>
         </div>
 
-        {/* 内容区 */}
-        <div style={{ display: 'flex', gap: 20, padding: '18px', overflowY: 'auto' }}>
+        {/* 内容区：flex:1 + minHeight:0 使 maxHeight 约束下 overflowY 真正生效，
+            内容超高时在面板内部滚动而非把底部操作栏推出 85vh 可视区 */}
+        <div
+          className="song-detail-content"
+          style={{ display: 'flex', gap: 20, padding: '18px', overflowY: 'auto', flex: 1, minHeight: 0 }}
+        >
           {/* 封面 */}
           <CoverSection song={song} onChange={handleChangeCover} onError={(msg) => setToast({ type: 'error', message: msg })} />
 

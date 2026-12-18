@@ -53,7 +53,8 @@ export function LyricsLibraryList() {
     const uniquePaths = Array.from(new Set(paths))
     // 统一走异步 statFiles：空数组时主进程返回空 Map，结果即空 statusMap；
     // 避免在 effect 体内同步 setStatusMap（react-hooks/set-state-in-effect 判级联渲染）
-    void window.electronAPI.statFiles(uniquePaths).then((stats) => {
+    // 浏览器模式（无 Electron 桥）降级：statFiles 不可用时跳过探测，状态徽标显示「未检测」
+    void window.electronAPI?.statFiles(uniquePaths)?.then((stats) => {
       if (cancelled) return
       const next = new Map<string, LyricStatus>()
       for (const p of uniquePaths) {

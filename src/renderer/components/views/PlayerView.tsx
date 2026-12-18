@@ -140,9 +140,9 @@ export function PlayerView() {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 'var(--player-bar-height)' }}>
-      {/* 频谱可视化（颜色跟随 accentColor 主题变量） */}
+      {/* 频谱可视化（颜色跟随 accentColor 主题变量）：高度随视口 clamp 伸缩，矮窗不挤压下方列表 */}
       <SpectrumVisualizer
-        height={180}
+        height="clamp(120px, 20vh, 180px)"
         barCount={48}
         color={accentColor}
       />

@@ -276,7 +276,9 @@ export function LyricsView() {
   return (
     <div className="lyrics-view" style={{ display: 'flex', flexDirection: 'column', height: '100%', paddingBottom: 'var(--player-bar-height)' }}>
       {/* 歌曲信息头 */}
-      <div style={{
+      <div
+        className="lyrics-header"
+        style={{
         padding: '16px 20px',
         borderBottom: '1px solid var(--border)',
         display: 'flex',
@@ -294,17 +296,20 @@ export function LyricsView() {
         </div>
       </div>
 
-      {/* 歌词列表 */}
+      {/* 歌词列表：flex:1 + minHeight:0 保证滚动区高度随窗口/头部/进度条动态分配，
+          内容溢出时内部滚动而非整体撑破布局 */}
       <div
         ref={containerRef}
+        className="lyrics-scroll"
         style={{
           flex: 1,
+          minHeight: 0,
           overflow: 'auto',
           padding: '24px 20px',
         }}
       >
         {error ? (
-          <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
+          <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
             <div style={{ fontSize: 'var(--fs-3xl)', marginBottom: 12 }}>📄</div>
             <p>{error}</p>
             <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8 }}>
@@ -312,7 +317,7 @@ export function LyricsView() {
             </p>
           </div>
         ) : lines.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
+          <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
             <div style={{ marginBottom: 12 }}><Icon name="Music" size="xl" style={{ opacity: 0.4 }} /></div>
             <p>暂无歌词</p>
             <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8 }}>
