@@ -524,6 +524,17 @@ describe('托盘状态', () => {
     // isPlaying=false → getTrayIconPath('icon.png') = '/tray/icon.png'
     expect(win.setImage).toHaveBeenCalledWith('/tray/icon.png')
   })
+
+  it('tray:set-playing 托盘已 destroy（will-quit 竞态期）时静默跳过', () => {
+    // will-quit 先 destroy 托盘再置 state.trayInstance=null；竞态窗口内
+    // 渲染层仍可能发来最后一次广播。守卫需识别 isDestroyed 并静默跳过，
+    // 不对 destroyed Tray 调 setImage（否则抛 Object has been destroyed）
+    const setImage = vi.fn()
+    const destroyedTray = { setImage, isDestroyed: () => true }
+    state.trayInstance = destroyedTray as never
+    expect(() => emit('tray:set-playing', true)).not.toThrow()
+    expect(setImage).not.toHaveBeenCalled()
+  })
 })
 
 describe('主进程广播白名单', () => {

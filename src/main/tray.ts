@@ -10,6 +10,21 @@ import { getTrayIconPath, log, warn, err, safeSend } from './runtime'
 import { state } from './state'
 import { createMiniWindow, broadcastMiniWindowState } from './windows'
 
+/**
+ * 取「存活」的主窗口引用（已销毁视为不存在）。
+ *
+ * 主窗口 closed 监听会把 state.mainWindow 置 null，但 destroy() 与 closed
+ * 事件之间存在竞态窗口；此期间点托盘菜单若直接调用 show()/minimize()/
+ * isVisible()，会在 destroyed 对象上抛 "Object has been destroyed"——
+ * 菜单 click 回调没有 try/catch，异常会冒泡成主进程崩溃。
+ * 本守卫把 destroyed 窗口按「不存在」处理，菜单项安全降级为无操作。
+ */
+function liveMainWindow() {
+  const win = state.mainWindow
+  if (!win || win.isDestroyed()) return null
+  return win
+}
+
 export function createTray(): Tray | null {
   try {
     const trayIconPath = getTrayIconPath('icon.png')
@@ -38,7 +53,7 @@ export function createTray(): Tray | null {
       { type: 'separator' },
       {
         label: '显示主窗口',
-        click: () => state.mainWindow?.show(),
+        click: () => liveMainWindow()?.show(),
       },
       {
         label: '迷你模式',
@@ -69,10 +84,10 @@ export function createTray(): Tray | null {
     state.trayPlayingIconPath = playingIconPath
 
     state.trayInstance.on('click', () => {
-      if (state.mainWindow) {
-        if (state.mainWindow.isVisible()) state.mainWindow.minimize()
-        else state.mainWindow.show()
-      }
+      const win = liveMainWindow()
+      if (!win) return
+      if (win.isVisible()) win.minimize()
+      else win.show()
     })
 
     return state.trayInstance

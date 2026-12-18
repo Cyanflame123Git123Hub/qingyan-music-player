@@ -237,6 +237,9 @@ app.on('will-quit', () => {
   stopFsWatcher()
   stopInspection()
   state.trayInstance?.destroy()
+  // destroy 后引用归零：退出竞态期渲染层仍在发 tray:set-playing 时，
+  // ipc 侧守卫可识别「已销毁托盘」静默跳过，避免对 destroyed Tray 调 setImage
+  state.trayInstance = null
 })
 
 // 处理文件关联打开（macOS 双击文件；该事件可能在 app ready 之前触发）

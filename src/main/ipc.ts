@@ -294,12 +294,15 @@ export function registerIPCHandlers(): void {
   // setImage 加载缺失图像文件会抛异常；若无兜底则冒泡成主进程崩溃。
   // 故 try/catch 兜底：加载失败仅 warn 不崩，下次切换/就绪时会再次尝试。
   ipcMain.on('tray:set-playing', (_event, isPlaying: boolean) => {
-    if (!state.trayInstance) return
+    // 双重守卫：trayInstance 为 null（托盘创建失败）或已 destroy（will-quit 竞态期
+    // 渲染层仍在发广播）时静默跳过，避免对已销毁 Tray 调 setImage 产生噪音
+    const tray = state.trayInstance
+    if (!tray || (typeof tray.isDestroyed === 'function' && tray.isDestroyed())) return
     const icon = isPlaying && state.trayPlayingIconPath
       ? state.trayPlayingIconPath
       : getTrayIconPath('icon.png')
     try {
-      state.trayInstance.setImage(icon)
+      tray.setImage(icon)
     } catch (e2) {
       warn('[Main] tray setImage failed (icon not ready?):', (e2 as Error).message)
     }
