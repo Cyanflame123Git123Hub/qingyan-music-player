@@ -38,6 +38,8 @@ describe('useSettingsStore', () => {
       expect(s.dynBgTransitionMs).toBe(800)
       expect(s.dynBgEffect).toBe('blur')
       expect(s.dynBgPulse).toBe(false)
+      expect(s.autoBackupEnabled).toBe(false)
+      expect(s.autoBackupIntervalDays).toBe(7)
     })
   })
 
@@ -102,7 +104,7 @@ describe('useSettingsStore', () => {
   })
 
   describe('persist partialize', () => {
-    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse']
+    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'autoBackupEnabled', 'autoBackupIntervalDays']
 
     it('localStorage 仅持久化 partialize 中列出的字段', () => {
       useSettingsStore.getState().setTheme('light')

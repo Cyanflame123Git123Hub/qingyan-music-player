@@ -11,12 +11,14 @@
 import { useEffect } from 'react'
 import { useAudioStore, getAudioService, setSongLoadedHook } from '@/stores/audioStore'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { useGovernanceStore } from '@/stores/governanceStore'
 import { PluginManager } from '@/plugins/PluginManager'
 import { registerBuiltinPlugins } from '@/plugins/registry'
 import type { BasePlugin, PluginAppContext } from '@/plugins/PluginBase'
 import type { ResumePlugin } from '@/plugins/ResumePlugin'
-import { err } from '@/utils/helpers'
+import { shouldRunAutoBackup, runAutoBackup } from '@/services/DataBackup'
+import { err, log } from '@/utils/helpers'
 
 export function useAppBootstrap(): void {
   const loadLibrary = useLibraryStore((s) => s.loadLibrary)
@@ -74,6 +76,21 @@ export function useAppBootstrap(): void {
         await useLibraryStore.getState().validateLibrary()
         // 数据治理：启动清理（延迟到首帧渲染完成后，避免与列表挂载争抢主线程）
         void useGovernanceStore.getState().startupCleanup()
+
+        // 自动备份：设置开启且距上次自动备份超过间隔天数时，构建全量备份写入
+        // userData/backups（主进程保留 10 份）。备份需曲库已加载（Dexie 为权威源），
+        // 故放在 loadLibrary 完成之后；失败静默，不影响启动。
+        const { autoBackupEnabled, autoBackupIntervalDays } = useSettingsStore.getState()
+        if (autoBackupEnabled) {
+          const lastList = await window.electronAPI?.listAutoBackups?.().catch(() => [])
+          const lastMtime = lastList?.[0]?.mtimeMs ?? 0
+          if (shouldRunAutoBackup(autoBackupEnabled, autoBackupIntervalDays, lastMtime)) {
+            log('[App] 自动备份已过期/从未备份，执行一次')
+            void runAutoBackup()
+          } else {
+            log('[App] 自动备份仍在间隔内，跳过')
+          }
+        }
       })
       .catch((e) => err('[App] loadLibrary 失败:', e))
 

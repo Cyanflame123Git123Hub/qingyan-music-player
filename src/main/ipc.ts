@@ -361,6 +361,79 @@ export function registerIPCHandlers(): void {
     }
   })
 
+  // ===== 统一数据备份 =====
+  // 渲染层 DataBackup.buildBackup 产出全量备份（曲库/歌单/设置/UI/音频/队列/日记），
+  // 主进程负责落盘：导出走保存对话框（用户选位置），自动备份写 userData/backups/ 保留最近 10 份。
+  const BACKUP_MAX_KEEP = 10
+
+  /** 列举 userData/backups 下自动备份文件（按 mtime 降序），供渲染层查最近备份时间 */
+  ipcMain.handle('backup:list-auto', async () => {
+    try {
+      const dir = join(app.getPath('userData'), 'backups')
+      const files = await fsPromises.readdir(dir, { withFileTypes: true })
+      const entries: Array<{ filePath: string; mtimeMs: number }> = []
+      for (const f of files) {
+        if (!f.isFile() || !f.name.endsWith('.json')) continue
+        const full = join(dir, f.name)
+        const st = await fsPromises.stat(full).catch(() => null)
+        if (st) entries.push({ filePath: full, mtimeMs: st.mtimeMs })
+      }
+      entries.sort((a, b) => b.mtimeMs - a.mtimeMs)
+      return entries
+    } catch {
+      return [] // 目录不存在（从未自动备份）
+    }
+  })
+
+  ipcMain.handle('backup:write-auto', async (_event, data: unknown) => {
+    // 载荷校验：只接受完整备份（format 魔数 + songs 数组），防止误写其它 JSON
+    const payload = data as { format?: unknown; songs?: unknown } | null
+    if (!payload || typeof payload !== 'object' || payload.format !== 'qy-backup' || !Array.isArray(payload.songs)) {
+      return { ok: false, error: 'invalid backup payload' }
+    }
+    try {
+      const dir = join(app.getPath('userData'), 'backups')
+      await fsPromises.mkdir(dir, { recursive: true })
+      const ts = new Date().toISOString().replace(/[:.]/g, '-')
+      const filePath = join(dir, `qy-backup-${ts}.json`)
+      await fsPromises.writeFile(filePath, JSON.stringify(data), 'utf-8')
+      // 保留最近 BACKUP_MAX_KEEP 份，超出按 mtime 删除最旧
+      const kept = await fsPromises.readdir(dir, { withFileTypes: true })
+        .then((files) => Promise.all(files.filter((f) => f.isFile() && f.name.endsWith('.json')).map(async (f) => {
+          const full = join(dir, f.name)
+          const st = await fsPromises.stat(full).catch(() => null)
+          return st ? { full, mtimeMs: st.mtimeMs } : null
+        })))
+        .then((list) => list.filter((x): x is { full: string; mtimeMs: number } => x !== null))
+      kept.sort((a, b) => b.mtimeMs - a.mtimeMs)
+      for (const old of kept.slice(BACKUP_MAX_KEEP)) {
+        await fsPromises.unlink(old.full).catch(() => {})
+      }
+      return { ok: true, filePath }
+    } catch (e) {
+      err(`[Main] backup:write-auto 失败: ${String(e)}`)
+      return { ok: false, error: String(e) }
+    }
+  })
+
+  // 导出备份到用户选定位置（保存对话框，与 D7 快照同口径：写用户路径不涉白名单）
+  ipcMain.handle('backup:export', async (_event, data: unknown) => {
+    if (!data || typeof data !== 'object') return null
+    const today = new Date().toISOString().slice(0, 10)
+    const result = await dialog.showSaveDialog(state.mainWindow!, {
+      title: '导出数据备份',
+      defaultPath: `qingyan-backup-${today}.json`,
+      filters: [{ name: 'JSON 备份', extensions: ['json'] }],
+    })
+    if (result.canceled || !result.filePath) return null
+    try {
+      await fsPromises.writeFile(result.filePath, JSON.stringify(data, null, 2), 'utf-8')
+      return result.filePath
+    } catch (e) {
+      err(`[Main] backup:export 写入失败: ${String(e)}`)
+      return null
+    }
+  })
   // ===== 主进程广播处理器 =====
   // S-02: 通道白名单，防止渲染进程通过 main:broadcast 向任意通道发送数据
   // 注意：preload 侧使用 ipcRenderer.send，此处必须用 ipcMain.on 接收（handle 无法接收 send）

@@ -4,6 +4,7 @@
 
 import type { Song, ValidationResult, LibrarySnapshotInput } from './base'
 import type { RealtimeWatcherConfig } from './governance'
+import type { DataBackup } from './backup'
 
 /**
  * fs:stat-files 单条结果（A3 文件指纹 + 存在性）。
@@ -48,6 +49,10 @@ export interface AppSettings {
   dynBgEffect: DynBgEffect
   /** 动态背景音频律动（低频能量驱动呼吸缩放），默认关闭 */
   dynBgPulse: boolean
+  /** 自动备份：启动时检查是否过期即写 userData/backups（保留 10 份），默认关闭 */
+  autoBackupEnabled: boolean
+  /** 自动备份间隔天数（1-30，默认 7） */
+  autoBackupIntervalDays: number
 }
 
 /**
@@ -141,6 +146,14 @@ export interface ElectronAPI {
    * generatedAt / appVersion 由主进程补齐；返回最终写入路径，取消返回 null。
    */
   exportLibrarySnapshot: (data: LibrarySnapshotInput) => Promise<string | null>
+
+  // ===== 统一数据备份/导入 =====
+  /** 导出全量备份到用户选定位置（保存对话框），返回写入路径，取消返回 null */
+  exportBackup: (data: DataBackup) => Promise<string | null>
+  /** 写自动备份到 userData/backups（主进程保留最近 10 份），返回是否成功 */
+  writeAutoBackup: (data: DataBackup) => Promise<{ ok: boolean; filePath?: string; error?: string }>
+  /** 列举自动备份文件（按 mtime 降序），供查最近备份时间 */
+  listAutoBackups: () => Promise<Array<{ filePath: string; mtimeMs: number }>>
 
   // 迷你窗口尺寸
   setMiniWindowExpanded: (expanded: boolean) => void

@@ -31,6 +31,8 @@ const defaultSettings: AppSettings = {
   dynBgTransitionMs: 800,
   dynBgEffect: 'blur',
   dynBgPulse: false,
+  autoBackupEnabled: false,
+  autoBackupIntervalDays: 7,
 }
 
 export const useSettingsStore = create<SettingsStore>()(
@@ -67,7 +69,19 @@ export const useSettingsStore = create<SettingsStore>()(
         dynBgTransitionMs: s.dynBgTransitionMs,
         dynBgEffect: s.dynBgEffect,
         dynBgPulse: s.dynBgPulse,
+        autoBackupEnabled: s.autoBackupEnabled,
+        autoBackupIntervalDays: s.autoBackupIntervalDays,
       }),
+      // 旧持久化数据缺少 autoBackup* 字段：rehydrate 时补齐默认值，避免 undefined 污染
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<AppSettings>
+        return {
+          ...current,
+          ...saved,
+          autoBackupEnabled: typeof saved.autoBackupEnabled === 'boolean' ? saved.autoBackupEnabled : current.autoBackupEnabled,
+          autoBackupIntervalDays: typeof saved.autoBackupIntervalDays === 'number' ? saved.autoBackupIntervalDays : current.autoBackupIntervalDays,
+        }
+      },
     }
   )
 )

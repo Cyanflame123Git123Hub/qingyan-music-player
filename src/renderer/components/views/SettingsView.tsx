@@ -20,6 +20,8 @@ import { PluginManager } from '@/plugins/PluginManager'
 import { PluginStatus } from '@/plugins/interfaces'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
+import { usePlaylistStore } from '@/stores/playlistStore'
+import { buildBackup, importBackup, runAutoBackup } from '@/services/DataBackup'
 import type { CleanupRuleId, CleanupTrigger } from '@/types'
 
 /** 应用信息（版本号单一真源：来自主进程 app:get-info） */
@@ -50,6 +52,8 @@ export function SettingsView() {
   const dynBgTransitionMs = useSettingsStore((s) => s.dynBgTransitionMs)
   const dynBgEffect = useSettingsStore((s) => s.dynBgEffect)
   const dynBgPulse = useSettingsStore((s) => s.dynBgPulse)
+  const autoBackupEnabled = useSettingsStore((s) => s.autoBackupEnabled)
+  const autoBackupIntervalDays = useSettingsStore((s) => s.autoBackupIntervalDays)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
 
   // ===== 数据治理（实时同步 / 清理规则 / 保留期 / 审计回滚）=====
@@ -127,7 +131,21 @@ export function SettingsView() {
   const songs = useLibraryStore((s) => s.songs)
   const artists = useLibraryStore((s) => s.artists)
   const albums = useLibraryStore((s) => s.albums)
+  const playlistCount = usePlaylistStore((s) => s.playlists.length)
   const [exportMsg, setExportMsg] = React.useState<string | null>(null)
+  // 数据备份：导出/导入/自动备份 反馈与最近自动备份时间
+  const [backupMsg, setBackupMsg] = React.useState<string | null>(null)
+  const [lastAutoBackupMs, setLastAutoBackupMs] = React.useState<number | null>(null)
+  React.useEffect(() => {
+    let cancelled = false
+    void window.electronAPI?.listAutoBackups?.()
+      .then((list) => {
+        if (cancelled) return
+        setLastAutoBackupMs(list[0]?.mtimeMs ?? null)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [backupMsg])
 
   // C3：授权确认状态（选到目录后、持久化授权前，向用户明示"将授权读取以下目录"）
   const [pendingDir, setPendingDir] = React.useState<string | null>(null)
@@ -186,6 +204,56 @@ export function SettingsView() {
       albums: Array.from(albums.values()),
     })
     setExportMsg(path ? `已导出：${path}` : '已取消导出')
+  }
+
+  // ── 数据备份：导出 / 导入 / 手动自动备份 ──
+  /** 导出全量备份（曲库 + 歌单 + 设置/UI/音频/队列/日记）到用户选定位置 */
+  const handleExportBackup = async () => {
+    setBackupMsg(null)
+    try {
+      const backup = await buildBackup()
+      const path = await window.electronAPI.exportBackup(backup)
+      setBackupMsg(path ? `备份已导出：${path}（${backup.songs.length} 首 / ${backup.playlists.length} 歌单）` : '已取消导出')
+    } catch (e) {
+      setBackupMsg(`导出失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  /** 从备份文件导入（安全合并：不删除本地独有数据，本地编辑优先） */
+  const handleImportBackup = () => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.json,application/json'
+    input.onchange = async () => {
+      const file = input.files?.[0]
+      if (!file) return
+      setBackupMsg('正在导入…')
+      try {
+        const data = JSON.parse(await file.text()) as unknown
+        const result = await importBackup(data)
+        setBackupMsg(
+          result.ok
+            ? `导入完成：新增歌曲 ${result.stats.songsAdded}、更新 ${result.stats.songsUpdated}、歌单 +${result.stats.playlistsAdded}、偏好 ${result.stats.storageMerged.length} 项`
+            : `导入部分失败：${result.errors.join('；')}`,
+        )
+      } catch (e) {
+        setBackupMsg(`导入失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    input.click()
+  }
+
+  /** 立即执行一次自动备份（写入 userData/backups，保留最近 10 份） */
+  const handleRunBackupNow = async () => {
+    setBackupMsg('正在备份…')
+    const path = await runAutoBackup()
+    if (path) {
+      setBackupMsg(`自动备份完成：${path}`)
+      const list = await window.electronAPI.listAutoBackups().catch(() => [])
+      setLastAutoBackupMs(list[0]?.mtimeMs ?? Date.now())
+    } else {
+      setBackupMsg('自动备份失败（见控制台日志）')
+    }
   }
 
   const handleRemoveFolder = (index: number) => {
@@ -923,20 +991,96 @@ export function SettingsView() {
     {
       title: '数据维护',
       content: (
-        <>
-          <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', marginBottom: 8, lineHeight: 1.5 }}>
-            导出曲库快照为 JSON 文件，可用 scripts/verify-library-integrity.cjs
-            离线校验数据完整性（孤儿条目 / 重复 / 元数据缺失等）。
-          </div>
-          <button onClick={handleExportSnapshot} style={addBtn} disabled={songs.size === 0}>
-            导出曲库快照（{songs.size} 首）
-          </button>
-          {exportMsg && (
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 8, wordBreak: 'break-all' }}>
-              {exportMsg}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* 统一数据备份/导入 */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 2 }}>
+              数据备份
             </div>
-          )}
-        </>
+            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              备份包含曲库、歌单、设置、播放偏好与日记，可跨设备迁移。导入采用安全合并，不删除本地独有数据。
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button onClick={handleExportBackup} style={addBtn}>
+                导出备份（{songs.size} 首 / {playlistCount} 歌单）
+              </button>
+              <button onClick={handleImportBackup} style={addBtn}>
+                导入备份
+              </button>
+            </div>
+            {backupMsg && (
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                {backupMsg}
+              </div>
+            )}
+          </div>
+
+          {/* 自动备份 */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <label style={{ ...labelStyle, justifyContent: 'space-between' }}>
+              <span>自动备份（启动时过期即备份到 userData/backups，保留 10 份）</span>
+              <input
+                type="checkbox"
+                checked={autoBackupEnabled}
+                onChange={(e) => updateSetting('autoBackupEnabled', e.target.checked)}
+                style={{ accentColor: 'var(--accent)' }}
+              />
+            </label>
+            {autoBackupEnabled && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)' }}>
+                <span>间隔</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={autoBackupIntervalDays}
+                  onChange={(e) => {
+                    const v = Math.max(1, Math.min(30, Number(e.target.value) || 7))
+                    updateSetting('autoBackupIntervalDays', v)
+                  }}
+                  style={{
+                    width: 60,
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    background: 'var(--glass-base)',
+                    border: '1px solid var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                    fontSize: 'var(--fs-sm)',
+                  }}
+                />
+                <span>天</span>
+              </div>
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <button onClick={handleRunBackupNow} style={addBtn}>
+                立即备份
+              </button>
+              {lastAutoBackupMs && (
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                  最近自动备份：{new Date(lastAutoBackupMs).toLocaleString()}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* D7 曲库快照（离线校验） */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 2 }}>
+              曲库快照（离线校验）
+            </div>
+            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              导出曲库快照为 JSON，可用 scripts/verify-library-integrity.cjs 离线校验数据完整性。
+            </div>
+            <button onClick={handleExportSnapshot} style={addBtn} disabled={songs.size === 0}>
+              导出曲库快照（{songs.size} 首）
+            </button>
+            {exportMsg && (
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                {exportMsg}
+              </div>
+            )}
+          </div>
+        </div>
       ),
     },
     {

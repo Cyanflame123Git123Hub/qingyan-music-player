@@ -6,6 +6,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { ElectronAPI } from '../renderer/types/api'
 import type { Song, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
 import type { RealtimeWatcherConfig } from '../renderer/types/governance'
+import type { DataBackup } from '../renderer/types/backup'
 
 // ============================================================================
 // 暴露给渲染进程的 API
@@ -185,6 +186,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** 导出曲库快照为 JSON（保存对话框由主进程弹出），返回写入路径或 null */
   exportLibrarySnapshot: (data: LibrarySnapshotInput) =>
     ipcRenderer.invoke('library:export-snapshot', data),
+
+  // ===== 统一数据备份/导入 =====
+  /** 导出全量备份到用户选定位置（保存对话框由主进程弹出），返回写入路径或 null */
+  exportBackup: (data: DataBackup) =>
+    ipcRenderer.invoke('backup:export', data),
+  /** 写自动备份到 userData/backups（主进程保留最近 10 份），返回是否成功 */
+  writeAutoBackup: (data: DataBackup) =>
+    ipcRenderer.invoke('backup:write-auto', data),
+  /** 列举自动备份文件（按 mtime 降序），供查最近备份时间 */
+  listAutoBackups: () =>
+    ipcRenderer.invoke('backup:list-auto'),
 
   // ===== 歌词文件读取/写入 =====
   readLyricFile: (filePath: string) => ipcRenderer.invoke('lyric:read', filePath),

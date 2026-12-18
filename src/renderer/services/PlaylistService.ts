@@ -229,6 +229,23 @@ export class PlaylistService {
     }
   }
 
+  /**
+   * 备份导入：只补齐本地缺失的歌单，已存在的保留本地版本（本地编辑优先）。
+   * 返回新增数量。
+   */
+  async importMissing(playlists: Playlist[]): Promise<number> {
+    if (playlists.length === 0) return 0
+    await this.init()
+    const existing = await this.db.playlists.bulkGet(playlists.map((p) => p.id))
+    let added = 0
+    for (let i = 0; i < playlists.length; i++) {
+      if (existing[i]) continue
+      await this.db.playlists.add(playlists[i])
+      added++
+    }
+    return added
+  }
+
   // ── 元数据 ────────────────────────────────────────────────────────────────
 
   async getCount(): Promise<number> {

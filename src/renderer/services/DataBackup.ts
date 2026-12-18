@@ -1,0 +1,367 @@
+/**
+ * DataBackup - 统一数据备份/恢复服务
+ *
+ * 覆盖全部持久化介质，产出单一可迁移的 JSON 备份文件：
+ * - Dexie 曲库（songs / artists / albums）与歌单（playlists）
+ * - localStorage 各 zustand persist 块（settings / ui / audio / queue / diary）
+ *
+ * 导入安全合并语义（不删除本地独有数据）：
+ * - 歌曲：upsertSongs(override=false)——补缺 + 只填充 undefined 字段，
+ *   本地用户编辑值永不覆盖；artists/albums 由全量歌曲重新派生
+ * - 歌单：importMissing——只补齐本地缺失的（本地编辑优先）
+ * - storage 块：按键合并写回 localStorage，本地已有字段优先；
+ *   diary 的 dailyRecords/posts 按 key/id 并集（两边都保留）
+ *
+ * 兼容：主进程 D7 曲库快照（无 format 字段、仅 songs/artists/albums）
+ * 可被识别并导入（playlists/storage 视为空）。
+ */
+
+import { getMusicLibrary, useLibraryStore } from '@/stores/libraryStore'
+import { getPlaylistService } from '@/services/PlaylistService'
+import { usePlaylistStore } from '@/stores/playlistStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useUIStore } from '@/stores/uiStore'
+import { useAudioStore } from '@/stores/audioStore'
+import { useQueueStore } from '@/stores/queueStore'
+import { useDiaryStore } from '@/stores/diaryStore'
+import {
+  BACKUP_FORMAT,
+  BACKUP_FORMAT_VERSION,
+  BACKUP_STORAGE_KEYS,
+  type DataBackup,
+  type BackupImportResult,
+  type BackupStorageKey,
+} from '@/types/backup'
+import { err, log } from '@/utils/helpers'
+
+// ============================================================================
+// localStorage 块读写（zustand persist 信封 { state, version }）
+// ============================================================================
+
+interface PersistEnvelope {
+  state: Record<string, unknown>
+  version?: number
+}
+
+function readEnvelope(key: BackupStorageKey): PersistEnvelope | null {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as unknown
+    if (parsed && typeof parsed === 'object' && 'state' in (parsed as Record<string, unknown>)) {
+      const env = parsed as PersistEnvelope
+      return { state: (env.state ?? {}) as Record<string, unknown>, version: env.version }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function writeEnvelope(key: BackupStorageKey, envelope: PersistEnvelope): void {
+  localStorage.setItem(key, JSON.stringify(envelope))
+}
+
+// ============================================================================
+// 构建备份
+// ============================================================================
+
+/** 读主进程注入的应用版本（构建期冻结的真源），不可用时降级 */
+async function resolveAppVersion(): Promise<string> {
+  try {
+    const info = await window.electronAPI?.getAppInfo?.()
+    if (info?.version) return info.version
+  } catch { /* 通道不可用 */ }
+  return 'unknown'
+}
+
+/** 构建全量备份（从 Dexie 与 localStorage 读权威源，避免内存 Map 漏更新） */
+export async function buildBackup(): Promise<DataBackup> {
+  const library = getMusicLibrary()
+  await library.init()
+  const [libData, playlists] = await Promise.all([
+    library.getAll(),
+    getPlaylistService().getAll('name'),
+  ])
+
+  const storage: DataBackup['storage'] = {}
+  for (const key of BACKUP_STORAGE_KEYS) {
+    const env = readEnvelope(key)
+    if (env) storage[key] = env
+  }
+
+  return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_FORMAT_VERSION,
+    exportedAt: new Date().toISOString(),
+    appVersion: await resolveAppVersion(),
+    songs: libData.songs,
+    artists: libData.artists,
+    albums: libData.albums,
+    playlists,
+    storage,
+  }
+}
+
+// ============================================================================
+// 导入备份（安全合并）
+// ============================================================================
+
+/** 宽松校验：完整备份（format 魔数）或 D7 快照（songs 数组）均接受 */
+function asImportableBackup(data: unknown): {
+  songs: DataBackup['songs']
+  playlists: DataBackup['playlists']
+  storage: DataBackup['storage']
+} {
+  if (!data || typeof data !== 'object') {
+    throw new Error('无效备份文件：不是 JSON 对象')
+  }
+  const obj = data as Record<string, unknown>
+  const songs = Array.isArray(obj.songs) ? (obj.songs as DataBackup['songs']) : []
+  const playlists = Array.isArray(obj.playlists) ? (obj.playlists as DataBackup['playlists']) : []
+  const storage =
+    obj.storage && typeof obj.storage === 'object' && !Array.isArray(obj.storage)
+      ? (obj.storage as DataBackup['storage'])
+      : {}
+  const isFull = obj.format === BACKUP_FORMAT && typeof obj.version === 'number'
+  // D7 快照（无 format）只允许 songs 非空时接受，防止误导入空壳
+  if (!isFull && songs.length === 0) {
+    throw new Error('无效备份文件：缺少曲库数据（既非完整备份也非有效曲库快照）')
+  }
+  return { songs, playlists, storage }
+}
+
+/** 深合并 state 对象：backup 填充本地缺失的字段，本地已有字段优先 */
+function mergeState(local: Record<string, unknown>, backup: Record<string, unknown>): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...backup }
+  for (const [k, v] of Object.entries(local)) {
+    if (v === undefined) continue
+    if (k in backup) {
+      // 两边都有：对象则再深一层，其它本地优先
+      if (v && typeof v === 'object' && !Array.isArray(v) && backup[k] && typeof backup[k] === 'object' && !Array.isArray(backup[k])) {
+        merged[k] = { ...(backup[k] as Record<string, unknown>), ...(v as Record<string, unknown>) }
+      } else {
+        merged[k] = v
+      }
+    } else {
+      merged[k] = v
+    }
+  }
+  return merged
+}
+
+/**
+ * 按 id 并集合并数组（diary posts 用）：两边保留，同 id 时本地优先。
+ */
+function unionById<T extends { id: string }>(local: T[], backup: T[]): T[] {
+  const byId = new Map<string, T>()
+  for (const item of backup) byId.set(item.id, item)
+  for (const item of local) byId.set(item.id, item)
+  return [...byId.values()]
+}
+
+/** 普通对象 map 并集（diary dailyRecords 用）：两边保留，同 key 时本地优先 */
+function unionRecordMap(local: unknown, backup: unknown): Record<string, unknown> {
+  const l = local && typeof local === 'object' ? (local as Record<string, unknown>) : {}
+  const b = backup && typeof backup === 'object' ? (backup as Record<string, unknown>) : {}
+  return { ...b, ...l }
+}
+
+/** diary 块专用合并：dailyRecords 按日期键并集、posts 按 id 并集 */
+function mergeDiary(local: Record<string, unknown>, backup: Record<string, unknown>): Record<string, unknown> {
+  const merged = mergeState(local, backup)
+  merged.dailyRecords = unionRecordMap(local.dailyRecords, backup.dailyRecords)
+  merged.posts = unionById(
+    Array.isArray(local.posts) ? local.posts : [],
+    Array.isArray(backup.posts) ? backup.posts : [],
+  ) as never
+  return merged
+}
+
+/**
+ * 导入备份并应用到持久层 + 内存 store。
+ * 返回统计；部分失败时 ok=false 并携带 errors（已成功的部分不回滚，均为无损合并）。
+ */
+export async function importBackup(data: unknown): Promise<BackupImportResult> {
+  const errors: string[] = []
+  let parsed: ReturnType<typeof asImportableBackup>
+  try {
+    parsed = asImportableBackup(data)
+  } catch (e) {
+    return { ok: false, errors: [e instanceof Error ? e.message : String(e)], stats: emptyStats() }
+  }
+
+  // ── 1. 曲库：upsert 合并（不覆盖本地编辑）+ 重新派生 artists/albums ──
+  let songsAdded = 0
+  let songsUpdated = 0
+  if (parsed.songs.length > 0) {
+    try {
+      const library = getMusicLibrary()
+      const result = await library.upsertSongs(parsed.songs, false)
+      songsAdded = result.added
+      songsUpdated = result.updated
+      // 用合并后的全量歌曲重新派生 artists/albums，保持分类与歌曲一致
+      await library.syncArtistsAndAlbums(await library.getAllSongs())
+      // 内存同步：loadLibrary 从 IndexedDB 重读全表（含 artists/albums 派生）
+      await useLibraryStore.getState().loadLibrary()
+    } catch (e) {
+      errors.push(`曲库导入失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  // ── 2. 歌单：只补缺失 ──
+  let playlistsAdded = 0
+  if (parsed.playlists.length > 0) {
+    try {
+      playlistsAdded = await getPlaylistService().importMissing(parsed.playlists)
+      await usePlaylistStore.getState().loadPlaylists()
+    } catch (e) {
+      errors.push(`歌单导入失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  // ── 3. localStorage 块：按键合并写回 + 应用到内存 store ──
+  const storageMerged: string[] = []
+  for (const key of BACKUP_STORAGE_KEYS) {
+    const backupBlock = parsed.storage[key]
+    if (!backupBlock || typeof backupBlock !== 'object') continue
+    const localEnv = readEnvelope(key)
+    const localState = localEnv?.state ?? {}
+    const backupState = (backupBlock as { state?: unknown }).state
+    if (!backupState || typeof backupState !== 'object') continue
+    const mergedState =
+      key === 'qingyan-diary'
+        ? mergeDiary(localState, backupState as Record<string, unknown>)
+        : mergeState(localState, backupState as Record<string, unknown>)
+    try {
+      writeEnvelope(key, { state: mergedState, version: localEnv?.version ?? (backupBlock as { version?: number }).version })
+      storageMerged.push(key)
+      applyMergedStorageToStores(key, mergedState)
+    } catch (e) {
+      errors.push(`${key} 导入失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  if (storageMerged.length > 0) {
+    log(`[DataBackup] storage 块已合并写回：${storageMerged.join(', ')}`)
+  }
+
+  const ok = errors.length === 0
+  if (ok) {
+    log(
+      `[DataBackup] 导入完成：歌曲 +${songsAdded}/~${songsUpdated}，歌单 +${playlistsAdded}，` +
+        `storage ${storageMerged.length} 块`,
+    )
+  } else {
+    err('[DataBackup] 导入部分失败：', errors)
+  }
+
+  return { ok, errors, stats: { songsAdded, songsUpdated, playlistsAdded, storageMerged } }
+}
+
+/** 把合并后的 state 应用到对应内存 store（zustand persist 不监听外部 localStorage 变化）。
+ * 各字段取自合并结果（可能 undefined），按各 store 的持久化字段逐字段收窄；
+ * 未导出 store 接口，用 ReturnType<typeof getState> 派生 patch 类型。 */
+function applyMergedStorageToStores(key: BackupStorageKey, state: Record<string, unknown>): void {
+  switch (key) {
+    case 'qingyan-settings': {
+      type SP = Partial<ReturnType<typeof useSettingsStore.getState>>
+      const s = state as Record<string, unknown>
+      useSettingsStore.setState({
+        theme: (s.theme as SP['theme']) ?? undefined,
+        themePreset: (s.themePreset as SP['themePreset']) ?? undefined,
+        accentColor: (s.accentColor as SP['accentColor']) ?? undefined,
+        language: (s.language as SP['language']) ?? undefined,
+        musicFolders: (s.musicFolders as SP['musicFolders']) ?? undefined,
+        volume: (s.volume as SP['volume']) ?? undefined,
+        globalShortcuts: (s.globalShortcuts as SP['globalShortcuts']) ?? undefined,
+        rememberLastPosition: (s.rememberLastPosition as SP['rememberLastPosition']) ?? undefined,
+        dynamicBackgroundEnabled: (s.dynamicBackgroundEnabled as SP['dynamicBackgroundEnabled']) ?? undefined,
+        dynBgBlur: (s.dynBgBlur as SP['dynBgBlur']) ?? undefined,
+        dynBgBrightness: (s.dynBgBrightness as SP['dynBgBrightness']) ?? undefined,
+        dynBgTransitionMs: (s.dynBgTransitionMs as SP['dynBgTransitionMs']) ?? undefined,
+        dynBgEffect: (s.dynBgEffect as SP['dynBgEffect']) ?? undefined,
+        dynBgPulse: (s.dynBgPulse as SP['dynBgPulse']) ?? undefined,
+        autoBackupEnabled: (s.autoBackupEnabled as SP['autoBackupEnabled']) ?? undefined,
+        autoBackupIntervalDays: (s.autoBackupIntervalDays as SP['autoBackupIntervalDays']) ?? undefined,
+      })
+      break
+    }
+    case 'qingyan-ui': {
+      // 只合并展示类字段，避免把备份里的 miniWindowVisible 镜像带偏（主进程为真相源）
+      type UP = Partial<ReturnType<typeof useUIStore.getState>>
+      useUIStore.setState({
+        spectrumMode: (state.spectrumMode as UP['spectrumMode']) ?? undefined,
+        spectrumHintDismissed: (state.spectrumHintDismissed as UP['spectrumHintDismissed']) ?? undefined,
+        playerCollapsed: (state.playerCollapsed as UP['playerCollapsed']) ?? undefined,
+      })
+      break
+    }
+    case 'qingyan-audio': {
+      type AP = Partial<ReturnType<typeof useAudioStore.getState>>
+      useAudioStore.setState({
+        volume: (state.volume as AP['volume']) ?? undefined,
+        isMuted: (state.isMuted as AP['isMuted']) ?? undefined,
+        eqEnabled: (state.eqEnabled as AP['eqEnabled']) ?? undefined,
+        eqPreset: (state.eqPreset as AP['eqPreset']) ?? undefined,
+        eqBands: (state.eqBands as AP['eqBands']) ?? undefined,
+        crossfadeDuration: (state.crossfadeDuration as AP['crossfadeDuration']) ?? undefined,
+      })
+      break
+    }
+    case 'qingyan-queue': {
+      type QP = Partial<ReturnType<typeof useQueueStore.getState>>
+      useQueueStore.setState({ mode: (state.mode as QP['mode']) ?? undefined })
+      break
+    }
+    case 'qingyan-diary': {
+      type DP = Partial<ReturnType<typeof useDiaryStore.getState>>
+      useDiaryStore.setState({
+        dailyRecords: (state.dailyRecords as DP['dailyRecords']) ?? undefined,
+        posts: (state.posts as DP['posts']) ?? undefined,
+      })
+      break
+    }
+  }
+}
+
+function emptyStats() {
+  return { songsAdded: 0, songsUpdated: 0, playlistsAdded: 0, storageMerged: [] as string[] }
+}
+
+// ============================================================================
+// 自动备份
+// ============================================================================
+
+/**
+ * 判定是否需要立即执行一次自动备份。
+ * @param enabled 自动备份开关
+ * @param intervalDays 自动备份间隔天数
+ * @param lastBackupMtimeMs 最近一次自动备份文件 mtime（毫秒）；无则传 0
+ */
+export function shouldRunAutoBackup(enabled: boolean, intervalDays: number, lastBackupMtimeMs: number): boolean {
+  if (!enabled) return false
+  if (!Number.isFinite(lastBackupMtimeMs) || lastBackupMtimeMs <= 0) return true
+  // 间隔非法（0 / 负数 / NaN）时按最小 1 天兜底，避免 NaN 传播导致恒 false
+  const days = Number.isFinite(intervalDays) && intervalDays > 0 ? intervalDays : 1
+  const intervalMs = days * 86_400_000
+  return Date.now() - lastBackupMtimeMs >= intervalMs
+}
+
+/**
+ * 执行自动备份（构建 + 主进程落盘到 userData/backups，保留 10 份）。
+ * 由 useAppBootstrap 在启动检查时调用；失败静默（不影响应用启动）。
+ */
+export async function runAutoBackup(): Promise<string | null> {
+  try {
+    const backup = await buildBackup()
+    const result = await window.electronAPI?.writeAutoBackup(backup)
+    if (result?.ok) return result.filePath ?? null
+    return null
+  } catch (e) {
+    err('[DataBackup] 自动备份失败:', e)
+    return null
+  }
+}
+
+export default buildBackup
