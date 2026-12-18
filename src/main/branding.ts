@@ -15,7 +15,8 @@
 import { app, shell } from 'electron'
 import { existsSync, promises as fsPromises, readFileSync } from 'fs'
 import { join, extname } from 'path'
-import { log, warn, err } from './runtime'
+import { getTrayIconPath, log, warn, err } from './runtime'
+import { buildIcoFromPng, buildTrayPngFromImage } from './iconPacker'
 import { state } from './state'
 
 export interface Branding {
@@ -32,9 +33,32 @@ const BRANDING_FILE = 'branding.json'
 const ICON_DIR_NAME = 'branding-icons'
 const ALLOWED_ICON_EXTS = ['.ico', '.png']
 const ICON_MAX_BYTES = 5 * 1024 * 1024
+/** 统一保管的自定义图标文件名：快捷方式 .lnk 仅认 .ico，PNG 源会被转码为该文件 */
+const CUSTOM_ICON_NAME = 'custom-icon.ico'
+/** 托盘专用 24×24 PNG 副本（Chromium 对 ICO 按 256px 解码，托盘需精确尺寸避免模糊） */
+const CUSTOM_TRAY_ICON_NAME = 'custom-icon-tray.png'
 
 function brandingFilePath(): string {
   return join(app.getPath('userData'), BRANDING_FILE)
+}
+
+function customIconPath(): string {
+  return join(app.getPath('userData'), ICON_DIR_NAME, CUSTOM_ICON_NAME)
+}
+
+function customTrayIconPath(): string {
+  return join(app.getPath('userData'), ICON_DIR_NAME, CUSTOM_TRAY_ICON_NAME)
+}
+
+/**
+ * 取托盘应使用的自定义图标：优先 24×24 PNG 副本，回落主 ICO 文件。
+ * 供托盘创建与播放态切换共用（同一优先级口径）。
+ */
+export function getCustomTrayIcon(): string | null {
+  const branding = getBranding()
+  if (!branding.iconPath || !existsSync(branding.iconPath)) return null
+  const trayPng = customTrayIconPath()
+  return existsSync(trayPng) ? trayPng : branding.iconPath
 }
 
 export function getBranding(): Branding {
@@ -80,7 +104,8 @@ function updateShortcuts(appName: string, iconPath: string | undefined, prevAppN
   const shortcut = {
     target: process.execPath,
     cwd: app.getAppPath(),
-    // 仅 .ico 可作为快捷方式图标（PNG 不被 .lnk 支持）；未自定义时不传，保持安装器写入的默认图标
+    // iconPath 已统一为 .ico（PNG 源在保存时转码），可直接作为快捷方式图标；
+    // 未自定义时不传，保持安装器写入的默认图标
     ...(iconPath && extname(iconPath).toLowerCase() === '.ico' ? { icon: iconPath } : {}),
     description: appName,
   }
@@ -116,6 +141,14 @@ function updateShortcuts(appName: string, iconPath: string | undefined, prevAppN
 function applyBranding(branding: Branding): void {
   const appName = getEffectiveAppName()
 
+  // 主窗口 OS 层标题：任务栏悬浮 / Alt-Tab / 窗口管理器显示面（页面内 Titlebar 已
+  // 经 app:get-info 取自定义名，此处补齐 BrowserWindow title 的 OS 层同步）
+  try {
+    state.mainWindow?.setTitle(appName)
+  } catch (e) {
+    warn('[Branding] window setTitle failed:', (e as Error).message)
+  }
+
   // 托盘 tooltip
   try {
     state.trayInstance?.setToolTip(appName)
@@ -123,7 +156,28 @@ function applyBranding(branding: Branding): void {
     warn('[Branding] tray tooltip failed:', (e as Error).message)
   }
 
-  // 主窗口任务栏图标：自定义图标存在且为 ico/png 时应用
+  // 托盘图标即时刷新：设置后无需重启即生效。
+  // 自定义图标全程生效（播放/暂停一致，见 ipc.ts tray:set-playing 同口径）；
+  // 清除自定义时按最近播放态回落，避免播放中被重置成空闲图标
+  try {
+    const tray = state.trayInstance
+    if (tray && !tray.isDestroyed()) {
+      const customTray = getCustomTrayIcon()
+      if (customTray) {
+        tray.setImage(customTray)
+      } else {
+        tray.setImage(
+          state.trayIsPlaying && state.trayPlayingIconPath
+            ? state.trayPlayingIconPath
+            : getTrayIconPath('icon.png'),
+        )
+      }
+    }
+  } catch (e) {
+    warn('[Branding] tray setImage failed:', (e as Error).message)
+  }
+
+  // 主窗口任务栏图标：自定义图标存在时应用
   if (branding.iconPath && existsSync(branding.iconPath)) {
     try {
       state.mainWindow?.setIcon(branding.iconPath)
@@ -175,12 +229,21 @@ export async function setBranding(patch: {
         }
         const iconDir = join(app.getPath('userData'), ICON_DIR_NAME)
         await fsPromises.mkdir(iconDir, { recursive: true })
-        const dest = join(iconDir, `custom-icon${ext}`)
-        await fsPromises.copyFile(src, dest)
+        const dest = customIconPath()
+        if (ext === '.ico') {
+          await fsPromises.copyFile(src, dest)
+        } else {
+          // PNG → 多尺寸 ICO 转码：快捷方式 .lnk 的图标字段仅支持 .ico，
+          // 统一转码后桌面/开始菜单/任务栏消费这份文件
+          await buildIcoFromPng(src, dest)
+        }
+        // 托盘专用 24×24 PNG：Chromium 对 ICO 统一按 256px 解码（小条目被放大），
+        // 托盘用精确尺寸副本保证清晰；源为 .ico 时同样能解码出最大档后缩放
+        await buildTrayPngFromImage(src, customTrayIconPath())
         next.iconPath = dest
       } catch (e) {
         warn('[Branding] copy icon failed:', (e as Error).message)
-        return { ...next, error: '图标文件读取失败' }
+        return { ...next, error: '图标文件读取失败（可能不是有效图片）' }
       }
     }
   }
@@ -188,14 +251,16 @@ export async function setBranding(patch: {
   await writeBranding(next)
   applyBranding(next)
 
-  // 名称发生任何变更（设置或清除）都要同步快捷方式：
+  // 快捷方式同步触发条件：名称变更或图标变更任一发生即重写。
   // - 设置名称：写入自定义名 .lnk，清理旧名 .lnk
   // - 清除名称：next.appName 为 undefined，此时 effectiveName 回落默认名、
   //   prevAppName 已记录旧自定义名 → updateShortcuts 恢复默认 .lnk 并清理旧 .lnk
   //   （否则快捷方式残留旧自定义名，与 resetBranding 的恢复行为不一致）
-  // - 仅改图标且从未自定义名称时不改写，保持安装器写入的默认快捷方式
+  // - 仅改图标（含首次设置/更换/清除）：同样重写快捷方式——图标是 .lnk 的
+  //   一部分，「只改图标不改名」的用户此前永远看不到快捷方式更新
   const effectiveName = getEffectiveAppName()
-  if (next.appName || current.appName) {
+  const iconChanged = next.iconPath !== current.iconPath
+  if (next.appName || current.appName || iconChanged) {
     updateShortcuts(effectiveName, next.iconPath, next.prevAppName)
   }
 
@@ -205,10 +270,31 @@ export async function setBranding(patch: {
 /** 启动时调用：应用持久化品牌（快捷方式不在启动时重写，避免每次启动都写盘） */
 export function applyBrandingAtStartup(): void {
   try {
-    applyBranding(getBranding())
+    const branding = getBranding()
+    // 旧数据迁移：早期版本把 PNG 原样存为 custom-icon.png，快捷方式 .lnk
+    // 无法消费 PNG（图标字段仅支持 .ico）→ 首次启动时现场转码为统一 .ico。
+    // 迁移完成后 iconPath 已是 .ico，此分支下次启动不再进入（一次性、幂等）
+    if (branding.iconPath && extname(branding.iconPath).toLowerCase() === '.png') {
+      void migrateLegacyPngIcon(branding).catch((e) => {
+        warn('[Branding] legacy icon migration failed:', (e as Error).message)
+      })
+    }
+    applyBranding(branding)
   } catch (e) {
     warn('[Branding] apply at startup failed:', (e as Error).message)
   }
+}
+
+/** 旧版 PNG 图标迁移：转码为 .ico + 托盘 PNG → 写回 branding.json → 补写快捷方式图标 */
+async function migrateLegacyPngIcon(branding: Branding): Promise<void> {
+  const dest = customIconPath()
+  await buildIcoFromPng(branding.iconPath!, dest)
+  await buildTrayPngFromImage(branding.iconPath!, customTrayIconPath())
+  const next = { ...branding, iconPath: dest }
+  await writeBranding(next)
+  // 迁移即「图标变更」：补写快捷方式，让此前从未生效的自定义图标落地
+  updateShortcuts(getEffectiveAppName(), next.iconPath, next.prevAppName)
+  log('[Branding] legacy PNG icon migrated to unified .ico')
 }
 
 /** 清除全部自定义（名称与图标回落默认），并恢复默认快捷方式名称 */

@@ -7,7 +7,7 @@
 import { app, Menu, Tray } from 'electron'
 import { existsSync } from 'fs'
 import { getTrayIconPath, log, warn, err, safeSend } from './runtime'
-import { getBranding, getEffectiveAppName } from './branding'
+import { getCustomTrayIcon, getEffectiveAppName } from './branding'
 import { state } from './state'
 import { createMiniWindow, broadcastMiniWindowState } from './windows'
 
@@ -28,11 +28,9 @@ function liveMainWindow() {
 
 export function createTray(): Tray | null {
   try {
-    // 空闲态优先使用自定义品牌图标（安装后自定义），播放态仍用专用播放图标
-    const brandingIcon = getBranding().iconPath
-    const trayIconPath = brandingIcon && existsSync(brandingIcon)
-      ? brandingIcon
-      : getTrayIconPath('icon.png')
+    // 托盘统一走 getCustomTrayIcon：自定义图标（24×24 PNG 副本优先）全程生效，
+    // 未自定义回落默认空闲图标（播放态切换由 ipc.ts tray:set-playing 处理）
+    const trayIconPath = getCustomTrayIcon() ?? getTrayIconPath('icon.png')
     const playingIconPath = getTrayIconPath('icon-playing.png')
     log('[Main] Tray icon path:', trayIconPath)
     log('[Main] Icon exists:', existsSync(trayIconPath))
