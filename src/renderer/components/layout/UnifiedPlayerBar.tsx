@@ -49,6 +49,9 @@ export function UnifiedPlayerBar() {
   const setQueueMode = useQueueStore((s) => s.setQueueMode)
   const playerCollapsed = useUIStore((s) => s.playerCollapsed)
   const togglePlayerCollapsed = useUIStore((s) => s.togglePlayerCollapsed)
+  // 居中收窄播放栏需避开左侧导航：侧边栏宽度随折叠态变化（240/64）
+  const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed)
+  const sidebarW = sidebarCollapsed ? 64 : 240
   const audioError = useUIStore((s) => s.audioError)
   const clearAudioError = useUIStore((s) => s.clearAudioError)
 
@@ -113,24 +116,41 @@ export function UnifiedPlayerBar() {
   }, [audioError, clearAudioError])
 
   return (
-    <footer
-      className={`unified-player-bar ${playerCollapsed ? 'upb--collapsed' : 'upb--expanded'}`}
+    // 外层定位区：全宽透明，仅用于在「侧边栏右侧的剩余空间」内水平居中播放栏卡片。
+    // 左侧留白 = 侧边栏宽 + 16px 间距，保证播放栏不再遮盖侧边栏底部的迷你播放器按钮；
+    // pointerEvents 置 none 让留白区鼠标穿透，卡片本身恢复 auto 可交互。
+    <div
+      className="player-bar-zone"
       style={{
         position: 'fixed',
-        bottom: 0,
         left: 0,
         right: 0,
+        bottom: 10,
+        display: 'flex',
+        justifyContent: 'center',
+        padding: `0 16px 0 ${sidebarW + 16}px`,
+        pointerEvents: 'none',
+        zIndex: 100,
+      }}
+    >
+    <footer
+      className={`player-bar-card unified-player-bar ${playerCollapsed ? 'upb--collapsed' : 'upb--expanded'}`}
+      style={{
+        position: 'relative',
+        width: '100%',
+        maxWidth: 860,
         height: curH,
         background: 'var(--glass-panel)',
         backdropFilter: 'blur(var(--blur-md))',
         WebkitBackdropFilter: 'blur(var(--blur-md))',
-        borderTop: '1px solid var(--border-glass)',
+        border: '1px solid var(--border-glass)',
+        borderRadius: 14,
         display: 'flex',
         flexDirection: 'column',
-        zIndex: 100,
         boxShadow: '0 -4px 32px var(--shadow-deep), inset 0 1px 0 var(--inset-highlight)',
         overflow: 'hidden',
         transition: 'height var(--transition-normal)',
+        pointerEvents: 'auto',
       }}
       role="region"
       aria-label="播放控制"
@@ -225,11 +245,11 @@ export function UnifiedPlayerBar() {
         <Icon name={playerCollapsed ? 'ChevronUp' : 'ChevronDown'} size="sm" />
       </button>
 
-      {/* ── 播放列表边界反馈 Toast ── */}
+      {/* ── 播放列表边界反馈 Toast（相对卡片定位，悬浮于卡片上方） ── */}
       {edgeFeedback && (
         <div style={{
           position: 'absolute',
-          bottom: curH + 8,
+          bottom: 'calc(100% + 8px)',
           left: '50%',
           transform: 'translateX(-50%)',
           background: 'var(--glass-strong)',
@@ -254,7 +274,7 @@ export function UnifiedPlayerBar() {
           role="alert"
           style={{
             position: 'absolute',
-            bottom: curH + 8,
+            bottom: 'calc(100% + 8px)',
             left: '50%',
             transform: 'translateX(-50%)',
             background: 'var(--glass-strong)',
@@ -277,5 +297,6 @@ export function UnifiedPlayerBar() {
         </div>
       )}
     </footer>
+    </div>
   )
 }

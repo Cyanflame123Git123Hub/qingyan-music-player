@@ -472,6 +472,12 @@ table tbody tr:hover {
 @media (max-width: 900px) { /* ≤ --bp-lg */
   /* 窄屏时隐藏歌词视图标签页，避免内容挤压 */
   .lyrics-view { display: none; }
+
+  /* 日记页：退化为单列，统计面板置顶于内容上方（grid 单列后 stats div 自然排在前） */
+  .diary-view { grid-template-columns: 1fr !important; }
+  .diary-stats { border-left: none !important; padding-left: 0 !important; order: -1; }
+  /* 瀑布流多列退化为单列 */
+  .diary-view .diary-masonry { column-count: 1 !important; }
 }
 
 @media (max-width: 768px) { /* ≤ --bp-md */
@@ -483,6 +489,9 @@ table tbody tr:hover {
   .unified-player-bar .upb-volume { display: none !important; }
   .unified-player-bar .upb-lyric-btn { display: none !important; }
   .unified-player-bar .upb-song { width: 120px !important; }
+
+  /* 居中播放栏卡片在小屏下进一步收窄（侧边栏已收缩为 64px） */
+  .player-bar-card { max-width: 100% !important; }
 }
 
 /* 侧边栏在小屏下宽度收缩 */
