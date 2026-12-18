@@ -10,10 +10,13 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
+import { useLibraryStore } from '@/stores/libraryStore'
 import { LyricSyncEngine } from '@/services/LyricSyncEngine'
+import { loadLyricText, onLyricUpdated } from '@/services/LyricCache'
 import { inferLyricPath } from '@/utils/inferLyricPath'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
+import { LyricsLibraryList } from '@/components/views/LyricsLibraryList'
 
 // ============================================================================
 // 进度条子组件：独立订阅 currentTime，避免歌词列表因每帧进度变化而重渲染
@@ -53,29 +56,10 @@ function LyricProgress() {
   )
 }
 
-// 歌词文件内容缓存（避免同一歌曲多次切换时重复 IPC 调用）
-const lyricCache = new Map<string, string>()
-
-/** 缓存上限：单首歌词可达几十 KB，不设上限会在长会话中随播放曲目数持续堆积 */
-const LYRIC_CACHE_LIMIT = 30
-
-/** 写入缓存并按插入顺序淘汰最久未使用的一条（Map 迭代顺序即插入顺序） */
-function cacheLyric(path: string, text: string): void {
-  // 先删后插，把命中过的条目移到队尾，使淘汰接近 LRU 而非纯 FIFO
-  lyricCache.delete(path)
-  lyricCache.set(path, text)
-  if (lyricCache.size > LYRIC_CACHE_LIMIT) {
-    const oldest = lyricCache.keys().next().value
-    if (oldest !== undefined) lyricCache.delete(oldest)
-  }
-}
-
-/** 读缓存并刷新其使用顺序 */
-function getCachedLyric(path: string): string | undefined {
-  const text = lyricCache.get(path)
-  if (text !== undefined) cacheLyric(path, text)
-  return text
-}
+// ============================================================================
+// 单行歌词（memo）：高亮切换时只重渲染受影响的行，避免整份歌词逐行重建样式对象。
+// onSeek / registerRef 必须是稳定引用，否则 memo 失效。
+// ============================================================================
 
 interface LyricLine {
   time: number
@@ -132,6 +116,7 @@ export function LyricsView() {
   const currentSong = useAudioStore((s) => s.currentSong)
   const isPlaying = useAudioStore((s) => s.isPlaying)
   const duration = useAudioStore((s) => s.duration)
+  const songCount = useLibraryStore((s) => s.songs.size)
 
   const [lines, setLines] = useState<LyricLine[]>([])
   const [currentIndex, setCurrentIndex] = useState(-1)
@@ -167,6 +152,7 @@ export function LyricsView() {
 
   // 初始化引擎并加载歌词
   useEffect(() => {
+    let cancelled = false
     const loadLyrics = async () => {
       // 无歌曲时清空歌词状态（在异步函数内 setState，避免 effect 内同步级联渲染）
       if (!currentSong) {
@@ -178,43 +164,50 @@ export function LyricsView() {
       const engine = new LyricSyncEngine()
       engineRef.current = engine
 
-      const path = inferLyricPath(currentSong.path)
+      // 优先用歌曲手动关联的 lyricPath，其次按文件同名校验
+      const path = currentSong.lyricPath ?? inferLyricPath(currentSong.path)
       if (!path) {
         setError('未找到歌词文件')
         return
       }
-      // 检查缓存
-      const cachedText = getCachedLyric(path)
-      if (cachedText !== undefined) {
-        engine.loadFromLRC(cachedText)
-        setLines(engine.getLines())
-        setError(null)
-        return
-      }
       try {
-        const text = await window.electronAPI.readLyricFile(path)
+        const text = await loadLyricText(path)
+        if (cancelled) return
         if (!text) {
-          setError('歌词文件为空')
+          setError('歌词文件为空或无法读取')
           return
         }
-        // 存入缓存
-        cacheLyric(path, text)
         engine.loadFromLRC(text)
         setLines(engine.getLines())
         setError(null)
       } catch {
-        setError('歌词加载失败')
+        if (!cancelled) setError('歌词加载失败')
       }
     }
 
     void loadLyrics()
 
+    // 外部（全库列表）编辑/保存了当前歌的歌词后，重新拉取并刷新
+    const offUpdated = onLyricUpdated(() => {
+      if (cancelled) return
+      const path = currentSong?.lyricPath ?? inferLyricPath(currentSong?.path ?? '')
+      if (!path) return
+      void loadLyricText(path).then((text) => {
+        if (cancelled || !text) return
+        engineRef.current?.loadFromLRC(text)
+        setLines(engineRef.current?.getLines() ?? [])
+        setError(null)
+      })
+    })
+
     return () => {
+      cancelled = true
+      offUpdated()
       engineRef.current?.clear()
       engineRef.current = null
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSong?.path])
+  }, [currentSong?.path, currentSong?.lyricPath])
 
   // 歌词同步主循环
   // 播放时间从 store 读取而非作为依赖：原先 currentTime 在依赖里，每次 timeupdate
@@ -260,10 +253,22 @@ export function LyricsView() {
   }, [isPlaying, lines, scrollIntoView])
 
   if (!currentSong) {
+    // 无当前歌曲（未播放）：展示全库歌词管理列表（搜索 / 状态筛选 / 手动关联 / 编辑保存）
     return (
-      <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
-        <div style={{ fontSize: 'var(--fs-4xl)', marginBottom: 16 }}><Icon name="Music" size="xl" style={{ opacity: 0.4 }} /></div>
-        <p>请先选择一首歌曲</p>
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <header style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Icon name="FileText" size="sm" style={{ color: 'var(--accent)' }} />
+            <span style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>歌词库</span>
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>共 {songCount} 首</span>
+          </div>
+          <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', marginTop: 4 }}>
+            未播放时在此管理全部歌词：可自动 / 手动关联，编辑保存后即时生效
+          </div>
+        </header>
+        <div style={{ flex: 1, overflow: 'hidden' }}>
+          <LyricsLibraryList />
+        </div>
       </div>
     )
   }

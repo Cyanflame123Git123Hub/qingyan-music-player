@@ -454,6 +454,24 @@ describe('歌词读取', () => {
   })
 })
 
+describe('歌词写入（lyric:write）', () => {
+  it('空路径 / 非字符串 text 均返回 false（不写盘）', async () => {
+    expect(await invoke('lyric:write', '', '[00:00.00]hello')).toBe(false)
+    expect(await invoke('lyric:write', '/allowed/x.lrc', 123)).toBe(false)
+  })
+
+  it('越权路径返回 false（白名单拦截，不触碰文件系统）', async () => {
+    const result = await invoke('lyric:write', '/forbidden/x.lrc', '[00:00.00]hello')
+    expect(result).toBe(false)
+  })
+
+  it('授权路径但文本超 512KB 上限返回 false（大小守卫先于写盘）', async () => {
+    const huge = 'x'.repeat(600 * 1024)
+    const result = await invoke('lyric:write', '/allowed/x.lrc', huge)
+    expect(result).toBe(false)
+  })
+})
+
 describe('托盘状态', () => {
   it('tray:set-playing 无托盘时静默跳过', () => {
     state.trayInstance = null

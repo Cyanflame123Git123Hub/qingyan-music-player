@@ -84,7 +84,8 @@ test.describe.serial('性能基准', () => {
         name: '歌词',
         run: async () => {
           await page.getByRole('button', { name: '歌词', exact: true }).click()
-          await expect(page.getByText('请先选择一首歌曲')).toBeVisible()
+          // 歌词页未播放时展示全库歌词管理列表（空库下为「曲库为空」）
+          await expect(page.getByText('歌词库').first()).toBeVisible()
         },
       },
       {

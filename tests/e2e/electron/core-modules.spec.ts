@@ -63,8 +63,9 @@ async function expectViewReady(page: Page, label: NavLabel): Promise<void> {
       await expect(page.getByText('音乐库为空')).toBeVisible()
       break
     case '歌词':
-      // 歌词页：未选择歌曲时的提示
-      await expect(page.getByText('请先选择一首歌曲')).toBeVisible()
+      // 歌词页：未播放时展示全库歌词管理列表；空库下显示「歌词库」标题 + 「曲库为空」
+      await expect(page.getByText('歌词库').first()).toBeVisible()
+      await expect(page.getByText('曲库为空')).toBeVisible()
       break
     case '设置':
       await expect(page.getByRole('heading', { name: '设置', level: 2 })).toBeVisible()

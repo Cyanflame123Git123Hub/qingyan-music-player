@@ -151,6 +151,26 @@ export function registerIPCHandlers(): void {
     }
   })
 
+  // 写入歌词文件（编辑保存 / 手动关联后落盘）。
+  // 与 lyric:read 同口径：路径必须位于已授权根目录内（防越权写任意文件），
+  // 且文本大小受上限保护（歌词是纯文本，正常几十 KB，超 512KB 视为异常载荷直接拒绝）。
+  // 返回 true 表示写盘成功；越权 / 非法载荷 / 写失败均返回 false（渲染侧据此提示）。
+  const LYRIC_WRITE_MAX_BYTES = 512 * 1024
+  ipcMain.handle('lyric:write', async (_event, filePath: string, text: string) => {
+    if (!filePath || typeof filePath !== 'string' || !isPathInAllowedRoot(filePath)) return false
+    if (typeof text !== 'string') return false
+    // 归一化换行为 CRLF（Windows 歌词编辑器 / 外部工具兼容性），并按 UTF-8 字节计大小
+    const normalized = text.replace(/\r?\n/g, '\r\n')
+    if (Buffer.byteLength(normalized, 'utf-8') > LYRIC_WRITE_MAX_BYTES) return false
+    try {
+      await fsPromises.writeFile(filePath, normalized, 'utf-8')
+      return true
+    } catch (e) {
+      err(`[Main] lyric:write failed (${filePath}): ${String(e)}`)
+      return false
+    }
+  })
+
   // 扫描文件夹中的音频文件（异步非阻塞，使用 fs.promises）
   ipcMain.handle('fs:scan-audio-files', async (_event, folderPath: string) => {
     if (!folderPath || typeof folderPath !== 'string') return []

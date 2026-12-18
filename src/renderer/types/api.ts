@@ -80,6 +80,8 @@ export interface ElectronAPI {
   /** 读取音频文件全部字节（ArrayBuffer），供构造 Blob objectURL 同源播放；越权/失败返回 null */
   readAudioFile: (filePath: string) => Promise<ArrayBuffer | null>
   readLyricFile: (filePath: string) => Promise<string | null>
+  /** 写入歌词文件（编辑保存 / 手动关联后落盘）。越权 / 超大载荷 / 写失败均返回 false */
+  writeLyricFile: (filePath: string, text: string) => Promise<boolean>
   /**
    * 监听文件系统变更（chokidar 主进程监控广播）。
    * 载荷为去抖聚合后的事件：added=新增音频文件、removed=删除的文件/目录、changed=内容变更。

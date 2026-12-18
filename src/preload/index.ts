@@ -173,8 +173,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportLibrarySnapshot: (data: LibrarySnapshotInput) =>
     ipcRenderer.invoke('library:export-snapshot', data),
 
-  // ===== 歌词文件读取 =====
+  // ===== 歌词文件读取/写入 =====
   readLyricFile: (filePath: string) => ipcRenderer.invoke('lyric:read', filePath),
+  /** 写入歌词文件（编辑保存 / 手动关联后落盘）。越权/超大载荷/写失败均返回 false。 */
+  writeLyricFile: (filePath: string, text: string) =>
+    ipcRenderer.invoke('lyric:write', filePath, text) as Promise<boolean>,
 })
 
 // ============================================================================
