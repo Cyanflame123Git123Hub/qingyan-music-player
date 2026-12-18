@@ -13,6 +13,8 @@
     "build:win": "tsc && vite build && node scripts/build-electron.cjs",
     "build:mac": "tsc && vite build && node scripts/build-electron.cjs --target=mac",
     "build:linux": "tsc && vite build && node scripts/build-electron.cjs --target=linux",
+    "build:portable": "tsc && vite build && node scripts/build-electron.cjs --target=portable",
+    "build:dir": "tsc && vite build && node scripts/build-electron.cjs --target=dir",
     "build:watch": "vite build --watch",
     "electron:dev": "vite --mode development",
     "electron:build": "vite build && electron-builder",

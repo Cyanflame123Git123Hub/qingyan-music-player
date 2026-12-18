@@ -101,9 +101,25 @@ for (const icon of requiredIcons) {
   }
 }
 
-// 生成带时间戳的输出目录
+// 构建目标：--target=portable（单文件便携版）/ --target=dir（win-unpacked 便携目录）/ 默认 nsis（安装程序）
+// - portable/dir 输出目录固定命名（build-portable / build-latest），便于 release 同步与 E2E/分发口径稳定；
+// - nsis 走时间戳目录（历史默认行为不变）。
+const targetArg = process.argv.slice(2).find((a) => a.startsWith('--target='))
+const buildTarget = targetArg ? targetArg.split('=')[1] : 'nsis'
+let extraBuilderArgs = ''
+if (buildTarget === 'portable') {
+  extraBuilderArgs = ' --config.win.target=portable'
+} else if (buildTarget === 'dir') {
+  extraBuilderArgs = ' --dir'
+}
 const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-const outputDir = `build-${timestamp}`
+const outputDir =
+  buildTarget === 'portable' ? 'build-portable'
+  : buildTarget === 'dir' ? 'build-latest'
+  : `build-${timestamp}`
+if (buildTarget !== 'nsis') {
+  console.log(`\n🎯 Build target: ${buildTarget}（portable 目标跳过损坏的 NSIS 卸载器提取步，产出可分发单文件/便携目录）`)
+}
 
 // 5. electron-builder 打包（离线：electronDist 指向本地 zip，绕过网络下载）
 //
@@ -130,7 +146,7 @@ if (signingConfigured) {
 }
 
 try {
-  const cmd = `npx electron-builder --win --config.directories.output=${outputDir} --config.electronDist="${electronDist}" ${signingArgs} --publish=never`
+  const cmd = `npx electron-builder --win${extraBuilderArgs} --config.directories.output=${outputDir} --config.electronDist="${electronDist}" ${signingArgs} --publish=never`
   console.log(`\n🔨 Building to: ${path.join(projectRoot, outputDir)}`)
   execSync(cmd, {
     cwd: projectRoot,
