@@ -101,6 +101,9 @@ _audit/
 # 事故诊断残留（_diag/ 下为 2026-10 事故期诊断产物，非源码）
 _diag/
 
+# AI 辅助工具生成的临时补丁脚本目录（自动化锚点替换脚本，用完即弃）
+.agnes-tmp/
+
 # Vite dev 产物与 vite-plugin-electron 生成的 mock 入口（非源码）
 /mock-index.html
 _electron-helper.ts
