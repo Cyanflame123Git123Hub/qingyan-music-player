@@ -427,6 +427,13 @@ describe('文件系统', () => {
     const result = await invoke('song:save-cover', { songId: 'abc', filePath: '/forbidden/x.jpg' })
     expect(result).toBeNull()
   })
+
+  it('song:save-cover svg 被明确拒绝（不在多格式白名单内，无脚本注入面）', async () => {
+    // svg 可携带 <script>，被排除在 COVER_IMAGE_EXTS 之外；即便路径已授权，
+    // 也会在格式闸门处于任何文件系统副作用之前返回 null
+    const result = await invoke('song:save-cover', { songId: 'abc', filePath: '/allowed/x.svg' })
+    expect(result).toBeNull()
+  })
 })
 
 describe('曲库快照导出（D7）', () => {
