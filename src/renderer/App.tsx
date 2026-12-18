@@ -30,6 +30,8 @@ import { PlaylistView } from '@/components/views/PlaylistView'
 import { LibraryView } from '@/components/views/LibraryView'
 import { SettingsView } from '@/components/views/SettingsView'
 import { LyricsView } from '@/components/views/LyricsView'
+import { CoverGalleryView } from '@/components/views/CoverGalleryView'
+import { VisualizerView } from '@/components/views/VisualizerView'
 import { UnifiedPlayerBar } from '@/components/layout/UnifiedPlayerBar'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 
@@ -249,6 +251,8 @@ export function App() {
       case 'library': return <LibraryView />
       case 'settings': return <SettingsView />
       case 'lyrics': return <LyricsView />
+      case 'covers': return <CoverGalleryView />
+      case 'visualizer': return <VisualizerView />
       default: return <PlayerView />
     }
   }

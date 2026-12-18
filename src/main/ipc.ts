@@ -6,7 +6,7 @@
  */
 
 import { ipcMain, dialog, BrowserWindow, app } from 'electron'
-import { promises as fsPromises } from 'fs'
+import { existsSync, promises as fsPromises } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename } from 'path'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { getTrayIconPath, warn, err, getBuildVersion } from './runtime'
@@ -15,6 +15,7 @@ import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
+import { getBranding, setBranding, resetBranding, getEffectiveAppName } from './branding'
 
 /**
  * 多格式封面白名单：浏览器/Chromium 可解码的位图扩展名。
@@ -41,7 +42,8 @@ export function registerIPCHandlers(): void {
   // 等展示点统一经此通道获取，避免把版本号硬编码进 UI（发新版会漏改）。
   ipcMain.handle('app:get-info', () => ({
     version: getBuildVersion(),
-    name: app.getName(),
+    // 自定义品牌名优先（安装后设置里可改），未自定义回落打包名
+    name: getEffectiveAppName(),
     electron: process.versions.electron,
     chrome: process.versions.chrome,
     node: process.versions.node,
@@ -49,6 +51,12 @@ export function registerIPCHandlers(): void {
     arch: process.arch,
     runtimeVersion: (() => { try { return app.getVersion() } catch { return '' } })(),
   }))
+
+  // ===== 品牌自定义（安装后）：名称 / 图标 / 快捷方式 =====
+  ipcMain.handle('branding:get', () => getBranding())
+  ipcMain.handle('branding:set', (_event, patch: { appName?: string | null; iconPath?: string | null }) =>
+    setBranding(patch ?? {}))
+  ipcMain.handle('branding:reset', () => resetBranding())
 
   // 迷你窗口控制
   ipcMain.on('mini-window:toggle', () => {
@@ -146,8 +154,24 @@ export function registerIPCHandlers(): void {
   })
 
   ipcMain.handle('fs:open-files', async (_event, defaultPath?: string, filtersRaw?: Record<string, string[]>) => {
+    // 扩展名归一化：Electron 对话框 filters.extensions 要求「不带前导点」（内部拼成 *.ext）。
+    // 渲染层历史上对封面选择器传过 '.jpg' 这类带点形式，Windows 下会拼成畸形过滤串 *..jpg，
+    // 导致「图片」过滤器匹配不到任何文件——「封面能显示但不能上传」的根因。统一在此剥点，
+    // 使所有调用方（歌词 lrc/txt、封面图片等）从此免疫带点写法；并去重、去空、仅保留非空项。
+    const normalizeExtensions = (extensions: unknown): string[] => {
+      const arr = Array.isArray(extensions) ? extensions : []
+      const seen = new Set<string>()
+      const out: string[] = []
+      for (const raw of arr) {
+        const ext = String(raw).trim().replace(/^\./, '')
+        if (ext.length === 0 || seen.has(ext.toLowerCase())) continue
+        seen.add(ext.toLowerCase())
+        out.push(ext)
+      }
+      return out
+    }
     const filters = filtersRaw
-      ? Object.entries(filtersRaw).map(([name, extensions]) => ({ name, extensions }))
+      ? Object.entries(filtersRaw).map(([name, extensions]) => ({ name, extensions: normalizeExtensions(extensions) }))
       : undefined
     const result = await dialog.showOpenDialog(state.mainWindow!, {
       properties: ['openFile', 'multiSelections'],
@@ -307,9 +331,10 @@ export function registerIPCHandlers(): void {
     // 渲染层仍在发广播）时静默跳过，避免对已销毁 Tray 调 setImage 产生噪音
     const tray = state.trayInstance
     if (!tray || (typeof tray.isDestroyed === 'function' && tray.isDestroyed())) return
+    // 播放态用专用播放图标；空闲态优先使用自定义品牌图标（安装后自定义），无则回落默认
     const icon = isPlaying && state.trayPlayingIconPath
       ? state.trayPlayingIconPath
-      : getTrayIconPath('icon.png')
+      : (getBranding().iconPath && existsSync(getBranding().iconPath!) ? getBranding().iconPath! : getTrayIconPath('icon.png'))
     try {
       tray.setImage(icon)
     } catch (e2) {
@@ -347,6 +372,153 @@ export function registerIPCHandlers(): void {
       for (const f of stale) await fsPromises.rm(join(coversDir, f), { force: true })
       return dest
     } catch {
+      return null
+    }
+  })
+
+  // 重命名封面文件（covers 目录内的副本）：封面图库「修改文件名」用。
+  // 仅允许在 covers 目录内、且保持 COVER_IMAGE_EXTS 合法扩展名地改名；
+  // 文件名做非法字符清洗（Windows 保留字符 + 限长），越权 / 非 covers 内 / 非普通文件均返回 null。
+  ipcMain.handle('cover:rename', async (_event, options: { songId: string; currentCover: string; newBaseName: string }) => {
+    if (!options?.songId || !options?.currentCover || !options?.newBaseName) return null
+    const src = options.currentCover
+    if (!isPathInAllowedRoot(src)) return null
+    const ext = extname(src).toLowerCase()
+    if (!COVER_IMAGE_EXTS.includes(ext)) return null
+    // 新文件名：清洗 Windows 保留字符与路径分隔符，截断长度，去首尾空白
+    const newBase = options.newBaseName
+      .replace(/[/\\:*?"<>|]/g, '')
+      .trim()
+      .slice(0, 120)
+    if (newBase === '') return null
+    try {
+      const coversDir = join(app.getPath('userData'), 'covers')
+      // 源与目标都必须落在 covers 目录内，防止越权改名
+      const relSrc = relative(coversDir, src)
+      if (relSrc === '' || relSrc.startsWith('..') || isAbsolute(relSrc)) return null
+      const dest = join(coversDir, `${newBase}${ext}`)
+      const relDest = relative(coversDir, dest)
+      if (relDest === '' || relDest.startsWith('..') || isAbsolute(relDest)) return null
+      if (src === dest) return src
+      const st = await fsPromises.stat(src)
+      if (!st.isFile()) return null
+      await fsPromises.rename(src, dest)
+      return dest
+    } catch {
+      return null
+    }
+  })
+
+  // ===== 封面图库（查看/管理 covers 目录全部封面）=====
+
+  /**
+   * 列举 covers 目录内全部封面文件。返回路径/文件名/扩展名/大小/修改时间，
+   * 供封面图库页展示与关联推断（文件名基名 ↔ 歌曲标题自动匹配）。
+   */
+  ipcMain.handle('cover:list', async () => {
+    try {
+      const coversDir = join(app.getPath('userData'), 'covers')
+      if (!existsSync(coversDir)) return []
+      const files = await fsPromises.readdir(coversDir)
+      const out: Array<{ path: string; name: string; ext: string; size: number; mtime: number }> = []
+      for (const name of files) {
+        const ext = extname(name).toLowerCase()
+        if (!COVER_IMAGE_EXTS.includes(ext)) continue
+        try {
+          const st = await fsPromises.stat(join(coversDir, name))
+          if (!st.isFile()) continue
+          out.push({ path: join(coversDir, name), name, ext, size: st.size, mtime: st.mtimeMs })
+        } catch {
+          // 单个文件 stat 失败跳过，不影响整体列表
+        }
+      }
+      return out.sort((a, b) => b.mtime - a.mtime)
+    } catch (e) {
+      warn('[Main] cover:list failed:', (e as Error).message)
+      return []
+    }
+  })
+
+  /**
+   * 删除 covers 目录内的一张封面。越权 / 非 covers 内 / 非普通文件返回 false。
+   */
+  ipcMain.handle('cover:delete', async (_event, coverPath: string) => {
+    if (!coverPath || typeof coverPath !== 'string') return false
+    if (!isPathInAllowedRoot(coverPath)) return false
+    if (!COVER_IMAGE_EXTS.includes(extname(coverPath).toLowerCase())) return false
+    try {
+      const coversDir = join(app.getPath('userData'), 'covers')
+      const rel = relative(coversDir, coverPath)
+      if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return false
+      const st = await fsPromises.stat(coverPath)
+      if (!st.isFile()) return false
+      await fsPromises.rm(coverPath, { force: true })
+      return true
+    } catch (e) {
+      warn('[Main] cover:delete failed:', (e as Error).message)
+      return false
+    }
+  })
+
+  /**
+   * 手动关联：把 covers 目录内的一张封面应用到目标歌曲（复制为 targetSongId.ext，
+   * 并清理目标歌曲的旧封面副本）。源文件保持不动（图库其他关联仍可用）。
+   * 返回目标歌曲的新封面绝对路径；越权 / 非法输入返回 null。
+   */
+  ipcMain.handle('cover:associate', async (_event, options: { coverPath: string; targetSongId: string }) => {
+    if (!options?.coverPath || !options?.targetSongId) return null
+    if (!isPathInAllowedRoot(options.coverPath)) return null
+    const ext = extname(options.coverPath).toLowerCase()
+    if (!COVER_IMAGE_EXTS.includes(ext)) return null
+    if (/[\\/]/.test(options.targetSongId) || options.targetSongId.includes('..')) return null
+    try {
+      const coversDir = join(app.getPath('userData'), 'covers')
+      const relSrc = relative(coversDir, options.coverPath)
+      if (relSrc === '' || relSrc.startsWith('..') || isAbsolute(relSrc)) return null
+      const st = await fsPromises.stat(options.coverPath)
+      if (!st.isFile() || st.size > COVER_MAX_BYTES) return null
+      const dest = join(coversDir, `${options.targetSongId}${ext}`)
+      const relDest = relative(coversDir, dest)
+      if (relDest === '' || relDest.startsWith('..') || isAbsolute(relDest)) return null
+      await fsPromises.copyFile(options.coverPath, dest)
+      // 清理目标歌曲的同 songId 旧封面副本（保留刚写入的新格式）
+      const destBase = basename(dest)
+      const stale = (await fsPromises.readdir(coversDir)).filter((f) => {
+        const dot = f.lastIndexOf('.')
+        return dot > 0 && f.slice(0, dot) === options.targetSongId && f !== destBase
+      })
+      for (const f of stale) await fsPromises.rm(join(coversDir, f), { force: true })
+      return dest
+    } catch (e) {
+      warn('[Main] cover:associate failed:', (e as Error).message)
+      return null
+    }
+  })
+
+  /**
+   * 图库直传：把用户选择的图片复制进 covers 目录（文件名基名保留原名并清洗），
+   * 供「自动关联同名歌曲」按基名 ↔ 歌曲标题匹配。返回落盘后的绝对路径。
+   */
+  ipcMain.handle('cover:upload', async (_event, options: { filePath: string }) => {
+    if (!options?.filePath) return null
+    if (!isPathInAllowedRoot(options.filePath)) return null
+    const ext = extname(options.filePath).toLowerCase()
+    if (!COVER_IMAGE_EXTS.includes(ext)) return null
+    try {
+      const st = await fsPromises.stat(options.filePath)
+      if (!st.isFile() || st.size > COVER_MAX_BYTES) return null
+      const coversDir = join(app.getPath('userData'), 'covers')
+      await fsPromises.mkdir(coversDir, { recursive: true })
+      // 基名清洗：去掉 Windows 非法字符与路径分隔符，限长（覆盖重名：同基名同扩展名覆盖）
+      const base = basename(options.filePath, ext).replace(/[/\\:*?"<>|]/g, '').trim().slice(0, 120)
+      if (base === '') return null
+      const dest = join(coversDir, `${base}${ext}`)
+      const relDest = relative(coversDir, dest)
+      if (relDest === '' || relDest.startsWith('..') || isAbsolute(relDest)) return null
+      await fsPromises.copyFile(options.filePath, dest)
+      return dest
+    } catch (e) {
+      warn('[Main] cover:upload failed:', (e as Error).message)
       return null
     }
   })

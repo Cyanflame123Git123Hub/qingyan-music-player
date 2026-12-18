@@ -19,6 +19,8 @@ const NAV_ITEMS = [
   { key: 'playlist' as const, label: '歌单', icon: 'List' },
   { key: 'library' as const, label: '音乐库', icon: 'Library' },
   { key: 'lyrics' as const, label: '歌词', icon: 'FileText' },
+  { key: 'covers' as const, label: '封面图库', icon: 'Images' },
+  { key: 'visualizer' as const, label: '可视化', icon: 'Activity' },
 ] as const
 
 const TOOL_ITEMS = [

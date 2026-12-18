@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-export type ViewKey = 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics'
+export type ViewKey = 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics' | 'covers' | 'visualizer'
 export type SpectrumMode = 'bars' | 'wave' | 'circle'
 
 interface UIStore {

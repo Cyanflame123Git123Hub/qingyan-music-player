@@ -17,6 +17,27 @@ export interface FileStatEntry {
   size: number
 }
 
+/** cover:list 单条结果（封面图库条目） */
+export interface CoverFileInfo {
+  /** covers 目录内绝对路径（local-media:// 经此加载） */
+  path: string
+  /** 文件名（含扩展名） */
+  name: string
+  /** 小写扩展名（含点） */
+  ext: string
+  /** 字节大小 */
+  size: number
+  /** 修改时间（epoch ms） */
+  mtime: number
+}
+
+/** 品牌自定义（安装后）持久化结构 */
+export interface BrandingInfo {
+  appName?: string
+  iconPath?: string
+  prevAppName?: string
+}
+
 /**
  * 应用全局设置
  */
@@ -139,6 +160,26 @@ export interface ElectronAPI {
 
   // 歌曲封面处理
   saveSongCover: (songId: string, filePath: string) => Promise<string | null>
+  /** 重命名封面（covers 副本）：封面图库「修改文件名」用；越权 / 非法扩展名返回 null */
+  renameCover: (songId: string, currentCover: string, newBaseName: string) => Promise<string | null>
+
+  // ===== 封面图库 =====
+  /** 列举 covers 目录全部封面（按修改时间降序） */
+  listCovers: () => Promise<CoverFileInfo[]>
+  /** 删除 covers 目录内的一张封面；越权 / 失败返回 false */
+  deleteCover: (coverPath: string) => Promise<boolean>
+  /** 手动关联：把图库封面应用到目标歌曲（复制为 targetSongId.ext 并清理其旧封面） */
+  associateCover: (coverPath: string, targetSongId: string) => Promise<string | null>
+  /** 图库直传：把用户选择的图片复制进 covers 目录（基名保留原名），供同名自动关联 */
+  uploadCoverToGallery: (filePath: string) => Promise<string | null>
+
+  // ===== 品牌自定义（安装后）=====
+  /** 读取当前品牌（appName / iconPath；空字段 = 未自定义） */
+  getBranding: () => Promise<{ appName?: string; iconPath?: string; prevAppName?: string }>
+  /** 设置品牌；iconPath 传源文件路径（主进程复制保管）；返回生效结果或携带 error 原因 */
+  setBranding: (patch: { appName?: string | null; iconPath?: string | null }) => Promise<{ appName?: string; iconPath?: string; error?: string }>
+  /** 清除全部自定义，名称/图标/快捷方式回落默认 */
+  resetBranding: () => Promise<{ appName?: string; iconPath?: string }>
 
   // ===== 曲库快照导出（D7）=====
   /**

@@ -181,6 +181,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ===== 歌曲封面保存 =====
   saveSongCover: (songId: string, filePath: string) =>
     ipcRenderer.invoke('song:save-cover', { songId, filePath }),
+  /** 重命名封面（covers 副本）：封面图库「修改文件名」用；越权 / 非法扩展名返回 null */
+  renameCover: (songId: string, currentCover: string, newBaseName: string) =>
+    ipcRenderer.invoke('cover:rename', { songId, currentCover, newBaseName }),
+
+  // ===== 封面图库 =====
+  listCovers: () => ipcRenderer.invoke('cover:list'),
+  /** 删除 covers 目录内的一张封面；越权 / 失败返回 false */
+  deleteCover: (coverPath: string) => ipcRenderer.invoke('cover:delete', coverPath) as Promise<boolean>,
+  /** 手动关联：把图库封面应用到目标歌曲（复制为 targetSongId.ext 并清理其旧封面） */
+  associateCover: (coverPath: string, targetSongId: string) =>
+    ipcRenderer.invoke('cover:associate', { coverPath, targetSongId }) as Promise<string | null>,
+  /** 图库直传：把用户选择的图片复制进 covers 目录（基名保留原名），供同名自动关联 */
+  uploadCoverToGallery: (filePath: string) =>
+    ipcRenderer.invoke('cover:upload', { filePath }) as Promise<string | null>,
+
+  // ===== 品牌自定义（安装后）=====
+  getBranding: () => ipcRenderer.invoke('branding:get'),
+  setBranding: (patch: { appName?: string | null; iconPath?: string | null }) =>
+    ipcRenderer.invoke('branding:set', patch),
+  resetBranding: () => ipcRenderer.invoke('branding:reset'),
 
   // ===== 曲库快照导出（D7）=====
   /** 导出曲库快照为 JSON（保存对话框由主进程弹出），返回写入路径或 null */
