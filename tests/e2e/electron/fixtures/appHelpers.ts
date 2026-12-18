@@ -10,6 +10,8 @@ import type { Page } from '@playwright/test'
 /** 侧边栏导航项（与 Sidebar.tsx 的 aria-label 一致；日记为默认首页） */
 export const NAV_LABELS = ['日记', '播放', '歌单', '音乐库', '歌词', '设置'] as const
 export type NavLabel = (typeof NAV_LABELS)[number]
+/** 导航标签（含 NAV_LABELS 之外的入口：封面图库 / 可视化等新视图） */
+export type AnyNavLabel = NavLabel | '封面图库' | '可视化'
 
 /** 点击「开始使用」从欢迎页进入应用外壳 */
 export async function enterApp(page: Page): Promise<void> {
@@ -44,7 +46,7 @@ export function expectNoPageError(pageErrors: string[]): void {
  * 必须收敛到 navigation 作用域：暂停后播放栏出现同名「播放」按钮，
  * 全局定位会触发 strict mode violation。
  */
-export async function clickNav(page: Page, label: NavLabel): Promise<void> {
+export async function clickNav(page: Page, label: AnyNavLabel): Promise<void> {
   await page.getByRole('navigation').getByRole('button', { name: label, exact: true }).click()
 }
 

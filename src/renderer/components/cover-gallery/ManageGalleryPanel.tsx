@@ -1,0 +1,693 @@
+/**
+ * ManageGalleryPanel - 封面图库管理模块
+ *
+ * 职责边界：仅承担图库「管理能力」——上传、改名、删除、批量操作、手动关联、
+ * 自动关联推断、按歌曲筛选（单歌曲管理模式：设主封面 / 重排 / 移除）。
+ * 图片阅览（放大 / 幻灯片 / 时间轴）不在本模块内：通过 onOpenViewer 回调把
+ * 纯数据图片列表交给上层，由独立可复用的 CoverViewer 模块承接（见 CoverViewer.tsx）。
+ * 全部 IPC / store 交互经由 galleryService 统一接口，数据派生经由 useGalleryData。
+ */
+
+import { useEffect, useState } from 'react'
+import { useLibraryStore } from '@/stores/libraryStore'
+import { resolveCoverUrl } from '@/utils/coverUrl'
+import { Icon, type IconName } from '@/components/Icon'
+import type { CoverFileInfo, Song } from '@/types'
+import { useGalleryData, type GalleryItem } from './useGalleryData'
+import { galleryApi, convergeOwnersAfterDelete, updateSongCover } from './galleryService'
+import type { ViewerImage } from './CoverViewer'
+
+const btnS: React.CSSProperties = {
+  background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
+  color: 'var(--text-secondary)', borderRadius: 6, padding: '3px 8px',
+  cursor: 'pointer', fontSize: 'var(--fs-xs)', transition: 'all var(--transition-fast)',
+}
+
+const accentBtnS: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 6,
+  background: 'var(--accent)', border: 'none', color: 'var(--text-on-accent)',
+  borderRadius: 8, padding: '6px 14px', cursor: 'pointer',
+  fontSize: 'var(--fs-sm)', fontWeight: 600, transition: 'opacity var(--transition-fast)',
+}
+
+function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
+  item: GalleryItem
+  songs: Song[]
+  onRefresh: () => void
+  /** 打开阅览模块：列表与索引由面板统一决定（以当前网格顺序整体传入） */
+  onOpenViewer: () => void
+}) {
+  const [renaming, setRenaming] = useState(false)
+  const [renameValue, setRenameValue] = useState(item.baseName)
+  const [assocTarget, setAssocTarget] = useState('')
+  const [busy, setBusy] = useState(false)
+  /** 手动关联后主进程回报的共享引用歌曲数（>0 时在卡片下方提示） */
+  const [sharedCount, setSharedCount] = useState<number | null>(null)
+  const updateSong = useLibraryStore((s) => s.updateSong)
+
+  const applyError = (e: unknown, fallback: string) => console.warn('[CoverGallery]', fallback, e)
+
+  const handleApplyAssociate = async () => {
+    if (!assocTarget || busy) return
+    setBusy(true)
+    try {
+      // 主进程已完成：复制专有副本 + 登记关联 + 设主封面；primaryPath 需回写 song.cover
+      const res = await galleryApi.associateCover(item.path, assocTarget)
+      if (res) {
+        const target = songs.find((s) => s.id === assocTarget)
+        if (target) await updateSongCover(target.id, res.primaryPath, updateSong)
+        // 该文件同时被其他歌曲引用时在卡片下方提示冲突
+        const shared = res.sharedWith.reduce((n, e) => n + e.songIds.length, 0)
+        setSharedCount(shared > 0 ? shared : null)
+        onRefresh()
+      }
+    } catch (e) {
+      applyError(e, '关联失败')
+    } finally {
+      setBusy(false)
+      setAssocTarget('')
+    }
+  }
+
+  const handleRename = async () => {
+    const next = renameValue.trim()
+    if (!next || next === item.baseName || busy) { setRenaming(false); return }
+    setBusy(true)
+    try {
+      // renameCover 的 songId 参数仅做非空校验（图库场景与具体歌曲无关）
+      const dest = await galleryApi.renameCover(item.path, next)
+      if (dest) onRefresh()
+    } catch (e) {
+      applyError(e, '重命名失败')
+    } finally {
+      setBusy(false)
+      setRenaming(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const ok = await galleryApi.deleteCover(item.path)
+      if (ok) {
+        // 主进程级联清理关联后，引用该文件的歌曲收敛到各自剩余主封面（含当前播放同步）
+        await convergeOwnersAfterDelete(item.path, updateSong)
+        onRefresh()
+      }
+    } catch (e) {
+      applyError(e, '删除失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const url = resolveCoverUrl(item.path)
+
+  return (
+    <div style={{
+      background: 'var(--glass-base)', border: '1px solid var(--border-glass)',
+      borderRadius: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column',
+    }}>
+      {/* 封面图（点击打开阅览模块） */}
+      <div
+        onClick={onOpenViewer}
+        title="点击放大阅览"
+        style={{ position: 'relative', aspectRatio: '1 / 1', background: 'var(--glass-subtle)', cursor: 'zoom-in' }}
+      >
+        {url ? (
+          <img src={url} alt={item.name} loading="lazy"
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+            onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0' }}
+          />
+        ) : (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+            <Icon name="Image" size="lg" />
+          </div>
+        )}
+        {/* 删除按钮 */}
+        <button onClick={(e) => { e.stopPropagation(); void handleDelete() }} disabled={busy} title="删除封面"
+          style={{
+            position: 'absolute', top: 6, right: 6, width: 24, height: 24,
+            background: 'var(--scrim)', border: 'none', borderRadius: 6,
+            color: 'var(--text-on-accent)', cursor: 'pointer', display: 'flex',
+            alignItems: 'center', justifyContent: 'center',
+          }}>
+          <Icon name="Trash2" size="xs" />
+        </button>
+      </div>
+
+      {/* 信息区 */}
+      <div style={{ padding: '8px 10px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {renaming ? (
+          <div style={{ display: 'flex', gap: 4 }}>
+            <input
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void handleRename(); if (e.key === 'Escape') setRenaming(false) }}
+              autoFocus
+              style={{
+                flex: 1, minWidth: 0, background: 'var(--glass-strong)',
+                border: '1px solid var(--border-accent)', borderRadius: 6,
+                color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', padding: '3px 6px', outline: 'none',
+              }}
+            />
+            <button onClick={handleRename} disabled={busy} style={btnS} title="确认改名">✓</button>
+            <button onClick={() => { setRenaming(false); setRenameValue(item.baseName) }} style={btnS} title="取消">✕</button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+            <span title={item.name} style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500 }}>
+              {item.baseName}
+            </span>
+            <button onClick={() => setRenaming(true)} style={{ ...btnS, padding: '2px 6px' }} title="修改文件名">
+              <Icon name="Pencil" size="xs" />
+            </button>
+          </div>
+        )}
+
+        {/* 关联状态 */}
+        <div style={{ fontSize: 'var(--fs-xs)', color: item.matchedSong ? 'var(--accent)' : 'var(--text-muted)' }}>
+          {item.matchedSong ? `已关联：${item.matchedSong.title}` : '未关联歌曲'}
+        </div>
+
+        {/* 共享引用冲突提示：同一文件被多首歌曲引用 */}
+        {item.refSongIds.length > 1 && (
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>
+            ⚠ 共享：{item.refSongIds.length} 首歌曲引用
+          </div>
+        )}
+
+        {/* 手动关联后的共享提示 */}
+        {sharedCount !== null && (
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>
+            该图同时被 {sharedCount} 首歌曲引用
+          </div>
+        )}
+
+        {/* 手动关联 */}
+        <div style={{ display: 'flex', gap: 4 }}>
+          <select
+            value={assocTarget}
+            onChange={(e) => setAssocTarget(e.target.value)}
+            style={{
+              flex: 1, minWidth: 0, background: 'var(--glass-strong)',
+              border: '1px solid var(--border-subtle)', borderRadius: 6,
+              color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', padding: '3px 4px', outline: 'none',
+            }}
+          >
+            <option value="">选择歌曲手动关联…</option>
+            {songs.map((s) => (
+              <option key={s.id} value={s.id}>{s.title} - {s.artist}</option>
+            ))}
+          </select>
+          <button onClick={handleApplyAssociate} disabled={!assocTarget || busy} style={{ ...btnS, opacity: !assocTarget || busy ? 0.5 : 1 }} title="应用为该歌曲封面">
+            应用
+          </button>
+        </div>
+
+        <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+          {(item.size / 1024).toFixed(0)} KB · {item.ext.slice(1).toUpperCase()}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 单歌曲模式缩略图操作小按钮 */
+function ThumbAction({ icon, title, onClick, disabled }: {
+  icon: IconName
+  title: string
+  onClick: () => void
+  disabled?: boolean
+}) {
+  return (
+    <button
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+      style={{
+        width: 15, height: 15, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: 'var(--glass-strong)', border: '1px solid var(--border-subtle)', borderRadius: 4,
+        color: 'var(--text-primary)', cursor: disabled ? 'not-allowed' : 'pointer',
+      }}
+    >
+      <Icon name={icon} size={11} />
+    </button>
+  )
+}
+
+/** 单歌曲模式缩略图：主封面 ⭐ 徽标，hover 显示 设主封面 / 左移 / 右移 / 从歌曲移除 操作条 */
+function SongCoverThumb({ item, isPrimary, active, isFirst, isLast, busy, onSelect, onSetPrimary, onMove, onRemove }: {
+  item: CoverFileInfo
+  isPrimary: boolean
+  active: boolean
+  isFirst: boolean
+  isLast: boolean
+  busy: boolean
+  onSelect: () => void
+  onSetPrimary: () => void
+  onMove: (dir: -1 | 1) => void
+  onRemove: () => void
+}) {
+  const [hovered, setHovered] = useState(false)
+  const url = resolveCoverUrl(item.path)
+  return (
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onClick={onSelect}
+      title={item.name}
+      style={{
+        position: 'relative', width: 64, height: 64, flexShrink: 0,
+        borderRadius: 8, overflow: 'hidden', background: 'var(--glass-subtle)',
+        border: `2px solid ${active ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+        cursor: 'pointer', transition: 'border-color var(--transition-fast)',
+      }}
+    >
+      {url ? (
+        <img src={url} alt={item.name} loading="lazy"
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0' }}
+        />
+      ) : (
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+          <Icon name="Image" size="sm" />
+        </div>
+      )}
+      {/* 主封面 ⭐ 徽标 */}
+      {isPrimary && (
+        <span
+          title="主封面"
+          style={{
+            position: 'absolute', top: 2, left: 2, width: 16, height: 16,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: 'var(--scrim)', borderRadius: 4, color: 'var(--accent)',
+          }}
+        >
+          <Icon name="Star" size={11} />
+        </span>
+      )}
+      {/* hover 操作条 */}
+      {hovered && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute', left: 0, right: 0, bottom: 0, display: 'flex',
+            gap: 1, justifyContent: 'center', padding: 2, background: 'var(--scrim)',
+          }}
+        >
+          {!isPrimary && <ThumbAction icon="Star" title="设为主封面" disabled={busy} onClick={onSetPrimary} />}
+          {!isFirst && <ThumbAction icon="ArrowLeft" title="左移" disabled={busy} onClick={() => onMove(-1)} />}
+          {!isLast && <ThumbAction icon="ArrowRight" title="右移" disabled={busy} onClick={() => onMove(1)} />}
+          <ThumbAction icon="X" title="从歌曲移除" disabled={busy} onClick={onRemove} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 打开阅览模块的统一出口：传纯数据图片列表 + 初始索引，管理模块自身不渲染阅览 UI */
+export type OpenCoverViewer = (images: ViewerImage[], index: number) => void
+
+export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverViewer }) {
+  const updateSong = useLibraryStore((s) => s.updateSong)
+  const songsMap = useLibraryStore((s) => s.songs)
+  const [uploading, setUploading] = useState(false)
+  const [filterUnlinked, setFilterUnlinked] = useState(false)
+  /** 按歌曲筛选：空串 = 全部歌曲（网格模式）；songId = 单歌曲管理模式 */
+  const [songFilter, setSongFilter] = useState('')
+  /** 单歌曲模式当前预览的封面文件名（基名） */
+  const [previewName, setPreviewName] = useState<string | null>(null)
+  /** 页面内提示条（共享引用 / 重复跳过） */
+  const [notice, setNotice] = useState<string | null>(null)
+  /** 单歌曲模式操作互斥 */
+  const [busy, setBusy] = useState(false)
+
+  const {
+    items, associations, loading, refresh,
+    songCovers, songLoading, loadSongMode,
+  } = useGalleryData(updateSong, filterUnlinked)
+
+  const songs = Array.from(songsMap.values())
+
+  /** 单歌曲模式操作后刷新（主封面收敛在 loadSongMode 内完成） */
+  const reloadSongMode = async () => {
+    if (!songFilter) return
+    await loadSongMode(songFilter)
+  }
+
+  useEffect(() => {
+    // 按歌曲筛选变化：进入单歌曲管理模式时加载该歌曲全部关联封面（仅筛选变化时加载）
+    if (!songFilter) return
+    let alive = true
+    // setTimeout 宏任务延迟：避免在 effect 体内同步 setState（react-hooks/set-state-in-effect）
+    const id = setTimeout(() => {
+      if (!alive) return
+      void loadSongMode(songFilter, () => alive)
+        .catch((e) => console.warn('[CoverGallery]', '加载歌曲封面失败', e))
+    }, 0)
+    return () => { alive = false; clearTimeout(id) }
+  }, [songFilter, loadSongMode])
+
+  // ===== 单歌曲模式操作 =====
+
+  /** 设为主封面：setPrimaryCover 后由 loadSongMode 收敛 song.cover（含播放中同步） */
+  const handleSetPrimary = async (file: string) => {
+    if (!songFilter || busy) return
+    setBusy(true)
+    try {
+      const p = await galleryApi.setPrimary(songFilter, file)
+      if (p) setPreviewName(file)
+      await reloadSongMode()
+    } catch (e) {
+      console.warn('[CoverGallery]', '设置主封面失败', e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 左移/右移：按重排后的基名数组重排展示顺序（主封面不变） */
+  const handleMove = async (file: string, dir: -1 | 1) => {
+    if (!songFilter || busy) return
+    const idx = songCovers.findIndex((c) => c.name === file)
+    const target = idx + dir
+    if (idx < 0 || target < 0 || target >= songCovers.length) return
+    setBusy(true)
+    try {
+      const names = songCovers.map((c) => c.name)
+      ;[names[idx], names[target]] = [names[target], names[idx]]
+      const ok = await galleryApi.reorder(songFilter, names)
+      if (ok) await reloadSongMode()
+    } catch (e) {
+      console.warn('[CoverGallery]', '重排封面失败', e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 从歌曲移除一张封面关联（文件保留在图库；主封面被移除时 song.cover 收敛为新主封面/undefined） */
+  const handleRemoveFromSong = async (file: string) => {
+    if (!songFilter || busy) return
+    setBusy(true)
+    try {
+      const ok = await galleryApi.removeFromSong(songFilter, file)
+      if (ok) {
+        if (previewName === file) setPreviewName(null)
+        await reloadSongMode()
+      }
+    } catch (e) {
+      console.warn('[CoverGallery]', '移除封面关联失败', e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 批量添加：多选图片 → addCoversToSong；sharedWith / duplicates 非空时页面内提示 */
+  const handleAddCovers = async () => {
+    if (!songFilter || busy) return
+    const paths = await galleryApi.openImageFiles()
+    if (paths.length === 0) return
+    setBusy(true)
+    try {
+      const res = await galleryApi.addCoversToSong(songFilter, paths)
+      const parts: string[] = []
+      if (res.sharedWith.length > 0) {
+        parts.push(`以下图片同时被其他歌曲引用：${res.sharedWith.map((e) => `${e.file}（${e.songIds.length} 首歌曲）`).join('、')}`)
+      }
+      if (res.duplicates.length > 0) {
+        parts.push(`已跳过重复添加：${res.duplicates.join('、')}`)
+      }
+      setNotice(parts.length > 0 ? parts.join('；') : null)
+      // primaryPath 变化时（含首次添加）由 loadSongMode 收敛 song.cover
+      await reloadSongMode()
+    } catch (e) {
+      console.warn('[CoverGallery]', '批量添加封面失败', e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 删除当前预览的封面文件（主进程级联清理全部关联引用与零引用专有副本） */
+  const handleDeletePreview = async () => {
+    if (!songFilter || busy) return
+    const item = songCovers.find((c) => c.name === previewName)
+    if (!item) return
+    setBusy(true)
+    try {
+      const ok = await galleryApi.deleteCover(item.path)
+      if (ok) {
+        await convergeOwnersAfterDelete(item.path, updateSong)
+        setPreviewName(null)
+        await reloadSongMode()
+      }
+    } catch (e) {
+      console.warn('[CoverGallery]', '删除封面失败', e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 图库直传：复制图片进 covers 目录（供同名自动关联） */
+  const handleUpload = async () => {
+    const paths = await galleryApi.openImageFiles()
+    if (paths.length === 0) return
+    setUploading(true)
+    try {
+      for (const p of paths) await galleryApi.uploadToGallery(p)
+      await refresh()
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  // ===== 单歌曲模式派生数据 =====
+
+  const filterSong = songFilter ? songsMap.get(songFilter) ?? null : null
+  const previewItem = songCovers.find((c) => c.name === previewName) ?? null
+  const previewUrl = previewItem ? resolveCoverUrl(previewItem.path) : null
+  const previewIsPrimary = previewItem ? previewItem.name === associations[songFilter]?.primary : false
+
+  /** 缩略图/卡片 → 阅览模块：图片列表 = 展示顺序全量列表，定位到被点击项 */
+  const openViewerAt = (list: CoverFileInfo[], clicked: CoverFileInfo) => {
+    onOpenViewer(
+      list.map((c) => ({ path: c.path, name: c.name, mtime: c.mtime, size: c.size, ext: c.ext })),
+      Math.max(0, list.findIndex((c) => c.path === clicked.path)),
+    )
+  }
+
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 'var(--player-bar-height)' }}>
+      {/* 工具栏 */}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+        <h2 style={{ margin: 0, fontSize: 'var(--fs-lg)' }}>封面图库</h2>
+        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
+          {songFilter ? `${songCovers.length} 张` : `${items.length} 张`}
+        </span>
+        {/* 按歌曲筛选：选中歌曲进入单歌曲管理模式 */}
+        <select
+          value={songFilter}
+          onChange={(e) => {
+            setSongFilter(e.target.value)
+            setPreviewName(null)
+            setNotice(null)
+            // 退回图库模式时刷新网格数据（单歌曲模式内可能发生过删除/移除）
+            if (!e.target.value) void refresh()
+          }}
+          title="按歌曲筛选并管理其全部关联封面"
+          style={{
+            background: 'var(--glass-strong)', border: '1px solid var(--border-subtle)', borderRadius: 8,
+            color: 'var(--text-primary)', fontSize: 'var(--fs-sm)', padding: '6px 8px', outline: 'none',
+            maxWidth: 200,
+          }}
+        >
+          <option value="">全部歌曲</option>
+          {songs.map((s) => (
+            <option key={s.id} value={s.id}>{s.title} - {s.artist}</option>
+          ))}
+        </select>
+        <button
+          onClick={handleUpload}
+          disabled={uploading}
+          style={{
+            marginLeft: 'auto', ...accentBtnS,
+            cursor: uploading ? 'not-allowed' : 'pointer', opacity: uploading ? 0.7 : 1,
+          }}
+        >
+          <Icon name="Upload" size="xs" />
+          {uploading ? '上传中…' : '上传封面'}
+        </button>
+        <button
+          onClick={() => setFilterUnlinked((v) => !v)}
+          aria-pressed={filterUnlinked}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 4,
+            background: filterUnlinked ? 'var(--accent-light)' : 'var(--glass-subtle)',
+            border: `1px solid ${filterUnlinked ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+            color: filterUnlinked ? 'var(--accent)' : 'var(--text-secondary)',
+            borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontSize: 'var(--fs-sm)',
+            transition: 'all var(--transition-fast)',
+          }}
+          title="只显示未关联歌曲的封面"
+        >
+          <Icon name="Unlink" size="xs" />
+          未关联
+        </button>
+      </div>
+
+      {/* 页面内提示条（共享引用 / 重复跳过） */}
+      {notice && (
+        <div
+          style={{
+            flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8,
+            padding: '6px 10px', borderRadius: 8,
+            background: 'var(--accent-light)', border: '1px solid var(--border-accent)',
+            color: 'var(--accent)', fontSize: 'var(--fs-xs)',
+          }}
+        >
+          <Icon name="AlertTriangle" size="xs" style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1, minWidth: 0 }}>{notice}</span>
+          <button onClick={() => setNotice(null)} style={{ ...btnS, flexShrink: 0 }} title="关闭提示">✕</button>
+        </div>
+      )}
+
+      {/* 内容区 */}
+      <div style={{
+        flex: 1, overflow: 'auto', borderRadius: 12,
+        border: '1px solid var(--border-glass)', background: 'var(--glass-base)',
+        padding: 12,
+      }}>
+        {songFilter ? (
+          /* ===== 单歌曲管理模式 ===== */
+          songLoading && songCovers.length === 0 ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载歌曲封面…</div>
+          ) : songCovers.length === 0 ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
+              <div>该歌曲暂无关联封面</div>
+              <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>
+                点击「批量添加」为本歌曲关联多张封面（第一张默认为主封面）
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {/* 歌曲信息 + 批量添加 */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Icon name="Music" size="sm" style={{ flexShrink: 0 }} />
+                <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  {filterSong ? filterSong.title : '未知歌曲'}
+                </span>
+                {filterSong && (
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{filterSong.artist}</span>
+                )}
+                <button onClick={() => void handleAddCovers()} disabled={busy}
+                  style={{ marginLeft: 'auto', ...accentBtnS, opacity: busy ? 0.7 : 1, cursor: busy ? 'not-allowed' : 'pointer' }}>
+                  <Icon name="Images" size="xs" />
+                  批量添加
+                </button>
+              </div>
+
+              {/* 大预览图（点击进入阅览模块） + 信息 */}
+              <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                <div
+                  onClick={() => previewItem && openViewerAt(songCovers, previewItem)}
+                  title="点击放大阅览"
+                  style={{
+                    width: 260, aspectRatio: '1 / 1', flexShrink: 0, borderRadius: 12, overflow: 'hidden',
+                    background: 'var(--glass-subtle)', border: '1px solid var(--border-glass)', cursor: 'zoom-in',
+                  }}
+                >
+                  {previewUrl ? (
+                    <img src={previewUrl} alt={previewItem?.name ?? ''} loading="lazy"
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0' }}
+                    />
+                  ) : (
+                    <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+                      <Icon name="Image" size="lg" />
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 200 }}>
+                  <div title={previewItem?.name} style={{
+                    fontSize: 'var(--fs-sm)', color: 'var(--text-primary)', fontWeight: 500,
+                    wordBreak: 'break-all',
+                  }}>
+                    {previewItem?.name ?? '未选择封面'}
+                  </div>
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                    {previewItem ? `${(previewItem.size / 1024).toFixed(0)} KB · ${previewItem.ext.slice(1).toUpperCase()}` : '点击下方缩略图切换预览'}
+                  </div>
+                  {previewIsPrimary && (
+                    <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <Icon name="Star" size="xs" /> 当前主封面
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button onClick={() => void handleDeletePreview()} disabled={busy || !previewItem}
+                      style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4, opacity: busy || !previewItem ? 0.5 : 1 }}
+                      title="物理删除该封面文件（主进程级联清理全部关联引用）">
+                      <Icon name="Trash2" size="xs" /> 删除文件
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 缩略图横排 */}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {songCovers.map((c, i) => (
+                  <SongCoverThumb
+                    key={c.path}
+                    item={c}
+                    isPrimary={c.name === associations[songFilter]?.primary}
+                    active={c.name === previewName}
+                    isFirst={i === 0}
+                    isLast={i === songCovers.length - 1}
+                    busy={busy}
+                    onSelect={() => setPreviewName(c.name)}
+                    onSetPrimary={() => void handleSetPrimary(c.name)}
+                    onMove={(dir) => void handleMove(c.name, dir)}
+                    onRemove={() => void handleRemoveFromSong(c.name)}
+                  />
+                ))}
+              </div>
+            </div>
+          )
+        ) : (
+          /* ===== 图库网格模式 ===== */
+          loading ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载封面图库…</div>
+          ) : items.length === 0 ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
+              <div>图库为空</div>
+              <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>
+                点击「上传封面」添加图片；文件名与歌曲同名会自动关联，也可手动关联
+              </div>
+            </div>
+          ) : (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
+              gap: 12,
+            }}>
+              {items.map((item) => (
+                <GalleryCard
+                  key={item.path}
+                  item={item}
+                  songs={songs}
+                  onRefresh={() => void refresh()}
+                  onOpenViewer={() => {
+                    // 以当前筛选后的网格顺序整体传入，阅览内可连续翻页
+                    onOpenViewer(
+                      items.map((it) => ({ path: it.path, name: it.name, mtime: it.mtime, size: it.size, ext: it.ext })),
+                      Math.max(0, items.findIndex((it) => it.path === item.path)),
+                    )
+                  }}
+                />
+              ))}
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  )
+}
