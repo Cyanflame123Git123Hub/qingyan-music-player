@@ -29,6 +29,32 @@ export interface CoverFileInfo {
   size: number
   /** 修改时间（epoch ms） */
   mtime: number
+  /** 引用该文件的歌曲 songId 列表（单图多歌共享场景的冲突检测依据） */
+  associatedSongs: string[]
+}
+
+/** 单首歌曲的多图关联条目（一对多：order 展示顺序 + primary 默认主封面） */
+export interface CoverAssociationEntry {
+  order: string[]
+  primary: string
+}
+
+/** cover:associate 返回结果 */
+export interface AssociateCoverResult {
+  /** 专有副本绝对路径 */
+  path: string
+  /** 主封面绝对路径（渲染层同步 song.cover 用） */
+  primaryPath: string
+  /** 该文件同时被其他歌曲引用的冲突提示 */
+  sharedWith: Array<{ file: string; songIds: string[] }>
+}
+
+/** cover:add-to-song 返回结果（批量添加） */
+export interface AddCoversResult {
+  added: string[]
+  primaryPath: string | null
+  sharedWith: Array<{ file: string; songIds: string[] }>
+  duplicates: string[]
 }
 
 /** 品牌自定义（安装后）持久化结构 */
@@ -74,6 +100,8 @@ export interface AppSettings {
   autoBackupEnabled: boolean
   /** 自动备份间隔天数（1-30，默认 7） */
   autoBackupIntervalDays: number
+  /** 正文基准字号 px（10-20，默认 13；全部 --fs-* 令牌乘 --font-scale 缩放，见 theme/fontScale.ts） */
+  baseFontSize: number
 }
 
 /**
@@ -164,14 +192,30 @@ export interface ElectronAPI {
   renameCover: (songId: string, currentCover: string, newBaseName: string) => Promise<string | null>
 
   // ===== 封面图库 =====
-  /** 列举 covers 目录全部封面（按修改时间降序） */
+  /** 列举 covers 目录全部封面（按修改时间降序；associatedSongs = 引用该文件的歌曲） */
   listCovers: () => Promise<CoverFileInfo[]>
-  /** 删除 covers 目录内的一张封面；越权 / 失败返回 false */
+  /** 删除 covers 目录内的一张封面（物理删除并级联清理全部关联引用） */
   deleteCover: (coverPath: string) => Promise<boolean>
-  /** 手动关联：把图库封面应用到目标歌曲（复制为 targetSongId.ext 并清理其旧封面） */
-  associateCover: (coverPath: string, targetSongId: string) => Promise<string | null>
+  /** 手动关联：复制为歌曲专有副本并登记关联、设为主封面 */
+  associateCover: (coverPath: string, targetSongId: string) => Promise<AssociateCoverResult | null>
   /** 图库直传：把用户选择的图片复制进 covers 目录（基名保留原名），供同名自动关联 */
   uploadCoverToGallery: (filePath: string) => Promise<string | null>
+
+  // ===== 封面多图关联（一对多）=====
+  /** 读取关联索引（Record<songId, { order, primary }>）；可传 legacy 做首访种子合并 */
+  getCoverAssociations: (legacy?: Record<string, string>) => Promise<Record<string, CoverAssociationEntry>>
+  /** 按歌曲查询全部关联封面（按展示顺序，剔除磁盘缺失项） */
+  listCoversBySong: (songId: string) => Promise<CoverFileInfo[]>
+  /** 批量添加：复制源图片为歌曲专有副本并登记关联（单批上限 20） */
+  addCoversToSong: (songId: string, filePaths: string[]) => Promise<AddCoversResult>
+  /** 设默认主封面；返回主封面绝对路径（渲染层同步 song.cover） */
+  setPrimaryCover: (songId: string, file: string) => Promise<string | null>
+  /** 重排歌曲封面展示顺序 */
+  reorderSongCovers: (songId: string, files: string[]) => Promise<boolean>
+  /** 从歌曲移除一张封面关联（文件保留在图库） */
+  removeCoverFromSong: (songId: string, file: string) => Promise<boolean>
+  /** 歌曲删除级联：移除关联并回收零引用专有副本 */
+  coverCascadeRemove: (songIds: string[]) => Promise<{ orphanedFiles: string[] }>
 
   // ===== 品牌自定义（安装后）=====
   /** 读取当前品牌（appName / iconPath；空字段 = 未自定义） */

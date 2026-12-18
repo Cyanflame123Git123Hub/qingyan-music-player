@@ -6,7 +6,7 @@
  */
 
 import { ipcMain, dialog, BrowserWindow, app } from 'electron'
-import { existsSync, promises as fsPromises } from 'fs'
+import { existsSync, promises as fsPromises, readFileSync } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename } from 'path'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
@@ -15,7 +15,21 @@ import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
-import { getBranding, setBranding, resetBranding, getEffectiveAppName } from './branding'
+import { getBranding, getCustomTrayIcon, setBranding, resetBranding, getEffectiveAppName } from './branding'
+import {
+  emptyIndex,
+  addToSong,
+  removeFromSong,
+  setPrimary,
+  reorderSong,
+  cascadeRemoveSongs,
+  pruneMissingFiles,
+  resolveSongCovers,
+  dedicatedFileName,
+  findReferencingSongs,
+  isIndexShape,
+  type CoverAssociationsIndex,
+} from './cover-associations'
 
 /**
  * 多格式封面白名单：浏览器/Chromium 可解码的位图扩展名。
@@ -331,13 +345,17 @@ export function registerIPCHandlers(): void {
     // 渲染层仍在发广播）时静默跳过，避免对已销毁 Tray 调 setImage 产生噪音
     const tray = state.trayInstance
     if (!tray || (typeof tray.isDestroyed === 'function' && tray.isDestroyed())) return
-    // 播放态用专用播放图标；空闲态优先使用自定义品牌图标（安装后自定义），无则回落默认。
-    // getBranding() 只读一次并缓存结果（每次调用都会同步读盘 branding.json，
-    // 本处理器随播放/暂停切换高频触发，避免同一表达式内重复 IO）
-    const branding = getBranding()
-    const icon = isPlaying && state.trayPlayingIconPath
-      ? state.trayPlayingIconPath
-      : (branding.iconPath && existsSync(branding.iconPath) ? branding.iconPath : getTrayIconPath('icon.png'))
+    // 记录最近播放态：品牌图标设置/清除时 applyBranding 据此选择回落图标
+    state.trayIsPlaying = isPlaying
+    // 自定义品牌图标全程生效（播放/暂停一致）：此前播放态无条件切专用播放图标，
+    // 会把用户自定义图标覆盖回默认，即「通知栏图标自定义未生效」的根因之一。
+    // 未自定义时保持原有播放/空闲双图标切换语义。
+    // getCustomTrayIcon() 每次同步读盘 branding.json + 存在性检查，
+    // 高频切换场景下与原实现（getBranding）IO 量一致
+    const icon = getCustomTrayIcon()
+      ?? (isPlaying && state.trayPlayingIconPath
+        ? state.trayPlayingIconPath
+        : getTrayIconPath('icon.png'))
     try {
       tray.setImage(icon)
     } catch (e2) {
@@ -373,6 +391,13 @@ export function registerIPCHandlers(): void {
         return dot > 0 && f.slice(0, dot) === options.songId && f !== destBase
       })
       for (const f of stale) await fsPromises.rm(join(coversDir, f), { force: true })
+      // 多图关联登记：新封面登记为该歌曲主封面（旧格式副本已删，索引同步剔除失效项）
+      const assocIndex = loadAssocIndex()
+      const existingNames = new Set(await fsPromises.readdir(coversDir))
+      pruneMissingFiles(assocIndex, existingNames)
+      addToSong(assocIndex, options.songId, [destBase], existingNames)
+      setPrimary(assocIndex, options.songId, destBase)
+      saveAssocIndex(assocIndex)
       return dest
     } catch {
       return null
@@ -415,22 +440,66 @@ export function registerIPCHandlers(): void {
   // ===== 封面图库（查看/管理 covers 目录全部封面）=====
 
   /**
-   * 列举 covers 目录内全部封面文件。返回路径/文件名/扩展名/大小/修改时间，
-   * 供封面图库页展示与关联推断（文件名基名 ↔ 歌曲标题自动匹配）。
+   * 封面关联索引（多图一对多）：读写 covers/associations.json。
+   * 写操作经串行队列防并发交错；读取即用（缺失/损坏回落空索引）。
+   * 渲染层可传 legacy（songId → 旧单封面基名）做首访种子合并。
+   */
+  const assocPath = join(app.getPath('userData'), 'covers', 'associations.json')
+  let assocWriteQueue: Promise<void> = Promise.resolve()
+
+  function loadAssocIndex(): CoverAssociationsIndex {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(assocPath, 'utf-8'))
+      return isIndexShape(parsed) ? parsed : emptyIndex()
+    } catch {
+      return emptyIndex()
+    }
+  }
+
+  function saveAssocIndex(index: CoverAssociationsIndex): void {
+    assocWriteQueue = assocWriteQueue
+      .then(() => fsPromises.writeFile(assocPath, JSON.stringify(index, null, 2), 'utf-8'))
+      .catch((e) => warn('[Main] save cover associations failed:', (e as Error).message))
+  }
+
+  /** 读取关联索引；legacy 种子合并：song.cover 指向 covers 内文件但索引缺条目时补录 */
+  ipcMain.handle('cover:get-associations', async (_event, legacy?: Record<string, string>) => {
+    const index = loadAssocIndex()
+    if (legacy && typeof legacy === 'object') {
+      const names = new Set(await fsPromises.readdir(join(app.getPath('userData'), 'covers')).catch(() => []))
+      let changed = false
+      for (const [songId, base] of Object.entries(legacy)) {
+        if (!base || index.songs[songId]) continue
+        if (!names.has(base)) continue
+        index.songs[songId] = { order: [base], primary: base }
+        changed = true
+      }
+      if (changed) saveAssocIndex(index)
+    }
+    return index.songs
+  })
+
+  /**
+   * 列举 covers 目录内全部封面文件（含关联歌曲引用信息 associatedSongs，
+   * 供冲突检测展示与按歌曲筛选）。
    */
   ipcMain.handle('cover:list', async () => {
     try {
       const coversDir = join(app.getPath('userData'), 'covers')
       if (!existsSync(coversDir)) return []
       const files = await fsPromises.readdir(coversDir)
-      const out: Array<{ path: string; name: string; ext: string; size: number; mtime: number }> = []
+      const index = loadAssocIndex()
+      const out: Array<{ path: string; name: string; ext: string; size: number; mtime: number; associatedSongs: string[] }> = []
       for (const name of files) {
         const ext = extname(name).toLowerCase()
         if (!COVER_IMAGE_EXTS.includes(ext)) continue
         try {
           const st = await fsPromises.stat(join(coversDir, name))
           if (!st.isFile()) continue
-          out.push({ path: join(coversDir, name), name, ext, size: st.size, mtime: st.mtimeMs })
+          out.push({
+            path: join(coversDir, name), name, ext, size: st.size, mtime: st.mtimeMs,
+            associatedSongs: findReferencingSongs(index, name),
+          })
         } catch {
           // 单个文件 stat 失败跳过，不影响整体列表
         }
@@ -443,7 +512,123 @@ export function registerIPCHandlers(): void {
   })
 
   /**
-   * 删除 covers 目录内的一张封面。越权 / 非 covers 内 / 非普通文件返回 false。
+   * 按歌曲查询全部关联封面：按展示顺序返回（自动剔除磁盘缺失项并持久化修正）。
+   * 一首歌曲关联多张时完整返回，不重不漏。
+   */
+  ipcMain.handle('cover:list-by-song', async (_event, songId: string) => {
+    if (!songId || typeof songId !== 'string') return []
+    try {
+      const coversDir = join(app.getPath('userData'), 'covers')
+      const index = loadAssocIndex()
+      const names = new Set(await fsPromises.readdir(coversDir).catch(() => []))
+      const pruned = pruneMissingFiles(index, names)
+      if (pruned.pruned.length > 0) saveAssocIndex(pruned.index)
+      const out: Array<{ path: string; name: string; ext: string; size: number; mtime: number; associatedSongs: string[] }> = []
+      for (const name of resolveSongCovers(pruned.index, songId, names)) {
+        const st = await fsPromises.stat(join(coversDir, name)).catch(() => null)
+        if (!st?.isFile()) continue
+        out.push({
+          path: join(coversDir, name), name, ext: extname(name).toLowerCase(),
+          size: st.size, mtime: st.mtimeMs,
+          associatedSongs: findReferencingSongs(pruned.index, name),
+        })
+      }
+      return out
+    } catch (e) {
+      warn('[Main] cover:list-by-song failed:', (e as Error).message)
+      return []
+    }
+  })
+
+  /**
+   * 批量添加：把源图片复制为歌曲专有副本（{songId}-c{seq}{ext}，避免同名覆盖）
+   * 并登记到关联索引（追加到展示顺序尾部）。单批上限 20 张防误选全目录。
+   */
+  ipcMain.handle('cover:add-to-song', async (_event, options: { songId: string; filePaths: string[] }) => {
+    const empty = { added: [], primaryPath: null, sharedWith: [], duplicates: [] }
+    if (!options?.songId || !Array.isArray(options.filePaths) || options.filePaths.length === 0) return empty
+    if (/[\\/]/.test(options.songId) || options.songId.includes('..')) return empty
+    try {
+      const coversDir = join(app.getPath('userData'), 'covers')
+      await fsPromises.mkdir(coversDir, { recursive: true })
+      const index = loadAssocIndex()
+      const existing = new Set(await fsPromises.readdir(coversDir))
+      const addedNames: string[] = []
+      for (const src of options.filePaths.slice(0, 20)) {
+        const ext = extname(src).toLowerCase()
+        if (!COVER_IMAGE_EXTS.includes(ext)) continue
+        if (!isPathInAllowedRoot(src)) continue
+        const st = await fsPromises.stat(src).catch(() => null)
+        if (!st?.isFile() || st.size > COVER_MAX_BYTES) continue
+        const name = dedicatedFileName(options.songId, ext, existing)
+        const dest = join(coversDir, name)
+        const rel = relative(coversDir, dest)
+        if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) continue
+        await fsPromises.copyFile(src, dest)
+        existing.add(name)
+        addedNames.push(name)
+      }
+      const result = addToSong(index, options.songId, addedNames, existing)
+      saveAssocIndex(result.index)
+      const primaryName = result.index.songs[options.songId]?.primary
+      return {
+        added: result.added,
+        primaryPath: primaryName ? join(coversDir, primaryName) : null,
+        sharedWith: result.sharedWith,
+        duplicates: result.duplicates,
+      }
+    } catch (e) {
+      warn('[Main] cover:add-to-song failed:', (e as Error).message)
+      return empty
+    }
+  })
+
+  /** 设默认主封面：更新索引并返回主封面绝对路径（渲染层同步 song.cover） */
+  ipcMain.handle('cover:set-primary', async (_event, options: { songId: string; file: string }) => {
+    if (!options?.songId || !options?.file) return null
+    if (/[\\/]/.test(options.songId) || options.songId.includes('..')) return null
+    const index = loadAssocIndex()
+    const r = setPrimary(index, options.songId, options.file)
+    if (!r.ok) return null
+    saveAssocIndex(r.index)
+    return join(app.getPath('userData'), 'covers', options.file)
+  })
+
+  /** 重排歌曲封面展示顺序（传入数组为准，遗漏的已关联文件补尾部） */
+  ipcMain.handle('cover:reorder', async (_event, options: { songId: string; files: string[] }) => {
+    if (!options?.songId || !Array.isArray(options.files)) return false
+    if (/[\\/]/.test(options.songId) || options.songId.includes('..')) return false
+    const index = loadAssocIndex()
+    const r = reorderSong(index, options.songId, options.files)
+    if (r.ok) saveAssocIndex(r.index)
+    return r.ok
+  })
+
+  /** 从歌曲移除一张封面关联（文件保留在图库；物理删除走 cover:delete） */
+  ipcMain.handle('cover:remove-from-song', async (_event, options: { songId: string; file: string }) => {
+    if (!options?.songId || !options?.file) return false
+    const index = loadAssocIndex()
+    const r = removeFromSong(index, options.songId, options.file)
+    if (r.removed) saveAssocIndex(r.index)
+    return r.removed
+  })
+
+  /** 歌曲删除级联：移除关联 + 回收零引用的专有副本（磁盘删除） */
+  ipcMain.handle('cover:cascade-remove', async (_event, songIds: unknown) => {
+    if (!Array.isArray(songIds) || songIds.length === 0) return { orphanedFiles: [] }
+    const ids = songIds.filter((s): s is string => typeof s === 'string' && s.length > 0)
+    const coversDir = join(app.getPath('userData'), 'covers')
+    const index = loadAssocIndex()
+    const r = cascadeRemoveSongs(index, ids)
+    if (ids.length > 0) saveAssocIndex(r.index)
+    for (const name of r.orphanedFiles) {
+      await fsPromises.rm(join(coversDir, name), { force: true }).catch(() => {})
+    }
+    return { orphanedFiles: r.orphanedFiles }
+  })
+
+  /**
+   * 删除 covers 目录内的一张封面（物理删除），并同步清理所有歌曲对该文件的关联。
    */
   ipcMain.handle('cover:delete', async (_event, coverPath: string) => {
     if (!coverPath || typeof coverPath !== 'string') return false
@@ -456,6 +641,12 @@ export function registerIPCHandlers(): void {
       const st = await fsPromises.stat(coverPath)
       if (!st.isFile()) return false
       await fsPromises.rm(coverPath, { force: true })
+      // 级联清理索引：移除全部歌曲对该文件的关联引用
+      const index = loadAssocIndex()
+      const name = basename(coverPath)
+      const referencing = findReferencingSongs(index, name)
+      for (const sid of referencing) removeFromSong(index, sid, name)
+      if (referencing.length > 0) saveAssocIndex(index)
       return true
     } catch (e) {
       warn('[Main] cover:delete failed:', (e as Error).message)
@@ -464,9 +655,9 @@ export function registerIPCHandlers(): void {
   })
 
   /**
-   * 手动关联：把 covers 目录内的一张封面应用到目标歌曲（复制为 targetSongId.ext，
-   * 并清理目标歌曲的旧封面副本）。源文件保持不动（图库其他关联仍可用）。
-   * 返回目标歌曲的新封面绝对路径；越权 / 非法输入返回 null。
+   * 手动关联（单张）：把 covers 目录内（或已授权目录）的一张封面应用为目标歌曲
+   * 的封面——复制为歌曲专有副本并登记关联、设为主封面。
+   * 返回 { path: 专有副本绝对路径, primaryPath: 主封面绝对路径, sharedWith: 冲突提示 }。
    */
   ipcMain.handle('cover:associate', async (_event, options: { coverPath: string; targetSongId: string }) => {
     if (!options?.coverPath || !options?.targetSongId) return null
@@ -476,22 +667,25 @@ export function registerIPCHandlers(): void {
     if (/[\\/]/.test(options.targetSongId) || options.targetSongId.includes('..')) return null
     try {
       const coversDir = join(app.getPath('userData'), 'covers')
-      const relSrc = relative(coversDir, options.coverPath)
-      if (relSrc === '' || relSrc.startsWith('..') || isAbsolute(relSrc)) return null
+      await fsPromises.mkdir(coversDir, { recursive: true })
       const st = await fsPromises.stat(options.coverPath)
       if (!st.isFile() || st.size > COVER_MAX_BYTES) return null
-      const dest = join(coversDir, `${options.targetSongId}${ext}`)
+      const index = loadAssocIndex()
+      const existing = new Set(await fsPromises.readdir(coversDir))
+      const name = dedicatedFileName(options.targetSongId, ext, existing)
+      const dest = join(coversDir, name)
       const relDest = relative(coversDir, dest)
       if (relDest === '' || relDest.startsWith('..') || isAbsolute(relDest)) return null
       await fsPromises.copyFile(options.coverPath, dest)
-      // 清理目标歌曲的同 songId 旧封面副本（保留刚写入的新格式）
-      const destBase = basename(dest)
-      const stale = (await fsPromises.readdir(coversDir)).filter((f) => {
-        const dot = f.lastIndexOf('.')
-        return dot > 0 && f.slice(0, dot) === options.targetSongId && f !== destBase
-      })
-      for (const f of stale) await fsPromises.rm(join(coversDir, f), { force: true })
-      return dest
+      existing.add(name)
+      const result = addToSong(index, options.targetSongId, [name], existing)
+      setPrimary(index, options.targetSongId, name)
+      saveAssocIndex(index)
+      return {
+        path: dest,
+        primaryPath: join(coversDir, result.index.songs[options.targetSongId].primary),
+        sharedWith: result.sharedWith,
+      }
     } catch (e) {
       warn('[Main] cover:associate failed:', (e as Error).message)
       return null

@@ -201,14 +201,36 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // ===== 封面图库 =====
   listCovers: () => ipcRenderer.invoke('cover:list'),
-  /** 删除 covers 目录内的一张封面；越权 / 失败返回 false */
+  /** 删除 covers 目录内的一张封面（物理删除并级联清理全部关联引用） */
   deleteCover: (coverPath: string) => ipcRenderer.invoke('cover:delete', coverPath) as Promise<boolean>,
-  /** 手动关联：把图库封面应用到目标歌曲（复制为 targetSongId.ext 并清理其旧封面） */
+  /** 手动关联：复制为歌曲专有副本并登记关联、设为主封面 */
   associateCover: (coverPath: string, targetSongId: string) =>
-    ipcRenderer.invoke('cover:associate', { coverPath, targetSongId }) as Promise<string | null>,
+    ipcRenderer.invoke('cover:associate', { coverPath, targetSongId }),
   /** 图库直传：把用户选择的图片复制进 covers 目录（基名保留原名），供同名自动关联 */
   uploadCoverToGallery: (filePath: string) =>
     ipcRenderer.invoke('cover:upload', { filePath }) as Promise<string | null>,
+
+  // ===== 封面多图关联（一对多）=====
+  /** 读取关联索引（可传 legacy：songId → 旧单封面基名，做首访种子合并） */
+  getCoverAssociations: (legacy?: Record<string, string>) =>
+    ipcRenderer.invoke('cover:get-associations', legacy),
+  /** 按歌曲查询全部关联封面（按展示顺序，剔除磁盘缺失项） */
+  listCoversBySong: (songId: string) => ipcRenderer.invoke('cover:list-by-song', songId),
+  /** 批量添加：复制源图片为歌曲专有副本并登记关联（单批上限 20） */
+  addCoversToSong: (songId: string, filePaths: string[]) =>
+    ipcRenderer.invoke('cover:add-to-song', { songId, filePaths }),
+  /** 设默认主封面（渲染层同步 song.cover） */
+  setPrimaryCover: (songId: string, file: string) =>
+    ipcRenderer.invoke('cover:set-primary', { songId, file }),
+  /** 重排歌曲封面展示顺序 */
+  reorderSongCovers: (songId: string, files: string[]) =>
+    ipcRenderer.invoke('cover:reorder', { songId, files }),
+  /** 从歌曲移除一张封面关联（文件保留在图库） */
+  removeCoverFromSong: (songId: string, file: string) =>
+    ipcRenderer.invoke('cover:remove-from-song', { songId, file }),
+  /** 歌曲删除级联：移除关联并回收零引用专有副本 */
+  coverCascadeRemove: (songIds: string[]) =>
+    ipcRenderer.invoke('cover:cascade-remove', songIds),
 
   // ===== 品牌自定义（安装后）=====
   getBranding: () => ipcRenderer.invoke('branding:get'),

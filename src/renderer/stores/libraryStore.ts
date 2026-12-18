@@ -367,6 +367,9 @@ export const useLibraryStore = create<LibraryStore>()(
         const remaining = Array.from(get().songs.values())
         if (remaining.length > 0) void syncArtistsAlbumsInMemory(remaining, library)
         else useLibraryStore.setState({ artists: new Map(), albums: new Map() })
+        // 歌曲删除级联清理封面关联与零引用专有副本（fire-and-forget，失败不影响主流程；
+        // 可选调用兜底测试桩 / 旧 preload 未提供该通道的场景）
+        void window.electronAPI.coverCascadeRemove?.(ids)?.catch(() => {})
       },
 
       /**
@@ -734,6 +737,8 @@ export const useLibraryStore = create<LibraryStore>()(
 
       clearLibrary: async () => {
         const library = getLibrary()
+        // 删除前收集全部歌曲 id：清库后需级联清理封面关联与零引用专有副本
+        const ids = Array.from(get().songs.keys())
         await library.clear()
         set({
           songs: new Map(),
@@ -749,6 +754,8 @@ export const useLibraryStore = create<LibraryStore>()(
         if (currentSong) {
           useAudioStore.setState({ currentSong: null, isPlaying: false })
         }
+        // 同 removeSongsByIds：级联清理封面关联与零引用专有副本（fire-and-forget）
+        void window.electronAPI.coverCascadeRemove?.(ids)?.catch(() => {})
       },
 
       /**
