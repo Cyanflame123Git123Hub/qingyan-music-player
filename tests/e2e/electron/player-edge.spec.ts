@@ -272,8 +272,9 @@ test.describe('边界与容错', () => {
       .poll(async () => (await readAudioStates(mainPage)).at(-1)?.currentTime ?? -1)
       .toBeGreaterThan(2.5)
 
-    // 拖拽迷你音量到最左端（4px 落点）：映射比值 4/w ≈ 0.04，远小于 toBeCloseTo(0,1)
-    // 的 0.05 容差；2px 落点会得到 0.02，但亚像素精度可能顶到 0.050000000 边界。
+    // 拖拽迷你音量到轨道左边缘（落点 = 轨道 left，映射比值 0）：音量条现为 64px 内联紧凑
+    // 版（与播放按钮同行，见 c2bad33），条宽不再够大，固定「+4px」落点会得到 4/64≈0.06
+    // 而顶过 0.05 容差；改拖到轨道最左端（p=0）后落点比值与条宽无关，稳定落在 < 0.05。
     // 热区契约（mp-btn::after 外扩 6px + 8px 间距）保证静音按钮热区不侵入音量条本体。
     //
     // 断言用「已收集数组中是否存在 volume < 0.05 的快照」而非 at(-1)：
@@ -282,7 +283,7 @@ test.describe('边界与容错', () => {
     // 而 volume 变更广播还没到；累积数组里只要有一条 < 0.05 就证明回传成功。
     const volBox = await miniVolume.boundingBox()
     expect(volBox).not.toBeNull()
-    await miniPage.mouse.move(volBox!.x + 4, volBox!.y + volBox!.height / 2)
+    await miniPage.mouse.move(volBox!.x, volBox!.y + volBox!.height / 2)
     await miniPage.mouse.down()
     await miniPage.mouse.up()
     await expect
