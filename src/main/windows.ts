@@ -150,6 +150,15 @@ export function createMiniWindow(): BrowserWindow {
   posPromise.then((saved) => {
     if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
       state.miniWindow?.setPosition(Math.round(saved.x), Math.round(saved.y))
+    } else {
+      // 无保存位置时，把迷你窗口放到「主显示器工作区」正中（上下左右都居中）。
+      // Electron 默认创建位置偏屏幕左上区，不居中会让悬浮卡片视觉贴靠上方边缘。
+      // 取工作区中心减去窗口尺寸一半即中心对齐；move 监听仍按 INSET 兜底夹紧。
+      const win = state.miniWindow
+      if (!win || win.isDestroyed()) return
+      const [w, h] = win.getSize()
+      const { x: wx, y: wy, width: ww, height: wh } = screen.getPrimaryDisplay().workArea
+      win.setPosition(Math.round(wx + (ww - w) / 2), Math.round(wy + (wh - h) / 2))
     }
   }).catch(() => {})
 

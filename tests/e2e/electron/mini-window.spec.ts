@@ -92,4 +92,26 @@ test.describe('迷你窗口', () => {
     expect(x + width).toBeLessThanOrEqual(workArea.x + workArea.width + 1)
     expect(y + height).toBeLessThanOrEqual(workArea.y + workArea.height + 1)
   })
+
+  test('无保存位置时落到主显示器工作区正中（上下左右居中）', async ({ electronApp, mainPage, miniPage }) => {
+    expect(miniPage.url()).toContain(MINI_PAGE_MARKER)
+
+    // 每次启动独立 userData，mini-pos.json 必不存在 → 走居中兜底
+    // 先收起再读：展开态窗口底边不动向上生长，y 与创建时不同，只有收起态才是创建基准
+    await mainPage.evaluate(() => window.electronAPI.setMiniWindowExpanded(false))
+    await expect
+      .poll(async () => (await readWindowInfo(electronApp, MINI_PAGE_MARKER))?.bounds.height)
+      .toBe(MINI_WIN_HEIGHT_COLLAPSED)
+
+    const info = await readWindowInfo(electronApp, MINI_PAGE_MARKER)
+    expect(info).not.toBeNull()
+    // 主进程用 getPrimaryDisplay().workArea 居中，这里同口径复算期望值（±2px 取整容差）
+    const workArea = await electronApp.evaluate(({ screen }) => {
+      const wa = screen.getPrimaryDisplay().workArea
+      return { x: wa.x, y: wa.y, width: wa.width, height: wa.height }
+    })
+    const { x, y } = info!.bounds
+    expect(Math.abs(x - (workArea.x + (workArea.width - MINI_WIN_WIDTH) / 2))).toBeLessThanOrEqual(2)
+    expect(Math.abs(y - (workArea.y + (workArea.height - MINI_WIN_HEIGHT_COLLAPSED) / 2))).toBeLessThanOrEqual(2)
+  })
 })
