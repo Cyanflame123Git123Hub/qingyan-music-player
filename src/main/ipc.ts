@@ -7,7 +7,7 @@
 
 import { ipcMain, dialog, BrowserWindow, app } from 'electron'
 import { promises as fsPromises } from 'fs'
-import { join, extname, dirname, relative, isAbsolute } from 'path'
+import { join, extname, dirname, relative, isAbsolute, basename } from 'path'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { getTrayIconPath, warn, err, getBuildVersion } from './runtime'
 import { state } from './state'
@@ -15,6 +15,15 @@ import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
+
+/**
+ * 多格式封面白名单：浏览器/Chromium 可解码的位图扩展名。
+ * 明确拒绝 .svg（可携带脚本，不给内容注入留面）与 .tiff 等无法渲染的格式。
+ * 与渲染层 SongDetailPanel 文件选择器 filters 保持同一集合。
+ */
+const COVER_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif']
+/** 单张封面大小上限（20MB）：封面仅作显示用，防止超大原图灌满缓存目录 */
+const COVER_MAX_BYTES = 20 * 1024 * 1024
 
 export function registerIPCHandlers(): void {
   // 窗口控制
@@ -314,17 +323,28 @@ export function registerIPCHandlers(): void {
     // 源图片必须位于已授权目录内，防止越权读取任意文件
     if (!isPathInAllowedRoot(options.filePath)) return null
     try {
-      // P3-4：使用顶部静态 import 的 app/join/extname/relative，避免动态 await import
-      const coversDir = join(app.getPath('userData'), 'covers')
-      await fsPromises.mkdir(coversDir, { recursive: true })
+      // P3-4：使用顶部静态 import 的 app/join/extname/relative/basename，避免动态 await import
+      // 校验全部前置：非法输入（格式/穿越/大小）在任何磁盘副作用之前返回 null
       const ext = extname(options.filePath).toLowerCase()
-      if (!['.jpg', '.jpeg', '.png'].includes(ext)) return null
+      if (!COVER_IMAGE_EXTS.includes(ext)) return null
+      const coversDir = join(app.getPath('userData'), 'covers')
       const dest = join(coversDir, `${options.songId}${ext}`)
       // S-07: songId 由渲染进程提供，可能含 "../" 造成路径穿越并写出到 covers 目录之外，
       // 故用相对路径做一次包含性校验，确保最终写入位置始终位于 covers 目录内。
       const relToCovers = relative(coversDir, dest)
       if (relToCovers === '' || relToCovers.startsWith('..') || isAbsolute(relToCovers)) return null
+      // 大小闸门：stat 失败（不存在/无权限）或非普通文件按拒绝处理
+      const st = await fsPromises.stat(options.filePath)
+      if (!st.isFile() || st.size > COVER_MAX_BYTES) return null
+      await fsPromises.mkdir(coversDir, { recursive: true })
       await fsPromises.copyFile(options.filePath, dest)
+      // 换格式后清理同 songId 的旧封面（先写新成功、再删旧，避免中途失败两头空）
+      const destBase = basename(dest)
+      const stale = (await fsPromises.readdir(coversDir)).filter((f) => {
+        const dot = f.lastIndexOf('.')
+        return dot > 0 && f.slice(0, dot) === options.songId && f !== destBase
+      })
+      for (const f of stale) await fsPromises.rm(join(coversDir, f), { force: true })
       return dest
     } catch {
       return null

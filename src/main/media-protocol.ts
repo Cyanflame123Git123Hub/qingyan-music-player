@@ -38,6 +38,23 @@ const AUDIO_MIME: Record<string, string> = {
 }
 
 /**
+ * 图片 MIME 表：歌曲封面（userData/covers/）也走 local-media:// 加载，
+ * 但本协议最初只为音频容器设计，未覆盖图片类型，导致封面返回
+ * Content-Type: application/octet-stream，Chromium 可能拒绝解码或报
+ * "MIME type mismatch"。封面与音频同属「已授权目录内」的媒体资源，
+ * 故在此统一给出标准图片 MIME（与 ipc.ts 的 COVER_IMAGE_EXTS 保持一致）。
+ */
+const IMAGE_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.avif': 'image/avif',
+}
+
+/**
  * 必须在 app ready 之前调用。
  *
  * standard：按标准 URL 解析（必须有 host，路径按 / 分段）；
@@ -133,8 +150,10 @@ export function registerMediaProtocolHandler(): void {
 
       const { start, end } = range
       const partial = rangeHeader !== null
+      const extKey = extname(filePath).toLowerCase()
       const headers: Record<string, string> = {
-        'Content-Type': AUDIO_MIME[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
+        // 封面优先于音频：同一文件不会同时是音频又是图片，但显式优先级避免遗漏
+        'Content-Type': IMAGE_MIME[extKey] ?? AUDIO_MIME[extKey] ?? 'application/octet-stream',
         'Content-Length': String(end - start + 1),
         // 必须显式声明支持分片：Chromium 媒体栈靠它决定能否拖动进度
         'Accept-Ranges': 'bytes',

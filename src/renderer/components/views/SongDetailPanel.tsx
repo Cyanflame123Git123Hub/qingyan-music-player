@@ -54,7 +54,9 @@ function CoverSection({ song, onChange }: CoverSectionProps) {
 
   const handleUpload = async () => {
     const paths = await window.electronAPI.openFiles(undefined, {
-      '图片': ['.jpg', '.jpeg', '.png'],
+      // 与主进程 song:save-cover 的 COVER_IMAGE_EXTS 白名单保持同一集合，
+      // 否则用户在选择器里能选到的格式，主进程侧会因格式拒绝而静默返回 null
+      '图片': ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif'],
     })
     if (paths.length === 0) return
     setUploading(true)
