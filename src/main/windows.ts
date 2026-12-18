@@ -7,7 +7,7 @@
 import { app, BrowserWindow, screen } from 'electron'
 import { existsSync, promises as fsPromises } from 'fs'
 import { join } from 'path'
-import { MAIN_DIR, getHTMLPath, getTaskbarIconPath, isDev, log, warn, err } from './runtime'
+import { MAIN_DIR, getHTMLPath, getTaskbarIconPath, isDev, log, warn, err, safeSend } from './runtime'
 import { state } from './state'
 
 /**
@@ -111,6 +111,22 @@ export function resizeMiniWindow(expanded: boolean): void {
   win.setBounds({ x, y: y + h - nextH, width: MINI_WIN_WIDTH, height: nextH })
 }
 
+/**
+ * 向所有渲染窗口广播迷你窗口的真实可见状态（权威源同步）。
+ *
+ * 渲染层 uiStore.miniWindowVisible 只是主进程窗口状态的镜像：主进程在
+ * 创建/销毁/显示/隐藏迷你窗口时（toggle、close、托盘菜单等所有路径）都必须
+ * 经由本函数同步，否则侧边栏「迷你播放器」按钮状态与实际窗口漂移，
+ * 表现为「点了切换按钮无反应 / 反应相反」（UI 以为已开，主进程实际已关）。
+ * 广播为幂等的：渲染层仅在镜像值与实际不符时更新，无副作用。
+ */
+export function broadcastMiniWindowState(): void {
+  const visible = !!state.miniWindow && !state.miniWindow.isDestroyed() && state.miniWindow.isVisible()
+  for (const win of BrowserWindow.getAllWindows()) {
+    safeSend(win.webContents, 'mini-window:visible', visible)
+  }
+}
+
 export function createMiniWindow(): BrowserWindow {
   const posPromise = getSavedMiniPos()
   const win = new BrowserWindow({
@@ -144,6 +160,8 @@ export function createMiniWindow(): BrowserWindow {
   // 置 null 后 IPC 处理器与托盘菜单的 state.miniWindow?.xxx 守卫即可安全跳过
   win.on('closed', () => {
     if (state.miniWindow === win) state.miniWindow = null
+    // 销毁即不可见：同步广播，让渲染层镜像立即归位
+    broadcastMiniWindowState()
   })
 
   // 黑屏诊断：捕获迷你窗口加载失败

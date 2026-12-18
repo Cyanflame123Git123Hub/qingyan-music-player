@@ -11,7 +11,7 @@ import { join, extname, dirname, relative, isAbsolute } from 'path'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { getTrayIconPath, warn, err } from './runtime'
 import { state } from './state'
-import { createMiniWindow, resizeMiniWindow, MINI_WIN_HEIGHT_COLLAPSED } from './windows'
+import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_HEIGHT_COLLAPSED } from './windows'
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
@@ -35,8 +35,17 @@ export function registerIPCHandlers(): void {
     } else {
       createMiniWindow()
     }
+    // 无论走哪个分支，操作完成后广播权威可见状态，纠正渲染层镜像漂移
+    broadcastMiniWindowState()
   })
-  ipcMain.on('mini-window:close', () => state.miniWindow?.hide())
+  ipcMain.on('mini-window:close', () => {
+    state.miniWindow?.hide()
+    broadcastMiniWindowState()
+  })
+  // 权威查询：渲染层启动/失步时主动问询迷你窗口真实可见状态（幂等纠正的入口）
+  ipcMain.handle('mini-window:query-visible', () => {
+    return !!state.miniWindow && !state.miniWindow.isDestroyed() && state.miniWindow.isVisible()
+  })
   // 展开/收起迷你窗口（窗口随内容高度变化，避免展开态被裁剪）
   ipcMain.on('mini-window:set-expanded', (_event, expanded: boolean) => resizeMiniWindow(!!expanded))
   // 获取迷你窗口当前位置

@@ -96,9 +96,16 @@ export const useUIStore = create<UIStore>()(
       partialize: (s) => ({
         spectrumMode: s.spectrumMode,
         spectrumHintDismissed: s.spectrumHintDismissed,
-        miniWindowVisible: s.miniWindowVisible,
         miniWindowPos: s.miniWindowPos,
         playerCollapsed: s.playerCollapsed,
+      }),
+      // miniWindowVisible 已改为纯运行时镜像（主进程为真相源，启动问询 + 广播纠正）：
+      // 旧版本曾把它写入磁盘，rehydrate 时会把过期的 true 带回来导致「切换无反应」，
+      // 故 merge 时强制归零，旧持久化键自然废弃
+      merge: (persisted, current) => ({
+        ...current,
+        ...((persisted ?? {}) as Partial<UIStore>),
+        miniWindowVisible: false,
       }),
     }
   )

@@ -18,6 +18,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   closeWindow: () => ipcRenderer.send('window:close'),
   toggleMiniWindow: () => ipcRenderer.send('mini-window:toggle'),
   closeMiniWindow: () => ipcRenderer.send('mini-window:close'),
+  /** 权威查询：迷你窗口真实可见状态（主进程为真相源，用于启动/失步时纠正渲染层镜像） */
+  queryMiniWindowVisible: () =>
+    ipcRenderer.invoke('mini-window:query-visible') as Promise<boolean>,
+  /** 订阅主进程广播的迷你窗口可见状态变化（幂等纠正，无副作用） */
+  onMiniWindowVisible: (callback: (visible: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, visible: boolean) => callback(!!visible)
+    ipcRenderer.on('mini-window:visible', handler)
+    return () => ipcRenderer.removeListener('mini-window:visible', handler)
+  },
   /** 通知主进程按展开/收起切换迷你窗口高度 */
   setMiniWindowExpanded: (expanded: boolean) =>
     ipcRenderer.send('mini-window:set-expanded', expanded),

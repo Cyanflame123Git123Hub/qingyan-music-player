@@ -60,6 +60,10 @@ export interface ElectronAPI {
   closeWindow: () => void
   toggleMiniWindow: () => void
   closeMiniWindow: () => void
+  /** 权威查询迷你窗口真实可见状态（主进程为真相源） */
+  queryMiniWindowVisible: () => Promise<boolean>
+  /** 订阅迷你窗口可见状态广播（幂等纠正渲染层镜像漂移） */
+  onMiniWindowVisible: (callback: (visible: boolean) => void) => () => void
 
   // 文件系统
   openDirectory: (defaultPath?: string) => Promise<string | null>

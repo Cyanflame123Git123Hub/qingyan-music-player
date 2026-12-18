@@ -86,6 +86,16 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       handleTrayOrShortcut(action, value)
     })
 
+    // 迷你窗口可见状态权威同步（主进程为真相源）：
+    // 1) 启动时主动问询一次，纠正持久化镜像与真实窗口的漂移
+    // 2) 订阅后续广播（toggle/close/托盘/窗口销毁均触发），幂等纠正
+    const cleanupMiniVisible = window.electronAPI.onMiniWindowVisible((visible) => {
+      useUIStore.getState().setMiniWindowVisible(visible)
+    })
+    void window.electronAPI.queryMiniWindowVisible().then((visible) => {
+      useUIStore.getState().setMiniWindowVisible(visible)
+    }).catch(() => { /* 查询失败保持当前镜像，后续广播会纠正 */ })
+
     // 文件关联：外部打开音频文件（双击文件、命令行参数）→ 导入音乐库并立即播放
     const cleanupOpenFiles = window.electronAPI.onOpenFiles((paths) => {
       void (async () => {
@@ -150,6 +160,7 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       cleanupShortcut()
       cleanupNav()
       cleanupMiniControl()
+      cleanupMiniVisible()
       cleanupOpenFiles()
       cleanupFsChanged()
       cleanupInspectRun()

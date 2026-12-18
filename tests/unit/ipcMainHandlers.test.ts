@@ -43,6 +43,7 @@ const windowsSpies = vi.hoisted(() => ({
   createMini: vi.fn(),
   resize: vi.fn(),
   COLLAPSED: 96,
+  broadcast: vi.fn(),
 }))
 
 /** 可变窗口列表：让广播测试可动态注入 BrowserWindow.getAllWindows 返回值 */
@@ -93,6 +94,7 @@ vi.mock('@main/windows', () => ({
   createMiniWindow: windowsSpies.createMini,
   resizeMiniWindow: windowsSpies.resize,
   MINI_WIN_HEIGHT_COLLAPSED: windowsSpies.COLLAPSED,
+  broadcastMiniWindowState: windowsSpies.broadcast ?? vi.fn(),
 }))
 
 vi.mock('@main/runtime', () => ({
@@ -202,6 +204,7 @@ describe('迷你窗口控制', () => {
     isVisible.mockReturnValue(false)
     emit('mini-window:toggle')
     expect(show).toHaveBeenCalled()
+    expect(windowsSpies.broadcast).toHaveBeenCalled()
 
     isVisible.mockReturnValue(true)
     emit('mini-window:toggle')
@@ -212,6 +215,7 @@ describe('迷你窗口控制', () => {
     state.miniWindow = null
     emit('mini-window:toggle')
     expect(windowsSpies.createMini).toHaveBeenCalled()
+    expect(windowsSpies.broadcast).toHaveBeenCalled()
   })
 
   it('mini-window:close 隐藏迷你窗口', () => {
@@ -219,6 +223,23 @@ describe('迷你窗口控制', () => {
     state.miniWindow = win as never
     emit('mini-window:close')
     expect(win.hide).toHaveBeenCalled()
+  })
+
+  it('mini-window:query-visible 返回窗口真实可见状态', async () => {
+    const win = makeWindow({ isVisible: vi.fn().mockReturnValue(true), isDestroyed: vi.fn().mockReturnValue(false) })
+    state.miniWindow = win as never
+    expect(await invoke('mini-window:query-visible')).toBe(true)
+
+    const hidden = makeWindow({ isVisible: vi.fn().mockReturnValue(false), isDestroyed: vi.fn().mockReturnValue(false) })
+    state.miniWindow = hidden as never
+    expect(await invoke('mini-window:query-visible')).toBe(false)
+
+    const destroyed = makeWindow({ isVisible: vi.fn().mockReturnValue(true), isDestroyed: vi.fn().mockReturnValue(true) })
+    state.miniWindow = destroyed as never
+    expect(await invoke('mini-window:query-visible')).toBe(false)
+
+    state.miniWindow = null
+    expect(await invoke('mini-window:query-visible')).toBe(false)
   })
 
   it('mini-window:set-expanded 转发给 resizeMiniWindow 并强制布尔', () => {
