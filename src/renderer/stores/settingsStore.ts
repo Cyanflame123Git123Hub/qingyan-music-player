@@ -5,6 +5,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AppSettings, ThemeMode } from '@/types'
+import { clampFontSize } from '@/theme/fontScale'
 
 interface SettingsStore extends AppSettings {
   // Actions
@@ -33,6 +34,7 @@ const defaultSettings: AppSettings = {
   dynBgPulse: false,
   autoBackupEnabled: false,
   autoBackupIntervalDays: 7,
+  baseFontSize: 13,
 }
 
 export const useSettingsStore = create<SettingsStore>()(
@@ -71,8 +73,9 @@ export const useSettingsStore = create<SettingsStore>()(
         dynBgPulse: s.dynBgPulse,
         autoBackupEnabled: s.autoBackupEnabled,
         autoBackupIntervalDays: s.autoBackupIntervalDays,
+        baseFontSize: s.baseFontSize,
       }),
-      // 旧持久化数据缺少 autoBackup* 字段：rehydrate 时补齐默认值，避免 undefined 污染
+      // 旧持久化数据缺少 autoBackup*/baseFontSize 字段：rehydrate 时补齐默认值，避免 undefined 污染
       merge: (persisted, current) => {
         const saved = (persisted ?? {}) as Partial<AppSettings>
         return {
@@ -80,6 +83,8 @@ export const useSettingsStore = create<SettingsStore>()(
           ...saved,
           autoBackupEnabled: typeof saved.autoBackupEnabled === 'boolean' ? saved.autoBackupEnabled : current.autoBackupEnabled,
           autoBackupIntervalDays: typeof saved.autoBackupIntervalDays === 'number' ? saved.autoBackupIntervalDays : current.autoBackupIntervalDays,
+          // 字号钳位 10-20 并取整：手改 localStorage / 旧版本数据的非法值一律收敛到合法区间
+          baseFontSize: clampFontSize(saved.baseFontSize),
         }
       },
     }

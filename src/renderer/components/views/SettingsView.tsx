@@ -20,6 +20,7 @@ import { PluginManager } from '@/plugins/PluginManager'
 import { PluginStatus } from '@/plugins/interfaces'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
+import { FONT_BASE, FONT_MIN, FONT_MAX, FONT_STEP, clampFontSize } from '@/theme/fontScale'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { buildBackup, importBackup, runAutoBackup } from '@/services/DataBackup'
 import type { CleanupRuleId, CleanupTrigger } from '@/types'
@@ -54,6 +55,7 @@ export function SettingsView() {
   const dynBgPulse = useSettingsStore((s) => s.dynBgPulse)
   const autoBackupEnabled = useSettingsStore((s) => s.autoBackupEnabled)
   const autoBackupIntervalDays = useSettingsStore((s) => s.autoBackupIntervalDays)
+  const baseFontSize = useSettingsStore((s) => s.baseFontSize)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
 
   // ===== 数据治理（实时同步 / 清理规则 / 保留期 / 审计回滚）=====
@@ -455,6 +457,56 @@ export function SettingsView() {
           <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
             <button onClick={handleExportTheme} className="glass-btn glass-btn--sm">导出主题</button>
             <button onClick={handleImportTheme} className="glass-btn glass-btn--sm">导入主题</button>
+          </div>
+
+          {/* 字体大小自定义：滑块 + 步长按钮（±2px）+ 重置；实时无刷新全站缩放（--font-scale） */}
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>
+              字体大小（{FONT_MIN}–{FONT_MAX}px，基准 {FONT_BASE}px）
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input
+                type="range" min={FONT_MIN} max={FONT_MAX} step={1}
+                value={baseFontSize}
+                aria-label="字体大小"
+                onChange={(e) => updateSetting('baseFontSize', Number(e.target.value))}
+                style={{ flex: 1, accentColor: 'var(--accent)' }}
+              />
+              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', minWidth: 40, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                {baseFontSize}px
+              </span>
+              <button
+                onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize - FONT_STEP))}
+                disabled={baseFontSize <= FONT_MIN}
+                style={fontStepBtn}
+                title={`减小 ${FONT_STEP}px`}
+                aria-label="减小字体"
+              >−{FONT_STEP}</button>
+              <button
+                onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize + FONT_STEP))}
+                disabled={baseFontSize >= FONT_MAX}
+                style={fontStepBtn}
+                title={`增大 ${FONT_STEP}px`}
+                aria-label="增大字体"
+              >+{FONT_STEP}</button>
+              <button
+                onClick={() => updateSetting('baseFontSize', FONT_BASE)}
+                disabled={baseFontSize === FONT_BASE}
+                className="glass-btn glass-btn--sm"
+                title={`恢复默认 ${FONT_BASE}px`}
+              >
+                重置
+              </button>
+            </div>
+            {/* 实时预览样张：正文 / 辅助 / 标题三档随调节即时缩放 */}
+            <div style={{
+              marginTop: 8, padding: '8px 12px', borderRadius: 6,
+              background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
+            }}>
+              <span style={{ fontSize: 'var(--fs-md)', color: 'var(--text-primary)' }}>正文预览 青焰音乐日记</span>
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginLeft: 12 }}>辅助文本 11px 基准</span>
+              <span style={{ fontSize: 'var(--fs-xl)', color: 'var(--accent)', marginLeft: 12, fontWeight: 600 }}>标题 18px 基准</span>
+            </div>
           </div>
 
           {/* 动态背景总开关 */}
@@ -1237,6 +1289,14 @@ export function SettingsView() {
 
 /** 长内容区块独占整行；其余区块进入双栏并排 */
 const LONG_SECTION_TITLES = new Set(['外观', '播放设置', '数据治理', '数据维护'])
+
+/** 字体大小步长按钮（±2px） */
+const fontStepBtn: React.CSSProperties = {
+  minWidth: 44, padding: '4px 8px', borderRadius: 6,
+  background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
+  color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 'var(--fs-xs)',
+  fontFamily: 'var(--font-mono)',
+}
 
 const folderStyle: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 8,

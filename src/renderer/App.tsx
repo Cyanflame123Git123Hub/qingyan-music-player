@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useEffect } from 'react'
+import { fontScaleOf } from '@/theme/fontScale'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -156,6 +157,13 @@ export function App() {
     }
   }, [accentColor])
 
+  // A2b: 字体大小自定义 → --font-scale 写入 CSS 变量：全部 --fs-* 令牌实时缩放（无刷新预览）。
+  // persist rehydrate 同步完成后才创建订阅/渲染，故挂载 effect 读到的就是恢复后的值（刷新/重进自动还原）
+  const baseFontSize = useSettingsStore((s) => s.baseFontSize)
+  useEffect(() => {
+    document.documentElement.style.setProperty('--font-scale', fontScaleOf(baseFontSize))
+  }, [baseFontSize])
+
   // A3: 动态背景可调参写入 CSS 变量；默认值时移除覆写，回落主题感知令牌（暗 .55 / 亮 1.06）
   const dynBgBlur = useSettingsStore((s) => s.dynBgBlur)
   const dynBgBrightness = useSettingsStore((s) => s.dynBgBrightness)
@@ -187,7 +195,8 @@ export function App() {
     const pushState = () => {
       lastSent = Date.now()
       const { currentTime, duration, isPlaying, volume, isMuted, currentSong } = useAudioStore.getState()
-      window.electronAPI.sendToMiniWindow('audio-state:update', {
+      // 浏览器模式无迷你窗口：可选链守卫（Electron 内恒存在，此处仅防御无桥环境）
+      window.electronAPI?.sendToMiniWindow('audio-state:update', {
         currentTime,
         duration,
         isPlaying,
@@ -235,12 +244,12 @@ export function App() {
     }
   }, [])
 
-  // 同步播放状态到托盘图标
+  // 同步播放状态到托盘图标（浏览器模式无 electronAPI：可选链守卫避免白屏）
   useEffect(() => {
     const { isPlaying } = useAudioStore.getState()
-    window.electronAPI.setTrayPlayingState(isPlaying)
+    window.electronAPI?.setTrayPlayingState(isPlaying)
     return useAudioStore.subscribe((s) => {
-      window.electronAPI.setTrayPlayingState(s.isPlaying)
+      window.electronAPI?.setTrayPlayingState(s.isPlaying)
     })
   }, [])
 

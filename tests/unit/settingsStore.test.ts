@@ -40,6 +40,17 @@ describe('useSettingsStore', () => {
       expect(s.dynBgPulse).toBe(false)
       expect(s.autoBackupEnabled).toBe(false)
       expect(s.autoBackupIntervalDays).toBe(7)
+      expect(s.baseFontSize).toBe(13)
+    })
+  })
+
+  describe('字体大小（baseFontSize）', () => {
+    it('updateSetting 可更新基准字号并随 partialize 持久化', () => {
+      useSettingsStore.getState().updateSetting('baseFontSize', 18)
+      expect(useSettingsStore.getState().baseFontSize).toBe(18)
+      const raw = localStorage.getItem('qingyan-settings')
+      expect(raw).toBeTruthy()
+      expect(JSON.parse(raw as string).state.baseFontSize).toBe(18)
     })
   })
 
@@ -104,7 +115,7 @@ describe('useSettingsStore', () => {
   })
 
   describe('persist partialize', () => {
-    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'autoBackupEnabled', 'autoBackupIntervalDays']
+    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'autoBackupEnabled', 'autoBackupIntervalDays', 'baseFontSize']
 
     it('localStorage 仅持久化 partialize 中列出的字段', () => {
       useSettingsStore.getState().setTheme('light')
