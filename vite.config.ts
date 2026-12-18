@@ -3,6 +3,12 @@ import react from '@vitejs/plugin-react'
 import electron from 'vite-plugin-electron'
 import renderer from 'vite-plugin-electron-renderer'
 import { resolve } from 'path'
+import { readFileSync } from 'fs'
+
+// 版本单一真源：构建期冻结 package.json version 为常量注入主进程 bundle，
+// 使 dist 产物内嵌版本号（verify-version.cjs 据此做 embedded 一致性校验）。
+const pkgVersion = (JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')).version) as string
+const versionDefines = { __APP_VERSION__: JSON.stringify(pkgVersion) }
 
 export default defineConfig({
   plugins: [
@@ -12,6 +18,7 @@ export default defineConfig({
         // Main process entry
         entry: 'src/main/index.ts',
         vite: {
+          define: versionDefines,
           build: {
             outDir: 'dist/electron',
             target: 'esnext',
@@ -36,6 +43,7 @@ export default defineConfig({
           startup()
         },
         vite: {
+          define: versionDefines,
           build: {
             outDir: 'dist/electron',
             target: 'esnext',

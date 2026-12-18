@@ -55,6 +55,7 @@ const runtimeSpies = vi.hoisted(() => ({
   err: vi.fn(),
   log: vi.fn(),
   getTrayIconPath: vi.fn((name: string) => `/tray/${name}`),
+  getBuildVersion: vi.fn(() => '0.0.0'),
 }))
 
 /**
@@ -79,6 +80,7 @@ vi.mock('electron', () => ({
     isPackaged: false,
     getPath: vi.fn(() => '/userdata'),
     getVersion: vi.fn(() => '2.0.0-alpha'),
+    getName: vi.fn(() => '青焰音乐日记'),
     on: vi.fn(),
   },
 }))
@@ -102,6 +104,7 @@ vi.mock('@main/runtime', () => ({
   err: runtimeSpies.err,
   log: runtimeSpies.log,
   getTrayIconPath: runtimeSpies.getTrayIconPath,
+  getBuildVersion: runtimeSpies.getBuildVersion ?? vi.fn(() => '0.0.0'),
 }))
 
 import { registerIPCHandlers } from '@main/ipc'
@@ -152,6 +155,8 @@ beforeEach(() => {
   windowsSpies.createMini.mockClear()
   windowsSpies.resize.mockClear()
   runtimeSpies.warn.mockClear()
+  runtimeSpies.getBuildVersion.mockClear()
+  runtimeSpies.getBuildVersion.mockReturnValue('2.0.0-alpha')
   vi.mocked(dialog.showOpenDialog).mockReset()
   vi.mocked(dialog.showSaveDialog).mockReset()
   registerIPCHandlers()
@@ -190,6 +195,30 @@ describe('窗口控制', () => {
     isMaximized.mockReturnValue(true)
     emit('window:maximize')
     expect(unmaximize).toHaveBeenCalled()
+  })
+})
+
+describe('应用信息（版本单一真源）', () => {
+  it('app:get-info 返回构建版本与运行时版本对照', async () => {
+    // 构建冻结版本（mock getBuildVersion）+ 运行时版本（mock app.getVersion='2.0.0-alpha'）
+    runtimeSpies.getBuildVersion.mockReturnValue('2.0.0-alpha')
+    const info = (await invoke('app:get-info')) as {
+      version: string
+      name: string
+      runtimeVersion: string
+    }
+    expect(info.version).toBe('2.0.0-alpha')
+    expect(info.name).toBe('青焰音乐日记')
+    expect(info.runtimeVersion).toBe('2.0.0-alpha')
+  })
+
+  it('app:get-info 构建版本可与运行时版本分离（漂移可被发现）', async () => {
+    runtimeSpies.getBuildVersion.mockReturnValue('9.9.9-build')
+    const info = (await invoke('app:get-info')) as { version: string; runtimeVersion: string }
+    // 构建冻结 9.9.9-build，运行时读到 2.0.0-alpha → 漂移暴露
+    expect(info.version).toBe('9.9.9-build')
+    expect(info.runtimeVersion).toBe('2.0.0-alpha')
+    expect(info.version).not.toBe(info.runtimeVersion)
   })
 })
 

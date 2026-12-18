@@ -22,6 +22,17 @@ import { StatsPlugin } from '@/plugins/StatsPlugin'
 import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
 import type { CleanupRuleId, CleanupTrigger } from '@/types'
 
+/** 应用信息（版本号单一真源：来自主进程 app:get-info） */
+interface AppInfo {
+  version: string
+  name: string
+  electron: string
+  chrome: string
+  node: string
+  platform: string
+  arch: string
+}
+
 const EQ_BANDS = Array.from(EQ_FREQUENCIES)
 
 export function SettingsView() {
@@ -53,6 +64,19 @@ export function SettingsView() {
   const govRunning = useGovernanceStore((s) => s.isRunning)
   const govError = useGovernanceStore((s) => s.error)
   const [govMsg, setGovMsg] = React.useState<string | null>(null)
+
+  // 应用信息（版本）：挂载时从主进程获取，渲染层不再硬编码版本号（发新版不会漏改）
+  const [appInfo, setAppInfo] = React.useState<AppInfo | null>(null)
+  React.useEffect(() => {
+    let cancelled = false
+    // 可选链守卫：测试环境（happy-dom）可能未完整 mock electronAPI；获取失败仅降级为不显示版本，不抛错
+    void window.electronAPI?.getAppInfo?.()?.then((info) => {
+      if (!cancelled) setAppInfo(info)
+    })?.catch(() => {});
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const handleRunCleanup = async (trigger: CleanupTrigger = 'manual') => {
     setGovMsg(null)
@@ -919,10 +943,17 @@ export function SettingsView() {
       title: '关于',
       content: (
         <div>
-          <p style={{ color: 'var(--text-secondary)', margin: '4px 0' }}>青焰音乐日记 v2.0.0-alpha</p>
+          <p style={{ color: 'var(--text-secondary)', margin: '4px 0' }}>
+            {(appInfo?.name || '青焰音乐日记')}{appInfo ? ` v${appInfo.version}` : ''}
+          </p>
           <p style={{ color: 'var(--text-muted)', margin: '4px 0', fontSize: 'var(--fs-sm)' }}>
             基于 Electron + React + TypeScript 构建
           </p>
+          {appInfo && (
+            <p style={{ color: 'var(--text-muted)', margin: '4px 0', fontSize: 'var(--fs-xs)' }}>
+              Electron {appInfo.electron} · Chromium {appInfo.chrome} · Node {appInfo.node}
+            </p>
+          )}
         </div>
       ),
     },

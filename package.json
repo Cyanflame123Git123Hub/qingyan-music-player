@@ -33,7 +33,9 @@
     "lint:fix": "eslint src --fix",
     "type-check": "tsc --noEmit",
     "icons": "node scripts/generate-icons.cjs && node scripts/generate-ico.cjs && node scripts/generate-tray-icons.cjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "verify:version": "node scripts/verify-version.cjs",
+    "release": "node scripts/release.cjs"
   },
   "dependencies": {
     "chokidar": "^5.0.0",

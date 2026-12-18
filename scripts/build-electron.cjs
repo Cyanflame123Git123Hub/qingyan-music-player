@@ -16,6 +16,8 @@ const projectRoot = path.resolve(__dirname, '..')
 
 // ESM→CJS 转换（与 E2E 启动前共用同一实现，见 scripts/lib/esm-to-cjs.cjs）
 const { convertEsmToCjs } = require('./lib/esm-to-cjs.cjs')
+// 版本纯函数（单一真源校验：构建前预检 + 构建后 embedded 一致性）
+const { isVersionString } = require('./lib/version.cjs')
 
 // 读取 electron 版本
 const electronPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'node_modules/electron/package.json'), 'utf8'))
@@ -52,6 +54,16 @@ if (!electronDist) {
   process.exit(1)
 }
 console.log(`\n📦 Electron dist: ${electronDist}`)
+
+// 0. 构建前版本预检：单一真源（package.json version）必须可解析，
+//    否则 vite define 会把非法版本内嵌进产物、electron-builder 也会打包异常版本。
+const pkgBefore = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+if (!isVersionString(pkgBefore.version)) {
+  console.error(`\n✗ 版本不合法：${pkgBefore.version}（期望 X.Y.Z[-prerelease]）`)
+  console.error('  请用 pnpm release set <版本> 修正后再构建')
+  process.exit(1)
+}
+console.log(`\n✅ 版本预检通过：${pkgBefore.version}`)
 
 // 1. 生成图标资源
 console.log('\n🎨 Generating icon resources...')
@@ -166,6 +178,18 @@ try {
   } catch (e) {
     console.log(`\n✓ Build complete! Output: ${path.join(projectRoot, outputDir)}`)
     console.log(`  (Could not sync to release/ due to file lock - this is normal in sandboxed environments)`)
+  }
+
+  // 构建产物带版本号：vite build 已把 __APP_VERSION__ 内嵌进 dist/electron/index.cjs，
+  // 构建成功后校验 embedded 版本与 package.json 一致（漂移 = 产物过期）。
+  try {
+    console.log('\n🔎 校验构建产物内嵌版本一致性 (embedded)...')
+    execSync('node scripts/verify-version.cjs', { cwd: projectRoot, stdio: 'inherit' })
+    console.log('✓ 构建产物内嵌版本与 package.json 一致')
+  } catch (e) {
+    console.error('\n✗ 构建产物版本校验失败：dist 内嵌版本与 package.json 不一致（产物可能过期）')
+    console.error('  请确认 package.json version 后重新 vite build / 重试')
+    process.exit(1)
   }
 } catch (error) {
   console.error('\n✗ Build failed:', error.message)

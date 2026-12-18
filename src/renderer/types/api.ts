@@ -58,6 +58,18 @@ export interface ElectronAPI {
   minimizeWindow: () => void
   maximizeWindow: () => void
   closeWindow: () => void
+  /** 应用信息（版本号单一真源：构建期冻结，回退运行时 app.getVersion()） */
+  getAppInfo: () => Promise<{
+    version: string
+    name: string
+    electron: string
+    chrome: string
+    node: string
+    platform: string
+    arch: string
+    /** 运行时读到的版本（打包后 package.json）：与 version 对照可发现漂移 */
+    runtimeVersion: string
+  }>
   toggleMiniWindow: () => void
   closeMiniWindow: () => void
   /** 权威查询迷你窗口真实可见状态（主进程为真相源） */

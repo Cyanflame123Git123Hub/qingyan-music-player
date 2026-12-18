@@ -16,6 +16,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   minimizeWindow: () => ipcRenderer.send('window:minimize'),
   maximizeWindow: () => ipcRenderer.send('window:maximize'),
   closeWindow: () => ipcRenderer.send('window:close'),
+  /** 应用信息（版本号单一真源：主进程 getBuildVersion() 构建期冻结版本，回退 app.getVersion()） */
+  getAppInfo: () =>
+    ipcRenderer.invoke('app:get-info') as Promise<{
+      version: string
+      name: string
+      electron: string
+      chrome: string
+      node: string
+      platform: string
+      arch: string
+      /** 运行时读到的版本（打包后 package.json）：与 version 对照可发现漂移 */
+      runtimeVersion: string
+    }>,
   toggleMiniWindow: () => ipcRenderer.send('mini-window:toggle'),
   closeMiniWindow: () => ipcRenderer.send('mini-window:close'),
   /** 权威查询：迷你窗口真实可见状态（主进程为真相源，用于启动/失步时纠正渲染层镜像） */

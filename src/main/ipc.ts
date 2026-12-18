@@ -9,7 +9,7 @@ import { ipcMain, dialog, BrowserWindow, app } from 'electron'
 import { promises as fsPromises } from 'fs'
 import { join, extname, dirname, relative, isAbsolute } from 'path'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
-import { getTrayIconPath, warn, err } from './runtime'
+import { getTrayIconPath, warn, err, getBuildVersion } from './runtime'
 import { state } from './state'
 import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_HEIGHT_COLLAPSED } from './windows'
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
@@ -26,6 +26,20 @@ export function registerIPCHandlers(): void {
     }
   })
   ipcMain.on('window:close', () => state.mainWindow?.close())
+
+  // 应用信息：版本号单一真源。主进程 app.getVersion() 读 electron-builder 打包时
+  // 写入 package.json 的 version（本地运行 = 当前 package.json）；渲染层「关于」区
+  // 等展示点统一经此通道获取，避免把版本号硬编码进 UI（发新版会漏改）。
+  ipcMain.handle('app:get-info', () => ({
+    version: getBuildVersion(),
+    name: app.getName(),
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+    platform: process.platform,
+    arch: process.arch,
+    runtimeVersion: (() => { try { return app.getVersion() } catch { return '' } })(),
+  }))
 
   // 迷你窗口控制
   ipcMain.on('mini-window:toggle', () => {

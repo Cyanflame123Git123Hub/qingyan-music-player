@@ -34,6 +34,31 @@ export function safeSend(
 }
 
 /**
+ * 构建内嵌的应用版本（单一真源，构建期冻结）。
+ *
+ * vite.config 的 define 把 package.json 的 version 编译期替换进主进程 bundle，
+ * 使「构建产物携带版本号」成为事实；verify-version.cjs 据此校验 dist 内嵌值
+ * 与 package.json 一致（漂移 = 产物过期）。
+ * 非构建上下文（vite dev / 单测 / 直接 node 运行）__APP_VERSION__ 未定义，
+ * 回退到运行时 app.getVersion()（读 electron-builder 打包后的 package.json）。
+ */
+export function getBuildVersion(): string {
+  const injected = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : ''
+  if (injected) return injected
+  try {
+    return app.getVersion()
+  } catch {
+    return injected || 'unknown'
+  }
+}
+
+/* 声明 vite define 注入的全局版本常量（构建期由 package.json version 冻结）。
+   vite dev / 单测 / 直接运行环境下该全局未定义，typeof 守卫安全回退。 */
+declare global {
+  var __APP_VERSION__: string
+}
+
+/**
  * 主进程构建产物目录的绝对路径（dist/electron）。
  *
  * 不使用 __dirname：Electron 加载 asar 内 CJS 时不注入 CJS 模块作用域的

@@ -1,0 +1,164 @@
+# ============================================================================
+# Release — 版本管理发布工作流
+#
+# 触发：推送 v* 标签（如 v2.0.0-alpha）。
+# 流程：
+#   1. verify-version：tag 与 package.json 版本一致性 + 版本合法性 + 静态检查（lint/type/test）
+#   2. build：构建便携版（与本地 build:portable 口径一致）+ 构建后 embedded 版本校验
+#   3. publish：把产物作为附件发布到 GitHub Release（附 CHANGELOG 摘要）
+#
+# 版本单一真源：package.json version。
+#   - tag 形态 vX.Y.Z[-prerelease]，去前导 v 后必须等于 package.json version（gate 1 校验）
+#   - 构建产物内嵌版本（vite define __APP_VERSION__）必须等于 package.json version（gate 2 校验）
+# ============================================================================
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write # 创建 GitHub Release
+
+jobs:
+  # ------------------------------------------------------------------
+  # 1. 版本一致性 gate + 静态检查
+  # ------------------------------------------------------------------
+  verify-version:
+    name: 版本一致性校验
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码（到 tag 对应提交）
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 校验 tag 与 package.json 版本一致
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p 'require("./package.json").version')"
+          echo "tag=${GITHUB_REF_NAME}  ->  版本=${TAG}；package.json version=${PKG}"
+          if [ "$TAG" != "$PKG" ]; then
+            echo "::error::版本不一致：tag=${TAG} 但 package.json version=${PKG}（请用 pnpm release release <part> 同步）"
+            exit 1
+          fi
+          echo "✓ tag 与 package.json 版本一致：${PKG}"
+
+      - name: 版本合法性 + 一致性 gate
+        run: pnpm verify:version
+
+      - name: 代码检查 / 类型检查 / 单元测试
+        run: pnpm lint && pnpm type-check && pnpm test
+
+  # ------------------------------------------------------------------
+  # 2. 构建便携版（与本地 build:portable 同口径，规避损坏的 NSIS 卸载器提取）
+  # ------------------------------------------------------------------
+  build:
+    name: 构建便携版 (${{ matrix.os }})
+    needs: verify-version
+    strategy:
+      fail-fast: false
+      matrix:
+        # 便携版 / 目录版主要面向 Windows；如需多平台可在此扩展
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: 检出代码（到 tag 对应提交）
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 构建便携版（含 tsc + vite 内嵌版本 + electron-builder）
+        run: pnpm build:portable
+
+      # 构建产物带版本号：dist 已构建，embedded 版本校验此时生效（与 package.json 一致）
+      - name: 构建后版本一致性校验（embedded）
+        run: pnpm verify:version
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-${{ matrix.os }}
+          path: release/
+          retention-days: 14
+
+  # ------------------------------------------------------------------
+  # 3. 发布到 GitHub Release（附产物 + CHANGELOG）
+  # ------------------------------------------------------------------
+  publish:
+    name: 发布
+    needs: [verify-version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: 下载所有构建产物
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts/
+
+      - name: 生成 Release 正文（CHANGELOG 对应版本节 + 版本元信息）
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          {
+            echo "## ${GITHUB_REF_NAME}"
+            echo
+            echo "构建时间：$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            echo
+            # 抽取 CHANGELOG 中该版本节（若存在），否则提示查看 git log
+            awk -v v="[${VER}]" '
+              index($0, v) { capture=1 }
+              capture { print }
+              capture && /^## / && !index($0, v) { exit }
+            ' CHANGELOG.md | head -n 80
+          } > release-notes.md
+          echo '--- release-notes.md ---'
+          cat release-notes.md
+
+      - name: 创建 / 更新 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body_path: release-notes.md
+          generate_release_notes: false
+          draft: false
+          prerelease: true # alpha/beta 作为预发布；正式版去前缀 v 即可（如 v2.0.0）
+          files: |
+            artifacts/**/*.exe
+            artifacts/**/*-setup.exe
