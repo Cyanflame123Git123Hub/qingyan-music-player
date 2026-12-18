@@ -58,6 +58,9 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
   const { navigate } = opts
 
   useEffect(() => {
+    // 浏览器模式（纯 Web 预览，无 Electron 桥）：不存在 IPC 事件源，跳过全部监听注册
+    if (!window.electronAPI) return
+
     // 监听托盘操作事件
     const cleanupTray = window.electronAPI.onTrayAction((action: string) => {
       handleTrayOrShortcut(action)

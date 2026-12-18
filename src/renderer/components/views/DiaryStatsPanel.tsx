@@ -80,7 +80,7 @@ function StatCard({
         <Icon name={icon} size="xs" />
         <span style={{ fontSize: 'var(--fs-xs)' }}>{label}</span>
       </div>
-      <div style={{ fontSize: 'var(--fs-2xl)', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</div>
+      <div className="qy-metric-value" style={{ fontSize: 'var(--fs-2xl)', color: 'var(--text-primary)', lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</div>
       {hint && <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hint}</div>}
     </div>
   )
@@ -104,8 +104,9 @@ export function DiaryStatsPanel() {
   useEffect(() => {
     if (lyricPaths.length === 0) return
     let cancelled = false
+    // 浏览器模式（无 Electron 桥）：可选链短路，歌词计数降级为「—」
     void window.electronAPI
-      .statFiles(lyricPaths)
+      ?.statFiles(lyricPaths)
       .then((stats) => {
         if (cancelled) return
         let n = 0

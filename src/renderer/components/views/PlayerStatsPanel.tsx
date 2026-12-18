@@ -73,6 +73,22 @@ function dayLabel(dateKey: string): string {
   return dateKey.slice(5).replace('-', '/')
 }
 
+/** 时间戳 → 「今天 / 昨天 / M-D」相对标签 */
+function dayLabelOfTs(ts: number): string {
+  return dayLabel(todayKey(new Date(ts)))
+}
+
+/** 周内累计播放总次数（信息密度：右栏头部展示核心指标） */
+function totalWeekPlays(dailyRecords: Record<string, { songs: Array<{ playCount?: number }> }>): number {
+  let total = 0
+  for (const key of last7DayKeys()) {
+    const entry = dailyRecords[key]
+    if (!entry) continue
+    for (const s of entry.songs) total += s.playCount ?? 1
+  }
+  return total
+}
+
 const rowStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
@@ -159,13 +175,19 @@ export function PlayerStatsPanel() {
       role="button"
       tabIndex={0}
       aria-label={`播放 ${item.title}`}
+      className="qy-pressable"
       style={{ ...rowStyle, background: isActive ? 'var(--accent-light)' : 'transparent' }}
       onClick={() => playByPath(item.path)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); playByPath(item.path) } }}
       onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = 'var(--glass-hover)' }}
       onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = 'transparent' }}
     >
-      <span style={{ width: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 'var(--fs-xs)', flexShrink: 0 }}>
+      <span style={{
+        width: 20, textAlign: 'center', fontSize: 'var(--fs-xs)', flexShrink: 0,
+        // Top3 排名用 accent 强调（视觉层次：核心条目突出）
+        color: index < 3 ? 'var(--accent)' : 'var(--text-muted)',
+        fontWeight: index < 3 ? 700 : 400,
+      }}>
         {index + 1}
       </span>
       <span style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -176,17 +198,22 @@ export function PlayerStatsPanel() {
           {item.artist}
         </span>
       </span>
-      <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', flexShrink: 0 }}>{meta}</span>
+      <span className="qy-metric-value" style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', flexShrink: 0 }}>
+        {meta}
+      </span>
     </div>
   )
 
   return (
-    <div style={{ display: 'flex', gap: 12 }}>
+    // 双栏网格：窄窗口自动堆叠为单列（多端布局一致）
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
       {/* 左栏：最近 7 天播放（按最后播放时间降序） */}
       <div style={cardStyle}>
         <div style={headerStyle}>
           <span style={titleStyle}>最近 7 天播放</span>
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>共 {recentTop.length} 首</span>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+            {recentTop.length > 0 ? `最久未听：${dayLabelOfTs(recentTop[0].lastPlayedAt)}` : '暂无记录'}
+          </span>
         </div>
         {recentTop.length === 0 ? (
           <div style={emptyStyle}>近 7 天暂无播放记录</div>
@@ -205,23 +232,28 @@ export function PlayerStatsPanel() {
       <div style={cardStyle}>
         <div style={headerStyle}>
           <span style={titleStyle}>播放次数（7 天累计）</span>
-          <button
-            onClick={() => setCountDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
-            title={countDir === 'desc' ? '当前：降序（点击切换升序）' : '当前：升序（点击切换降序）'}
-            aria-label={countDir === 'desc' ? '切换为升序' : '切换为降序'}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 4,
-              background: 'transparent', border: '1px solid var(--border-subtle)',
-              borderRadius: 6, padding: '2px 8px', cursor: 'pointer',
-              color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)',
-              transition: 'all var(--transition-fast)',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.borderColor = 'var(--border-accent)' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-secondary)'; e.currentTarget.style.borderColor = 'var(--border-subtle)' }}
-          >
-            <Icon name={countDir === 'desc' ? 'ArrowDownWideNarrow' : 'ArrowUpNarrowWide'} size="xs" />
-            {countDir === 'desc' ? '降序' : '升序'}
-          </button>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <span className="qy-metric-value" style={{ fontSize: 'var(--fs-sm)', color: 'var(--accent)' }}>
+              合计 {totalWeekPlays(dailyRecords as Record<string, { songs: Array<{ playCount?: number }> }>)} 次
+            </span>
+            <button
+              onClick={() => setCountDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
+              title={countDir === 'desc' ? '当前：降序（点击切换升序）' : '当前：升序（点击切换降序）'}
+              aria-label={countDir === 'desc' ? '切换为升序' : '切换为降序'}
+              className="qy-pressable"
+              style={{
+                display: 'flex', alignItems: 'center', gap: 4,
+                background: 'transparent', border: '1px solid var(--border-subtle)',
+                borderRadius: 6, padding: '2px 8px', cursor: 'pointer',
+                color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.borderColor = 'var(--border-accent)' }}
+              onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-secondary)'; e.currentTarget.style.borderColor = 'var(--border-subtle)' }}
+            >
+              <Icon name={countDir === 'desc' ? 'ArrowDownWideNarrow' : 'ArrowUpNarrowWide'} size="xs" />
+              {countDir === 'desc' ? '降序' : '升序'}
+            </button>
+          </span>
         </div>
         {countTop.length === 0 ? (
           <div style={emptyStyle}>近 7 天暂无播放记录</div>

@@ -37,18 +37,34 @@ export function VisualizerView() {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 'var(--player-bar-height)' }}>
-      {/* 头部 */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+      {/* 头部：标题 + 状态信息分层（核心状态突出，次要信息弱化） */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0, fontSize: 'var(--fs-lg)' }}>可视化</h2>
-        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
-          {currentSong
-            ? isPlaying ? `正在播放：${currentSong.title}` : `已就绪：${currentSong.title}`
-            : '未选择歌曲（播放后此处显示实时效果）'}
+        <span
+          style={{
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            padding: '3px 10px', borderRadius: 999,
+            background: isPlaying ? 'var(--accent-light)' : 'var(--glass-subtle)',
+            border: `1px solid ${isPlaying ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+            color: isPlaying ? 'var(--accent)' : 'var(--text-muted)',
+            fontSize: 'var(--fs-xs)', fontWeight: 600,
+          }}
+        >
+          <Icon name={isPlaying ? 'Play' : 'Pause'} size="xs" />
+          {isPlaying ? '播放中' : currentSong ? '已暂停' : '未播放'}
+        </span>
+        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {currentSong ? `${currentSong.title} · ${currentSong.artist}` : '选择歌曲后此处显示实时效果'}
         </span>
       </div>
 
-      {/* 大画布预览 */}
-      <SpectrumVisualizer height={300} barCount={56} color={accentColor} />
+      {/* 大画布预览（高度随视口自适应，多端一致） */}
+      <SpectrumVisualizer
+        height="clamp(180px, 32vh, 320px)"
+        barCount={56}
+        color={accentColor}
+        paused={!!currentSong && !isPlaying}
+      />
 
       {/* 效果卡片 */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12, flexShrink: 0 }}>
@@ -59,6 +75,7 @@ export function VisualizerView() {
               key={meta.mode}
               onClick={() => setMode(meta.mode)}
               aria-pressed={active}
+              className="qy-pressable"
               style={{
                 ...cardBtnS,
                 background: active ? 'var(--accent-light)' : 'var(--glass-base)',

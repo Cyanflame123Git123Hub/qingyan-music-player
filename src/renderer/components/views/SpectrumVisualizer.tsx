@@ -12,13 +12,17 @@
 import React, { useEffect, useRef, useCallback } from 'react'
 import { getAudioService } from '@/stores/audioStore'
 import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
+import { Icon } from '@/components/Icon'
 
 interface SpectrumVisualizerProps {
-  height?: number
+  /** 画布高度：数字（px）或任意 CSS 长度（如 'clamp(180px, 32vh, 320px)'，多端自适应） */
+  height?: number | string
   barCount?: number
   color?: string
   backgroundColor?: string
   style?: React.CSSProperties
+  /** 歌曲已加载但处于暂停态：显示「已暂停」状态徽章（交互反馈） */
+  paused?: boolean
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -157,7 +161,15 @@ function drawWave(ctx: CanvasRenderingContext2D, w: number, h: number, data: Uin
   ctx.globalAlpha = 1
 }
 
-function drawCircle(ctx: CanvasRenderingContext2D, w: number, h: number, data: Uint8Array, color: string) {
+/** 圆形模式中心渐变缓存：键为量化尺寸+颜色，避免每帧 createRadialGradient */
+interface CenterGradCache {
+  w: number
+  h: number
+  color: string
+  grad: CanvasGradient | null
+}
+
+function drawCircle(ctx: CanvasRenderingContext2D, w: number, h: number, data: Uint8Array, color: string, gradCache?: CenterGradCache) {
   const cx = w / 2
   const cy = h / 2
   const baseRadius = Math.min(w, h) * 0.28
@@ -194,10 +206,21 @@ function drawCircle(ctx: CanvasRenderingContext2D, w: number, h: number, data: U
     ctx.globalAlpha = 1
   }
 
-  // 中心渐变圆
-  const centerGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, baseRadius * 0.6)
-  centerGrad.addColorStop(0, color + '33')
-  centerGrad.addColorStop(1, 'transparent')
+  // 中心渐变圆（尺寸/颜色不变时复用缓存渐变对象）
+  let centerGrad: CanvasGradient
+  if (gradCache && gradCache.w === w && gradCache.h === h && gradCache.color === color && gradCache.grad) {
+    centerGrad = gradCache.grad
+  } else {
+    centerGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, baseRadius * 0.6)
+    centerGrad.addColorStop(0, color + '33')
+    centerGrad.addColorStop(1, 'transparent')
+    if (gradCache) {
+      gradCache.w = w
+      gradCache.h = h
+      gradCache.color = color
+      gradCache.grad = centerGrad
+    }
+  }
   ctx.beginPath()
   ctx.arc(cx, cy, baseRadius * 0.6, 0, Math.PI * 2)
   ctx.fillStyle = centerGrad
@@ -221,6 +244,7 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   color = '#7c6cf0',
   backgroundColor = 'transparent',
   style,
+  paused = false,
 }: SpectrumVisualizerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animFrameRef = useRef<number>(0)
@@ -230,10 +254,16 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   const lastDrawTime = useRef<number>(0)
   /** 柱体渐变缓存（跨帧复用，见 drawBars） */
   const gradientCacheRef = useRef<BarGradientCache>({ height: 0, color: '', map: new Map() })
+  /** 圆形模式中心渐变缓存（跨帧复用，见 drawCircle） */
+  const centerGradCacheRef = useRef<CenterGradCache>({ w: 0, h: 0, color: '', grad: null })
   /** 静音基线签名：签名未变时不重复绘制静态基线，降低缓冲期无效重绘 */
   const baselineSignatureRef = useRef<string>('')
+  /** 离屏暂停：画布不在视口内时跳过绘制与 rAF 调度（大数据量下省 GPU/CPU） */
+  const visibleRef = useRef(true)
 
   const draw = useCallback(() => {
+    // 离屏跳过：不绘制也不排下一帧；重新进入视口时由 IntersectionObserver 恢复
+    if (!visibleRef.current) return
     const now = performance.now()
     // 节流到 ~30fps（足够流畅且节省 GPU）
     if (now - lastDrawTime.current < 33) {
@@ -268,7 +298,7 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
         switch (mode) {
           case 'bars': drawBars(ctx, w, h, snap.dataArray, barCount, color, gradientCacheRef.current); break
           case 'wave': drawWave(ctx, w, h, snap.waveArray.length > 0 ? snap.waveArray : snap.dataArray, color); break
-          case 'circle': drawCircle(ctx, w, h, snap.dataArray, color); break
+          case 'circle': drawCircle(ctx, w, h, snap.dataArray, color, centerGradCacheRef.current); break
         }
       }
       // 不请求下一帧；数据或模式变化时 effect 会重新触发
@@ -297,7 +327,7 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
         drawWave(ctx, w, h, snap.waveArray.length > 0 ? snap.waveArray : snap.dataArray, color)
         break
       case 'circle':
-        drawCircle(ctx, w, h, snap.dataArray, color)
+        drawCircle(ctx, w, h, snap.dataArray, color, centerGradCacheRef.current)
         break
     }
 
@@ -325,11 +355,25 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
     const container = canvas.parentElement
     if (container) resizeObserver.observe(container)
 
+    // 离屏暂停：画布滚出视口时停排帧，回到视口时恢复（大数据量场景省 GPU/CPU）
+    const visibilityObserver = new IntersectionObserver((entries) => {
+      const nowVisible = entries[0]?.isIntersecting ?? true
+      if (nowVisible && !visibleRef.current) {
+        visibleRef.current = true
+        animFrameRef.current = requestAnimationFrame(draw)
+      } else if (!nowVisible) {
+        visibleRef.current = false
+        cancelAnimationFrame(animFrameRef.current)
+      }
+    }, { threshold: 0.01 })
+    visibilityObserver.observe(canvas)
+
     animFrameRef.current = requestAnimationFrame(draw)
 
     return () => {
       cancelAnimationFrame(animFrameRef.current)
       resizeObserver.disconnect()
+      visibilityObserver.disconnect()
       // 注：尺寸监听走 ResizeObserver（resize 函数本身不再挂 window，无监听可移除）
     }
   }, [draw])
@@ -400,6 +444,32 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
       >
         {modeLabel}
       </div>
+      {/* 暂停态徽章（歌曲已加载但未播放时的状态反馈） */}
+      {paused && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 8,
+            left: 10,
+            background: 'var(--glass-panel)',
+            backdropFilter: 'blur(var(--blur-sm))',
+            color: 'var(--text-secondary)',
+            fontSize: 'var(--fs-xs)',
+            fontWeight: 600,
+            padding: '2px 8px',
+            borderRadius: 10,
+            pointerEvents: 'none',
+            letterSpacing: '0.04em',
+            opacity: 0.85,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+          }}
+        >
+          <Icon name="Pause" size="xs" />
+          已暂停
+        </div>
+      )}
     </div>
   )
 })
