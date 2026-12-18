@@ -19,6 +19,7 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
 import { useUIStore } from '@/stores/uiStore'
 import { Icon } from '@/components/Icon'
+import { resolveCoverUrl } from '@/utils/coverUrl'
 import { ProgressStrip, VolumeStrip } from '@/components/mini/MiniStrips'
 import { MiniDragOverlay } from '@/components/mini/MiniDragOverlay'
 import { useMiniWindowDrag } from '@/hooks/useMiniWindowDrag'
@@ -76,6 +77,35 @@ export function MiniPlayerApp() {
 
   const [expanded, setExpanded] = useState(false)
   const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // ── 封面点击 → 展开至主窗口播放器：卡片退场过渡 ──
+  // 主进程编排：主窗口先上屏聚焦并导航到播放页，本卡片收到退场向量后以 CSS
+  // transform（位移 + 缩小 + 淡出）飞向主窗口方向，过渡结束窗口隐藏。
+  // 全程 GPU 合成，音频在主窗口持续播放不中断、状态不重置。
+  const [exiting, setExiting] = useState(false)
+  const [exitVector, setExitVector] = useState<{ dx: number; dy: number; ms: number } | null>(null)
+  useEffect(() => {
+    let resetTimer: ReturnType<typeof setTimeout> | null = null
+    const cleanup = window.electronAPI.onMiniExpanding?.(({ dx, dy, ms }) => {
+      setExitVector({ dx, dy, ms })
+      setExiting(true)
+      if (resetTimer) clearTimeout(resetTimer)
+      // 窗口隐藏后复位过渡态，下次显示恢复正常卡片
+      resetTimer = setTimeout(() => {
+        setExiting(false)
+        setExitVector(null)
+        setExpanded(false)
+      }, ms + 60)
+    })
+    return () => { cleanup?.(); if (resetTimer) clearTimeout(resetTimer) }
+  }, [])
+
+  const handleExpand = useCallback(() => {
+    if (exiting) return
+    // 乐观收起 hover 展开态，避免退场过程中高度再变化
+    setExpanded(false)
+    window.electronAPI.expandToMain()
+  }, [exiting])
 
   // ── 拖拽逻辑（节流上报窗口位置 + 涟漪/幽灵占位状态） ──
   const {
@@ -143,9 +173,15 @@ export function MiniPlayerApp() {
           right: 20,
           width: 320,
           height: expanded ? 110 : 56,
-          // 拖拽时缩小，正常时恢复
-          transform: isDragging ? `scale(${DRAG_SCALE})` : 'scale(1)',
+          // 拖拽时缩小，正常时恢复；退场时向主窗口方向位移 + 缩小 + 淡出（优先级最高）
+          transform: exiting
+            ? `translate(${exitVector?.dx ?? 0}px, ${exitVector?.dy ?? 0}px) scale(0.82)`
+            : isDragging
+              ? `scale(${DRAG_SCALE})`
+              : 'scale(1)',
           transformOrigin: 'bottom right',
+          opacity: exiting ? 0 : 1,
+          pointerEvents: exiting ? 'none' : undefined,
           background: 'var(--glass-strong)',
           backdropFilter: isDragging ? 'blur(24px)' : 'blur(20px)',
           WebkitBackdropFilter: isDragging ? 'blur(24px)' : 'blur(20px)',
@@ -172,11 +208,13 @@ export function MiniPlayerApp() {
           flexDirection: 'column',
           overflow: 'hidden',
           zIndex: 9999,
-          // 缩放过渡平滑，其余属性不变
-          transition: 'height var(--transition-normal), '
-                      + 'border-color var(--transition-fast), '
-                      + 'box-shadow var(--transition-normal), '
-                      + 'backdrop-filter var(--transition-fast)',
+          // 缩放过渡平滑，其余属性不变；退场时改用位移+淡出的专用过渡曲线
+          transition: exiting
+            ? `transform ${exitVector?.ms ?? 220}ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out`
+            : 'height var(--transition-normal), '
+              + 'border-color var(--transition-fast), '
+              + 'box-shadow var(--transition-normal), '
+              + 'backdrop-filter var(--transition-fast)',
           userSelect: 'none',
           ...(
             { webkitAppRegion: 'drag' } as { webkitAppRegion?: string }
@@ -205,17 +243,40 @@ export function MiniPlayerApp() {
             transition: 'border-bottom-color var(--transition-fast)',
           }}
         >
-          {/* 封面 */}
+          {/* 封面：整块为点击热区 → 平滑展开至主窗口播放器（no-drag 防止被拖拽区吞掉） */}
+          <button
+            onClick={handleExpand}
+            title="展开到主播放器"
+            aria-label="展开到主播放器"
+            data-no-drag
+            style={{
+              width: 32,
+              height: 32,
+              padding: 0,
+              border: 'none',
+              background: 'none',
+              borderRadius: 6,
+              overflow: 'hidden',
+              cursor: 'pointer',
+              flexShrink: 0,
+              position: 'relative',
+              transition: 'transform var(--transition-fast), box-shadow var(--transition-fast)',
+              ...webkitNoDrag,
+            }}
+            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.transform = 'scale(1.08)' }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.transform = 'scale(1)' }}
+          >
           {currentSong?.cover ? (
             <img
-              src={currentSong.cover}
+              src={resolveCoverUrl(currentSong.cover) ?? undefined}
               alt=""
               style={{
                 width: 32,
                 height: 32,
                 borderRadius: 6,
                 objectFit: 'cover',
-                flexShrink: 0,
+                display: 'block',
+                pointerEvents: 'none',
                 boxShadow: isDragging
                   ? '0 4px 12px var(--scrim), 0 0 8px var(--accent-glow)'
                   : '0 2px 8px var(--scrim)',
@@ -234,13 +295,14 @@ export function MiniPlayerApp() {
               alignItems: 'center',
               justifyContent: 'center',
               fontSize: 'var(--fs-lg)',
-              flexShrink: 0,
+              pointerEvents: 'none',
               border: '1px solid var(--glass-hover)',
               transition: 'background var(--transition-fast)',
             }}>
               <Icon name="Music" size="sm" style={{ opacity: 0.5 }} />
             </div>
           )}
+          </button>
 
           {/* 歌曲信息 */}
           <div style={{ flex: 1, minWidth: 0 }}>

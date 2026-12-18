@@ -51,17 +51,20 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
           onNavigate={onNavigate}
         />
 
-        {/* 主内容区 */}
+        {/* 主内容区（滚动下沉到 view-enter 包裹层，避免动画层钳制长页面高度） */}
         <main className="app-main" style={{
           flex: 1,
-          overflow: 'auto',
+          overflow: 'hidden',
           padding: `16px 16px ${mainPaddingBottom}px`,
           background: 'var(--glass-base)',
           backdropFilter: 'blur(var(--blur-xs))',
           WebkitBackdropFilter: 'blur(var(--blur-xs))',
           transition: 'padding-bottom var(--transition-normal)',
         }}>
-          {children}
+          {/* 视图切换淡入：key 随视图变化触发 view-enter 动画（迷你播放器展开 / 常规导航共用） */}
+          <div key={currentView} className="view-enter" style={{ height: '100%', overflowY: 'auto' }}>
+            {children}
+          </div>
         </main>
       </div>
     </div>

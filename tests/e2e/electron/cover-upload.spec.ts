@@ -11,7 +11,7 @@
  * covers 目录内容经 electronApp.evaluate 直接读主进程文件系统断言。
  */
 import { expect, test } from './fixtures/electronApp'
-import type { ElectronApplication } from 'playwright'
+import type { ElectronApplication } from '@playwright/test'
 import {
   attachErrorCollectors,
   clickNav,

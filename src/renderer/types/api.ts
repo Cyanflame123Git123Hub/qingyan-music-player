@@ -210,6 +210,12 @@ export interface ElectronAPI {
   ) => () => void
   /** 迷你窗口 → 主窗口：转发播放控制（seek/volume 需携带数值） */
   sendAudioControl: (action: string, value?: number) => void
+  /** 迷你窗口封面点击 → 请求主进程编排「展开至主窗口播放器」过渡 */
+  expandToMain: () => void
+  /** 主窗口订阅：迷你播放器展开触发的导航指令 */
+  onAppNavigate: (callback: (payload: { view: string; source?: string }) => void) => () => void
+  /** 迷你窗口订阅：卡片退场过渡参数（位移向量 + 时长） */
+  onMiniExpanding: (callback: (payload: { dx: number; dy: number; ms: number }) => void) => () => void
   /** 主窗口监听来自迷你窗口的播放控制 */
   onAudioControl: (callback: (action: string, value?: number) => void) => () => void
 

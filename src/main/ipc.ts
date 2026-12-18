@@ -9,7 +9,7 @@ import { ipcMain, dialog, BrowserWindow, app } from 'electron'
 import { existsSync, promises as fsPromises } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename } from 'path'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
-import { getTrayIconPath, warn, err, getBuildVersion } from './runtime'
+import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
 import { state } from './state'
 import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_HEIGHT_COLLAPSED } from './windows'
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
@@ -331,10 +331,13 @@ export function registerIPCHandlers(): void {
     // 渲染层仍在发广播）时静默跳过，避免对已销毁 Tray 调 setImage 产生噪音
     const tray = state.trayInstance
     if (!tray || (typeof tray.isDestroyed === 'function' && tray.isDestroyed())) return
-    // 播放态用专用播放图标；空闲态优先使用自定义品牌图标（安装后自定义），无则回落默认
+    // 播放态用专用播放图标；空闲态优先使用自定义品牌图标（安装后自定义），无则回落默认。
+    // getBranding() 只读一次并缓存结果（每次调用都会同步读盘 branding.json，
+    // 本处理器随播放/暂停切换高频触发，避免同一表达式内重复 IO）
+    const branding = getBranding()
     const icon = isPlaying && state.trayPlayingIconPath
       ? state.trayPlayingIconPath
-      : (getBranding().iconPath && existsSync(getBranding().iconPath!) ? getBranding().iconPath! : getTrayIconPath('icon.png'))
+      : (branding.iconPath && existsSync(branding.iconPath) ? branding.iconPath : getTrayIconPath('icon.png'))
     try {
       tray.setImage(icon)
     } catch (e2) {
@@ -655,5 +658,49 @@ export function registerIPCHandlers(): void {
     // seek/volume 需要有限数值，其余动作忽略 value
     const payload = Number.isFinite(value) ? value : undefined
     state.mainWindow?.webContents.send('audio-control', action, payload)
+  })
+
+  // ===== 迷你播放器封面点击 → 平滑展开至主窗口播放器 =====
+  //
+  // 编排时序（总时长 ≈ 250ms，点击无感知延迟）：
+  // 1. 立即上屏并聚焦主窗口（音频本就在主窗口播放，显隐/聚焦不中断播放、不重置状态）
+  // 2. 主窗口导航到播放页并展开底部播放栏（完整功能控件），内容淡入
+  // 3. 迷你卡片同步执行 GPU 合成退场过渡（向主窗口方向位移 + 缩小 + 淡出）——
+  //    用 CSS transform 而非 setBounds 步进，避免 OS 级窗口动画的撕裂与卡顿
+  // 4. 过渡结束后隐藏迷你窗口，并广播可见状态同步侧边栏镜像
+  const MINI_EXPAND_EXIT_MS = 220
+  const MINI_EXPAND_VECTOR_CLAMP = 600
+  ipcMain.on('mini:expand', () => {
+    const mini = state.miniWindow
+    const main = state.mainWindow
+    if (!mini || mini.isDestroyed() || !main || main.isDestroyed()) return
+    if (!mini.isVisible()) return
+
+    // 位移向量：迷你卡片中心 → 主窗口底部播放栏区域（跨显示器/任意布局均成立），
+    // 超远距离按 600px 钳制，避免卡片在多显示器场景横跨整个桌面
+    const [mx, my] = mini.getPosition()
+    const [mw, mh] = mini.getSize()
+    const mb = main.getBounds()
+    const dx = Math.max(-MINI_EXPAND_VECTOR_CLAMP, Math.min(MINI_EXPAND_VECTOR_CLAMP, mb.x + mb.width / 2 - (mx + mw / 2)))
+    const dy = Math.max(-MINI_EXPAND_VECTOR_CLAMP, Math.min(MINI_EXPAND_VECTOR_CLAMP, mb.y + mb.height - (my + mh)))
+
+    // 主窗口上屏（最小化先还原）并聚焦
+    if (main.isMinimized()) main.restore()
+    if (!main.isVisible()) main.show()
+    main.focus()
+
+    // 主窗口：导航到播放页 + 展开底部播放栏 + 内容淡入
+    safeSend(main.webContents, 'app:navigate', { view: 'player', source: 'mini-expand' })
+
+    // 迷你窗口：卡片退场过渡（渲染层 CSS transform 消费该向量）
+    safeSend(mini.webContents, 'mini:expanding', { dx, dy, ms: MINI_EXPAND_EXIT_MS })
+
+    // 过渡结束后隐藏迷你窗口并同步侧边栏镜像
+    setTimeout(() => {
+      if (state.miniWindow && !state.miniWindow.isDestroyed() && state.miniWindow.isVisible()) {
+        state.miniWindow.hide()
+        broadcastMiniWindowState()
+      }
+    }, MINI_EXPAND_EXIT_MS + 30)
   })
 }

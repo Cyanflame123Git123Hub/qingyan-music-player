@@ -87,6 +87,16 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       handleTrayOrShortcut(action, value)
     })
 
+    // 迷你播放器封面点击展开：主进程编排完成上屏/聚焦后发来导航指令。
+    // 切到播放页并展开底部播放栏（完整进度/切歌/音量控件）；播放状态由主窗口
+    // AudioService 持有，显隐与导航不中断播放、不重置进度。
+    const cleanupAppNavigate = window.electronAPI.onAppNavigate(({ view }) => {
+      if (useUIStore.getState().playerCollapsed) {
+        useUIStore.setState({ playerCollapsed: false })
+      }
+      navigate(view as ViewKey)
+    })
+
     // 迷你窗口可见状态权威同步（主进程为真相源）：
     // 1) 启动时主动问询一次，纠正持久化镜像与真实窗口的漂移
     // 2) 订阅后续广播（toggle/close/托盘/窗口销毁均触发），幂等纠正
@@ -161,6 +171,7 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       cleanupShortcut()
       cleanupNav()
       cleanupMiniControl()
+      cleanupAppNavigate()
       cleanupMiniVisible()
       cleanupOpenFiles()
       cleanupFsChanged()

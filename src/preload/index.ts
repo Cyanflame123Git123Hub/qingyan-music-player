@@ -60,6 +60,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** 迷你窗口 → 主窗口：转发播放控制（主进程校验动作白名单后转投主窗口执行） */
   sendAudioControl: (action: string, value?: number) =>
     ipcRenderer.send('mini:control', action, value),
+  /** 迷你窗口封面点击 → 请求主进程编排「展开至主窗口播放器」过渡 */
+  expandToMain: () => ipcRenderer.send('mini:expand'),
+  /** 主窗口订阅：迷你播放器展开触发的导航指令（view = 目标视图） */
+  onAppNavigate: (callback: (payload: { view: string; source?: string }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { view: string; source?: string }) => callback(payload)
+    ipcRenderer.on('app:navigate', handler)
+    return () => ipcRenderer.removeListener('app:navigate', handler)
+  },
+  /** 迷你窗口订阅：卡片退场过渡参数（向主窗口方向位移 + 缩放 + 淡出） */
+  onMiniExpanding: (callback: (payload: { dx: number; dy: number; ms: number }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { dx: number; dy: number; ms: number }) => callback(payload)
+    ipcRenderer.on('mini:expanding', handler)
+    return () => ipcRenderer.removeListener('mini:expanding', handler)
+  },
   /** 主窗口监听来自迷你窗口的播放控制 */
   onAudioControl: (callback: (action: string, value?: number) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, action: string, value?: number) => callback(action, value)
