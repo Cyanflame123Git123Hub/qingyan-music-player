@@ -183,12 +183,15 @@ export function createMiniWindow(): BrowserWindow {
       y: y + Math.round(height / 2),
     })
     const { x: workX, y: workY, width: workW, height: workH } = display.workArea
+    // 4px 呼吸 inset：窗口 20px 透明边距内的卡片阴影恰好触及屏幕边缘时视觉「贴边」，
+    // 夹紧时给 4px 余量，让卡片 + 阴影与屏幕边缘之间始终有可见空隙
+    const INSET = 4
     let clampedX = x
     let clampedY = y
-    if (x < workX) clampedX = workX
-    if (x + width > workX + workW) clampedX = workX + workW - width
-    if (y < workY) clampedY = workY
-    if (y + height > workY + workH) clampedY = workY + workH - height
+    if (x < workX + INSET) clampedX = workX + INSET
+    if (x + width > workX + workW - INSET) clampedX = workX + workW - INSET - width
+    if (y < workY + INSET) clampedY = workY + INSET
+    if (y + height > workY + workH - INSET) clampedY = workY + workH - INSET - height
     if (clampedX !== x || clampedY !== y) {
       target.setPosition(clampedX, clampedY)
     }

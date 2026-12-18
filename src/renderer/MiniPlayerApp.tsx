@@ -267,16 +267,40 @@ export function MiniPlayerApp() {
             </div>
           </div>
 
-          {/* 播放指示器 */}
-          <span style={{
-            fontSize: 'var(--fs-xs)',
-            color: isPlaying ? (isDragging ? 'var(--accent-soft)' : 'var(--accent)') : 'var(--text-muted)',
-            animation: isPlaying ? 'mp-pulse 1s infinite' : 'none',
-            flexShrink: 0,
-            marginLeft: 2,
-          }}>
-            <Icon name="Play" size="xs" style={{ color: isPlaying ? (isDragging ? 'var(--accent-soft)' : 'var(--accent)') : 'var(--text-muted)', flexShrink: 0, marginLeft: 2 }} />
-          </span>
+          {/* 播放/暂停按钮（标题栏常驻，收起态也可快速控制；原先是纯指示器“假按钮”，现真正可点） */}
+          <button
+            onClick={handlePlayPause}
+            title={isPlaying ? '暂停' : '播放'}
+            aria-label={isPlaying ? '暂停' : '播放'}
+            data-no-drag
+            style={{
+              width: 26,
+              height: 26,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 6,
+              background: 'none',
+              color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+              cursor: 'pointer',
+              flexShrink: 0,
+              padding: 0,
+              ...webkitNoDrag,
+            }}
+            onMouseEnter={(e) => {
+              const el = e.currentTarget as HTMLButtonElement
+              el.style.color = 'var(--accent)'
+              el.style.borderColor = 'var(--accent-glow)'
+            }}
+            onMouseLeave={(e) => {
+              const el = e.currentTarget as HTMLButtonElement
+              el.style.color = isPlaying ? 'var(--accent)' : 'var(--text-secondary)'
+              el.style.borderColor = 'var(--border-subtle)'
+            }}
+          >
+            <Icon name={isPlaying ? 'Pause' : 'Play'} size="xs" />
+          </button>
 
           {/* 窗口控制按钮（no-drag：否则点按 X 会被标题栏 drag 区吞掉） */}
           <div data-no-drag style={{ display: 'flex', gap: 2, flexShrink: 0, ...webkitNoDrag }}>
@@ -369,16 +393,15 @@ export function MiniPlayerApp() {
             >
               <Icon name="SkipForward" size="xs" />
             </button>
+            {/* 音量条并入播放按钮同一行（展开态紧凑内联版，不再独占全宽行） */}
+            <VolumeStrip
+              volume={volume}
+              isMuted={isMuted}
+              onVolumeChange={handleVolumeChange}
+              onToggleMute={handleToggleMute}
+              expanded={expanded}
+            />
           </div>
-
-          {/* 音量条 */}
-          <VolumeStrip
-            volume={volume}
-            isMuted={isMuted}
-            onVolumeChange={handleVolumeChange}
-            onToggleMute={handleToggleMute}
-            expanded={expanded}
-          />
         </div>
       </div>
     </>

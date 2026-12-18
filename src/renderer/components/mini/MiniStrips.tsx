@@ -146,6 +146,8 @@ export function VolumeStrip({ volume, isMuted, onVolumeChange, onToggleMute, exp
   const [hovered, setHovered] = useState(false)
   const [dragging, setDragging] = useState(false)
   const effectiveVol = isMuted ? 0 : volume
+  // 紧凑内联短滑块（与播放按钮同行用），取代原全宽独占行版本
+  const SLIDER_W = 64
 
   // 声明顺序：被 handlePointerDown 引用的函数需先声明（React Compiler 要求）
   const updateVolume = useCallback((e: React.PointerEvent) => {
@@ -180,14 +182,14 @@ export function VolumeStrip({ volume, isMuted, onVolumeChange, onToggleMute, exp
 
   return (
     <div style={{
-      padding: '0 12px 8px',
       display: 'flex',
       alignItems: 'center',
-      gap: 8,
+      gap: 6,
+      // 内联控件：由 MiniPlayerApp 塞进播放控制行（展开态显示）；
+      // 不再独占一行，避免小窗内音量条拖拽区过长
       opacity: expanded ? 1 : 0,
-      maxHeight: expanded ? 24 : 0,
-      overflow: 'hidden',
-      transition: 'opacity var(--transition-fast), max-height var(--transition-fast)',
+      transition: 'opacity var(--transition-fast)',
+      flexShrink: 0,
     }}>
       <button
         onClick={onToggleMute}
@@ -237,7 +239,7 @@ export function VolumeStrip({ volume, isMuted, onVolumeChange, onToggleMute, exp
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         style={{
-          flex: 1,
+          width: SLIDER_W,
           height: dragging ? 6 : 4,
           background: 'var(--glass-card)',
           borderRadius: 2,
@@ -245,6 +247,7 @@ export function VolumeStrip({ volume, isMuted, onVolumeChange, onToggleMute, exp
           position: 'relative',
           outline: 'none',
           transition: 'height var(--transition-fast)',
+          flexShrink: 0,
         }}
         onFocus={(e) => { e.currentTarget.style.outline = '2px solid var(--accent)'; e.currentTarget.style.outlineOffset = '2px' }}
         onBlur={(e) => { e.currentTarget.style.outline = 'none' }}
