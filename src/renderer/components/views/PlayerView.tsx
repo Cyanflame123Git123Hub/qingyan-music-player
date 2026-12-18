@@ -16,6 +16,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { formatDuration } from '@/utils/helpers'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
 import { SpectrumVisualizer } from './SpectrumVisualizer'
+import { PlayerStatsPanel } from './PlayerStatsPanel'
 import { Icon } from '@/components/Icon'
 
 // 封面图懒加载组件（IntersectionObserver）
@@ -169,6 +170,9 @@ export function PlayerView() {
           {filteredSongs.length} 首
         </span>
       </div>
+
+      {/* 双栏统计面板：最近 7 天播放 / 播放次数（各 10 首，次数可升/降序切换） */}
+      <PlayerStatsPanel />
 
       {/* 歌曲列表 */}
       <div

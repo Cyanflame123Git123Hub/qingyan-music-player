@@ -59,12 +59,23 @@ export const useDiaryStore = create<DiaryStore>()(
       recordPlayEnd: (song, listenSeconds) => {
         const date = todayKey()
         const seconds = Math.max(0, Math.round(listenSeconds))
+        const now = Date.now()
         set((s) => {
           const prev = s.dailyRecords[date]
           const songsMap = new Map<string, DiarySongRef>()
           for (const existing of prev?.songs ?? []) songsMap.set(existing.path, existing)
-          // 合并新歌曲（同 path 保留已有快照，避免标题被改名覆盖）
-          if (!songsMap.has(song.path)) songsMap.set(song.path, song)
+          // 合并新歌曲（同 path 保留已有快照，避免标题被改名覆盖）；
+          // playCount 按日累计（同日重播 +1），lastPlayedAt 刷新到本次（供最近播放排序）
+          const existing = songsMap.get(song.path)
+          if (existing) {
+            songsMap.set(song.path, {
+              ...existing,
+              playCount: (existing.playCount ?? 1) + 1,
+              lastPlayedAt: now,
+            })
+          } else {
+            songsMap.set(song.path, { ...song, playCount: 1, lastPlayedAt: now })
+          }
           const mergedSongs = Array.from(songsMap.values())
 
           const entry: DailyDiaryEntry = {
@@ -72,7 +83,7 @@ export const useDiaryStore = create<DiaryStore>()(
             playCount: (prev?.playCount ?? 0) + 1,
             totalListenSeconds: (prev?.totalListenSeconds ?? 0) + seconds,
             songs: mergedSongs.slice(0, SONGS_PER_DAY_LIMIT),
-            lastPlayedAt: Date.now(),
+            lastPlayedAt: now,
           }
           return {
             dailyRecords: { ...s.dailyRecords, [date]: entry },

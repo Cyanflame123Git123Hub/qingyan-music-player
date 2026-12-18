@@ -176,6 +176,10 @@ export interface DiarySongRef {
   artist: string
   album: string
   duration: number
+  /** 当日该歌曲播放次数（旧数据无此字段，按 1 兜底） */
+  playCount?: number
+  /** 该歌曲当日最后一次播放时间戳（旧数据无此字段，回退日记录的 lastPlayedAt） */
+  lastPlayedAt?: number
 }
 
 /** 每日自动听歌记录（按本地日期聚合） */
