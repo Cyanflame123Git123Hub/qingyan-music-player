@@ -14,7 +14,7 @@
  * - 统计：DiaryStatsPanel 独立订阅
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useDiaryStore, todayKey } from '@/stores/diaryStore'
 import { formatDuration } from '@/utils/helpers'
@@ -132,19 +132,205 @@ function PostCard({ post, onDelete }: { post: DiaryPost; onDelete: (id: string) 
   )
 }
 
-/** 发布灵感编辑器 */
+/** 发布确认模态（居中小窗）：内容预览 + 确认发布 / 取消关闭。
+ *  淡入用 keyframes、淡出用 transition（closing 态），遮罩点击 / ESC 均可关闭；
+ *  发布请求进行中显示加载态并禁用重复提交。 */
+function PublishConfirmModal({ content, mood, publishing, onConfirm, onClose }: {
+  content: string
+  mood: string | null
+  publishing: boolean
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  /** 淡出中：先播 160ms 退出过渡再真正卸载，避免突兀消失 */
+  const [closing, setClosing] = useState(false)
+  const requestClose = () => {
+    if (publishing || closing) return
+    setClosing(true)
+    setTimeout(onClose, 160)
+  }
+
+  // ESC 快速关闭（发布中不响应，防误关丢状态）
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') requestClose()
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  // requestClose 闭包随渲染变化，但仅用到 publishing/closing 与 onClose（稳定 props）
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publishing, closing, onClose])
+
+  return (
+    <>
+      <style>{`
+        @keyframes pv-overlay-in { from { opacity: 0 } to { opacity: 1 } }
+        @keyframes pv-panel-in  { from { opacity: 0; transform: translate(-50%, -50%) scale(0.94) }
+                                  to   { opacity: 1; transform: translate(-50%, -50%) scale(1) } }
+      `}</style>
+      {/* 遮罩：点击空白区关闭 */}
+      <div
+        onClick={requestClose}
+        style={{
+          position: 'fixed', inset: 0, zIndex: 1500,
+          background: 'var(--scrim)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)',
+          opacity: closing ? 0 : 1,
+          transition: 'opacity 160ms ease',
+          animation: 'pv-overlay-in 180ms ease',
+        }}
+      />
+      {/* 居中面板 */}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="确认发布灵感"
+        style={{
+          position: 'fixed', top: '50%', left: '50%', zIndex: 1501,
+          width: 'min(520px, 92vw)', maxHeight: '80vh', overflowY: 'auto',
+          transform: 'translate(-50%, -50%)',
+          background: 'var(--glass-panel)', backdropFilter: 'blur(var(--blur-lg))', WebkitBackdropFilter: 'blur(var(--blur-lg))',
+          border: '1px solid var(--border-glass)', borderRadius: 14,
+          boxShadow: 'var(--shadow-glass-lg)',
+          padding: 18,
+          opacity: closing ? 0 : 1,
+          transition: 'opacity 160ms ease, transform 160ms ease',
+          animation: 'pv-panel-in 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+          <Icon name="Send" size="sm" style={{ color: 'var(--accent)' }} />
+          <span style={{ fontSize: 'var(--fs-lg)', fontWeight: 600, color: 'var(--text-primary)' }}>发布灵感</span>
+          <button
+            onClick={requestClose}
+            aria-label="关闭"
+            title="关闭（Esc）"
+            style={{
+              marginLeft: 'auto', background: 'none', border: 'none', cursor: 'pointer',
+              color: 'var(--text-muted)', padding: 4, borderRadius: 6, lineHeight: 1, display: 'flex',
+            }}
+            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-primary)' }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)' }}
+          >
+            <Icon name="X" size="sm" />
+          </button>
+        </div>
+
+        {/* 内容预览 */}
+        <div style={{
+          padding: '10px 12px', borderRadius: 8, background: 'var(--glass-base)',
+          border: '1px solid var(--border-subtle)', marginBottom: 8,
+        }}>
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>即将发布的内容</div>
+          <div style={{
+            fontSize: 'var(--fs-sm)', color: 'var(--text-primary)', lineHeight: 1.7,
+            whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 200, overflowY: 'auto',
+          }}>
+            {content.trim()}
+          </div>
+        </div>
+        {mood && (
+          <div style={{ marginBottom: 14 }}>
+            <span style={{
+              fontSize: 'var(--fs-xs)', padding: '3px 10px', borderRadius: 12,
+              border: '1px solid var(--accent)', background: 'var(--accent-light)', color: 'var(--accent)',
+            }}>
+              心情：{mood}
+            </span>
+          </div>
+        )}
+
+        {/* 操作区 */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button
+            onClick={requestClose}
+            disabled={publishing}
+            className="glass-btn glass-btn--sm"
+          >
+            取消
+          </button>
+          <button
+            onClick={onConfirm}
+            disabled={publishing}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              padding: '7px 18px', borderRadius: 8, border: 'none',
+              background: 'var(--accent)', color: 'var(--text-on-accent)',
+              fontSize: 'var(--fs-sm)', fontWeight: 600, cursor: publishing ? 'not-allowed' : 'pointer',
+              opacity: publishing ? 0.7 : 1, transition: 'opacity var(--transition-fast)',
+            }}
+          >
+            {publishing ? (
+              <>
+                <span style={{
+                  width: 12, height: 12, borderRadius: '50%', display: 'block',
+                  border: '2px solid var(--border-subtle)', borderTopColor: 'var(--text-on-accent)',
+                  animation: 'pv-spin 0.8s linear infinite',
+                }} />
+                发布中…
+              </>
+            ) : (
+              <>
+                <Icon name="Check" size="xs" /> 确认发布
+              </>
+            )}
+          </button>
+        </div>
+        <style>{`@keyframes pv-spin { to { transform: rotate(360deg) } }`}</style>
+      </div>
+    </>
+  )
+}
+
+/** 发布灵感编辑器：点击「发布」→ 校验 → 弹出确认模态 → 确认后实际发布 */
 function PostComposer() {
   const publishPost = useDiaryStore((s) => s.publishPost)
   const [content, setContent] = useState('')
   const [mood, setMood] = useState<string | null>(null)
+  /** 确认模态开关 */
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  /** 发布请求进行中（模态内加载态 + 禁用重复提交） */
+  const [publishing, setPublishing] = useState(false)
+  /** 校验失败提示（不满足发布条件时不弹窗，就地提示） */
+  const [composerError, setComposerError] = useState<string | null>(null)
+  /** 发布成功提示（模态关闭后就地展示，列表由 store 驱动自动更新） */
+  const [publishedMsg, setPublishedMsg] = useState<string | null>(null)
 
   const canPublish = content.trim().length > 0
 
-  const handlePublish = () => {
-    if (!canPublish) return
-    publishPost(content, mood ?? undefined)
-    setContent('')
-    setMood(null)
+  // 提示自动清除（校验失败 / 发布成功共用 2s 生命周期）
+  useEffect(() => {
+    if (!composerError && !publishedMsg) return
+    const id = setTimeout(() => { setComposerError(null); setPublishedMsg(null) }, 2000)
+    return () => clearTimeout(id)
+  }, [composerError, publishedMsg])
+
+  /** 点击「发布」：先完成内容合法性检查，不通过就地提示且不弹窗 */
+  const handlePublishClick = () => {
+    if (publishing) return
+    if (!canPublish) {
+      setPublishedMsg(null)
+      setComposerError('请先输入灵感内容再发布')
+      return
+    }
+    setComposerError(null)
+    setConfirmOpen(true)
+  }
+
+  /** 模态内确认发布：加载态 → 实际发布 → 清空编辑器 → 关窗 + 成功提示（列表自动更新） */
+  const handleConfirmPublish = () => {
+    if (publishing) return
+    setPublishing(true)
+    // publishPost 为同步 store 写入；包一层短延迟让加载态至少可见一帧，
+    // 同时请求期间禁用确认/取消与 ESC，杜绝重复提交
+    setTimeout(() => {
+      publishPost(content, mood ?? undefined)
+      setPublishing(false)
+      setConfirmOpen(false)
+      setContent('')
+      setMood(null)
+      setPublishedMsg('发布成功')
+    }, 250)
   }
 
   return (
@@ -162,6 +348,22 @@ function PostComposer() {
       }}
     >
       <div style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>写点什么…</div>
+      {/* 校验失败 / 发布成功提示条（就地，不弹窗） */}
+      {(composerError || publishedMsg) && (
+        <div
+          role="status"
+          style={{
+            display: 'flex', alignItems: 'center', gap: 6,
+            padding: '6px 10px', borderRadius: 8, fontSize: 'var(--fs-xs)',
+            background: composerError ? 'var(--danger-bg, var(--glass-base))' : 'var(--accent-light)',
+            border: `1px solid ${composerError ? 'var(--danger-border, var(--border-subtle))' : 'var(--border-accent)'}`,
+            color: composerError ? 'var(--danger, var(--text-secondary))' : 'var(--accent)',
+          }}
+        >
+          <Icon name={composerError ? 'AlertTriangle' : 'CheckCircle2'} size="xs" style={{ flexShrink: 0 }} />
+          {composerError ?? publishedMsg}
+        </div>
+      )}
       <textarea
         value={content}
         onChange={(e) => setContent(e.target.value)}
@@ -207,7 +409,7 @@ function PostComposer() {
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <button
-          onClick={handlePublish}
+          onClick={handlePublishClick}
           disabled={!canPublish}
           style={{
             display: 'flex',
@@ -227,6 +429,17 @@ function PostComposer() {
           <Icon name="Send" size="xs" /> 发布
         </button>
       </div>
+
+      {/* 确认发布模态 */}
+      {confirmOpen && (
+        <PublishConfirmModal
+          content={content}
+          mood={mood}
+          publishing={publishing}
+          onConfirm={handleConfirmPublish}
+          onClose={() => setConfirmOpen(false)}
+        />
+      )}
     </div>
   )
 }
