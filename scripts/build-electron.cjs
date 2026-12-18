@@ -124,6 +124,31 @@ if (buildTarget === 'portable') {
 } else if (buildTarget === 'dir') {
   extraBuilderArgs = ' --dir'
 }
+
+// 安装前可选自定义：--app-name="自定义名称" --app-icon=path\to\icon.ico
+// 通过 --config.productName / --config.icon 注入本次构建（不改动 package.json），
+// 产出的安装器/应用即以自定义名称与图标安装。名称会成为安装目录、快捷方式与
+// 任务栏名；图标需为 ≥256x256 的 .ico。仅校验存在性，规格问题由 electron-builder 报错。
+const args = process.argv.slice(2)
+const appNameArg = args.find((a) => a.startsWith('--app-name='))
+const appIconArg = args.find((a) => a.startsWith('--app-icon='))
+if (appNameArg) {
+  const customName = appNameArg.split('=').slice(1).join('=').trim()
+  if (customName) {
+    extraBuilderArgs += ` --config.productName="${customName}"`
+    console.log(`\n🏷️  自定义应用名（安装前）: ${customName}`)
+  }
+}
+if (appIconArg) {
+  const iconPath = path.resolve(projectRoot, appIconArg.split('=').slice(1).join('='))
+  if (fs.existsSync(iconPath)) {
+    extraBuilderArgs += ` --config.icon="${iconPath}"`
+    console.log(`\n🏷️  自定义应用图标（安装前）: ${iconPath}`)
+  } else {
+    console.error(`\n✗ 自定义图标不存在，忽略: ${iconPath}`)
+    process.exitCode = 1
+  }
+}
 const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
 const outputDir =
   buildTarget === 'portable' ? 'build-portable'

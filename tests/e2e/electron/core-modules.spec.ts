@@ -183,8 +183,10 @@ test.describe('核心模块功能', () => {
 
     await expect(mainPage.getByRole('region', { name: '播放控制' })).toBeVisible()
 
-    // 折叠/展开切换按钮是播放栏的直接子按钮（标题/aria-label 会随状态翻转）
-    const toggle = mainPage.locator('footer.unified-player-bar > button')
+    // 折叠/展开切换按钮内联在控件行末尾（标题/aria-label 会随状态翻转）
+    const toggle = mainPage
+      .locator('footer.unified-player-bar')
+      .getByRole('button', { name: /展开播放栏|折叠播放栏/ })
     await expect(toggle).toBeVisible()
 
     const before = await toggle.getAttribute('aria-label')

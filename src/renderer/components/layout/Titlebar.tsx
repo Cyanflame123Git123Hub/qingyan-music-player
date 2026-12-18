@@ -3,6 +3,7 @@
  * 统一使用 SVG 图标替代 Unicode 字符，修复硬编码颜色。
  */
 
+import { useEffect, useState } from 'react'
 import { Icon, type IconName } from '@/components/Icon'
 
 /** Electron 无边框窗口拖拽区域样式（React.CSSProperties 未声明 -webkit-app-region） */
@@ -13,6 +14,16 @@ const _webkitDrag: DragStyle = { WebkitAppRegion: 'drag' }
 const _webkitNoDrag: DragStyle = { WebkitAppRegion: 'no-drag' }
 
 export function Titlebar() {
+  // 应用名：品牌自定义优先（安装后可在设置里改），未获取到时回落默认名
+  const [appName, setAppName] = useState('青焰音乐日记')
+  useEffect(() => {
+    let cancelled = false
+    void window.electronAPI?.getAppInfo?.()?.then((info) => {
+      if (!cancelled && info?.name) setAppName(info.name)
+    })?.catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
   return (
     <div
       className="titlebar"
@@ -36,7 +47,7 @@ export function Titlebar() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, ..._webkitDrag }}>
         <Icon name="Music" size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
         <span style={{ fontSize: 'var(--fs-md)', color: 'var(--text-secondary)', fontWeight: 500 }}>
-          青焰音乐日记
+          {appName}
         </span>
       </div>
 

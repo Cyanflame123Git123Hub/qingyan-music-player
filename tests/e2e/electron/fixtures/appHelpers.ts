@@ -76,7 +76,10 @@ export function controlButton(page: Page, label: string) {
 
 /** 确保播放栏处于展开态（展开态才渲染音量滑块与完整控制按钮组） */
 export async function ensureExpandedPlayerBar(page: Page): Promise<void> {
-  const toggle = page.locator('footer.unified-player-bar > button').first()
+  // 折叠/展开按钮内联在控件行末尾（不再是 footer 直接子按钮），按 aria-label 定位
+  const toggle = page
+    .locator('footer.unified-player-bar')
+    .getByRole('button', { name: /展开播放栏|折叠播放栏/ })
   const label = await toggle.getAttribute('aria-label')
   if (label === '展开播放栏') await toggle.click()
   await expect(toggle).toHaveAttribute('aria-label', '折叠播放栏')

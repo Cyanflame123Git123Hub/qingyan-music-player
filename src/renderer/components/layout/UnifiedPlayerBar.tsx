@@ -202,48 +202,44 @@ export function UnifiedPlayerBar() {
           )
         ) : null}
 
-        {/* 右侧：音量 */}
+        {/* 右侧：音量 + 展开/折叠切换（内联在控件行末尾，双态垂直居中，不再悬浮重叠） */}
         {playerCollapsed ? (
           <CollapsedVolume volume={volume} isMuted={isMuted} onToggleMute={toggleMute} />
         ) : (
           <UpbVolume volume={volume} isMuted={isMuted} onVolumeChange={setVolume} onToggleMute={toggleMute} />
         )}
+
+        {/* 展开/折叠切换按钮：内联跟随音量之后，随行居中，位置恒定不错乱 */}
+        <button
+          onClick={togglePlayerCollapsed}
+          title={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
+          aria-label={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
+          style={{
+            flexShrink: 0,
+            width: TOGGLE_SIZE,
+            height: TOGGLE_SIZE,
+            background: 'var(--glass-subtle)',
+            border: '1px solid var(--border-glass)',
+            borderRadius: 5,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: 'var(--text-muted)',
+            transition: 'background var(--transition-fast), color var(--transition-fast)',
+            padding: 0,
+          }}
+          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-primary)' }}
+          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-subtle)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)' }}
+        >
+          <Icon name={playerCollapsed ? 'ChevronUp' : 'ChevronDown'} size="sm" />
+        </button>
       </div>
 
       {/* 折叠态细进度条 */}
       {currentSong && playerCollapsed && (
         <CollapsedProgressbar currentTime={currentTime} duration={duration} onSeek={seek} />
       )}
-
-      {/* ── 展开/折叠切换按钮 ── */}
-      <button
-        onClick={togglePlayerCollapsed}
-        title={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
-        aria-label={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
-        style={{
-          position: 'absolute',
-          // 折叠态贴底、展开态贴顶，均距边缘 2px（footer 有 overflow:hidden，越界部分会被裁掉）
-          bottom: playerCollapsed ? 2 : EXPANDED_H - TOGGLE_SIZE - 2,
-          right: 10,
-          width: TOGGLE_SIZE,
-          height: TOGGLE_SIZE,
-          background: 'var(--glass-subtle)',
-          border: '1px solid var(--border-glass)',
-          borderRadius: 5,
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--text-muted)',
-          transition: 'bottom var(--transition-normal), background var(--transition-fast), color var(--transition-fast)',
-          zIndex: 102,
-          padding: 0,
-        }}
-        onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-primary)' }}
-        onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-subtle)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)' }}
-      >
-        <Icon name={playerCollapsed ? 'ChevronUp' : 'ChevronDown'} size="sm" />
-      </button>
 
       {/* ── 播放列表边界反馈 Toast（相对卡片定位，悬浮于卡片上方） ── */}
       {edgeFeedback && (

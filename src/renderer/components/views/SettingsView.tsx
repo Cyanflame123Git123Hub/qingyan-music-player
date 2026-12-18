@@ -82,6 +82,50 @@ export function SettingsView() {
     }
   }, [])
 
+  // ===== 品牌自定义（安装后）：应用名 / 图标 / 快捷方式 =====
+  const [branding, setBrandingState] = React.useState<{ appName?: string; iconPath?: string } | null>(null)
+  const [brandNameDraft, setBrandNameDraft] = React.useState('')
+  const [brandMsg, setBrandMsg] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    let cancelled = false
+    void window.electronAPI?.getBranding?.()?.then((b) => {
+      if (cancelled) return
+      setBrandingState(b)
+      setBrandNameDraft(b.appName ?? '')
+    })?.catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
+  const refreshAppInfo = () => {
+    void window.electronAPI?.getAppInfo?.()?.then((info) => setAppInfo(info))?.catch(() => {})
+  }
+
+  const handleSaveBrandName = async () => {
+    setBrandMsg(null)
+    const res = await window.electronAPI.setBranding({ appName: brandNameDraft.trim() || null })
+    setBrandingState(res)
+    setBrandMsg(res.error ?? `已保存：应用名与桌面/开始菜单快捷方式已更新`)
+    refreshAppInfo()
+  }
+
+  const handlePickBrandIcon = async () => {
+    setBrandMsg(null)
+    const paths = await window.electronAPI.openFiles(undefined, { '图标': ['ico', 'png'] })
+    if (paths.length === 0) return
+    const res = await window.electronAPI.setBranding({ iconPath: paths[0] })
+    setBrandingState(res)
+    setBrandMsg(res.error ?? '图标已更新：托盘与任务栏即时生效；桌面/开始菜单快捷方式图标已同步')
+  }
+
+  const handleResetBranding = async () => {
+    setBrandMsg(null)
+    const res = await window.electronAPI.resetBranding()
+    setBrandingState(res)
+    setBrandNameDraft('')
+    setBrandMsg('已恢复默认名称与图标，快捷方式已还原')
+    refreshAppInfo()
+  }
+
   const handleRunCleanup = async (trigger: CleanupTrigger = 'manual') => {
     setGovMsg(null)
     const report = await runGovCleanup(trigger)
@@ -1101,24 +1145,98 @@ export function SettingsView() {
         </div>
       ),
     },
+    {
+      // 品牌自定义（安装后）：名称 / 图标 / 快捷方式即时生效
+      title: '应用品牌',
+      content: (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input
+              value={brandNameDraft}
+              onChange={(e) => setBrandNameDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void handleSaveBrandName() }}
+              placeholder="自定义应用名（留空恢复默认）"
+              maxLength={60}
+              style={{
+                flex: 1, minWidth: 0, background: 'var(--glass-strong)',
+                border: '1px solid var(--border-subtle)', borderRadius: 8,
+                padding: '7px 10px', color: 'var(--text-primary)', fontSize: 'var(--fs-md)', outline: 'none',
+              }}
+            />
+            <button
+              onClick={() => void handleSaveBrandName()}
+              style={{
+                background: 'var(--accent)', border: 'none', color: 'var(--text-on-accent)',
+                borderRadius: 8, padding: '7px 16px', fontSize: 'var(--fs-md)',
+                fontWeight: 600, cursor: 'pointer', flexShrink: 0,
+              }}
+            >
+              保存名称
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button onClick={() => void handlePickBrandIcon()} style={addBtn}>
+              选择自定义图标（.ico / .png）
+            </button>
+            <button onClick={() => void handleResetBranding()} style={addBtn}>
+              恢复默认
+            </button>
+          </div>
+
+          {branding?.iconPath && (
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              当前自定义图标已生效（托盘 / 任务栏即时应用）
+            </div>
+          )}
+
+          {brandMsg && (
+            <div style={{ fontSize: 'var(--fs-xs)', color: brandMsg.includes('失败') || brandMsg.includes('仅支持') || brandMsg.includes('过长') ? 'var(--danger)' : 'var(--accent)' }}>
+              {brandMsg}
+            </div>
+          )}
+
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+            · 名称生效范围：标题栏、托盘提示、桌面与开始菜单快捷方式（改名时旧快捷方式自动清理）<br />
+            · 安装前自定义：构建时传 --app-name="名称" --app-icon=图标.ico（详见构建脚本）<br />
+            · 恢复默认后快捷方式同步还原为「青焰音乐日记」
+          </div>
+        </div>
+      ),
+    },
   ]
 
   return (
-    <div style={{ height: '100%', maxWidth: 640, paddingBottom: 'var(--player-bar-height)' }}>
+    <div style={{ height: '100%', maxWidth: 1040, paddingBottom: 'var(--player-bar-height)' }}>
       <h2 style={{ marginBottom: 24 }}>设置</h2>
-      {sections.map((section) => (
-        <section key={section.title} style={{ marginBottom: 24 }}>
-          <h3 style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 12 }}>
-            {section.title}
-          </h3>
-          <div style={{ padding: '12px 16px', background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
-            {section.content}
-          </div>
-        </section>
-      ))}
+      {/* 双栏网格：长内容（外观/播放设置/数据治理/数据维护）独占整行，短内容双栏并排 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(480px, 1fr))', gap: '0 24px', alignItems: 'start' }}>
+        {sections.map((section) => {
+          const isLong = LONG_SECTION_TITLES.has(section.title)
+          return (
+            <section
+              key={section.title}
+              style={{
+                marginBottom: 24,
+                gridColumn: isLong ? '1 / -1' : undefined,
+              }}
+            >
+              <h3 style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 12 }}>
+                {section.title}
+              </h3>
+              <div style={{ padding: '12px 16px', background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+                {section.content}
+              </div>
+            </section>
+          )
+        })}
+      </div>
     </div>
   )
 }
+
+/** 长内容区块独占整行；其余区块进入双栏并排 */
+const LONG_SECTION_TITLES = new Set(['外观', '播放设置', '数据治理', '数据维护'])
 
 const folderStyle: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 8,

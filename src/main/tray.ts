@@ -7,6 +7,7 @@
 import { app, Menu, Tray } from 'electron'
 import { existsSync } from 'fs'
 import { getTrayIconPath, log, warn, err, safeSend } from './runtime'
+import { getBranding, getEffectiveAppName } from './branding'
 import { state } from './state'
 import { createMiniWindow, broadcastMiniWindowState } from './windows'
 
@@ -27,7 +28,11 @@ function liveMainWindow() {
 
 export function createTray(): Tray | null {
   try {
-    const trayIconPath = getTrayIconPath('icon.png')
+    // 空闲态优先使用自定义品牌图标（安装后自定义），播放态仍用专用播放图标
+    const brandingIcon = getBranding().iconPath
+    const trayIconPath = brandingIcon && existsSync(brandingIcon)
+      ? brandingIcon
+      : getTrayIconPath('icon.png')
     const playingIconPath = getTrayIconPath('icon-playing.png')
     log('[Main] Tray icon path:', trayIconPath)
     log('[Main] Icon exists:', existsSync(trayIconPath))
@@ -79,7 +84,8 @@ export function createTray(): Tray | null {
     ])
 
     state.trayInstance = new Tray(trayIconPath)
-    state.trayInstance.setToolTip('青焰音乐日记')
+    // 托盘 tooltip 跟随品牌名（未自定义 = 默认「青焰音乐日记」）
+    state.trayInstance.setToolTip(getEffectiveAppName())
     state.trayInstance.setContextMenu(trayMenu)
     state.trayPlayingIconPath = playingIconPath
 

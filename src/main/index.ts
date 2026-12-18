@@ -21,6 +21,7 @@ import { isDev, log, warn, err, safeSend } from './runtime'
 import { state } from './state'
 import { createMainWindow } from './windows'
 import { createTray } from './tray'
+import { applyBrandingAtStartup } from './branding'
 import { registerIPCHandlers } from './ipc'
 import { audioFilesFromCommandLine, createOpenFileQueue } from './open-files'
 import { stopFsWatcher } from './fs-watcher'
@@ -147,6 +148,8 @@ app.whenReady().then(async () => {
   win.webContents.once('did-finish-load', () => openFileQueue.markReady())
   // 冷启动文件关联：Windows/Linux 通过 argv 传入（macOS 走 open-file 事件）
   handleOpenFiles(audioFilesFromCommandLine(process.argv))
+  // 应用持久化品牌（自定义名称/图标）：应用到托盘与窗口图标
+  applyBrandingAtStartup()
   createTray()
   registerIPCHandlers()
   setupAutoUpdater()
