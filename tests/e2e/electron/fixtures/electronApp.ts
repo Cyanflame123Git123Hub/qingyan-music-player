@@ -18,6 +18,11 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdirSync, rmSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
+import {
+  MINI_WIN_WIDTH as SHARED_MINI_WIN_WIDTH,
+  MINI_WIN_HEIGHT_COLLAPSED as SHARED_MINI_WIN_HEIGHT_COLLAPSED,
+  MINI_WIN_HEIGHT_EXPANDED as SHARED_MINI_WIN_HEIGHT_EXPANDED,
+} from '../../../../src/shared/miniGeometry'
 
 /** 仓库根目录（tests/e2e/electron/fixtures → 上溯四层） */
 export const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
@@ -26,10 +31,10 @@ export const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..
 export const MAIN_PAGE_MARKER = 'index.html'
 export const MINI_PAGE_MARKER = 'mini.html'
 
-/** 迷你窗口几何（与 src/main/windows.ts 的常量保持一致，用于断言） */
-export const MINI_WIN_WIDTH = 360
-export const MINI_WIN_HEIGHT_COLLAPSED = 96
-export const MINI_WIN_HEIGHT_EXPANDED = 150
+/** 迷你窗口几何（单一真源 src/shared/miniGeometry.ts；electron-free 模块可在 node 侧导入） */
+export const MINI_WIN_WIDTH = SHARED_MINI_WIN_WIDTH
+export const MINI_WIN_HEIGHT_COLLAPSED = SHARED_MINI_WIN_HEIGHT_COLLAPSED
+export const MINI_WIN_HEIGHT_EXPANDED = SHARED_MINI_WIN_HEIGHT_EXPANDED
 
 /** 单条音频状态广播的强类型快照（主/迷你窗口共用同一广播结构） */
 export interface AudioStateSnapshot {

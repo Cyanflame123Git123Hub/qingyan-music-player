@@ -63,7 +63,7 @@ class MiniErrorBoundary extends React.Component<{ children: React.ReactNode }, {
     if (this.state.hasError) {
       return (
         <div style={{
-          position: 'fixed', bottom: 20, right: 20, width: 320, height: 56,
+          position: 'fixed', bottom: 20, right: 20, width: 320, height: 38,
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
           gap: 4, borderRadius: 14, background: 'var(--glass-strong, #1a1a2e)',
           border: '1px solid var(--border-subtle, #333)',

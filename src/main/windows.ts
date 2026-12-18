@@ -8,7 +8,13 @@ import { app, BrowserWindow, screen } from 'electron'
 import { existsSync, promises as fsPromises } from 'fs'
 import { join } from 'path'
 import { MAIN_DIR, getHTMLPath, getTaskbarIconPath, isDev, log, warn, err, safeSend } from './runtime'
+import { getEffectiveAppName } from './branding'
 import { state } from './state'
+import {
+  MINI_WIN_WIDTH as SHARED_MINI_WIN_WIDTH,
+  MINI_WIN_HEIGHT_COLLAPSED as SHARED_MINI_WIN_HEIGHT_COLLAPSED,
+  MINI_WIN_HEIGHT_EXPANDED as SHARED_MINI_WIN_HEIGHT_EXPANDED,
+} from '../shared/miniGeometry'
 
 /**
  * S-10: 导航加固
@@ -41,6 +47,10 @@ export function createMainWindow(): BrowserWindow {
     },
   })
   state.mainWindow = win
+
+  // 主窗口 OS 层标题跟随自定义品牌名（页面内 Titlebar 同名；applyBranding 在
+  // 品牌变更/清除时同步 setTitle，这里补启动即生效的第一帧）
+  win.setTitle(getEffectiveAppName())
 
   hardenNavigation(win)
 
@@ -87,14 +97,15 @@ async function getSavedMiniPos(): Promise<{ x: number; y: number } | null> {
 }
 
 /**
- * 迷你窗口尺寸
+ * 迷你窗口尺寸（单一真源见 src/shared/miniGeometry.ts）
  *
- * 播放器本体（320x56 / 320x110）四周各留 20px 透明边距用于渲染阴影与光晕，
- * 因此窗口需按展开态动态调整高度，否则展开时标题行会被窗口裁掉。
+ * 播放器本体（320×38 收起 / 320×90 展开）四周各留 20px 透明边距用于渲染阴影
+ * 与光晕，因此窗口需按展开态动态调整高度，否则展开时标题行会被窗口裁掉。
+ * 高度构成与底部空白消除口径见 miniGeometry.ts 顶部注释。
  */
-export const MINI_WIN_WIDTH = 360
-export const MINI_WIN_HEIGHT_COLLAPSED = 96
-export const MINI_WIN_HEIGHT_EXPANDED = 150
+export const MINI_WIN_WIDTH = SHARED_MINI_WIN_WIDTH
+export const MINI_WIN_HEIGHT_COLLAPSED = SHARED_MINI_WIN_HEIGHT_COLLAPSED
+export const MINI_WIN_HEIGHT_EXPANDED = SHARED_MINI_WIN_HEIGHT_EXPANDED
 
 /**
  * 按展开/收起切换迷你窗口高度

@@ -24,6 +24,12 @@ import { ProgressStrip, VolumeStrip } from '@/components/mini/MiniStrips'
 import { MiniDragOverlay } from '@/components/mini/MiniDragOverlay'
 import { useMiniWindowDrag } from '@/hooks/useMiniWindowDrag'
 import { useMiniAudioSync } from '@/hooks/useMiniAudioSync'
+import {
+  MINI_CARD_WIDTH,
+  MINI_CARD_H_COLLAPSED,
+  MINI_CARD_H_EXPANDED,
+  MINI_MARGIN,
+} from '../shared/miniGeometry'
 
 // ─── 原生拖拽区样式（Electron -webkit-app-region）────────────────────
 // 标题栏 / 外层为 drag 区（可移动窗口）；交互控件必须标 no-drag，
@@ -169,10 +175,11 @@ export function MiniPlayerApp() {
         onMouseLeave={handleMouseLeave}
         style={{
           position: 'fixed',
-          bottom: 20,
-          right: 20,
-          width: 320,
-          height: expanded ? 110 : 56,
+          bottom: MINI_MARGIN,
+          right: MINI_MARGIN,
+          width: MINI_CARD_WIDTH,
+          // 收起 38 = 标题栏（内容区归零，消除底部空白）；展开 102 = 标题栏+进度条+控件行
+          height: expanded ? MINI_CARD_H_EXPANDED : MINI_CARD_H_COLLAPSED,
           // 拖拽时缩小，正常时恢复；退场时向主窗口方向位移 + 缩小 + 淡出（优先级最高）
           transform: exiting
             ? `translate(${exitVector?.dx ?? 0}px, ${exitVector?.dy ?? 0}px) scale(0.82)`
@@ -195,7 +202,7 @@ export function MiniPlayerApp() {
           }`,
           borderRadius: 14,
           // 阴影明显增强（浮起感）。
-          // 窗口四周仅 20px 透明边距（360-320 / 96-56 / 150-110），scrim 阴影的
+          // 窗口四周仅 20px 透明边距（360-320 / 78-38 / 130-90），scrim 阴影的
           // 垂直下扩 = offset + blur，超过 20px 会在窗口边被截断。三态均压进 20px 内：
           //   收起 3+14=17px / 展开 4+16=20px / 拖拽 4+16=20px（原 28/48/72px）
           // 拖拽态的浮起感改由 accent 光晕承担（0 0 14px ≤ 20px 边距），不靠放大 scrim。

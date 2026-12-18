@@ -7,6 +7,12 @@
 
 import type { Song } from '@/types'
 import { Icon } from '@/components/Icon'
+import {
+  MINI_CARD_WIDTH,
+  MINI_CARD_H_COLLAPSED,
+  MINI_CARD_H_EXPANDED,
+  MINI_MARGIN,
+} from '../../../shared/miniGeometry'
 
 interface MiniDragOverlayProps {
   isDragging: boolean
@@ -21,17 +27,17 @@ export function MiniDragOverlay({ isDragging, dragMousePos, expanded, ripples, c
   return (
     <>
       {/* ── 幽灵占位（拖拽时在原位置显示轮廓） ── */}
-      {/* 定位用播放器实际 CSS 位置（bottom:20, right:20, 320×56/110），
+      {/* 定位用播放器实际 CSS 位置（miniGeometry 常量），
           而非鼠标按下坐标 dragOrigin——后者在鼠标点标题栏边缘时会让幽灵偏离原位 */}
       {isDragging && (
         <div
           data-no-drag
           style={{
             position: 'fixed',
-            bottom: 20,
-            right: 20,
-            width: 320,
-            height: expanded ? 110 : 56,
+            bottom: MINI_MARGIN,
+            right: MINI_MARGIN,
+            width: MINI_CARD_WIDTH,
+            height: expanded ? MINI_CARD_H_EXPANDED : MINI_CARD_H_COLLAPSED,
             border: '1.5px dashed var(--accent-glow)',
             borderRadius: 14,
             background: 'var(--glass-base)',

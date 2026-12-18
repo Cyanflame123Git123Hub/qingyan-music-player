@@ -56,7 +56,7 @@ test.describe('迷你窗口', () => {
       .toBe(MINI_WIN_HEIGHT_COLLAPSED)
     const collapsed = await readWindowInfo(electronApp, MINI_PAGE_MARKER)
 
-    // 「底边不动、向上生长」：窗口上移 (150-96)px，底边屏幕位置不变（容许 1px 取整误差）
+    // 「底边不动、向上生长」：窗口上移 (130-78)px，底边屏幕位置不变（容许 1px 取整误差）
     expect(expanded).not.toBeNull()
     expect(collapsed).not.toBeNull()
     const expandedBottom = expanded!.bounds.y + expanded!.bounds.height
