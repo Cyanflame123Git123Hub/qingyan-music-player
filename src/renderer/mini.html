@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' 'sha256-vr/DEK2jluHplUoXM6NhYfSN20EezmDMsuUnN6zCXjY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' local-media: blob: data:; object-src 'none'; base-uri 'none'; form-action 'none';" />
+    content="default-src 'self'; script-src 'self' 'sha256-vr/DEK2jluHplUoXM6NhYfSN20EezmDMsuUnN6zCXjY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: local-media:; media-src 'self' local-media: blob: data:; object-src 'none'; base-uri 'none'; form-action 'none';" />
   <title>迷你播放器</title>
   <!-- 防闪烁：首帧前从持久化设置还原 data-theme/data-preset/--accent（CSP 哈希白名单） -->
   <script>try{var s=JSON.parse(localStorage.getItem('qingyan-settings')||'{}').state||{};var t=s.theme||'dark';if(t==='system'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}var d=document.documentElement;d.setAttribute('data-theme',t);d.setAttribute('data-preset',s.themePreset||'default');if(s.accentColor){d.style.setProperty('--accent',s.accentColor)}}catch(e){}</script>

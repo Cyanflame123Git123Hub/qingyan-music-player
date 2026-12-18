@@ -12,6 +12,7 @@ import { useState, useCallback, useRef, useEffect } from 'react'
 import type { Song } from '@/types'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { Icon, type IconName } from '@/components/Icon'
+import { resolveCoverUrl } from '@/utils/coverUrl'
 
 // ─── 验证规则 ────────────────────────────────────────────────
 
@@ -45,18 +46,22 @@ function validateForm(data: Partial<Song>): ValidationErrors {
 interface CoverSectionProps {
   song: Song
   onChange: (coverPath: string | null) => void
+  /** 保存失败时向面板 Toast 上报原因（此前静默失败，用户无从得知被拒原因） */
+  onError?: (message: string) => void
 }
 
-function CoverSection({ song, onChange }: CoverSectionProps) {
+function CoverSection({ song, onChange, onError }: CoverSectionProps) {
   // 封面路径直接由 props 初始化（面板每次打开都会重新挂载）
   const [coverSrc, setCoverSrc] = useState<string | null>(song.cover ?? null)
   const [uploading, setUploading] = useState(false)
 
   const handleUpload = async () => {
+    // 扩展名「不带点」：主进程 fs:open-files 已做归一化兜底，但此处按 Electron
+    // 对话框规范直接写不带点形式（*.jpg），与主进程 COVER_IMAGE_EXTS 白名单同一集合。
+    // 历史缺陷：曾写 '.jpg'（带点），Windows 下拼成畸形过滤串 *..jpg，
+    // 「图片」过滤器匹配不到任何文件 → 点上传选不到图，即「封面存在但不能上传」。
     const paths = await window.electronAPI.openFiles(undefined, {
-      // 与主进程 song:save-cover 的 COVER_IMAGE_EXTS 白名单保持同一集合，
-      // 否则用户在选择器里能选到的格式，主进程侧会因格式拒绝而静默返回 null
-      '图片': ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif'],
+      '图片': ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'],
     })
     if (paths.length === 0) return
     setUploading(true)
@@ -65,6 +70,9 @@ function CoverSection({ song, onChange }: CoverSectionProps) {
       if (savedPath) {
         setCoverSrc(savedPath)
         onChange(savedPath)
+      } else {
+        // 主进程拒绝（越权目录 / 非白名单格式 / 超过 20MB / 写盘失败）此前静默返回 null
+        onError?.('封面保存失败：请确认图片为支持格式且小于 20MB')
       }
     } finally {
       setUploading(false)
@@ -110,9 +118,13 @@ function CoverSection({ song, onChange }: CoverSectionProps) {
       >
         {coverSrc ? (
           <img
-            src={coverSrc}
+            src={resolveCoverUrl(coverSrc) ?? undefined}
             alt="封面"
             style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }}
+            onError={(e) => {
+              // 封面文件失效 / 路径无法加载时回落占位，避免破图图标
+              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+            }}
           />
         ) : (
           <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -395,7 +407,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         {/* 内容区 */}
         <div style={{ display: 'flex', gap: 20, padding: '18px', overflowY: 'auto' }}>
           {/* 封面 */}
-          <CoverSection song={song} onChange={handleChangeCover} />
+          <CoverSection song={song} onChange={handleChangeCover} onError={(msg) => setToast({ type: 'error', message: msg })} />
 
           {/* 字段 */}
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
