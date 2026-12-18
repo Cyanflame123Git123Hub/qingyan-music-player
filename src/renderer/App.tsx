@@ -21,6 +21,8 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { _resetGovernanceScheduler } from '@/stores/governanceStore'
 import { useAppBootstrap } from '@/hooks/useAppBootstrap'
 import { useAppEventListeners } from '@/hooks/useAppEventListeners'
+import { useDiaryAutoLog } from '@/hooks/useDiaryAutoLog'
+import { DiaryView } from '@/components/views/DiaryView'
 import type { ViewKey } from '@/stores/uiStore'
 import { Shell } from '@/components/layout/Shell'
 import { PlayerView } from '@/components/views/PlayerView'
@@ -49,6 +51,9 @@ export function App() {
 
   // 监听托盘 / 快捷键 / 文件关联 / FS 变更 / 巡检事件
   useAppEventListeners({ navigate })
+
+  // 自动累积每日听歌记录（日记首页数据源）：全局挂一次，随播放状态启停 1s 计时器
+  useDiaryAutoLog()
 
   // 应用卸载时：重置治理调度器 + 销毁音频服务（插件系统销毁由 useAppBootstrap 清理函数负责）
   useEffect(() => {
@@ -239,6 +244,7 @@ export function App() {
 
   const renderView = () => {
     switch (currentView) {
+      case 'diary': return <DiaryView />
       case 'playlist': return <PlaylistView />
       case 'library': return <LibraryView />
       case 'settings': return <SettingsView />

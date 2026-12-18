@@ -164,3 +164,41 @@ export interface HistoryEntry {
   playedAt: number
   duration: number
 }
+
+// ============================================================================
+// 每日听歌日记（首页）
+// ============================================================================
+
+/** 当日去重歌曲快照（避免整首 Song 随日记持久化膨胀，仅保留展示所需字段） */
+export interface DiarySongRef {
+  path: string
+  title: string
+  artist: string
+  album: string
+  duration: number
+}
+
+/** 每日自动听歌记录（按本地日期聚合） */
+export interface DailyDiaryEntry {
+  /** 本地日期键 YYYY-MM-DD */
+  date: string
+  /** 当日播放次数 */
+  playCount: number
+  /** 当日累计真实收听秒数（歌曲结束时累加，未听完不计） */
+  totalListenSeconds: number
+  /** 当日听过的歌曲（去重，按 path） */
+  songs: DiarySongRef[]
+  /** 最近一次播放时间戳 */
+  lastPlayedAt: number
+}
+
+/** 手动发布的日记灵感 */
+export interface DiaryPost {
+  id: string
+  /** 本地日期键 YYYY-MM-DD */
+  date: string
+  content: string
+  /** 可选心情标签 */
+  mood?: string
+  createdAt: number
+}

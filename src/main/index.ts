@@ -162,8 +162,9 @@ app.whenReady().then(async () => {
     { key: '6', event: 'global-shortcut:volume-down' },
   ]
 
-  // 页面导航：Alt/Cmd+Option + 数字键（1=播放, 2=歌单, 3=音乐库, 4=歌词, 5=设置）
+  // 页面导航：Alt/Cmd+Option + 数字键（0=日记首页, 1=播放, 2=歌单, 3=音乐库, 4=歌词, 5=设置）
   const navShortcuts: Array<{ key: string; event: string }> = [
+    { key: '0', event: 'global-shortcut:nav-diary' },
     { key: '1', event: 'global-shortcut:nav-player' },
     { key: '2', event: 'global-shortcut:nav-playlist' },
     { key: '3', event: 'global-shortcut:nav-library' },

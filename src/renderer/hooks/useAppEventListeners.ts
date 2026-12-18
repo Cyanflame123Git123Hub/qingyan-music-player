@@ -70,6 +70,7 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
 
     // 监听页面导航快捷键（Alt+数字）
     const navMap: Record<string, ViewKey> = {
+      'nav-diary': 'diary',
       'nav-player': 'player',
       'nav-playlist': 'playlist',
       'nav-library': 'library',

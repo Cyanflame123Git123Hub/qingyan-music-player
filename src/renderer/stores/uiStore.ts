@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-export type ViewKey = 'player' | 'playlist' | 'library' | 'settings' | 'lyrics'
+export type ViewKey = 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics'
 export type SpectrumMode = 'bars' | 'wave' | 'circle'
 
 interface UIStore {
@@ -46,7 +46,8 @@ const SPECTRUM_MODES: SpectrumMode[] = ['bars', 'wave', 'circle']
 export const useUIStore = create<UIStore>()(
   persist(
     (set) => ({
-      activeTab: 'player',
+      // 日记为默认首页（用户设定）：未选择过视图时落在 diary
+      activeTab: 'diary',
       sidebarCollapsed: false,
       playerCollapsed: false,
       searchQuery: '',

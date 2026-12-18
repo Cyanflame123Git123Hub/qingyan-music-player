@@ -64,7 +64,7 @@ test.describe.serial('性能基准', () => {
   })
 
   test('视图切换响应耗时', async () => {
-    // 当前处于播放页（进入外壳后默认视图），先切到其他视图再回到播放以取真实切换耗时
+    // 当前处于日记页（进入外壳后默认首页），先切到其他视图再回到播放以取真实切换耗时
     const switches: Array<{ name: string; run: () => Promise<void> }> = [
       {
         name: '歌单',
@@ -123,14 +123,14 @@ test.describe.serial('性能基准', () => {
     const before = await readTotalMemoryMb(app)
     console.log(`[perf] 内存(切换前)=${before}MB`)
 
-    // 遍历 5 个视图
-    for (const label of ['播放', '歌单', '音乐库', '歌词', '设置'] as const) {
+    // 遍历全部 6 个视图（含新增的日记首页）
+    for (const label of ['日记', '播放', '歌单', '音乐库', '歌词', '设置'] as const) {
       await page.getByRole('button', { name: label, exact: true }).click()
       await expect(page.locator('.app-shell')).toBeVisible()
     }
 
     const after = await readTotalMemoryMb(app)
-    console.log(`[perf] 内存(遍历 5 视图后)=${after}MB`)
+    console.log(`[perf] 内存(遍历 6 视图后)=${after}MB`)
     test.info().annotations.push(
       { type: 'perf', description: `内存(切换前)=${before}MB` },
       { type: 'perf', description: `内存(遍历后)=${after}MB` },
