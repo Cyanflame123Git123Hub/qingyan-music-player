@@ -1,0 +1,51 @@
+diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
+index 92cac56e79f94f01525dd9ae007d8e866075de1b..29106d41c7787912042af9d76ef43b29cd9ab27d 100644
+--- a/out/targets/nsis/NsisTarget.js
++++ b/out/targets/nsis/NsisTarget.js	
+@@ -370,8 +370,27 @@ class NsisTarget extends core_1.Target {
+             }
+         }
+         else {
+-            const wineVm = new WineVm_1.WineVmManager((_a = packager.config.toolsets) === null || _a === void 0 ? void 0 : _a.wine);
+-            await wineVm.exec(installerPath, [], { env: { __COMPAT_LAYER: "RunAsInvoker" } });
++            // Build the uninstaller via pure binary parsing instead of executing the
++            // BUILD_UNINSTALLER installer stub. On this machine the stub execution
++            // (wineVm.exec -> execFile) deterministically fails at NSIS startup with
++            // "Error writing temporary file. Make sure your temp folder is valid.",
++            // even though the child process env contains a valid writable %TEMP%
++            // (verified via cmd.exe probes). UninstallerReader performs no process
++            // execution and is the same mechanism upstream uses on macOS Catalina.
++            try {
++                await nsisUtil_1.UninstallerReader.exec(installerPath, uninstallerPath);
++            }
++            catch (error) {
++                builder_util_1.log.warn(`UninstallerReader failed, falling back to VM execution: ${error.message}`);
++                const wineVm = new WineVm_1.WineVmManager((_a = packager.config.toolsets) === null || _a === void 0 ? void 0 : _a.wine);
++                await wineVm.exec(installerPath, [], { env: { __COMPAT_LAYER: "RunAsInvoker" } });
++                // Parallels VM can exit after command execution, but NSIS continue to be running
++                let i = 0;
++                while (!(await (0, builder_util_1.exists)(uninstallerPath)) && i++ < 100) {
++                    // noinspection JSUnusedLocalSymbols
++                    await new Promise((resolve, _reject) => setTimeout(resolve, 300));
++                }
++            }
+         }
+         await packager.signIf(uninstallerPath);
+         delete defines.BUILD_UNINSTALLER;
+diff --git a/out/vm/WineVm.js b/out/vm/WineVm.js
+index dd689aa81147f8378c5fbc093797ad235ca6170a..375d2062b05c7626a700dff41b6f8ec0ec03d8cd 100644
+--- a/out/vm/WineVm.js
++++ b/out/vm/WineVm.js	
+@@ -26,7 +26,11 @@ class WineVmManager extends vm_1.VmManager {
+             options.timeout = 120 * 1000;
+         }
+         if (process.platform === "win32") {
+-            return (0, builder_util_1.exec)(target, appArgs, options);
++            // Preserve the base process environment (SystemRoot, TEMP, PATH, etc.) so the
++            // spawned NSIS stub can locate its temp folder. Passing only caller options.env
++            // (e.g. { __COMPAT_LAYER }) replaces the whole env in execFile, causing
++            // "Error writing temporary file. Make sure your temp folder is valid."
++            return (0, builder_util_1.exec)(target, appArgs, { ...options, env: { ...process.env, ...options.env } });
+         }
+         const { execPath: wineExe, env: wineEnv } = await (0, wine_1.getWineToolset)(toolset);
+         // Preserve the base process environment (PATH, HOME, TMPDIR, etc.) so Wine and child

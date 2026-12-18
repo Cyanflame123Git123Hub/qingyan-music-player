@@ -12,18 +12,61 @@
 
 ## [Unreleased]
 
+---
+
+## [2.1.0-alpha] - 2026-12-19
+
 ### Added
-- **版本管理流程完善**：
-  - 渲染层版本显示去硬编码——设置页「关于」区改为从主进程 `app:get-info`（`getBuildVersion()`，
-    构建期由 vite `define` 冻结的版本真源，回退 `app.getVersion()`）动态获取。
-  - 新增 `scripts/lib/version.cjs` 版本纯函数（解析 / bump / prerelease / 比较，含单测）。
-  - 新增 `scripts/release.cjs` CLI：`bump / set / tag / release`，支持 `--dry-run` / `--push`，
-    默认仅本地建标签、不推送。
-  - 新增 `scripts/verify-version.cjs`：校验版本单一真源贯穿构建链
-    （package.json 合法性 + dist 内嵌版本一致性 + electron-builder 产物 appId/name），
-    暴露为 `pnpm verify:version`。
-  - 构建产物内嵌版本号：`vite.config.ts` 经 `define` 把 `__APP_VERSION__` 编译期替换进主进程 bundle。
-  - 新增 `.github/workflows/release.yml`：tag 触发 + 版本一致性 gate + 构建发布。
+- **封面图库**：新增「封面图库」导航页——网格查看/管理 `covers` 目录全部封面
+  （`cover:list` 列举、`cover:delete` 删除、`cover:rename` 行内改名）；封面文件基名
+  ↔ 歌曲标题同名归一化**自动关联**（songId 直配优先）；下拉选择歌曲**手动关联**
+  （`cover:associate` 复制为目标歌曲封面并清理旧副本）；「只看未关联」筛选与图库直传
+  （`cover:upload`，基名保留原名供同名自动匹配）。
+- **封面图库 ↔ 动态背景联动**：关联/删除封面时同步刷新歌曲 `cover` 引用；目标歌曲
+  正在播放时同步更新 `audioStore.currentSong`，播放中的动态背景即刻换肤/回落主题。
+- **可视化菜单**：新增「可视化」导航页——大画布实时预览 + 柱状频谱/波形曲线/圆形辐射
+  三种效果卡片切换（持久化 `spectrumMode`），与播放页顶部频谱、迷你窗口全局共享。
+- **应用品牌自定义（安装后）**：设置页新增「应用品牌」区——自定义应用名与图标
+  （`.ico/.png`，主进程持久化到 `userData/branding.json`，图标复制保管防失效）；
+  即时生效于标题栏、托盘 tooltip/图标、任务栏图标；桌面 + 开始菜单快捷方式经
+  `shell.writeShortcutLink` 同步更新，改名自动清理旧名称快捷方式（移入回收站）；
+  恢复默认时同步还原。新增 `branding:get/set/reset` IPC 与 `src/main/branding.ts`。
+- **应用品牌自定义（安装前）**：`build-electron.cjs` 支持 `--app-name="名称"`
+  与 `--app-icon=x.ico` 构建参数，经 `--config.productName/--config.icon` 注入本次
+  构建（不改 package.json），产出的安装器即以自定义名称与图标安装。
+- **播放页双栏统计面板**：左栏「最近 7 天播放」（按最后播放时间降序）、右栏
+  「播放次数（7 天累计）」（**可手动升序/降序切换**），各显示 10 首，点击即播；
+  数据源为日记每日记录，新增每歌 `playCount` / `lastPlayedAt` 字段（旧数据按 1 兜底）。
+
+### Fixed
+- **封面无法显示/更换（真实根因，E2E 复现证实）**：`index.html` / `mini.html` 的 CSP
+  `img-src` 未包含 `local-media:`，封面经 `<img>` 与 CSS `background-image` 加载时被
+  CSP 全量拦截（音频因 `media-src` 含该协议正常，掩盖了问题）——表现为「上传成功落盘
+  但封面永不显示（naturalWidth=0）」。两处 CSP 补齐 `local-media:` 后修复；新增
+  `tests/e2e/electron/cover-upload.spec.ts` 端到端守卫（真实 IPC + 落盘 + 解码 +
+  跨格式更换清理旧副本 + 持久化回显）。
+- **封面上传失败静默**：`song:save-cover` 被拒（越权/非白名单格式/超 20MB）时，
+  歌曲详情面板现在弹出错误 Toast，不再静默返回。
+- **底部播放栏折叠/展开按钮位置错乱**：按钮原以 `position:absolute` 悬浮于卡片
+  右缘（折叠态贴底/展开态贴顶），压在音量控件上；改为内联到控件行末尾、双态垂直居中
+  （同步修正 E2E 定位选择器）。
+- **多格式封面链路加固（含回归测试）**：白名单补 svg 拒绝守卫用例
+  （`tests/unit/inferCoverPath.test.ts` 修复 `as unknown` 类型断言）。
+
+### Changed
+- **设置页重排**：容器放宽至 1040px 双栏网格；长区块（外观/播放设置/数据治理/数据维护）
+  独占整行，短区块（音乐文件夹/均衡器/插件/关于/应用品牌）双栏并排。
+- **标题栏应用名动态化**：从 `app:get-info` 读取品牌名（自定义优先），移除硬编码。
+
+> 注：electron-builder 26.15.3 卸载器构建在本机环境必败（NSIS 桩执行写临时文件失败），
+> 已以 `pnpm patch` 持久补丁改走 `UninstallerReader` 纯二进制解析（见
+> `patches/app-builder-lib@26.15.3.patch`），NSIS 安装包得以正常产出。
+
+### 版本管理工具链（自 2.0.0-alpha 起累积，随本版一并发布）
+- 渲染层版本显示去硬编码；`scripts/lib/version.cjs` 版本纯函数（含单测）；
+  `scripts/release.cjs` CLI（bump/set/tag/release，默认仅本地打标签）；
+  `scripts/verify-version.cjs` 单一真源校验（`pnpm verify:version`）；
+  构建产物内嵌版本（vite `define` 注入 `__APP_VERSION__`）；`.github/workflows/release.yml`。
 
 ---
 
