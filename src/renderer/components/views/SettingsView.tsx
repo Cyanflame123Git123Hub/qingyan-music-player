@@ -21,6 +21,7 @@ import { PluginStatus } from '@/plugins/interfaces'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
 import { FONT_BASE, FONT_MIN, FONT_MAX, FONT_STEP, clampFontSize } from '@/theme/fontScale'
+import { sanitizeImportedTheme } from '@/theme/themeImport'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { buildBackup, importBackup, runAutoBackup } from '@/services/DataBackup'
 import type { CleanupRuleId, CleanupTrigger } from '@/types'
@@ -179,6 +180,8 @@ export function SettingsView() {
   const albums = useLibraryStore((s) => s.albums)
   const playlistCount = usePlaylistStore((s) => s.playlists.length)
   const [exportMsg, setExportMsg] = React.useState<string | null>(null)
+  /** 主题导入反馈（外观分区展示） */
+  const [themeImportMsg, setThemeImportMsg] = React.useState<string | null>(null)
   // 数据备份：导出/导入/自动备份 反馈与最近自动备份时间
   const [backupMsg, setBackupMsg] = React.useState<string | null>(null)
   const [lastAutoBackupMs, setLastAutoBackupMs] = React.useState<number | null>(null)
@@ -358,17 +361,25 @@ export function SettingsView() {
       try {
         const text = await file.text()
         const data = JSON.parse(text) as Record<string, unknown>
+        // P1 修复（设置页审核）：导入字段逐项校验 + 范围钳位，非法项跳过不落库
+        // （此前直接断言写入，非法 theme/dynBgBlur=9999 会破坏主题与渲染）
+        const { patch, skipped } = sanitizeImportedTheme(data)
         const s = useSettingsStore.getState()
-        if (typeof data.theme === 'string') s.updateSetting('theme', data.theme as import('@/types').ThemeMode)
-        if (typeof data.themePreset === 'string') s.updateSetting('themePreset', data.themePreset as import('@/types').ThemePreset)
-        if (typeof data.accentColor === 'string') s.setAccentColor(data.accentColor)
-        if (typeof data.dynBgBlur === 'number') s.updateSetting('dynBgBlur', data.dynBgBlur)
-        if (typeof data.dynBgBrightness === 'number') s.updateSetting('dynBgBrightness', data.dynBgBrightness)
-        if (typeof data.dynBgTransitionMs === 'number') s.updateSetting('dynBgTransitionMs', data.dynBgTransitionMs)
-        if (typeof data.dynBgEffect === 'string') s.updateSetting('dynBgEffect', data.dynBgEffect as import('@/types').DynBgEffect)
-        if (typeof data.dynBgPulse === 'boolean') s.updateSetting('dynBgPulse', data.dynBgPulse)
+        if (patch.theme !== undefined) s.updateSetting('theme', patch.theme)
+        if (patch.themePreset !== undefined) s.updateSetting('themePreset', patch.themePreset)
+        if (patch.accentColor !== undefined) s.setAccentColor(patch.accentColor)
+        if (patch.dynBgBlur !== undefined) s.updateSetting('dynBgBlur', patch.dynBgBlur)
+        if (patch.dynBgBrightness !== undefined) s.updateSetting('dynBgBrightness', patch.dynBgBrightness)
+        if (patch.dynBgTransitionMs !== undefined) s.updateSetting('dynBgTransitionMs', patch.dynBgTransitionMs)
+        if (patch.dynBgEffect !== undefined) s.updateSetting('dynBgEffect', patch.dynBgEffect)
+        if (patch.dynBgPulse !== undefined) s.updateSetting('dynBgPulse', patch.dynBgPulse)
+        setThemeImportMsg(
+          skipped.length > 0
+            ? `已导入（跳过非法项：${skipped.join('、')}）`
+            : '主题导入成功',
+        )
       } catch {
-        /* 无效 JSON 静默忽略 */
+        setExportMsg('导入失败：无效的主题文件')
       }
     }
     input.click()
@@ -454,10 +465,15 @@ export function SettingsView() {
           </div>
 
           {/* 导入 / 导出 */}
-          <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
             <button onClick={handleExportTheme} className="glass-btn glass-btn--sm">导出主题</button>
             <button onClick={handleImportTheme} className="glass-btn glass-btn--sm">导入主题</button>
           </div>
+          {themeImportMsg && (
+            <div style={{ fontSize: 'var(--fs-xs)', color: themeImportMsg.includes('非法') ? 'var(--danger)' : 'var(--accent)', marginBottom: 16 }}>
+              {themeImportMsg}
+            </div>
+          )}
 
           {/* 字体大小自定义：滑块 + 步长按钮（±2px）+ 重置；实时无刷新全站缩放（--font-scale） */}
           <div style={{ marginBottom: 16 }}>
