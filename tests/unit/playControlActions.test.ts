@@ -82,4 +82,17 @@ describe('handleTrayOrShortcut 边界反馈（P1）', () => {
     expect(audioErrorSpy).not.toHaveBeenCalled()
     expect(playNextSpy).toHaveBeenCalledTimes(1)
   })
+
+  // ── P3：queueExhausted 在用户主动点歌（setSong）时复位 ──
+
+  it('setSong 复位 queueExhausted：残留 true 不会抑制下一次队尾 Toast', () => {
+    useQueueStore.setState({ currentIndex: 2, mode: 'sequential' })
+    // 模拟自然播完到队尾：queueExhausted 落 true
+    useAudioStore.setState({ queueExhausted: true })
+    expect(useAudioStore.getState().queueExhausted).toBe(true)
+
+    // 用户点选新歌（playFromLibrary/setSong 同一入口）→ 标志复位
+    useAudioStore.getState().setSong(makeSong('a'))
+    expect(useAudioStore.getState().queueExhausted).toBe(false)
+  })
 })

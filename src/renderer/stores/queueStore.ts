@@ -54,6 +54,22 @@ function resolveModePrevIndex(items: QueueItem[], currentIndex: number, mode: Pl
   }
 }
 
+/** P2 持久化快照：超长队列按「保留最近使用」截断 1000 条并重映射当前索引（partialize/merge 共用） */
+const MAX_PERSIST = 1000
+function queuePersistSnapshot(s: { mode: PlayMode; items: QueueItem[]; currentIndex: number }): {
+  mode: PlayMode
+  items: QueueItem[]
+  currentIndex: number
+} {
+  const items = s.items.length > MAX_PERSIST
+    ? s.items.slice(s.items.length - MAX_PERSIST)
+    : s.items
+  const currentIndex = s.items.length > MAX_PERSIST
+    ? Math.max(0, s.currentIndex - (s.items.length - MAX_PERSIST))
+    : s.currentIndex
+  return { mode: s.mode, items, currentIndex }
+}
+
 interface QueueStore extends QueueState {
   // Actions
   setQueue: (songs: Song[], startIndex?: number) => void
@@ -221,17 +237,39 @@ export const useQueueStore = create<QueueStore>()(
     }),
     {
       name: 'qingyan-queue',
-      partialize: (s) => ({
-        mode: s.mode,
-      }),
+      // P2（播放模式审核）：队列结构与当前索引持久化，应用重启后恢复上次播放上下文
+      // （不自动播放，isPlaying 恒为 false；用户点播放/双击即可续听）。
+      // 历史栈不持久化：重启后无"真实上一首"，playPrev 走模式回退（可接受）。
+      partialize: (s) => queuePersistSnapshot(s),
       /**
        * 持久化数据是唯一绕过类型系统的入口（localStorage 可能残留旧版本或被手改的值）。
        * 不校验时非法模式会让 playNext 静默走 default 分支按顺序播放，
        * 同时 UI 查不到该模式、显示不出名称。
        */
       merge: (persisted, current) => {
-        const saved = persisted as { mode?: unknown } | undefined
-        return { ...current, mode: isPlayMode(saved?.mode) ? saved.mode : current.mode }
+        const saved = persisted as { mode?: unknown; items?: unknown; currentIndex?: unknown } | undefined
+        // 队列结构校验：数组且每项含合法 song（id/path 为字符串），失效项整体丢弃回落空队列
+        let items = current.items
+        if (Array.isArray(saved?.items)) {
+          const valid = (saved.items as unknown[]).filter(
+            (it): it is QueueItem =>
+              typeof it === 'object' && it !== null &&
+              typeof (it as QueueItem).song === 'object' && (it as QueueItem).song !== null &&
+              typeof (it as QueueItem).song.id === 'string' &&
+              typeof (it as QueueItem).song.path === 'string',
+          )
+          if (valid.length > 0) items = valid
+        }
+        // currentIndex 校验：越界/非法收敛到 [0, items.length-1]；
+        // 随后走持久化快照截断（手改/旧版本的超长数据同样收敛到 1000 条上限）
+        const rawIndex = typeof saved?.currentIndex === 'number' ? saved.currentIndex : 0
+        const validatedIndex = Math.max(0, Math.min(rawIndex, items.length - 1))
+        const snapshot = queuePersistSnapshot({
+          mode: isPlayMode(saved?.mode) ? saved.mode : current.mode,
+          items,
+          currentIndex: validatedIndex,
+        })
+        return { ...current, ...snapshot }
       },
     }
   )

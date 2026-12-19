@@ -318,5 +318,61 @@ describe('useQueueStore', () => {
       await useQueueStore.persist.rehydrate()
       expect(useQueueStore.getState().mode).toBe('sequential')
     })
+
+    // ── P2：队列结构与索引持久化（重启恢复播放上下文） ──
+
+    it('partialize 持久化 items 与 currentIndex', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 1)
+      const raw = localStorage.getItem('qingyan-queue')
+      expect(raw).toBeTruthy()
+      const parsed = JSON.parse(raw as string)
+      expect(parsed.state.items).toHaveLength(3)
+      expect(parsed.state.items[1].song.id).toBe('s1')
+      expect(parsed.state.currentIndex).toBe(1)
+    })
+
+    it('rehydrate 恢复队列结构与当前索引', async () => {
+      const songs = makeSongs(3).map((s) => ({ song: s }))
+      seedPersisted({ state: { mode: 'loop', items: songs, currentIndex: 2 }, version: 0 })
+      await useQueueStore.persist.rehydrate()
+      const s = useQueueStore.getState()
+      expect(s.items).toHaveLength(3)
+      expect(s.currentIndex).toBe(2)
+      expect(s.items[2].song.id).toBe('s2')
+      // 恢复不自动播放（由 audioStore.isPlaying 掌控，恒 false）
+    })
+
+    it('rehydrate：非法 items（缺少 song.id/path）整体丢弃回落空队列', async () => {
+      seedPersisted({ state: { items: [{ song: { title: 'broken' } }], currentIndex: 0 }, version: 0 })
+      await useQueueStore.persist.rehydrate()
+      expect(useQueueStore.getState().items).toEqual([])
+    })
+
+    it('rehydrate：currentIndex 越界收敛到 [0, length-1]', async () => {
+      const songs = makeSongs(2).map((s) => ({ song: s }))
+      seedPersisted({ state: { items: songs, currentIndex: 99 }, version: 0 })
+      await useQueueStore.persist.rehydrate()
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('partialize：超长队列按「保留最近使用」截断 1000 条并重映射索引', () => {
+      const songs = makeSongs(1005)
+      useQueueStore.getState().setQueue(songs, 1000) // 指向最后一段
+      const raw = localStorage.getItem('qingyan-queue')
+      const parsed = JSON.parse(raw as string)
+      expect(parsed.state.items).toHaveLength(1000)
+      // 截断丢弃前 5 条（s0-s4），索引 1000 → 重映射 995，指向 s1000
+      expect(parsed.state.currentIndex).toBe(995)
+      expect(parsed.state.items[995].song.id).toBe('s1000')
+    })
+
+    it('rehydrate：超长持久化队列同样截断重映射', async () => {
+      const items = makeSongs(1005).map((s) => ({ song: s }))
+      seedPersisted({ state: { items, currentIndex: 1004 }, version: 0 })
+      await useQueueStore.persist.rehydrate()
+      const s = useQueueStore.getState()
+      expect(s.items).toHaveLength(1000)
+      expect(s.currentIndex).toBe(999)
+    })
   })
 })

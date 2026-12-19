@@ -117,3 +117,6 @@ _electron-helper.ts
 *.AppImage
 *.deb
 *.rpm
+
+# 构建脚本 vite-plugin-electron 生成的 mock 入口（No entry found 时自动写出，非源码）
+index.html

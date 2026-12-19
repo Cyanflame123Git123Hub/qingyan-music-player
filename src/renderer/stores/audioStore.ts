@@ -126,7 +126,9 @@ export const useAudioStore = create<AudioStore>()(
       _playNextAttempts: 0,
       queueExhausted: false,
 
-      setSong: (song) => set({ currentSong: song }),
+      // P3（播放模式审核）：用户主动点歌时复位 queueExhausted——此前该标志仅在
+      // playNext 成功后清零，残留 true 期间下一次自然队尾不会重现「播放列表已结束」Toast
+      setSong: (song) => set({ currentSong: song, queueExhausted: false }),
 
       play: async () => {
         const svc = getAudioService()
@@ -319,6 +321,8 @@ export const useAudioStore = create<AudioStore>()(
     }),
     {
       name: 'qingyan-audio',
+      // P2（播放模式审核）：恢复上次播放歌曲为"选中"状态（不自动播放，isPlaying 恒 false），
+      // 用户点播放键即可从该曲续听；播放进度不恢复（seek 断点续播由既有 resume 机制承担）
       partialize: (s) => ({
         volume: s.volume,
         isMuted: s.isMuted,
@@ -326,7 +330,20 @@ export const useAudioStore = create<AudioStore>()(
         eqPreset: s.eqPreset,
         eqBands: s.eqBands,
         crossfadeDuration: s.crossfadeDuration,
+        currentSong: s.currentSong,
       }),
+      // currentSong 结构守卫：非法持久化值丢弃回落 null
+      merge: (persisted, current) => {
+        const saved = persisted as { currentSong?: unknown } | undefined
+        const cs = saved?.currentSong
+        const validSong =
+          typeof cs === 'object' && cs !== null &&
+          typeof (cs as { id?: unknown }).id === 'string' &&
+          typeof (cs as { path?: unknown }).path === 'string'
+          ? (cs as typeof current.currentSong)
+          : null
+        return { ...current, currentSong: validSong }
+      },
     }
   )
 )
