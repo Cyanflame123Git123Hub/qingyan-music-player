@@ -52,7 +52,6 @@ function bindAudioEvents(): void {
   svc.onPlay(() => {
     useAudioStore.getState().onPlay()
   })
-
   svc.onPause(() => {
     useAudioStore.getState().onPause()
   })
@@ -73,6 +72,22 @@ function bindAudioEvents(): void {
     const title = currentSong?.title || '未知歌曲'
     useUIStore.getState().pushAudioError(`无法播放《${title}》：${error}`)
   })
+}
+
+// P-可视化不可见（构建版“有声但效果空白”）：本地歌曲若因 fs:read-audio-file 失败
+// （文件不在已授权目录 / 单首 >512MB / 读取异常）会静默回退跨源 local-media:// 加载——
+// Chromium 安全策略下 createMediaElementSource 被 taint，Web Audio 分析器恒 0，
+// 7 种可视化效果全部落入慢速待机、画布近乎空白。原实现该回退完全无提示，用户无从排查。
+// 现改为「每首歌一次」的可见提示（同曲反复切歌不重复骚扰），口径与可视化页诊断面板一致。
+const localMediaFallbackNotified = new Set<string>()
+export function notifyLocalMediaFallbackIfAny(song: Song): void {
+  if (localMediaFallbackNotified.has(song.id)) return
+  const diag = getAudioService().getVisualizerDiagnostic()
+  if (diag.sourceType !== 'local-media') return
+  localMediaFallbackNotified.add(song.id)
+  useUIStore.getState().pushAudioError?.(
+    `《${song.title}》以跨源模式播放：声音正常但可视化效果不可见。常见原因：文件不在已添加的曲库目录，或单首超过 512MB。把该歌曲放入已添加文件夹（单首 ≤512MB）后重播即可恢复效果。`
+  )
 }
 
 interface AudioStore extends PlayingState {
@@ -156,6 +171,8 @@ export const useAudioStore = create<AudioStore>()(
           // 原实现无条件置 true 会留下幽灵播放态
           void svc.play(currentSong).then((started) => {
             set({ isPlaying: started })
+            // 构建版“有声但效果空白”可见化：跨源回退时一次性提示（每首歌一次）
+            notifyLocalMediaFallbackIfAny(currentSong)
             // F-02: 触发断点续播检查（hook 由 App.tsx 注入）
             if (started) void _onSongLoadedHook?.(currentSong)
           })
@@ -218,6 +235,8 @@ export const useAudioStore = create<AudioStore>()(
           set({ _playNextAttempts: 0, currentSong: next.song, currentTime: 0, duration: 0, queueExhausted: false })
           void svc.play(next.song).then((started) => {
             set({ isPlaying: started })
+            // 构建版“有声但效果空白”可见化：跨源回退时一次性提示（每首歌一次）
+            notifyLocalMediaFallbackIfAny(next.song)
             // F-02: 下一首加载完成后触发断点续播检查
             if (started) void _onSongLoadedHook?.(next.song)
           })
@@ -239,6 +258,8 @@ export const useAudioStore = create<AudioStore>()(
           set({ _playNextAttempts: 0, currentSong: prev.song, currentTime: 0, duration: 0, queueExhausted: false })
           void svc.play(prev.song).then((started) => {
             set({ isPlaying: started })
+            // 构建版“有声但效果空白”可见化：跨源回退时一次性提示（每首歌一次）
+            notifyLocalMediaFallbackIfAny(prev.song)
             // F-02: 上一首加载完成后触发断点续播检查
             if (started) void _onSongLoadedHook?.(prev.song)
           })
