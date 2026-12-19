@@ -1,0 +1,85 @@
+/**
+ * 播放模式 P1 修复回归测试：托盘/迷你/快捷键的 prev/next 边界反馈
+ *
+ * 场景：sequential 模式队尾 next / 首曲 prev 经 handleTrayOrShortcut 触发时，
+ * 此前静默返回（与主窗口按钮 Toast 不一致）。修复后经 pushAudioError 提示，
+ * 且不推进队列；loop/shuffle 等循环模式不受影响照常执行。
+ */
+
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { useAudioStore } from '@/stores/audioStore'
+import { useQueueStore } from '@/stores/queueStore'
+import { useUIStore } from '@/stores/uiStore'
+import { handleTrayOrShortcut } from '@renderer/hooks/useAppEventListeners'
+import type { Song } from '@/types'
+
+function makeSong(id: string): Song {
+  return {
+    id,
+    path: `/music/${id}.mp3`,
+    title: `Title ${id}`,
+    artist: 'Artist',
+    album: 'Album',
+    duration: 100,
+    addedAt: 0,
+    updatedAt: 0,
+  }
+}
+
+describe('handleTrayOrShortcut 边界反馈（P1）', () => {
+  let audioErrorSpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    const songs = [makeSong('a'), makeSong('b'), makeSong('c')]
+    useQueueStore.setState({ items: songs.map((s) => ({ song: s })), currentIndex: 0, history: [], mode: 'sequential' })
+    useAudioStore.setState({ currentSong: null, isPlaying: false, queueExhausted: false })
+    audioErrorSpy = vi.spyOn(useUIStore.getState(), 'pushAudioError').mockImplementation(() => {})
+    audioErrorSpy.mockClear()
+  })
+
+  it('sequential 队尾 next：提示「播放列表已结束」且不推进队列', () => {
+    useQueueStore.setState({ currentIndex: 2 })
+    const playNextSpy = vi.spyOn(useAudioStore.getState(), 'playNext').mockImplementation(() => {})
+    playNextSpy.mockClear()
+
+    handleTrayOrShortcut('next')
+
+    expect(audioErrorSpy).toHaveBeenCalledWith('播放列表已结束')
+    expect(playNextSpy).not.toHaveBeenCalled()
+    expect(useQueueStore.getState().currentIndex).toBe(2)
+  })
+
+  it('sequential 首曲 prev：提示「已播放到第一首」且不回退', () => {
+    useQueueStore.setState({ currentIndex: 0 })
+    const playPrevSpy = vi.spyOn(useAudioStore.getState(), 'playPrev').mockImplementation(() => {})
+    playPrevSpy.mockClear()
+
+    handleTrayOrShortcut('prev')
+
+    expect(audioErrorSpy).toHaveBeenCalledWith('已播放到第一首')
+    expect(playPrevSpy).not.toHaveBeenCalled()
+    expect(useQueueStore.getState().currentIndex).toBe(0)
+  })
+
+  it('sequential 队中 next：正常执行不提示', () => {
+    useQueueStore.setState({ currentIndex: 1 })
+    const playNextSpy = vi.spyOn(useAudioStore.getState(), 'playNext').mockImplementation(() => {})
+    playNextSpy.mockClear()
+
+    handleTrayOrShortcut('next')
+
+    expect(audioErrorSpy).not.toHaveBeenCalled()
+    expect(playNextSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('loop 模式队尾 next：循环模式不受边界提示影响，照常执行', () => {
+    useQueueStore.setState({ currentIndex: 2, mode: 'loop' })
+    const playNextSpy = vi.spyOn(useAudioStore.getState(), 'playNext').mockImplementation(() => {})
+    playNextSpy.mockClear()
+
+    handleTrayOrShortcut('next')
+
+    expect(audioErrorSpy).not.toHaveBeenCalled()
+    expect(playNextSpy).toHaveBeenCalledTimes(1)
+  })
+})

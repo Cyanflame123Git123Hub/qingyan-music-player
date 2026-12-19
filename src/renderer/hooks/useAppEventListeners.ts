@@ -20,8 +20,27 @@ import { err } from '@/utils/helpers'
 export function handleTrayOrShortcut(action: string, value?: number): void {
   const store = useAudioStore.getState()
   switch (action) {
-    case 'prev': store.playPrev(); break
-    case 'next': store.playNext(); break
+    // P1 修复（播放模式审核）：sequential 队尾/首曲经托盘/迷你/快捷键操作时，
+    // 此前 store.playNext/playPrev 静默返回 null——与主窗口按钮的 Toast 反馈不一致。
+    // 复用 peekNext/peekPrev 前置检查，经 audioError Toast 给出边界反馈。
+    case 'prev': {
+      const qs = useQueueStore.getState()
+      if (!qs.peekPrev() && qs.mode === 'sequential') {
+        useUIStore.getState().pushAudioError?.('已播放到第一首')
+        break
+      }
+      store.playPrev()
+      break
+    }
+    case 'next': {
+      const qs = useQueueStore.getState()
+      if (!qs.peekNext() && qs.mode === 'sequential') {
+        useUIStore.getState().pushAudioError?.('播放列表已结束')
+        break
+      }
+      store.playNext()
+      break
+    }
     case 'play-pause':
     case 'playpause': {
       const { isPlaying } = store
