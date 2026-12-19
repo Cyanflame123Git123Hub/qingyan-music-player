@@ -52,6 +52,9 @@ test.describe('封面图库拆分（管理 + 阅览）', () => {
     await expect(mainPage.getByText('2 张')).toBeVisible({ timeout: 10000 })
 
     // ── 模块边界：卡片点击 → 阅览模块接管（embedded 覆盖层） ──
+    // 默认视图为时间轴；本 spec 上传的 2 张图未关联任何歌曲 → 时间轴无分组（空状态）。
+    // 先切到网格视图（管理模块全量封面网格入口）再点卡片进阅览模块。
+    await mainPage.getByRole('button', { name: /网格/ }).click()
     await mainPage.getByTitle('点击放大阅览').first().click()
     const viewer = mainPage.getByRole('dialog', { name: '封面阅览' })
     await expect(viewer).toBeVisible()

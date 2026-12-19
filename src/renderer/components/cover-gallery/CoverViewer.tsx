@@ -328,10 +328,10 @@ export function CoverViewer({ images, initialIndex = 0, onClose, embedded = fals
         ...(embedded ? {} : { padding: 12 }),
       }}
     >
-      {/* 顶部工具栏 */}
+      {/* 顶部工具栏（右侧预留 48px：避免被右上角悬浮关闭按钮遮挡） */}
       <div style={{
         display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
-        padding: '8px 10px', flexShrink: 0, borderBottom: '1px solid var(--border-subtle)',
+        padding: '8px 48px 8px 10px', flexShrink: 0, borderBottom: '1px solid var(--border-subtle)',
       }}>
         {/* 模式切换（共享 index，无感切换） */}
         <button onClick={() => setMode('zoom')} style={toolbarBtn(mode === 'zoom')} title="单张放大阅览（滚轮缩放 / 拖拽查看，快捷键 1）">
@@ -350,6 +350,7 @@ export function CoverViewer({ images, initialIndex = 0, onClose, embedded = fals
         <span title={current?.name} style={{
           flex: 1, minWidth: 60, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          marginRight: 4,
         }}>
           {current?.name ?? '—'}
         </span>
@@ -379,21 +380,35 @@ export function CoverViewer({ images, initialIndex = 0, onClose, embedded = fals
         {/* 上一张 / 下一张 */}
         {mode !== 'timeline' && (
           <>
-            <button onClick={() => go(-1)} style={toolbarBtn()} title="上一张（←）" disabled={images.length <= 1}>
+            <button onClick={() => go(-1)} style={{ ...toolbarBtn(), flexShrink: 0 }} title="上一张（←）" disabled={images.length <= 1}>
               <Icon name="ChevronLeft" size="xs" />
             </button>
-            <button onClick={() => go(1)} style={toolbarBtn()} title="下一张（→）" disabled={images.length <= 1}>
+            <button onClick={() => go(1)} style={{ ...toolbarBtn(), flexShrink: 0 }} title="下一张（→）" disabled={images.length <= 1}>
               <Icon name="ChevronRight" size="xs" />
             </button>
           </>
         )}
-
-        {onClose && (
-          <button onClick={() => onClose?.()} style={{ ...toolbarBtn(), marginLeft: 'auto' }} title="关闭阅览（Esc）">
-            <Icon name="X" size="xs" /> 关闭
-          </button>
-        )}
       </div>
+
+      {/* 右上角悬浮关闭按钮：脱离工具栏流式布局，工具栏换行 / 窄屏被挤满时仍可点关闭（旧版关闭按钮是工具栏末尾流内元素，换行后看起来像消失） */}
+      {onClose && (
+        <button
+          onClick={() => onClose?.()}
+          title="关闭阅览（Esc）"
+          aria-label="关闭阅览"
+          style={{
+            position: 'absolute', top: 8, right: 10, zIndex: 10,
+            width: 30, height: 30, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: 'var(--glass-strong)', border: '1px solid var(--border-glass)',
+            color: 'var(--text-secondary)', cursor: 'pointer', borderRadius: 8,
+            transition: 'all var(--transition-fast)',
+          }}
+          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-primary)'; (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-highlight)' }}
+          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-secondary)'; (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-glass)' }}
+        >
+          <Icon name="X" size="sm" />
+        </button>
+      )}
 
       {/* 内容区 */}
       {images.length === 0 ? (

@@ -569,6 +569,17 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
             <option key={s.id} value={s.id}>{s.title} - {s.artist}</option>
           ))}
         </select>
+        {/* 单歌曲管理模式：显式退出入口（旧版只能靠下拉框选“全部歌曲”退回，入口太隐蔽） */}
+        {songFilter && filterSong && (
+          <button
+            onClick={() => { setSongFilter(''); setPreviewName(null); setNotice(null); void refresh() }}
+            title="退出该歌曲管理，返回图库总览"
+            style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4 }}
+          >
+            <Icon name="ArrowLeft" size="xs" />
+            退出管理：{filterSong.title}
+          </button>
+        )}
         <button
           onClick={handleUpload}
           disabled={uploading}

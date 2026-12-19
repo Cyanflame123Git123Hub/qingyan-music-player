@@ -560,8 +560,9 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
           top: '50%',
           left: '50%',
           transform: 'translate(-50%, -50%)',
-          // 响应式：窄窗（<520px 视口）收窄为 94vw，避免面板溢出屏幕两侧
-          width: 'min(480px, 94vw)',
+          // 响应式：窄窗（<540px 视口）收窄为 94vw，避免面板溢出屏幕两侧；
+          // 540px 让封面 + 字段两列更舒展（旧 480px 把字段列挤到 ~244px，平台双输入行/年份流派双列触发内部横向滚动）
+          width: 'min(540px, 94vw)',
           maxHeight: '85vh',
           background: 'var(--glass-panel)',
           backdropFilter: 'blur(var(--blur-lg))',
@@ -610,24 +611,25 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         </div>
 
         {/* 内容区：flex:1 + minHeight:0 使 maxHeight 约束下 overflowY 真正生效，
-            内容超高时在面板内部滚动而非把底部操作栏推出 85vh 可视区 */}
+            内容超高时在面板内部滚动而非把底部操作栏推出 85vh 可视区；
+            flexWrap + 字段列 minWidth:0：两列放不下时自动上下堆叠，且字段内部不再撑出横向滚动条 */}
         <div
           className="song-detail-content"
-          style={{ display: 'flex', gap: 20, padding: '18px', overflowY: 'auto', flex: 1, minHeight: 0 }}
+          style={{ display: 'flex', gap: 20, padding: '18px', overflowY: 'auto', overflowX: 'hidden', flex: 1, minHeight: 0, flexWrap: 'wrap' }}
         >
           {/* 封面 */}
           <CoverSection song={song} onChange={handleChangeCover} onError={(msg) => setToast({ type: 'error', message: msg })} />
 
           {/* 字段 */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ flex: '1 1 240px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <Field label="标题" value={title} onChange={setTitle} error={errors.title} maxLength={MAX_FIELD_LEN.title} placeholder="歌曲标题" />
             <Field label="艺术家" value={artist} onChange={setArtist} error={errors.artist} maxLength={MAX_FIELD_LEN.artist} placeholder="艺术家名称" />
             <Field label="专辑" value={album} onChange={setAlbum} error={errors.album} maxLength={MAX_FIELD_LEN.album} placeholder="专辑名称" />
-            <div style={{ display: 'flex', gap: 12 }}>
-              <div style={{ flex: 1 }}>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 120px', minWidth: 0 }}>
                 <Field label="发行年份" value={year} onChange={(v) => setYear(v ? Number(v) : undefined)} error={errors.year} type="number" placeholder="如：2024" maxLength={4} />
               </div>
-              <div style={{ flex: 1 }}>
+              <div style={{ flex: '1 1 120px', minWidth: 0 }}>
                 <Field label="流派" value={genre} onChange={setGenre} error={errors.genre} maxLength={MAX_FIELD_LEN.genre} placeholder="如：流行" />
               </div>
             </div>
@@ -635,8 +637,8 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
             {/* 发行信息：发行日期 / 发行公司 / 多平台（支持链接跳转） */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>发行信息</div>
-              <div style={{ display: 'flex', gap: 12 }}>
-                <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 140px', minWidth: 0 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <span style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>发行日期</span>
                     <input
@@ -647,7 +649,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                     />
                   </div>
                 </div>
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: '1 1 140px', minWidth: 0 }}>
                   <Field label="发行公司" value={releaseCompany ?? ''} onChange={(v) => setReleaseCompany(v || undefined)} placeholder="如：环球唱片" />
                 </div>
               </div>
@@ -666,8 +668,8 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {platforms.map((p, idx) => (
                       <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <input value={p.name} onChange={(e) => handlePlatformChange(idx, 'name', e.target.value)} placeholder="平台名" style={{ flex: 1, ...inputS }} />
-                        <input value={p.url ?? ''} onChange={(e) => handlePlatformChange(idx, 'url', e.target.value)} placeholder="https://...（可选）" style={{ flex: 1.4, ...inputS }} />
+                        <input value={p.name} onChange={(e) => handlePlatformChange(idx, 'name', e.target.value)} placeholder="平台名" style={{ flex: 1, minWidth: 0, ...inputS }} />
+                        <input value={p.url ?? ''} onChange={(e) => handlePlatformChange(idx, 'url', e.target.value)} placeholder="https://...（可选）" style={{ flex: 1.4, minWidth: 0, ...inputS }} />
                         {p.url && /^https?:\/\//i.test(p.url) && (
                           <button onClick={() => void window.electronAPI.openExternal(p.url!)} style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)' }} title="在新浏览器打开">
                             <Icon name="ExternalLink" size="xs" />
