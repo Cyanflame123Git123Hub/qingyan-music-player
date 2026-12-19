@@ -140,19 +140,17 @@ describe('SpectrumVisualizer 组件级行为', () => {
     vi.resetModules()
   })
 
-  it('cycleSpectrumMode 按 bars → wave → circle → bars 循环', async () => {
+  it('cycleSpectrumMode 按 7 效果循环（particles → waterfall → … → particles）', async () => {
     const { useUIStore } = await import('@/stores/uiStore')
-    useUIStore.setState({ spectrumMode: 'bars', spectrumHintDismissed: false })
+    useUIStore.setState({ spectrumMode: 'particles', spectrumHintDismissed: false })
 
     useUIStore.getState().cycleSpectrumMode()
-    expect(useUIStore.getState().spectrumMode).toBe('wave')
+    expect(useUIStore.getState().spectrumMode).toBe('waterfall')
     expect(useUIStore.getState().spectrumHintDismissed).toBe(true)
 
-    useUIStore.getState().cycleSpectrumMode()
-    expect(useUIStore.getState().spectrumMode).toBe('circle')
-
-    useUIStore.getState().cycleSpectrumMode()
-    expect(useUIStore.getState().spectrumMode).toBe('bars')
+    // 绕一整圈（7 种）后回到默认
+    for (let i = 0; i < 6; i++) useUIStore.getState().cycleSpectrumMode()
+    expect(useUIStore.getState().spectrumMode).toBe('particles')
   })
 
   it('dismissSpectrumHint 后提示不再显示', async () => {
@@ -165,9 +163,20 @@ describe('SpectrumVisualizer 组件级行为', () => {
 
   it('spectrumMode 持久化（partialize 序列化）', async () => {
     const { useUIStore } = await import('@/stores/uiStore')
-    useUIStore.setState({ spectrumMode: 'circle' })
+    useUIStore.setState({ spectrumMode: 'radar' })
     // 验证 persist 的 partialize 提取逻辑
     const state = useUIStore.getState()
-    expect(state.spectrumMode).toBe('circle')
+    expect(state.spectrumMode).toBe('radar')
+  })
+
+  it('旧持久化模式值（bars/wave/circle）经 normalizeSpectrumMode 归一化到新 7 模式', async () => {
+    const { normalizeSpectrumMode } = await import('@/stores/uiStore')
+    expect(normalizeSpectrumMode('bars')).toBe('particles')
+    expect(normalizeSpectrumMode('wave')).toBe('particles')
+    expect(normalizeSpectrumMode('circle')).toBe('radar')
+    // 新版合法值原样保留；非法值（手改 localStorage / 脏数据）回落默认
+    expect(normalizeSpectrumMode('waterfall')).toBe('waterfall')
+    expect(normalizeSpectrumMode('unknown-mode')).toBe('particles')
+    expect(normalizeSpectrumMode(null)).toBe('particles')
   })
 })

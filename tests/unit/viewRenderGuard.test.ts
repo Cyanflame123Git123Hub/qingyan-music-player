@@ -35,21 +35,29 @@ describe('LyricsView 渲染结构守护', () => {
 
 describe('SpectrumVisualizer 绘制结构守护', () => {
   const src = readSource('src/renderer/components/views/SpectrumVisualizer.tsx')
+  const fx = readSource('src/renderer/components/views/visualizerFx.ts')
 
-  it('静音判定用去闭包的提前退出循环，而非每帧新建闭包的 every', () => {
-    expect(src).toMatch(/function hasAudioSignal\(data: Uint8Array\)/)
-    expect(src).not.toMatch(/\.every\(\(v\) => v < 2\)/)
+  it('静音判定用去闭包的提前退出循环（hasAudioSignal 在引擎内），而非每帧新建闭包的 every', () => {
+    expect(fx).toMatch(/export function hasAudioSignal\(data: Uint8Array\)/)
+    expect(fx).not.toMatch(/\.every\(\(v\) => v < 2\)/)
   })
 
-  it('无信号时画氛围律动（drawAmbient，canvas 永不死白），reduced-motion 仍走静态基线', () => {
-    expect(src).toMatch(/function drawAmbient\(/)
-    // 空闲分支逐帧调用 drawAmbient（不再只画一条几乎不可见的基线）
-    expect(src).toContain('drawAmbient(ctx, w, h, color, mode, barCount, now)')
-    // reduced-motion：保持静态基线（可访问性，不循环动画）
-    expect(src).toMatch(/if \(reducedMotion\)/)
-    // 签名失效点仍 ≥ 3 处（reduced-motion 切换 / resize / 有信号帧），保证静态基线在尺寸变化时能重绘
-    const invalidations = src.match(/baselineSignatureRef\.current = ''/g) ?? []
-    expect(invalidations.length).toBeGreaterThanOrEqual(2)
+  it('渲染委托 visualizerFx 引擎（7 效果 + 光束爆炸），reduced-motion 走静态帧', () => {
+    // 组件是薄壳：渲染委托引擎 renderFx（不再内嵌旧 bars/wave/circle 绘制函数）
+    expect(src).toContain('renderFx')
+    expect(src).toContain("from './visualizerFx'")
+    expect(src).toContain('renderFx(ctx, w, h, mode, color, snap.data, snap.active, now, fxStateRef.current, optsRef.current)')
+    // 引擎提供 7 种效果 + 点击光束爆炸（交互）
+    expect(fx).toContain('export function triggerBurst(')
+    expect(fx).toContain('export const FX_MODES')
+    // reduced-motion：只画一帧静态布局，不循环动画（可访问性）
+    expect(src).toContain('if (reducedMotion) return')
+    expect(src).toContain('prefers-reduced-motion: reduce')
+  })
+
+  it('离屏暂停 + ~30fps 节流保留（省 GPU/CPU）', () => {
+    expect(src).toMatch(/IntersectionObserver\(/)
+    expect(src).toMatch(/now - lastDrawTime\.current < 33/)
   })
 })
 

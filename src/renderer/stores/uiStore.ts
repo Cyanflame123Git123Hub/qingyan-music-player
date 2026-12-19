@@ -6,7 +6,12 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 export type ViewKey = 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics' | 'covers' | 'visualizer'
-export type SpectrumMode = 'bars' | 'wave' | 'circle'
+/**
+ * 可视化效果模式（visualizerFx 引擎的 7 种效果）。
+ * 旧版曾为 'bars' | 'wave' | 'circle'（低可见度已废弃）；迁移兼容见 UIStore.merge。
+ */
+export type SpectrumMode =
+  | 'particles' | 'waterfall' | 'planet' | 'fire' | 'butterfly' | 'radar' | 'clock'
 
 interface UIStore {
   // 导航
@@ -41,7 +46,15 @@ interface UIStore {
   clearAudioError: () => void
 }
 
-const SPECTRUM_MODES: SpectrumMode[] = ['bars', 'wave', 'circle']
+const SPECTRUM_MODES: SpectrumMode[] = ['particles', 'waterfall', 'planet', 'fire', 'butterfly', 'radar', 'clock']
+
+/** 旧版模式 → 新版映射（localStorage 迁移兜底：旧持久化值不再属于新联合类型） */
+export function normalizeSpectrumMode(v: unknown): SpectrumMode {
+  if (v === 'bars' || v === 'wave') return 'particles'
+  if (v === 'circle') return 'radar'
+  if (SPECTRUM_MODES.includes(v as SpectrumMode)) return v as SpectrumMode
+  return 'particles'
+}
 
 export const useUIStore = create<UIStore>()(
   persist(
@@ -53,7 +66,7 @@ export const useUIStore = create<UIStore>()(
       searchQuery: '',
       miniWindowVisible: false,
       miniWindowPos: { x: 0, y: 0 },
-      spectrumMode: 'bars',
+      spectrumMode: 'particles',
       spectrumHintDismissed: false,
       sidebarWidth: 240,
       audioError: null,
@@ -103,11 +116,15 @@ export const useUIStore = create<UIStore>()(
       // miniWindowVisible 已改为纯运行时镜像（主进程为真相源，启动问询 + 广播纠正）：
       // 旧版本曾把它写入磁盘，rehydrate 时会把过期的 true 带回来导致「切换无反应」，
       // 故 merge 时强制归零，旧持久化键自然废弃
-      merge: (persisted, current) => ({
-        ...current,
-        ...((persisted ?? {}) as Partial<UIStore>),
-        miniWindowVisible: false,
-      }),
+      merge: (persisted, current) => {
+        const merged = { ...current, ...((persisted ?? {}) as Partial<UIStore>) }
+        // 旧持久化 spectrumMode（bars/wave/circle）归一化到新版 7 模式，非法值回落默认
+        merged.spectrumMode = normalizeSpectrumMode(merged.spectrumMode)
+        // miniWindowVisible 纯运行时镜像（主进程为真相源，启动问询 + 广播纠正）：
+        // 旧版本曾把它写入磁盘，rehydrate 时把过期 true 带回来会导致「切换无反应」，强制归零
+        merged.miniWindowVisible = false
+        return merged
+      },
     }
   )
 )

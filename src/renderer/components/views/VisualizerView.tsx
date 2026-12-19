@@ -2,12 +2,12 @@
  * VisualizerView - 可视化效果管理页
  *
  * 功能：
- * - 大画布实时预览当前可视化效果（播放中随音乐律动，未播放显示静默基线）
- * - 效果卡片：柱状频谱 / 波形曲线 / 圆形辐射，点击切换（持久化到 uiStore.spectrumMode）
- * - 双击画布循环切换（与播放页内嵌频谱行为一致）
+ * - 大画布实时预览当前可视化效果（播放中随音乐律动，未播放时进入慢速待机律动）
+ * - 7 种效果卡片（粒子 / 瀑布 / 星球 / 火焰 / 蝴蝶 / 雷达 / 时钟），点击切换（持久化到 uiStore.spectrumMode）
+ * - 双击画布循环切换；单击画布触发光束爆炸（颜色随机）
  *
- * 可视化效果清单（SpectrumVisualizer 三种模式）就是本页的管理对象；
- * 播放页顶部的频谱与本页共享同一 spectrumMode 设置。
+ * 可视化效果清单（visualizerFx 引擎的 7 种模式）就是本页的管理对象；
+ * 全局背景层（VisualizerBackground）与本页共享同一 spectrumMode 设置。
  */
 
 import { useEffect, useState } from 'react'
@@ -15,6 +15,7 @@ import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
 import { useAudioStore, getAudioService } from '@/stores/audioStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { SpectrumVisualizer } from './SpectrumVisualizer'
+import { FX_MODES, FX_LABELS } from './visualizerFx'
 import { Icon } from '@/components/Icon'
 
 /** 可视化诊断探针（AudioService.getVisualizerDiagnostic 的返回值形状） */
@@ -71,11 +72,13 @@ function diagnosticMessage(diag: VizDiag): { level: 'warn' | 'info'; text: strin
   }
 }
 
-const MODE_META: Array<{ mode: SpectrumMode; label: string; desc: string; icon: string }> = [
-  { mode: 'bars', label: '柱状频谱', desc: '经典柱状频谱，顶部带光点，默认效果', icon: 'BarChart3' },
-  { mode: 'wave', label: '波形曲线', desc: '实时波形震荡曲线，上下对称镜像', icon: 'AudioWaveform' },
-  { mode: 'circle', label: '圆形辐射', desc: '圆心向外辐射柱体，随节奏扩散', icon: 'Radar' },
-]
+/** 效果卡片元数据（7 种效果，与 visualizerFx.FX_LABELS 同源） */
+const MODE_META: Array<{ mode: SpectrumMode; label: string; desc: string; icon: string }> = FX_MODES.map((m) => ({
+  mode: m,
+  label: FX_LABELS[m].label,
+  desc: FX_LABELS[m].desc,
+  icon: FX_LABELS[m].icon,
+}))
 
 const cardBtnS: React.CSSProperties = {
   display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start',
@@ -129,7 +132,7 @@ export function VisualizerView() {
           1) 未播放/已暂停 → 正常静默基线，提示恢复播放即出频谱；
           2) 播放中但无信号 → 真异常，按源类型给出根因+可执行修复建议；
           3) 播放中且有信号 → 健康，绿色徽标。 */}
-      {/* 1) 未播放/已暂停：静默基线属正常态 */}
+      {/* 1) 未播放/已暂停：待机律动属正常态 */}
       {!isPlaying && (
         <div style={{
           display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 10,
@@ -138,8 +141,8 @@ export function VisualizerView() {
         }}>
           <Icon name="Info" size="xs" />
           {currentSong
-            ? '当前已暂停：画布仅显示静默基线。恢复播放后，频谱会随音乐实时律动。'
-            : '尚未播放歌曲：画布当前只显示静默基线。点击播放后，此处将呈现实时频谱效果。'}
+            ? '当前已暂停：画布处于待机律动（慢速动画）。恢复播放后，效果将随音乐节拍实时律动。'
+            : '尚未播放歌曲：画布处于待机律动。点击播放后，效果将随音乐节拍实时响应。'}
         </div>
       )}
 
@@ -173,8 +176,8 @@ export function VisualizerView() {
         </span>
       )}
 
-      {/* 效果卡片 */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12, flexShrink: 0 }}>
+      {/* 效果卡片（7 种效果；网格自适应宽度，矮窗可换行不截断） */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 12, flexShrink: 0 }}>
         {MODE_META.map((meta) => {
           const active = mode === meta.mode
           return (
@@ -231,9 +234,9 @@ export function VisualizerView() {
         background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
         fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.7, flexShrink: 0,
       }}>
-        · 效果（柱状 / 波形 / 圆形）全局生效：作为任意页面的半透明背景（由上方「背景」开关控制），双击本画布循环切换<br />
-        · 播放页顶部内嵌频谱已移除，可视化统一由本页管理并作为全局背景呈现<br />
-        · 未播放 / 暂停时画布只显示一条静默基线（肉眼几乎不可见），播放中才出实时频谱律动<br />
+        · 7 种效果（粒子 / 瀑布 / 星球 / 火焰 / 蝴蝶 / 雷达 / 时钟）全局生效：作为任意页面的半透明背景（由上方「背景」开关控制），双击画布循环切换<br />
+        · 单击画布任意位置触发光束爆炸（颜色随机）；各效果随音乐节拍实时律动，未播放时自动进入慢速待机律动（永不死白）<br />
+        · 火焰 / 雷达 / 时钟效果显示当前曲目与播放进度；播放页顶部内嵌频谱已移除，可视化统一由本页管理<br />
         · 动态背景的「音频律动」开关在 设置 → 外观 中调整（低频能量驱动背景呼吸缩放）
       </div>
     </div>
