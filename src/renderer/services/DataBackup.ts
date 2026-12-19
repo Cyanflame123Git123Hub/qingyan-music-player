@@ -20,7 +20,7 @@ import { getMusicLibrary, useLibraryStore } from '@/stores/libraryStore'
 import { getPlaylistService } from '@/services/PlaylistService'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useUIStore } from '@/stores/uiStore'
+import { useUIStore, normalizeSpectrumMode } from '@/stores/uiStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useDiaryStore } from '@/stores/diaryStore'
@@ -291,8 +291,10 @@ function applyMergedStorageToStores(key: BackupStorageKey, state: Record<string,
     case 'qingyan-ui': {
       // 只合并展示类字段，避免把备份里的 miniWindowVisible 镜像带偏（主进程为真相源）
       type UP = Partial<ReturnType<typeof useUIStore.getState>>
+      // 旧版备份可能带 'bars' | 'wave' | 'circle'，归一化到新版 7 模式（与 uiStore.merge 同源）
+      const restoredMode = state.spectrumMode
       useUIStore.setState({
-        spectrumMode: (state.spectrumMode as UP['spectrumMode']) ?? undefined,
+        spectrumMode: restoredMode === undefined ? undefined : normalizeSpectrumMode(restoredMode),
         spectrumHintDismissed: (state.spectrumHintDismissed as UP['spectrumHintDismissed']) ?? undefined,
         playerCollapsed: (state.playerCollapsed as UP['playerCollapsed']) ?? undefined,
       })
