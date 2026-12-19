@@ -144,11 +144,14 @@ export function PlayerStatsPanel() {
   const cardStyle: React.CSSProperties = {
     flex: 1,
     minWidth: 0,
+    // 作为 grid 项：minHeight:0 才允许被网格行高压缩到内容以下，内部滚动生效
+    minHeight: 0,
     background: 'var(--glass-base)',
     border: '1px solid var(--border-glass)',
     borderRadius: 12,
     padding: '8px 0 4px',
-    overflow: 'hidden',
+    // 面板被矮窗压缩时内部可滚动（而非被剪断或挤压歌曲列表）
+    overflow: 'auto',
   }
   const headerStyle: React.CSSProperties = {
     display: 'flex',
@@ -205,8 +208,19 @@ export function PlayerStatsPanel() {
   )
 
   return (
-    // 双栏网格：窄窗口自动堆叠为单列（多端布局一致）
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
+    // 双栏网格：窄窗口自动堆叠为单列（多端布局一致）；
+    // maxHeight 上限 + minmax(0,1fr) 行高：矮窗时面板被压缩、卡片内部滚动，把空间让给歌曲列表；
+    // 高窗时也封顶，避免统计区吃掉列表可视高度（“列表看不到”根因）
+    <div style={{
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+      gridAutoRows: 'minmax(0, 1fr)',
+      gap: 12,
+      flexShrink: 1,
+      minHeight: 0,
+      maxHeight: 'min(42vh, 380px)',
+      overflow: 'hidden',
+    }}>
       {/* 左栏：最近 7 天播放（按最后播放时间降序） */}
       <div style={cardStyle}>
         <div style={headerStyle}>

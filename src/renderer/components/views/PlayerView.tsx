@@ -138,9 +138,9 @@ export function PlayerView() {
   }
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 'var(--player-bar-height)' }}>
-      {/* 搜索栏 */}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* 搜索栏（不压缩：任何窗口高度下始终完整可见） */}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
         <input
           type="text"
           id="search-input"
@@ -166,12 +166,15 @@ export function PlayerView() {
       {/* 双栏统计面板：最近 7 天播放 / 播放次数（各 10 首，次数可升/降序切换） */}
       <PlayerStatsPanel />
 
-      {/* 歌曲列表 */}
+      {/* 歌曲列表：flex-basis 160px 保证矮窗下仍有最小可视高度（统计面板可被压缩，列表不被挤没）。
+          底部避让已由 Shell 的 main padding-bottom 统一承担（fixed 播放栏 106px），此处不再重复预留 */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
         style={{
-          flex: 1,
+          flex: '1 1 160px',
+          // 最小可视高度：矮窗下统计面板封顶后，列表至少保留 160px（而非被压到 0）
+          minHeight: 160,
           overflow: 'auto',
           borderRadius: 12,
           border: '1px solid var(--border-glass)',
