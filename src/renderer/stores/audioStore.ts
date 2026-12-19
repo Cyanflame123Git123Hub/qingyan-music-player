@@ -332,17 +332,41 @@ export const useAudioStore = create<AudioStore>()(
         crossfadeDuration: s.crossfadeDuration,
         currentSong: s.currentSong,
       }),
-      // currentSong 结构守卫：非法持久化值丢弃回落 null
+      // 持久化字段守卫：localStorage 是唯一绕过类型系统的入口（旧版本残留 / 手改值）。
+      // c1af55f 首次引入 merge 时只处理了 currentSong，丢失了 volume/isMuted/eq*/crossfadeDuration
+      // 的恢复（回归：重启后音量/EQ 重置为默认值）。此处逐字段校验后恢复，非法值回落 default。
       merge: (persisted, current) => {
-        const saved = persisted as { currentSong?: unknown } | undefined
-        const cs = saved?.currentSong
-        const validSong =
+        const saved = (persisted ?? {}) as Record<string, unknown>
+        // volume：number 且落在 [0,1]（AudioService.setVolume 的钳位口径）
+        const volume = typeof saved.volume === 'number' && saved.volume >= 0 && saved.volume <= 1
+          ? saved.volume : current.volume
+        // isMuted：boolean
+        const isMuted = typeof saved.isMuted === 'boolean' ? saved.isMuted : current.isMuted
+        // eqEnabled：boolean
+        const eqEnabled = typeof saved.eqEnabled === 'boolean' ? saved.eqEnabled : current.eqEnabled
+        // eqPreset：必须是合法 EQPreset 联合成员，否则回落 'default'
+        const VALID_EQ_PRESETS: readonly string[] = ['default','bass','treble','rock','pop','classical','jazz','vocal']
+        const eqPreset = typeof saved.eqPreset === 'string' && VALID_EQ_PRESETS.includes(saved.eqPreset)
+          ? (saved.eqPreset as EQPreset) : current.eqPreset
+        // eqBands：数组且每项 {frequency:number, gain:number}，长度 = 10；非法回落 current
+        const eqBands: EQBand[] = Array.isArray(saved.eqBands)
+          && saved.eqBands.length === 10
+          && saved.eqBands.every((b) => typeof b === 'object' && b !== null
+            && typeof (b as EQBand).frequency === 'number'
+            && typeof (b as EQBand).gain === 'number')
+          ? (saved.eqBands as EQBand[]) : current.eqBands
+        // crossfadeDuration：非负 number
+        const crossfadeDuration = typeof saved.crossfadeDuration === 'number' && saved.crossfadeDuration >= 0
+          ? saved.crossfadeDuration : current.crossfadeDuration
+        // currentSong 结构守卫：id/path 为 string
+        const cs = saved.currentSong
+        const currentSong =
           typeof cs === 'object' && cs !== null &&
           typeof (cs as { id?: unknown }).id === 'string' &&
           typeof (cs as { path?: unknown }).path === 'string'
           ? (cs as typeof current.currentSong)
           : null
-        return { ...current, currentSong: validSong }
+        return { ...current, volume, isMuted, eqEnabled, eqPreset, eqBands, crossfadeDuration, currentSong }
       },
     }
   )
