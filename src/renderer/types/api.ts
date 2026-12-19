@@ -227,6 +227,10 @@ export interface ElectronAPI {
   /** 清除全部自定义，名称/图标/快捷方式回落默认 */
   resetBranding: () => Promise<{ appName?: string; iconPath?: string }>
 
+  // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
+  /** 打开外链（系统浏览器）。仅放行 http/https；非法 URL / 协议返回 false */
+  openExternal: (url: string) => Promise<boolean>
+
   // ===== 曲库快照导出（D7）=====
   /**
    * 导出当前曲库快照为 JSON 文件（弹出保存对话框，由用户选择落盘位置）。

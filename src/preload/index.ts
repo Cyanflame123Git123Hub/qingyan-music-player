@@ -238,6 +238,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('branding:set', patch),
   resetBranding: () => ipcRenderer.invoke('branding:reset'),
 
+  // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
+  openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url) as Promise<boolean>,
+
   // ===== 曲库快照导出（D7）=====
   /** 导出曲库快照为 JSON（保存对话框由主进程弹出），返回写入路径或 null */
   exportLibrarySnapshot: (data: LibrarySnapshotInput) =>

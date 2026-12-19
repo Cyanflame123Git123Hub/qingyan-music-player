@@ -50,6 +50,9 @@ export function VisualizerBackground() {
     >
       <SpectrumVisualizer
         height="100%"
+        // 根 div 撑满父（inset:0 容器）：canvas 的 height:100% 在父高度 auto 时会塌陷为 0，
+        // 显式给根 div 设 height:100% 让画布真正铺满背景层（修复"背景频谱空白"）
+        style={{ height: '100%', display: 'flex', alignItems: 'stretch' }}
         barCount={config.barCount}
         color={accentColor}
         chrome={false}

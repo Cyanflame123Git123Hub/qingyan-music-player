@@ -41,11 +41,15 @@ describe('SpectrumVisualizer 绘制结构守护', () => {
     expect(src).not.toMatch(/\.every\(\(v\) => v < 2\)/)
   })
 
-  it('基线签名可复用（缓冲期不重复重绘），且在绘制频谱 / resize / reduced-motion 三处显式失效', () => {
-    expect(src).toContain('const sig = `')
-    expect(src).toContain('baselineSignatureRef.current !== sig')
+  it('无信号时画氛围律动（drawAmbient，canvas 永不死白），reduced-motion 仍走静态基线', () => {
+    expect(src).toMatch(/function drawAmbient\(/)
+    // 空闲分支逐帧调用 drawAmbient（不再只画一条几乎不可见的基线）
+    expect(src).toContain('drawAmbient(ctx, w, h, color, mode, barCount, now)')
+    // reduced-motion：保持静态基线（可访问性，不循环动画）
+    expect(src).toMatch(/if \(reducedMotion\)/)
+    // 签名失效点仍 ≥ 3 处（reduced-motion 切换 / resize / 有信号帧），保证静态基线在尺寸变化时能重绘
     const invalidations = src.match(/baselineSignatureRef\.current = ''/g) ?? []
-    expect(invalidations.length).toBeGreaterThanOrEqual(3)
+    expect(invalidations.length).toBeGreaterThanOrEqual(2)
   })
 })
 

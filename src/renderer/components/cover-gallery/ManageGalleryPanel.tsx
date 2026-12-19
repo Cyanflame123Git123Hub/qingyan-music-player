@@ -13,7 +13,7 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { Icon, type IconName } from '@/components/Icon'
 import type { CoverFileInfo, Song } from '@/types'
-import { useGalleryData, type GalleryItem } from './useGalleryData'
+import { useGalleryData, type GalleryItem, type SongGroup } from './useGalleryData'
 import { galleryApi, convergeOwnersAfterDelete, updateSongCover } from './galleryService'
 import type { ViewerImage } from './CoverViewer'
 
@@ -310,11 +310,73 @@ function SongCoverThumb({ item, isPrimary, active, isFirst, isLast, busy, onSele
 /** 打开阅览模块的统一出口：传纯数据图片列表 + 初始索引，管理模块自身不渲染阅览 UI */
 export type OpenCoverViewer = (images: ViewerImage[], index: number) => void
 
+/**
+ * 时间轴聚合组：一首歌曲的全部关联封面，按修改时间升序横排（时间轴），主封面星标标记。
+ * 左侧歌曲信息 + 日期（轴点），右侧该组封面时间轴；点击封面进阅览模块，点「管理」进单歌曲管理模式。
+ */
+function SongTimelineGroup({ group, onOpenViewer, onManage }: {
+  group: SongGroup
+  onOpenViewer: (images: ViewerImage[], index: number) => void
+  onManage: (songId: string) => void
+}) {
+  const dateLabel = group.covers[0]?.mtime
+    ? new Date(group.covers[0].mtime).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+    : '未知时间'
+  const openViewer = (idx: number) => {
+    onOpenViewer(
+      group.covers.map((c) => ({ path: c.path, name: c.name, mtime: c.mtime, size: c.size, ext: c.ext })),
+      idx,
+    )
+  }
+  return (
+    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '10px 0', borderBottom: '1px solid var(--border-subtle)' }}>
+      {/* 左：歌曲信息 + 日期（时间轴轴点） */}
+      <div style={{ width: 180, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 4 }}>
+        <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={group.song?.title ?? group.songId}>
+          {group.song?.title ?? '（歌曲已删除）'}
+        </span>
+        {group.song?.artist && (
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{group.song.artist}</span>
+        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>
+          <Icon name="Clock" size="xs" />{dateLabel}
+        </div>
+        <button onClick={() => onManage(group.songId)} style={{ ...btnS, alignSelf: 'flex-start', marginTop: 2 }} title="进入该歌曲封面管理">
+          <Icon name="Settings" size="xs" /> 管理
+        </button>
+      </div>
+      {/* 右：该组封面按时间轴横排（mtime 升序），主封面 ⭐ */}
+      <div style={{ flex: 1, display: 'flex', gap: 8, overflowX: 'auto', paddingTop: 4 }}>
+        {group.covers.map((c, i) => {
+          const isPrimary = c.name === group.primary
+          return (
+            <div key={c.path} onClick={() => openViewer(i)} title={isPrimary ? `${c.name}（主封面）` : c.name}
+              style={{ position: 'relative', width: 64, height: 64, flexShrink: 0, borderRadius: 8, overflow: 'hidden', background: 'var(--glass-subtle)', border: `2px solid ${isPrimary ? 'var(--border-accent)' : 'var(--border-subtle)'}`, cursor: 'zoom-in' }}>
+              {resolveCoverUrl(c.path) ? (
+                <img src={resolveCoverUrl(c.path) ?? undefined} alt={c.name} loading="lazy"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0' }} />
+              ) : (
+                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}><Icon name="Image" size="sm" /></div>
+              )}
+              {isPrimary && (
+                <span style={{ position: 'absolute', top: 2, left: 2, width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--scrim)', borderRadius: 4, color: 'var(--accent)' }} title="主封面"><Icon name="Star" size={11} /></span>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverViewer }) {
   const updateSong = useLibraryStore((s) => s.updateSong)
   const songsMap = useLibraryStore((s) => s.songs)
   const [uploading, setUploading] = useState(false)
   const [filterUnlinked, setFilterUnlinked] = useState(false)
+  /** 视图模式：timeline（默认，按歌曲聚合多封面的时间轴列表）/ grid（全量封面网格） */
+  const [viewMode, setViewMode] = useState<'timeline' | 'grid'>('timeline')
   /** 按歌曲筛选：空串 = 全部歌曲（网格模式）；songId = 单歌曲管理模式 */
   const [songFilter, setSongFilter] = useState('')
   /** 单歌曲模式当前预览的封面文件名（基名） */
@@ -327,6 +389,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   const {
     items, associations, loading, refresh,
     songCovers, songLoading, loadSongMode,
+    songGroups,
   } = useGalleryData(updateSong, filterUnlinked)
 
   const songs = Array.from(songsMap.values())
@@ -533,6 +596,43 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
           <Icon name="Unlink" size="xs" />
           未关联
         </button>
+        {/* 视图切换：时间轴（默认，按歌曲聚合多封面）/ 网格（全量封面）；单歌曲管理时隐藏 */}
+        {!songFilter && (
+          <div style={{ display: 'flex', gap: 4, marginLeft: 'auto' }} role="group" aria-label="视图切换">
+            <button
+              onClick={() => setViewMode('timeline')}
+              aria-pressed={viewMode === 'timeline'}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 4,
+                background: viewMode === 'timeline' ? 'var(--accent-light)' : 'var(--glass-subtle)',
+                border: `1px solid ${viewMode === 'timeline' ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+                color: viewMode === 'timeline' ? 'var(--accent)' : 'var(--text-secondary)',
+                borderRadius: 8, padding: '6px 10px', cursor: 'pointer', fontSize: 'var(--fs-sm)',
+                transition: 'all var(--transition-fast)',
+              }}
+              title="按歌曲聚合关联的多封面，时间轴列表显示（默认）"
+            >
+              <Icon name="Clock" size="xs" />
+              时间轴
+            </button>
+            <button
+              onClick={() => setViewMode('grid')}
+              aria-pressed={viewMode === 'grid'}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 4,
+                background: viewMode === 'grid' ? 'var(--accent-light)' : 'var(--glass-subtle)',
+                border: `1px solid ${viewMode === 'grid' ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+                color: viewMode === 'grid' ? 'var(--accent)' : 'var(--text-secondary)',
+                borderRadius: 8, padding: '6px 10px', cursor: 'pointer', fontSize: 'var(--fs-sm)',
+                transition: 'all var(--transition-fast)',
+              }}
+              title="全量封面网格视图"
+            >
+              <Icon name="LayoutGrid" size="xs" />
+              网格
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 页面内提示条（共享引用 / 重复跳过） */}
@@ -652,7 +752,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
               </div>
             </div>
           )
-        ) : (
+        ) : viewMode === 'grid' ? (
           /* ===== 图库网格模式 ===== */
           loading ? (
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载封面图库…</div>
@@ -682,6 +782,29 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
                       Math.max(0, items.findIndex((it) => it.path === item.path)),
                     )
                   }}
+                />
+              ))}
+            </div>
+          )
+        ) : (
+          /* ===== 时间轴聚合模式（默认）：一首歌 → 其全部关联封面，按时间轴列表显示 ===== */
+          loading ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载封面图库…</div>
+          ) : songGroups.length === 0 ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
+              <div>暂无已关联歌曲的封面</div>
+              <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>
+                上传封面并关联到歌曲后，此处将按歌曲聚合、时间轴列出其全部封面
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {songGroups.map((g) => (
+                <SongTimelineGroup
+                  key={g.songId}
+                  group={g}
+                  onOpenViewer={onOpenViewer}
+                  onManage={(songId) => { setSongFilter(songId); setPreviewName(null); setNotice(null) }}
                 />
               ))}
             </div>

@@ -243,6 +243,78 @@ const MODE_LABELS: Record<SpectrumMode, string> = {
   circle: '圆形辐射',
 }
 
+/**
+ * 空闲氛围律动（治本"空白"）：无音频信号（未播放 / 暂停 / 跨源 taint 分析器无数据）时，
+ * 不再只画一条肉眼几乎不可见的静默基线，而是按当前模式画一段幅值克制、缓慢呼吸的
+ * 伪频谱动画，让可视化区域"永不死白"、始终有生命感。幅值仅为真实频谱的一小部分，
+ * 不会误导用户以为正在播放。reduced-motion 下退化为静态基线（可访问性）。
+ */
+function drawAmbient(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  color: string,
+  mode: SpectrumMode,
+  barCount: number,
+  now: number
+) {
+  const tSec = now / 1000
+
+  if (mode === 'wave') {
+    ctx.lineWidth = 2
+    ctx.strokeStyle = color
+    ctx.globalAlpha = 0.5
+    ctx.beginPath()
+    const amp = h * 0.12
+    for (let x = 0; x <= w; x += 2) {
+      const phase = x * 0.02 + tSec * 1.2
+      const y = h / 2 + Math.sin(phase) * amp * (0.6 + 0.4 * Math.sin(tSec * 0.7 + x * 0.005))
+      if (x === 0) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+    ctx.stroke()
+    ctx.globalAlpha = 1
+    return
+  }
+
+  if (mode === 'circle') {
+    const cx = w / 2
+    const cy = h / 2
+    const baseRadius = Math.min(w, h) * 0.24
+    ctx.strokeStyle = color + '55'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(cx, cy, baseRadius, 0, Math.PI * 2)
+    ctx.stroke()
+    const bars = 64
+    for (let i = 0; i < bars; i++) {
+      const angle = (i / bars) * Math.PI * 2 - Math.PI / 2
+      const wobble = 0.5 + 0.5 * Math.sin(tSec * 1.5 + i * 0.5)
+      const len = baseRadius * 0.35 * wobble
+      ctx.beginPath()
+      ctx.moveTo(cx + Math.cos(angle) * baseRadius, cy + Math.sin(angle) * baseRadius)
+      ctx.lineTo(cx + Math.cos(angle) * (baseRadius + len), cy + Math.sin(angle) * (baseRadius + len))
+      ctx.strokeStyle = color
+      ctx.globalAlpha = 0.3
+      ctx.lineWidth = 2
+      ctx.lineCap = 'round'
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+    return
+  }
+
+  // 默认 bars：多正弦叠加出有机起伏，幅值克制（真实频谱的一小部分）
+  const barWidth = w / barCount
+  ctx.fillStyle = color + '55'
+  for (let i = 0; i < barCount; i++) {
+    const x = i * barWidth
+    const v = 0.14 + 0.11 * Math.sin(tSec * 0.9 + i * 0.4) + 0.06 * Math.sin(tSec * 2.1 + i * 1.3)
+    const barHeight = Math.max(2, v * h * 0.5)
+    ctx.fillRect(x + 1, h - barHeight, Math.max(1, barWidth - 2), barHeight)
+  }
+}
+
 export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   height = 200,
   barCount = 64,
@@ -315,13 +387,9 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
     }
 
     if (snap.isEmpty) {
-      // 静止状态：仅在尺寸 / 颜色变化时重绘一次基线，避免缓冲期每帧重复清屏绘制
-      const sig = `${w}x${h}:${color}`
-      if (baselineSignatureRef.current !== sig) {
-        ctx.fillStyle = color + '22'
-        ctx.fillRect(w * 0.1, h / 2, w * 0.8, 1.5)
-        baselineSignatureRef.current = sig
-      }
+      // 静止 / 无信号：画一段克制的空闲伪律动（drawAmbient），让可视化区域永不死白；
+      // 每帧重绘（数据持续变化），无需基线签名缓存
+      drawAmbient(ctx, w, h, color, mode, barCount, now)
       animFrameRef.current = requestAnimationFrame(draw)
       return
     }

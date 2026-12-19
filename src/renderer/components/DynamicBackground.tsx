@@ -23,6 +23,8 @@ import { useAudioPulse } from '@/hooks/useAudioPulse'
 
 /** 淡入动画时长，需与 index.css 的 .dyn-bg-layer-enter（--dyn-bg-duration）一致 */
 const TRANSITION_MS = 800
+/** 多封面轮播间隔：单曲关联多张封面时，背景按展示顺序交叉淡入切换（仅播放中 + 未 reduced-motion） */
+const MULTI_COVER_ROTATE_MS = 6000
 
 interface CoverLayerProps {
   url: string
@@ -57,7 +59,54 @@ export function DynamicBackground() {
   const blur = useSettingsStore((s) => s.dynBgBlur)
   const brightness = useSettingsStore((s) => s.dynBgBrightness)
   const pulseEnabled = useSettingsStore((s) => s.dynBgPulse)
-  const url = enabled ? resolveCoverUrl(currentSong?.cover) : null
+
+  // 当前歌曲的全部关联封面（按主进程展示顺序，剔除磁盘缺失项）；单封面 / 无关联时列表长度为 0/1，
+  // 回落 song.cover 单图行为（轮播仅在 ≥2 张时激活）
+  const [coverList, setCoverList] = useState<string[]>([])
+  const songId = currentSong?.id ?? ''
+  useEffect(() => {
+    // setTimeout 宏任务延迟：避免在 effect 体内同步 setState（react-hooks/set-state-in-effect）；
+    // 读 songId 稳定基本量（对象引用 currentSong 变化不重跑，依赖收敛到 [songId, enabled]）
+    let alive = true
+    const id = setTimeout(() => {
+      if (!alive) return
+      if (!enabled || !songId) {
+        setCoverList([])
+        return
+      }
+      void window.electronAPI.listCoversBySong(songId)
+        .then((covers) => {
+          if (!alive) return
+          setCoverList(covers.map((c) => c.path).filter((p) => resolveCoverUrl(p) !== null))
+        })
+        .catch(() => { /* 拉取失败保持空列表，回落 song.cover 单图 */ })
+    }, 0)
+    return () => { alive = false; clearTimeout(id) }
+  }, [songId, enabled])
+
+  // 背景图源：多封面轮播时按 interval 推进索引（交叉淡入由 CoverLayer 双层机制承担），
+  // 单封面 / 无封面时取 song.cover 保持原行为
+  const [rotateIdx, setRotateIdx] = useState(0)
+  const multi = enabled && coverList.length > 1
+  const url = multi
+    ? resolveCoverUrl(coverList[rotateIdx % coverList.length])
+    : (enabled ? resolveCoverUrl(currentSong?.cover) : null)
+
+  // 多封面轮播：仅播放中 + 多封面时推进；切歌 / 暂停 / 关闭时复位索引避免跳帧
+  useEffect(() => {
+    if (!multi || !isPlaying) return
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduced) return // 无障碍：reduced-motion 下不轮播，固定首图
+    const id = setInterval(() => {
+      setRotateIdx((i) => (i + 1) % Math.max(1, coverList.length))
+    }, MULTI_COVER_ROTATE_MS)
+    return () => clearInterval(id)
+  }, [multi, isPlaying, coverList.length])
+  useEffect(() => {
+    // 切歌时复位轮播索引：setTimeout 宏任务延迟避免同步 setState（react-hooks/set-state-in-effect）
+    const id = setTimeout(() => setRotateIdx(0), 0)
+    return () => clearTimeout(id)
+  }, [currentSong?.id])
 
   // 双层交叉淡入：current 淡入覆盖，previous 垫底下层，动画结束后移除
   const [current, setCurrent] = useState<string | null>(url)

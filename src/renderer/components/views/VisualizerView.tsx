@@ -10,11 +10,66 @@
  * 播放页顶部的频谱与本页共享同一 spectrumMode 设置。
  */
 
+import { useEffect, useState } from 'react'
 import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
-import { useAudioStore } from '@/stores/audioStore'
+import { useAudioStore, getAudioService } from '@/stores/audioStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { SpectrumVisualizer } from './SpectrumVisualizer'
 import { Icon } from '@/components/Icon'
+
+/** 可视化诊断探针（AudioService.getVisualizerDiagnostic 的返回值形状） */
+interface VizDiag {
+  sourceType: 'none' | 'blob' | 'local-media' | 'remote'
+  analyserReady: boolean
+  contextRunning: boolean
+  hasSignal: boolean
+  playing: boolean
+}
+
+/** 轮询采样诊断：播放中 1s 一次（分析器数据帧帧变化，1s 足以判定“长期无信号”）；暂停时只采一次 */
+function useVisualizerDiagnostic(isPlaying: boolean): VizDiag | null {
+  const [diag, setDiag] = useState<VizDiag | null>(null)
+  useEffect(() => {
+    const sample = () => {
+      try {
+        setDiag(getAudioService().getVisualizerDiagnostic())
+      } catch {
+        setDiag(null)
+      }
+    }
+    sample()
+    if (!isPlaying) return
+    const id = setInterval(sample, 1000)
+    return () => clearInterval(id)
+  }, [isPlaying])
+  return diag
+}
+
+/** 诊断面板文案：根据源类型区分“跨源 taint”与“上下文未就绪”两类无信号原因 */
+function diagnosticMessage(diag: VizDiag): { level: 'warn' | 'info'; text: string } {
+  if (diag.sourceType === 'local-media') {
+    return {
+      level: 'warn',
+      text: '检测到音频源为跨源 local-media://（本地文件读取失败后回退，常见于单首 >512MB 的高解析无损 / 文件不在已授权目录）。Chromium 安全策略下 Web Audio 无法读取其频谱，故播放有声但频谱空白。建议：把该歌曲放入「已添加」的音乐文件夹且单首不超过 512MB，再播放一次。',
+    }
+  }
+  if (!diag.contextRunning) {
+    return {
+      level: 'warn',
+      text: '音频上下文尚未运行（自动播放策略可能拦截了 resume）。点击播放键 / 窗口任意处后再试一次即可恢复频谱。',
+    }
+  }
+  if (!diag.analyserReady) {
+    return {
+      level: 'warn',
+      text: '分析器尚未初始化。分析器在首次播放时建立，点击播放后约 1 秒内会呈现频谱。',
+    }
+  }
+  return {
+    level: 'warn',
+    text: '播放中但暂无频谱信号：可能是音频流瞬时静默或解码中，稍候会自动恢复；若持续空白且源为 local-media，请参考上方“大文件 / 授权目录”提示。',
+  }
+}
 
 const MODE_META: Array<{ mode: SpectrumMode; label: string; desc: string; icon: string }> = [
   { mode: 'bars', label: '柱状频谱', desc: '经典柱状频谱，顶部带光点，默认效果', icon: 'BarChart3' },
@@ -36,8 +91,8 @@ export function VisualizerView() {
   const accentColor = useSettingsStore((s) => s.accentColor)
   const spectrumBg = useSettingsStore((s) => s.spectrumBackgroundEnabled)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
-  // 分析器出数据的前提是「正在播放」：暂停 / 未播放时 getAudioSnapshot 返回空，画布只画静默基线
-  const hasLiveSignal = isPlaying
+  // 诊断探针：播放中轮询分析器真实信号，把“静默/空白”变成可读状态
+  const diag = useVisualizerDiagnostic(isPlaying)
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 'var(--player-bar-height)' }}>
@@ -70,8 +125,12 @@ export function VisualizerView() {
         paused={!!currentSong && !isPlaying}
       />
 
-      {/* 自诊断：未播放/暂停时画布只有静默基线（肉眼几乎不可见），显式说明原因避免误判为「无效果」 */}
-      {!hasLiveSignal && (
+      {/* 自诊断：把「静默/空白」变成可读状态。三类：
+          1) 未播放/已暂停 → 正常静默基线，提示恢复播放即出频谱；
+          2) 播放中但无信号 → 真异常，按源类型给出根因+可执行修复建议；
+          3) 播放中且有信号 → 健康，绿色徽标。 */}
+      {/* 1) 未播放/已暂停：静默基线属正常态 */}
+      {!isPlaying && (
         <div style={{
           display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 10,
           background: 'var(--accent-light)', border: '1px solid var(--border-accent)',
@@ -82,6 +141,36 @@ export function VisualizerView() {
             ? '当前已暂停：画布仅显示静默基线。恢复播放后，频谱会随音乐实时律动。'
             : '尚未播放歌曲：画布当前只显示静默基线。点击播放后，此处将呈现实时频谱效果。'}
         </div>
+      )}
+
+      {/* 2) 播放中但无信号：真异常，显示根因+修复建议 */}
+      {isPlaying && diag && !diag.hasSignal && (
+        <div style={{
+          display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 14px', borderRadius: 10,
+          background: diag.sourceType === 'local-media' ? 'var(--danger-bg, rgba(255,80,80,.10))' : 'var(--accent-light)',
+          border: '1px solid var(--danger-border, var(--border-accent))',
+          color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)', flexShrink: 0, lineHeight: 1.7,
+        }}>
+          <Icon name="AlertTriangle" size="sm" />
+          <span>
+            <strong style={{ color: 'var(--danger, var(--accent))' }}>
+              {diag.sourceType === 'local-media' ? '检测到跨源音频源（local-media://），Web Audio 无法读取频谱' : '播放中，但暂无频谱信号'}
+            </strong>
+            {diagnosticMessage(diag).text}
+          </span>
+        </div>
+      )}
+
+      {/* 3) 播放中且有信号：健康，绿色徽标 */}
+      {isPlaying && diag?.hasSignal && (
+        <span style={{
+          display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 10px', borderRadius: 999,
+          background: 'var(--success-bg, rgba(52,200,123,.12))', border: '1px solid var(--success, #34c77b)',
+          color: 'var(--success, #34c77b)', fontSize: 'var(--fs-xs)', fontWeight: 600, flexShrink: 0,
+        }}>
+          <Icon name="CheckCircle" size="xs" />
+          频谱正常：{diag.sourceType === 'blob' ? '本地同源加载（Blob）' : '正常信号源'}
+        </span>
       )}
 
       {/* 效果卡片 */}

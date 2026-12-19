@@ -9,10 +9,12 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react'
-import type { Song } from '@/types'
+import type { Song, ReleasePlatform, CoverFileInfo } from '@/types'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { Icon, type IconName } from '@/components/Icon'
 import { resolveCoverUrl } from '@/utils/coverUrl'
+import { PluginManager } from '@/plugins/PluginManager'
+import { StatsPlugin } from '@/plugins/StatsPlugin'
 
 // ─── 验证规则 ────────────────────────────────────────────────
 
@@ -251,7 +253,188 @@ function Toast({ type, message, onDismiss }: ToastProps) {
   )
 }
 
+// ─── 多封面管理 ─────────────────────────────────────────────
+
+/**
+ * MultiCoverSection - 一首歌曲的多封面管理（多图编辑 + 主图设置）。
+ * 复用主进程「封面多图关联」接口：listCoversBySong / getCoverAssociations /
+ * setPrimaryCover / removeCoverFromSong / addCoversToSong / openFiles，
+ * 主封面变更时同步 song.cover（动态背景即刻换肤）。
+ */
+function MultiCoverSection({ song, onPrimaryChange }: {
+  song: Song
+  onPrimaryChange: (coverPath: string | null) => void
+}) {
+  const [covers, setCovers] = useState<CoverFileInfo[]>([])
+  const [primary, setPrimary] = useState<string>('')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    try {
+      const [list, assoc] = await Promise.all([
+        window.electronAPI.listCoversBySong(song.id),
+        window.electronAPI.getCoverAssociations(),
+      ])
+      setCovers(list)
+      setPrimary(assoc[song.id]?.primary ?? '')
+    } catch { /* 拉取失败保留现状 */ }
+    finally { setLoading(false) }
+  }, [song.id])
+
+  useEffect(() => {
+    // setTimeout 宏任务延迟：避免在 effect 体内同步调用 refresh()（其入口 setLoading(true) 为同步 setState）
+    const id = setTimeout(() => void refresh(), 0)
+    return () => clearTimeout(id)
+  }, [refresh])
+
+  const handleSetPrimary = async (file: string) => {
+    if (busy || file === primary) return
+    setBusy(true)
+    try {
+      const ok = await window.electronAPI.setPrimaryCover(song.id, file)
+      if (ok) {
+        setPrimary(file)
+        const item = covers.find((c) => c.name === file)
+        if (item) onPrimaryChange(item.path)
+      }
+    } finally { setBusy(false) }
+  }
+
+  const handleRemove = async (file: string) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const ok = await window.electronAPI.removeCoverFromSong(song.id, file)
+      if (ok) {
+        const remaining = await window.electronAPI.listCoversBySong(song.id)
+        const assoc = await window.electronAPI.getCoverAssociations()
+        const p = assoc[song.id]?.primary ?? ''
+        const primaryItem = remaining.find((c) => c.name === p)
+        onPrimaryChange(primaryItem ? primaryItem.path : null)
+        await refresh()
+      }
+    } finally { setBusy(false) }
+  }
+
+  const handleAdd = async () => {
+    if (busy) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const paths = await window.electronAPI.openFiles(undefined, {
+        '图片': ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'],
+      })
+      if (paths.length === 0) { setBusy(false); return }
+      const res = await window.electronAPI.addCoversToSong(song.id, paths)
+      if (res?.sharedWith && res.sharedWith.length > 0) {
+        setNotice(`其中 ${res.sharedWith.reduce((n, e) => n + e.songIds.length, 0)} 张与其他歌曲共享，已允许关联`)
+      }
+      await refresh()
+      // addCoversToSong 首张默认设为主封面：同步 song.cover
+      const assoc = await window.electronAPI.getCoverAssociations()
+      const p = assoc[song.id]?.primary ?? ''
+      const list = await window.electronAPI.listCoversBySong(song.id)
+      const primaryItem = list.find((c) => c.name === p)
+      if (primaryItem) onPrimaryChange(primaryItem.path)
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px', background: 'var(--glass-subtle)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>封面（多）</span>
+        <button onClick={handleAdd} disabled={busy} style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)', opacity: busy ? 0.7 : 1 }} title="为本歌曲添加多张封面">
+          <Icon name="Images" size="xs" /> 添加
+        </button>
+        {notice && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', marginLeft: 'auto' }}>{notice}</span>}
+      </div>
+      {loading && covers.length === 0 ? (
+        <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>加载中…</div>
+      ) : covers.length === 0 ? (
+        <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>本歌曲暂无关联封面，点击「添加」关联多张（第一张默认为主封面）。</div>
+      ) : (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {covers.map((c) => {
+            const isPrimary = c.name === primary
+            return (
+              <div key={c.name} style={{ position: 'relative', width: 72, height: 72, borderRadius: 8, overflow: 'hidden', background: 'var(--glass-base)', border: `2px solid ${isPrimary ? 'var(--border-accent)' : 'var(--border-subtle)'}` }}>
+                {resolveCoverUrl(c.path) ? (
+                  <img src={resolveCoverUrl(c.path) ?? undefined} alt={c.name} loading="lazy"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                ) : (
+                  <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}><Icon name="Image" size="sm" /></div>
+                )}
+                {isPrimary ? (
+                  <span style={{ position: 'absolute', top: 2, left: 2, width: 18, height: 18, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--scrim)', borderRadius: 4, color: 'var(--accent)' }} title="主封面"><Icon name="Star" size={12} /></span>
+                ) : (
+                  <button onClick={() => void handleSetPrimary(c.name)} disabled={busy} style={{ position: 'absolute', top: 2, left: 2, width: 18, height: 18, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--scrim)', borderRadius: 4, color: 'var(--text-secondary)', border: 'none', cursor: 'pointer' }} title="设为主封面">
+                    <Icon name="Star" size={12} />
+                  </button>
+                )}
+                <button onClick={() => void handleRemove(c.name)} disabled={busy} style={{ position: 'absolute', bottom: 2, right: 2, width: 18, height: 18, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--scrim)', borderRadius: 4, color: 'var(--danger)', border: 'none', cursor: 'pointer' }} title="移除">
+                  <Icon name="X" size={12} />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── 主组件 ──────────────────────────────────────────────────
+
+/** 发行平台输入框通用样式（与 Field 输入框一致） */
+const inputS: React.CSSProperties = {
+  background: 'var(--glass-subtle)',
+  border: '1px solid var(--border-subtle)',
+  borderRadius: 8,
+  padding: '6px 10px',
+  color: 'var(--text-primary)',
+  fontSize: 'var(--fs-sm)',
+  outline: 'none',
+  fontFamily: 'inherit',
+  transition: 'border-color var(--transition-fast)',
+}
+
+/** 小工具按钮通用样式 */
+const btnS: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 4,
+  border: '1px solid var(--border-subtle)',
+  background: 'var(--glass-subtle)',
+  color: 'var(--text-secondary)',
+  borderRadius: 8, padding: '6px 10px',
+  cursor: 'pointer', fontSize: 'var(--fs-xs)',
+  transition: 'all var(--transition-fast)',
+}
+
+/**
+ * 本机播放数据钩子：从 StatsPlugin（已启用时）按 path 读取该歌曲的播放次数 / 最近播放时间。
+ * 插件未启用或无记录时返回 null，调用方据此隐藏区块。
+ */
+function useSongStats(songPath: string): { count: number; lastPlayed: number } | null {
+  const [stats, setStats] = useState<{ count: number; lastPlayed: number } | null>(null)
+  useEffect(() => {
+    const pm = PluginManager.getInstance()
+    const plugin = pm.getPlugin<StatsPlugin>('stats')
+    if (!plugin || !pm.isEnabled('stats')) return
+    try {
+      const all = plugin.getStats()
+      const hit = all.songs.find((s) => s.path === songPath)
+      // 宏任务延迟避免 effect 体内同步 setState（react-hooks/set-state-in-effect）
+      const id = setTimeout(() => {
+        if (hit) setStats({ count: hit.count, lastPlayed: hit.lastPlayed })
+      }, 0)
+      return () => clearTimeout(id)
+    } catch { /* 插件未加载时忽略 */ }
+    return () => setStats(null)
+  }, [songPath])
+  return stats
+}
 
 interface SongDetailPanelProps {
   song: Song
@@ -267,6 +450,12 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
   const [year, setYear] = useState<number | undefined>(song.year)
   const [genre, setGenre] = useState<string | undefined>(song.genre)
   const [cover, setCover] = useState<string | undefined>(song.cover)
+  // 发行信息（多平台 + 链接 + 发行公司）
+  const [releaseDate, setReleaseDate] = useState<number | undefined>(song.releaseDate)
+  const [releaseCompany, setReleaseCompany] = useState<string | undefined>(song.releaseCompany)
+  const [platforms, setPlatforms] = useState<ReleasePlatform[]>(
+    (song.releasePlatforms ?? []).map((p) => ({ ...p })),
+  )
   const [errors, setErrors] = useState<ValidationErrors>({})
   const [toast, setToast] = useState<{ type: ToastType; message: string } | null>(null)
   const [saving, setSaving] = useState(false)
@@ -296,6 +485,11 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         year: year ?? undefined,
         genre: genre?.trim() || undefined,
         cover: cover ?? undefined,
+        releaseDate: releaseDate ?? undefined,
+        releaseCompany: releaseCompany?.trim() || undefined,
+        releasePlatforms: platforms
+          .filter((p) => p.name.trim())
+          .map((p) => ({ name: p.name.trim(), url: p.url?.trim() ? p.url.trim() : undefined })),
         updatedAt: Date.now(),
       })
       setToast({ type: 'success', message: '保存成功' })
@@ -320,6 +514,16 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
   const handleChangeCover = useCallback((path: string | null) => {
     setCover(path ?? undefined)
   }, [])
+
+  // ===== 多平台编辑（发行平台 + 链接跳转） =====
+  const handleAddPlatform = () => setPlatforms((prev) => [...prev, { name: '', url: '' }])
+  const handlePlatformChange = (idx: number, field: keyof ReleasePlatform, value: string) => {
+    setPlatforms((prev) => prev.map((p, i) => (i === idx ? { ...p, [field]: value } : p)))
+  }
+  const handleRemovePlatform = (idx: number) => setPlatforms((prev) => prev.filter((_, i) => i !== idx))
+
+  // ===== 本机播放数据（StatsPlugin 已启用时取该歌曲统计；未启用不显示） =====
+  const stats = useSongStats(song.path)
 
   return (
     <>
@@ -427,6 +631,80 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                 <Field label="流派" value={genre} onChange={setGenre} error={errors.genre} maxLength={MAX_FIELD_LEN.genre} placeholder="如：流行" />
               </div>
             </div>
+
+            {/* 发行信息：发行日期 / 发行公司 / 多平台（支持链接跳转） */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>发行信息</div>
+              <div style={{ display: 'flex', gap: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>发行日期</span>
+                    <input
+                      type="date"
+                      value={releaseDate ? new Date(releaseDate).toISOString().slice(0, 10) : ''}
+                      onChange={(e) => setReleaseDate(e.target.value ? Date.parse(e.target.value + 'T00:00:00') : undefined)}
+                      style={{ ...inputS, width: '100%' }}
+                    />
+                  </div>
+                </div>
+                <div style={{ flex: 1 }}>
+                  <Field label="发行公司" value={releaseCompany ?? ''} onChange={(v) => setReleaseCompany(v || undefined)} placeholder="如：环球唱片" />
+                </div>
+              </div>
+
+              {/* 发行平台（多平台，名称 + 链接，点击链接经 openExternal 跳转） */}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>发行平台</span>
+                  <button onClick={handleAddPlatform} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)' }} title="添加发行平台">
+                    <Icon name="Plus" size="xs" /> 添加平台
+                  </button>
+                </div>
+                {platforms.length === 0 ? (
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无发行平台，点击「添加平台」填写（如 网易云 / QQ 音乐 / Spotify，可附链接）。</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {platforms.map((p, idx) => (
+                      <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input value={p.name} onChange={(e) => handlePlatformChange(idx, 'name', e.target.value)} placeholder="平台名" style={{ flex: 1, ...inputS }} />
+                        <input value={p.url ?? ''} onChange={(e) => handlePlatformChange(idx, 'url', e.target.value)} placeholder="https://...（可选）" style={{ flex: 1.4, ...inputS }} />
+                        {p.url && /^https?:\/\//i.test(p.url) && (
+                          <button onClick={() => void window.electronAPI.openExternal(p.url!)} style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)' }} title="在新浏览器打开">
+                            <Icon name="ExternalLink" size="xs" />
+                          </button>
+                        )}
+                        <button onClick={() => handleRemovePlatform(idx)} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', color: 'var(--danger)' }} title="移除">
+                          <Icon name="Trash2" size="xs" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 本机播放数据（StatsPlugin 启用且该歌曲有记录时显示） */}
+            {stats && (
+              <div style={{ display: 'flex', gap: 12, padding: '8px 10px', background: 'var(--glass-subtle)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+                <Icon name="BarChart3" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>本机播放</span>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+                    已播放 {stats.count} 次
+                    {stats.lastPlayed > 0 && <span> · 最近 {new Date(stats.lastPlayed).toLocaleString('zh-CN')}</span>}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* 多封面管理（多图编辑 + 主图设置）：主封面变更时同步 song.cover */}
+            <MultiCoverSection
+              song={song}
+              onPrimaryChange={(path) => {
+                setCover(path ?? undefined)
+                void updateSong(song.id, { cover: path ?? undefined, updatedAt: Date.now() }).catch(() => { /* 同步失败不阻塞 */ })
+              }}
+            />
 
             {/* 原文件路径（只读提示） */}
             <div style={{ marginTop: 4, padding: '8px 10px', background: 'var(--glass-subtle)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>

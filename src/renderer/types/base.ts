@@ -6,6 +6,13 @@
 // 歌曲 / 艺术家 / 专辑
 // ============================================================================
 
+/** 发行平台条目：名称 + 可选跳转链接（如「网易云音乐」/「Spotify」+ 平台 URL） */
+export interface ReleasePlatform {
+  name: string
+  /** 平台跳转链接（http/https）；缺省则不可点击 */
+  url?: string
+}
+
 export interface Song {
   id: string
   path: string
@@ -28,6 +35,12 @@ export interface Song {
   genre?: string
   /** 版权来源（可选，C1 合规字段：从 ID3 TCOP / FLAC COPYRIGHT 标签读取，或手动输入） */
   copyright?: string
+  /** 发行日期（epoch ms，手动输入；可选） */
+  releaseDate?: number
+  /** 发行公司（可选，手动输入） */
+  releaseCompany?: string
+  /** 发行平台（多平台，每平台可附外链；可选，手动输入） */
+  releasePlatforms?: ReleasePlatform[]
   /** 封面图片绝对路径（由主进程复制到 appData 目录后写入） */
   cover?: string
   /** 检索键：小写拼接 `${title} ${artist} ${album}`，M3 用于 where 前缀搜索（IndexedDB 复合索引） */

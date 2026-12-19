@@ -5,7 +5,7 @@
  * 歌词读取、托盘状态与主进程广播。
  */
 
-import { ipcMain, dialog, BrowserWindow, app } from 'electron'
+import { ipcMain, dialog, BrowserWindow, app, shell } from 'electron'
 import { existsSync, promises as fsPromises, readFileSync } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename } from 'path'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
@@ -72,6 +72,15 @@ export function registerIPCHandlers(): void {
     setBranding(patch ?? {}))
   ipcMain.handle('branding:reset', () => resetBranding())
 
+  // ===== 外链跳转（发行平台链接等）：仅放行 http/https，经 shell.openExternal 用系统浏览器打开 =====
+  ipcMain.handle('shell:open-external', (_event, url: unknown) => {
+    if (typeof url !== 'string') return false
+    let parsed: URL
+    try { parsed = new URL(url) } catch { return false }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    void shell.openExternal(parsed.toString()).catch((e) => warn('[Main] shell.openExternal failed:', e))
+    return true
+  })
   // 迷你窗口控制
   ipcMain.on('mini-window:toggle', () => {
     if (state.miniWindow) {
@@ -316,16 +325,16 @@ export function registerIPCHandlers(): void {
   // 解除 createMediaElementSource 的跨源 tainted → 修复「无声 + 无频谱」双症状）。
   // 路径必须位于已授权根目录内（与 scan/stat 同口径），防止越权读取任意文件。
   // 返回 ArrayBuffer（可经 structured clone 序列化），读取失败/越权返回 null。
-  // 大文件保护：超过上限（默认 256MB）返回 null，渲染侧回退 local-media:// 流式加载，
+  // 大文件保护：超过上限（默认 512MB）返回 null，渲染侧回退 local-media:// 流式加载，
   // 避免「Buffer + 渲染进程 ArrayBuffer + Blob 拷贝」三份内存叠加造成内存峰值过高。
-  const READ_AUDIO_FILE_MAX_BYTES = 256 * 1024 * 1024
+  const READ_AUDIO_FILE_MAX_BYTES = 512 * 1024 * 1024
   ipcMain.handle('fs:read-audio-file', async (_event, filePath: string) => {
     if (!filePath || typeof filePath !== 'string') return null
     if (!isPathInAllowedRoot(filePath)) return null
     try {
       const st = await fsPromises.stat(filePath)
       if (st.size > READ_AUDIO_FILE_MAX_BYTES) {
-        warn(`[Main] fs:read-audio-file skipped (${Math.round(st.size / 1024 / 1024)}MB > 256MB limit), caller should fall back to local-media://`)
+        warn(`[Main] fs:read-audio-file skipped (${Math.round(st.size / 1024 / 1024)}MB > 512MB limit), caller should fall back to local-media://`)
         return null
       }
       const buf = await fsPromises.readFile(filePath)

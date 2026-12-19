@@ -22,6 +22,17 @@ export interface GalleryItem extends CoverFileInfo {
   refSongIds: string[]
 }
 
+/** 按歌曲聚合的一组封面（一首歌 → 它的多张关联封面，时间轴排序） */
+export interface SongGroup {
+  songId: string
+  /** 关联歌曲（磁盘缺失时可能为 null，仅保留 songId） */
+  song: Song | null
+  /** 该歌曲全部关联封面（按修改时间升序 = 时间轴；主封面以 primary 标记） */
+  covers: CoverFileInfo[]
+  /** 默认主封面文件名（primary） */
+  primary: string
+}
+
 export interface GalleryData {
   /** 图库网格条目（已应用搜索 + 未关联筛选） */
   items: GalleryItem[]
@@ -36,6 +47,8 @@ export interface GalleryData {
   songLoading: boolean
   /** 单歌曲模式数据加载（筛选变化与操作后刷新共用），并把 song.cover 收敛到当前主封面 */
   loadSongMode: (songId: string, isAlive?: () => boolean) => Promise<void>
+  /** 按歌曲聚合的全部关联封面组（时间轴列表视图数据源：每首歌一组，组内封面按修改时间升序） */
+  songGroups: SongGroup[]
 }
 
 export function useGalleryData(
@@ -121,8 +134,32 @@ export function useGalleryData(
     return filterUnlinked ? filtered.filter((it) => !it.matchedSong && it.refSongIds.length === 0) : filtered
   }, [covers, associations, songs, searchQuery, filterUnlinked])
 
+  /** 按歌曲聚合：遍历关联索引，把每首歌的全部关联封面归为一组（时间轴列表视图的默认数据）。
+   *  仅保留在 covers 列表中真实存在的文件（磁盘缺失剔除）；无有效封面的歌曲组不出现。 */
+  const songGroups = useMemo<SongGroup[]>(() => {
+    const coversByName = new Map(covers.map((c) => [c.name, c]))
+    const byId = new Map(songs.map((s) => [s.id, s]))
+    const groups = Object.entries(associations)
+      .map(([songId, entry]) => {
+        const songCovers = entry.order
+          .map((f) => coversByName.get(f))
+          .filter((c): c is CoverFileInfo => !!c)
+          .sort((a, b) => a.mtime - b.mtime)
+        return { songId, song: byId.get(songId) ?? null, covers: songCovers, primary: entry.primary }
+      })
+      .filter((g) => g.covers.length > 0)
+    // 时间轴：按每组最早封面修改时间升序（最早关联的歌曲在上）；同时间按歌名兜底
+    return groups.sort((a, b) => {
+      const at = a.covers[0]?.mtime ?? 0
+      const bt = b.covers[0]?.mtime ?? 0
+      if (at !== bt) return at - bt
+      return (a.song?.title ?? a.songId).localeCompare(b.song?.title ?? b.songId, 'zh')
+    })
+  }, [covers, associations, songs])
+
   return {
     items, covers, associations, loading, refresh,
     songCovers, songLoading, loadSongMode,
+    songGroups,
   }
 }

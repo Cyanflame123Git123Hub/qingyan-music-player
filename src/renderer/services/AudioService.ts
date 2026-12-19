@@ -820,6 +820,42 @@ export class AudioService {
     return !!this._audioSrc
   }
 
+  /**
+   * 可视化诊断探针：供可视化页把「静默/空白」变成可自查状态。
+   *
+   * 本地音频源分两条：
+   * - blob  同源（fs:read-audio-file 读成功）→ Web Audio 图正常出频谱；
+   * - local-media 跨源（读取失败回退，如 >512MB 大文件 / 越权）→ createMediaElementSource
+   *   被 taint，分析器输出恒 0 → 「有声音但频谱空白」。本探针让该分叉在 UI 可见。
+   */
+  getVisualizerDiagnostic(): {
+    sourceType: 'none' | 'blob' | 'local-media' | 'remote'
+    analyserReady: boolean
+    contextRunning: boolean
+    hasSignal: boolean
+    playing: boolean
+  } {
+    let sourceType: 'none' | 'blob' | 'local-media' | 'remote' = 'none'
+    const src = this._audioSrc
+    if (src) {
+      if (src.startsWith('blob:')) sourceType = 'blob'
+      else if (src.startsWith('local-media:')) sourceType = 'local-media'
+      else sourceType = 'remote'
+    }
+    const dataArray = this.getAnalyserData()
+    let hasSignal = false
+    for (let i = 0; i < dataArray.length; i++) {
+      if (dataArray[i] >= 2) { hasSignal = true; break }
+    }
+    return {
+      sourceType,
+      analyserReady: !!this.analyser,
+      contextRunning: this.audioContext?.state === 'running',
+      hasSignal,
+      playing: this._isPlaying,
+    }
+  }
+
   // ====================================================================
   // 生命周期
   // ====================================================================
