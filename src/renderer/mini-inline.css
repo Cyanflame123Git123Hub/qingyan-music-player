@@ -1,0 +1,17 @@
+/* 迷你窗口基础样式（原 mini.html 内联 <style>，外链化规避 vite 6.4.4
+   html-inline-proxy 偶发 "No matching HTML proxy module found" 构建失败）。 */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: transparent;
+  font-family: system-ui, sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+#root { width: 100%; height: 100%; }
+/* 迷你窗口是透明悬浮窗（Electron transparent:true，卡片四周 20px 透明边距显示桌面）。
+   index.css 中 `html, body, #root { background: var(--bg-primary) }` 为主窗口设计，
+   其注入时序晚于本样式且 specificity 更高，会把边距区涂成不透明深色矩形；
+   故用 !important 锁死整页透明，并停用暗色主题的 body::before 装饰光晕层
+   （否则渐变光晕同样会铺进透明边距区）。仅影响迷你窗口，主窗口不受影响。 */
+html, body, #root { background: transparent !important; }
+body::before, body::after { content: none !important; }

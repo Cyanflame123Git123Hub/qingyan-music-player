@@ -1,0 +1,5 @@
+/* 首帧背景：随 data-theme 立即着色，避免亮色用户启动暗闪。
+   原为 index.html 内联 <style>——vite 6.4.4 html-inline-proxy 对内联样式
+   偶发 "No matching HTML proxy module found" 构建失败，外链化绕开该路径。 */
+html { background: #08081a }
+html[data-theme='light'] { background: #e8eaf6 }
