@@ -23,6 +23,12 @@ interface SpectrumVisualizerProps {
   style?: React.CSSProperties
   /** 歌曲已加载但处于暂停态：显示「已暂停」状态徽章（交互反馈） */
   paused?: boolean
+  /** 是否渲染 chrome（模式徽章 / 暂停徽章 / 双击提示）。作背景层时传 false 隐藏全部装饰 UI，只留纯频谱 */
+  chrome?: boolean
+  /** 画布指针事件：背景层传 'none'，避免拦截下层交互 */
+  pointerEvents?: 'auto' | 'none'
+  /** 画布 aria-label（默认「频谱可视化」；全局背景层传「频谱背景」以区分两个同型画布，避免选择器/读屏歧义） */
+  ariaLabel?: string
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -245,6 +251,9 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   backgroundColor = 'transparent',
   style,
   paused = false,
+  chrome = true,
+  pointerEvents = 'auto',
+  ariaLabel = '频谱可视化',
 }: SpectrumVisualizerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animFrameRef = useRef<number>(0)
@@ -393,17 +402,18 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
           width: '100%',
           height,
           display: 'block',
-          cursor: 'pointer',
+          cursor: chrome ? 'pointer' : 'default',
           borderRadius: 12,
           background: backgroundColor,
+          pointerEvents,
         }}
-        onDoubleClick={handleDoubleClick}
-        title={`双击切换频谱模式（当前：${modeLabel}）`}
-        aria-label="频谱可视化"
+        onDoubleClick={chrome ? handleDoubleClick : undefined}
+        title={chrome ? `双击切换频谱模式（当前：${modeLabel}）` : undefined}
+        aria-label={ariaLabel}
         role="img"
       />
       {/* 悬浮提示 */}
-      {!hintDismissed && (
+      {chrome && !hintDismissed && (
         <div
           style={{
             position: 'absolute',
@@ -425,6 +435,7 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
         </div>
       )}
       {/* 当前模式标签（右上角半透明徽章） */}
+      {chrome && (
       <div
         style={{
           position: 'absolute',
@@ -444,8 +455,9 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
       >
         {modeLabel}
       </div>
+      )}
       {/* 暂停态徽章（歌曲已加载但未播放时的状态反馈） */}
-      {paused && (
+      {chrome && paused && (
         <div
           style={{
             position: 'absolute',

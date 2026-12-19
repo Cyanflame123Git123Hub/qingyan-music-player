@@ -17,6 +17,7 @@ import type { ReactNode } from 'react'
 import { Titlebar } from './Titlebar'
 import { Sidebar } from './Sidebar'
 import { DynamicBackground } from '@/components/DynamicBackground'
+import { VisualizerBackground } from '@/components/VisualizerBackground'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { ViewKey } from '@/stores/uiStore'
@@ -31,6 +32,7 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
   const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed)
   const playerCollapsed = useUIStore((s) => s.playerCollapsed)
   const dynamicBg = useSettingsStore((s) => s.dynamicBackgroundEnabled)
+  const spectrumBg = useSettingsStore((s) => s.spectrumBackgroundEnabled)
 
   const mainPaddingBottom = playerCollapsed ? 56 : 106
 
@@ -38,12 +40,14 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
     <div className="app-shell" style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-primary)', position: 'relative' }}>
       {/* 动态背景层（封面模糊背景，z-index 0；内容区保持在其上方） */}
       {dynamicBg && <DynamicBackground />}
+      {/* 频谱背景层（可调用插件 VisualizerBackground，z-index 0；DOM 顺序在封面层之上，内容区之下） */}
+      <VisualizerBackground />
 
       {/* 标题栏 */}
       <Titlebar />
 
-      {/* 主体区域：开启动态背景时透明化，让封面背景透过 app-main 的玻璃态显现 */}
-      <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: dynamicBg ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 1 }}>
+      {/* 主体区域：开启任一背景层（封面 / 频谱）时透明化，让背景透过 app-main 的玻璃态显现 */}
+      <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: dynamicBg || spectrumBg ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 1 }}>
         {/* 侧边栏 */}
         <Sidebar
           collapsed={sidebarCollapsed}

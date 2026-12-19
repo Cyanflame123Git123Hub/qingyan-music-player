@@ -5,6 +5,7 @@
 import { PluginManager } from './PluginManager'
 import { StatsPlugin } from './StatsPlugin'
 import { ResumePlugin } from './ResumePlugin'
+import { SpectrumBackgroundPlugin } from './SpectrumBackgroundPlugin'
 
 /**
  * 注册所有内置插件
@@ -13,6 +14,7 @@ export function registerBuiltinPlugins(pm: PluginManager): void {
   const plugins = [
     new StatsPlugin(),
     new ResumePlugin(),
+    new SpectrumBackgroundPlugin(),
   ]
 
   const result = pm.registerAll(plugins)
@@ -22,4 +24,4 @@ export function registerBuiltinPlugins(pm: PluginManager): void {
   }
 }
 
-export const BUILTIN_PLUGINS = [StatsPlugin, ResumePlugin]
+export const BUILTIN_PLUGINS = [StatsPlugin, ResumePlugin, SpectrumBackgroundPlugin]

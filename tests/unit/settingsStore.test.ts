@@ -38,6 +38,7 @@ describe('useSettingsStore', () => {
       expect(s.dynBgTransitionMs).toBe(800)
       expect(s.dynBgEffect).toBe('blur')
       expect(s.dynBgPulse).toBe(false)
+      expect(s.spectrumBackgroundEnabled).toBe(true)
       expect(s.autoBackupEnabled).toBe(false)
       expect(s.autoBackupIntervalDays).toBe(7)
       expect(s.baseFontSize).toBe(13)
@@ -60,6 +61,15 @@ describe('useSettingsStore', () => {
       expect(useSettingsStore.getState().dynamicBackgroundEnabled).toBe(false)
       useSettingsStore.getState().updateSetting('dynamicBackgroundEnabled', true)
       expect(useSettingsStore.getState().dynamicBackgroundEnabled).toBe(true)
+    })
+  })
+
+  describe('频谱背景开关', () => {
+    it('updateSetting 可关闭/开启频谱背景', () => {
+      useSettingsStore.getState().updateSetting('spectrumBackgroundEnabled', false)
+      expect(useSettingsStore.getState().spectrumBackgroundEnabled).toBe(false)
+      useSettingsStore.getState().updateSetting('spectrumBackgroundEnabled', true)
+      expect(useSettingsStore.getState().spectrumBackgroundEnabled).toBe(true)
     })
   })
 
@@ -115,7 +125,7 @@ describe('useSettingsStore', () => {
   })
 
   describe('persist partialize', () => {
-    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'autoBackupEnabled', 'autoBackupIntervalDays', 'baseFontSize']
+    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'spectrumBackgroundEnabled', 'autoBackupEnabled', 'autoBackupIntervalDays', 'baseFontSize']
 
     it('localStorage 仅持久化 partialize 中列出的字段', () => {
       useSettingsStore.getState().setTheme('light')

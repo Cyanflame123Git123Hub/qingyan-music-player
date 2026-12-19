@@ -32,6 +32,7 @@ const defaultSettings: AppSettings = {
   dynBgTransitionMs: 800,
   dynBgEffect: 'blur',
   dynBgPulse: false,
+  spectrumBackgroundEnabled: true,
   autoBackupEnabled: false,
   autoBackupIntervalDays: 7,
   baseFontSize: 13,
@@ -71,6 +72,7 @@ export const useSettingsStore = create<SettingsStore>()(
         dynBgTransitionMs: s.dynBgTransitionMs,
         dynBgEffect: s.dynBgEffect,
         dynBgPulse: s.dynBgPulse,
+        spectrumBackgroundEnabled: s.spectrumBackgroundEnabled,
         autoBackupEnabled: s.autoBackupEnabled,
         autoBackupIntervalDays: s.autoBackupIntervalDays,
         baseFontSize: s.baseFontSize,
@@ -81,6 +83,11 @@ export const useSettingsStore = create<SettingsStore>()(
         return {
           ...current,
           ...saved,
+          // 频谱背景总开关：旧数据缺该字段或手改成非 boolean 时回落默认值，避免 undefined 污染
+          spectrumBackgroundEnabled:
+            typeof saved.spectrumBackgroundEnabled === 'boolean'
+              ? saved.spectrumBackgroundEnabled
+              : current.spectrumBackgroundEnabled,
           autoBackupEnabled: typeof saved.autoBackupEnabled === 'boolean' ? saved.autoBackupEnabled : current.autoBackupEnabled,
           autoBackupIntervalDays: typeof saved.autoBackupIntervalDays === 'number' ? saved.autoBackupIntervalDays : current.autoBackupIntervalDays,
           // 字号钳位 10-20 并取整：手改 localStorage / 旧版本数据的非法值一律收敛到合法区间

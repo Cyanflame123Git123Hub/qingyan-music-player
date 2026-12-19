@@ -64,6 +64,7 @@ export function SettingsView() {
   const dynBgTransitionMs = useSettingsStore((s) => s.dynBgTransitionMs)
   const dynBgEffect = useSettingsStore((s) => s.dynBgEffect)
   const dynBgPulse = useSettingsStore((s) => s.dynBgPulse)
+  const spectrumBackgroundEnabled = useSettingsStore((s) => s.spectrumBackgroundEnabled)
   const autoBackupEnabled = useSettingsStore((s) => s.autoBackupEnabled)
   const autoBackupIntervalDays = useSettingsStore((s) => s.autoBackupIntervalDays)
   const baseFontSize = useSettingsStore((s) => s.baseFontSize)
@@ -574,6 +575,19 @@ export function SettingsView() {
             />
             <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
               动态背景（播放时将当前歌曲封面作为应用背景）
+            </span>
+          </label>
+
+          {/* 频谱背景总开关（可调用插件能力：实时频谱作为任意页面背景） */}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={spectrumBackgroundEnabled}
+              onChange={(e) => updateSetting('spectrumBackgroundEnabled', e.target.checked)}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+            />
+            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
+              频谱背景（将实时频谱作为任意页面半透明背景，效果在「可视化」页管理）
             </span>
           </label>
 

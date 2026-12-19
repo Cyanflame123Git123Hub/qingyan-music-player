@@ -282,6 +282,7 @@ function applyMergedStorageToStores(key: BackupStorageKey, state: Record<string,
         dynBgTransitionMs: (s.dynBgTransitionMs as SP['dynBgTransitionMs']) ?? undefined,
         dynBgEffect: (s.dynBgEffect as SP['dynBgEffect']) ?? undefined,
         dynBgPulse: (s.dynBgPulse as SP['dynBgPulse']) ?? undefined,
+        spectrumBackgroundEnabled: (s.spectrumBackgroundEnabled as SP['spectrumBackgroundEnabled']) ?? undefined,
         autoBackupEnabled: (s.autoBackupEnabled as SP['autoBackupEnabled']) ?? undefined,
         autoBackupIntervalDays: (s.autoBackupIntervalDays as SP['autoBackupIntervalDays']) ?? undefined,
       })

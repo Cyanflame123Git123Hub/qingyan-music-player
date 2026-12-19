@@ -8,6 +8,11 @@
  * 本用例在 dist 构建 + file:// 页面（与打包版同源的生产加载方式，见 electronApp.ts）
  * 下注入真实合成 WAV 并播放，端到端断言可视化画布渲染出"非基线"频谱（可见像素
  * 比例显著超过静默基线），锁死"prod 构建可出频谱"这一回归面，使旧构建问题不再静默回归。
+ *
+ * v2.1 新架构断言：
+ * 1. 播放页不再内嵌频谱画布（已移除，改由全局背景层呈现）
+ * 2. 全局频谱背景层（aria-label="频谱背景"）存在且可见
+ * 3. 可视化页大画布（aria-label="频谱可视化"）渲染出非基线频谱
  */
 import { expect, test } from './fixtures/electronApp'
 import type { Page } from '@playwright/test'
@@ -50,7 +55,19 @@ test.describe('可视化频谱（prod 构建可见性）', () => {
     await enterApp(mainPage)
     await injectMusic(electronApp, mainPage)
     await playSong(mainPage, 'e2e-song-a')
+
+    // ① 播放页内嵌频谱已移除：切到播放页，无 aria-label="频谱可视化" 的画布
+    await clickNav(mainPage, '播放')
+    const playerCanvasCount = await mainPage.locator('canvas[aria-label="频谱可视化"]').count()
+    expect(playerCanvasCount, '播放页不应有内嵌频谱画布（已移除，改由全局背景层呈现）').toBe(0)
+
+    // ② 全局频谱背景层存在（aria-label="频谱背景"）
+    await expect(mainPage.locator('canvas[aria-label="频谱背景"]')).toBeVisible()
+
+    // ③ 可视化页大画布（aria-label="频谱可视化"）渲染出非基线频谱
     await clickNav(mainPage, '可视化')
+    const visualizerCanvas = mainPage.locator('canvas[aria-label="频谱可视化"]')
+    await expect(visualizerCanvas).toBeVisible()
 
     // 静默基线（暂停/未出频谱）下可见像素比例极低（一条 ~1.5px 细线）；
     // 播放出频谱（柱状）后可见像素比例应显著抬升。以 >1% 作为「有效果」判据。

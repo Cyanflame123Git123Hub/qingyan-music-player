@@ -96,6 +96,8 @@ export interface AppSettings {
   dynBgEffect: DynBgEffect
   /** 动态背景音频律动（低频能量驱动呼吸缩放），默认关闭 */
   dynBgPulse: boolean
+  /** 频谱背景层：把实时频谱渲染为应用背景（任意视图透显），默认开启；关闭后回落纯色背景 */
+  spectrumBackgroundEnabled: boolean
   /** 自动备份：启动时检查是否过期即写 userData/backups（保留 10 份），默认关闭 */
   autoBackupEnabled: boolean
   /** 自动备份间隔天数（1-30，默认 7） */

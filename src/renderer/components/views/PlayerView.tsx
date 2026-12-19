@@ -2,9 +2,11 @@
  * PlayerView - 播放视图（完整实现）
  *
  * 功能：
- * - 频谱可视化（SpectrumVisualizer）
  * - 歌曲列表（搜索 + 点击播放 + 当前高亮）
+ * - 双栏统计面板（最近 7 天播放 / 播放次数）
  * - 空状态提示
+ * 注：顶部频谱可视化已移除，实时频谱改由全局频谱背景层（VisualizerBackground，
+ * 可调用插件）在任意页面背景呈现，见 可视化 页管理。
  */
 
 import React, { useEffect, useState, useMemo, useRef, useLayoutEffect, useDeferredValue } from 'react'
@@ -12,10 +14,8 @@ import { useAudioStore } from '@/stores/audioStore'
 import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { formatDuration } from '@/utils/helpers'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
-import { SpectrumVisualizer } from './SpectrumVisualizer'
 import { PlayerStatsPanel } from './PlayerStatsPanel'
 import { Icon } from '@/components/Icon'
 
@@ -58,7 +58,6 @@ export function PlayerView() {
   const currentSong = useAudioStore((s) => s.currentSong)
   const isPlaying = useAudioStore((s) => s.isPlaying)
   const play = useAudioStore((s) => s.play)
-  const accentColor = useSettingsStore((s) => s.accentColor)
 
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
@@ -140,13 +139,6 @@ export function PlayerView() {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 'var(--player-bar-height)' }}>
-      {/* 频谱可视化（颜色跟随 accentColor 主题变量）：高度随视口 clamp 伸缩，矮窗不挤压下方列表 */}
-      <SpectrumVisualizer
-        height="clamp(120px, 20vh, 180px)"
-        barCount={48}
-        color={accentColor}
-      />
-
       {/* 搜索栏 */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <input
