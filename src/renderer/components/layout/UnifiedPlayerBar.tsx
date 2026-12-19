@@ -73,24 +73,33 @@ export function UnifiedPlayerBar() {
 
   // ── 播放列表边界反馈（Toast 提示） ──
   const edgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [edgeFeedback, setEdgeFeedback] = useState<{ message: string; type: 'start' | 'end' } | null>(null)
-  const showEdgeFeedback = useCallback((type: 'start' | 'end') => {
+  const [edgeFeedback, setEdgeFeedback] = useState<{ message: string; type: 'start' | 'end' | 'empty' } | null>(null)
+  const showEdgeFeedback = useCallback((type: 'start' | 'end' | 'empty') => {
     if (edgeTimerRef.current) clearTimeout(edgeTimerRef.current)
-    setEdgeFeedback({ message: type === 'start' ? '已播放到第一首' : '播放列表已结束', type })
+    const message = type === 'start' ? '已播放到第一首' : type === 'end' ? '播放列表已结束' : '无播放队列'
+    setEdgeFeedback({ message, type })
     edgeTimerRef.current = setTimeout(() => setEdgeFeedback(null), 1800)
   }, [])
 
   const handlePlayPrev = useCallback(() => {
     const qs = useQueueStore.getState()
-    const prev = qs.peekPrev()
-    if (!prev && qs.mode === 'sequential') { showEdgeFeedback('start'); return }
+    // 无上一首可切时给边界提示，避免静默 no-op。判据是「peekPrev 是否为 null」而非模式：
+    // 旧代码只在 sequential 下提示，导致循环/随机/单曲模式下队列为空（如重启后队列校验被丢弃
+    // 而 currentSong 仍在）时按上一首毫无反应。
+    if (!qs.peekPrev()) {
+      showEdgeFeedback(qs.items.length === 0 ? 'empty' : 'start')
+      return
+    }
     useAudioStore.getState().playPrev()
   }, [showEdgeFeedback])
 
   const handlePlayNext = useCallback(() => {
     const qs = useQueueStore.getState()
-    const next = qs.peekNext()
-    if (!next && qs.mode === 'sequential') { showEdgeFeedback('end'); return }
+    // 同上：基于 peekNext 是否为 null 拦截，队列空时提示「无播放队列」
+    if (!qs.peekNext()) {
+      showEdgeFeedback(qs.items.length === 0 ? 'empty' : 'end')
+      return
+    }
     useAudioStore.getState().playNext()
   }, [showEdgeFeedback])
 

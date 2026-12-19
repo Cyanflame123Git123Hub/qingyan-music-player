@@ -134,9 +134,14 @@ export function PlayerStatsPanel() {
   }, [dailyRecords, countDir])
 
   const playByPath = (path: string) => {
-    const song: Song | undefined = Array.from(songsMap.values()).find((s) => s.path === path)
+    const allSongs = Array.from(songsMap.values())
+    const song: Song | undefined = allSongs.find((s) => s.path === path)
     if (!song) return
-    useQueueStore.getState().setQueue([song], 0)
+    // 用完整曲库做队列（而非单曲队列）：单曲队列会让顺序模式下「下一首/上一首」
+    // 永远无目标而切歌失败——这是「部分情况下切歌不成功」的根因之一（从统计面板
+    // 起播时队列退化为单首，而普通列表/歌单起播用全量队列则正常）。song 命中保证 idx ≥0。
+    const idx = Math.max(0, allSongs.findIndex((s) => s.path === path))
+    useQueueStore.getState().setQueue(allSongs, idx)
     useAudioStore.getState().setSong(song)
     void useAudioStore.getState().play()
   }

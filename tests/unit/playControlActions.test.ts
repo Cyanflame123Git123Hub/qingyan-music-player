@@ -83,6 +83,41 @@ describe('handleTrayOrShortcut 边界反馈（P1）', () => {
     expect(playNextSpy).toHaveBeenCalledTimes(1)
   })
 
+  it('P2：循环模式 + 空队列 next：提示「无播放队列」而非静默 no-op', () => {
+    // 回归：旧代码只在 sequential 下拦截，循环/随机/单曲模式下队列为空时
+    // （重启后队列校验被丢弃而 currentSong 仍在）按下一首毫无反应。
+    useQueueStore.setState({ items: [], currentIndex: 0, mode: 'loop' })
+    const playNextSpy = vi.spyOn(useAudioStore.getState(), 'playNext').mockImplementation(() => {})
+    playNextSpy.mockClear()
+
+    handleTrayOrShortcut('next')
+
+    expect(audioErrorSpy).toHaveBeenCalledWith('无播放队列')
+    expect(playNextSpy).not.toHaveBeenCalled()
+  })
+
+  it('P2：循环模式 + 空队列 prev：提示「无播放队列」而非静默 no-op', () => {
+    useQueueStore.setState({ items: [], currentIndex: 0, mode: 'loop' })
+    const playPrevSpy = vi.spyOn(useAudioStore.getState(), 'playPrev').mockImplementation(() => {})
+    playPrevSpy.mockClear()
+
+    handleTrayOrShortcut('prev')
+
+    expect(audioErrorSpy).toHaveBeenCalledWith('无播放队列')
+    expect(playPrevSpy).not.toHaveBeenCalled()
+  })
+
+  it('P2：循环模式 + 非空队列 next：照常执行（循环可回绕，不误报边界）', () => {
+    useQueueStore.setState({ currentIndex: 2, mode: 'loop' })
+    const playNextSpy = vi.spyOn(useAudioStore.getState(), 'playNext').mockImplementation(() => {})
+    playNextSpy.mockClear()
+
+    handleTrayOrShortcut('next')
+
+    expect(audioErrorSpy).not.toHaveBeenCalled()
+    expect(playNextSpy).toHaveBeenCalledTimes(1)
+  })
+
   // ── P3：queueExhausted 在用户主动点歌（setSong）时复位 ──
 
   it('setSong 复位 queueExhausted：残留 true 不会抑制下一次队尾 Toast', () => {

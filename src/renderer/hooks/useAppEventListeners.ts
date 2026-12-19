@@ -23,10 +23,13 @@ export function handleTrayOrShortcut(action: string, value?: number): void {
     // P1 修复（播放模式审核）：sequential 队尾/首曲经托盘/迷你/快捷键操作时，
     // 此前 store.playNext/playPrev 静默返回 null——与主窗口按钮的 Toast 反馈不一致。
     // 复用 peekNext/peekPrev 前置检查，经 audioError Toast 给出边界反馈。
+    // P2（切歌失败审核）：拦截判据从「sequential 且无目标」放宽为「无目标即拦」——
+    // 旧写法在循环/随机/单曲模式下队列为空（重启后队列校验被丢弃而 currentSong 仍在）时
+    // 静默 no-op，表现为“部分情况下按下一首/上一首没反应”；队列空时区分提示「无播放队列」。
     case 'prev': {
       const qs = useQueueStore.getState()
-      if (!qs.peekPrev() && qs.mode === 'sequential') {
-        useUIStore.getState().pushAudioError?.('已播放到第一首')
+      if (!qs.peekPrev()) {
+        useUIStore.getState().pushAudioError?.(qs.items.length === 0 ? '无播放队列' : '已播放到第一首')
         break
       }
       store.playPrev()
@@ -34,8 +37,8 @@ export function handleTrayOrShortcut(action: string, value?: number): void {
     }
     case 'next': {
       const qs = useQueueStore.getState()
-      if (!qs.peekNext() && qs.mode === 'sequential') {
-        useUIStore.getState().pushAudioError?.('播放列表已结束')
+      if (!qs.peekNext()) {
+        useUIStore.getState().pushAudioError?.(qs.items.length === 0 ? '无播放队列' : '播放列表已结束')
         break
       }
       store.playNext()
