@@ -1,0 +1,91 @@
+/**
+ * cache-cleaner - 可再生旧缓存清理（主进程，纯 fs 逻辑，可单测）
+ *
+ * 范围严格限定「可再生、非用户数据」：
+ * - 崩溃转储 crashDumps（ELECTRON_CRASHPAD 崩溃转储，重启后可重新生成）
+ * - 轮转旧日志 logs/*.log.old（超限轮转产物；当前 main-YYYY-MM-DD.log 保留）
+ *
+ * 明确不碰（用户数据）：封面（userData/covers）、曲库、设置、自动备份（backups）、
+ * 授权白名单（allowed-roots.json）。Chromium 磁盘缓存经 session.clearCache() 由
+ * IPC handler 侧清除（需 electron session，故不放本纯模块）。
+ */
+
+import { promises as fsp } from 'fs'
+import { join } from 'path'
+
+export interface RemovedItem {
+  label: string
+  bytes: number
+}
+
+export interface CacheCleanResult {
+  removedItems: RemovedItem[]
+  totalRemovedBytes: number
+}
+
+/** 递归统计目录字节数；目录不存在返回 0 */
+async function dirSize(dir: string): Promise<number> {
+  let entries: import('fs').Dirent[]
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let total = 0
+  for (const e of entries) {
+    const full = join(dir, e.name)
+    if (e.isDirectory()) total += await dirSize(full)
+    else if (e.isFile()) {
+      const st = await fsp.stat(full).catch(() => null)
+      if (st) total += st.size
+    }
+  }
+  return total
+}
+
+/**
+ * 清除可再生的旧缓存文件（崩溃转储 + 轮转旧日志），返回被清除项与总字节数。
+ * 目录不存在视为「无旧缓存」，静默跳过，不抛错。
+ * @param crashDumpsDir 崩溃转储目录（app.getPath('crashDumps')）
+ * @param logsDir 日志目录（userData/logs）
+ */
+export async function clearRegenerableCacheFiles(opts: {
+  crashDumpsDir: string
+  logsDir: string
+}): Promise<CacheCleanResult> {
+  const removedItems: RemovedItem[] = []
+
+  // 1) 崩溃转储：清空目录内容（含子目录），保留目录本身
+  const crashBytes = await dirSize(opts.crashDumpsDir)
+  try {
+    const files = await fsp.readdir(opts.crashDumpsDir, { withFileTypes: true })
+    for (const f of files) {
+      await fsp.rm(join(opts.crashDumpsDir, f.name), { recursive: true, force: true }).catch(() => {})
+    }
+    if (crashBytes > 0) removedItems.push({ label: '崩溃转储', bytes: crashBytes })
+  } catch {
+    /* 目录不存在 = 无崩溃转储，正常 */
+  }
+
+  // 2) 轮转旧日志：仅删 *.log.old（当前 main-YYYY-MM-DD.log 不删）
+  let logsBytes = 0
+  try {
+    const files = await fsp.readdir(opts.logsDir)
+    for (const name of files) {
+      if (!name.endsWith('.log.old')) continue
+      const full = join(opts.logsDir, name)
+      const st = await fsp.stat(full).catch(() => null)
+      if (!st) continue
+      logsBytes += st.size
+      await fsp.unlink(full).catch(() => {})
+    }
+    if (logsBytes > 0) removedItems.push({ label: '轮转旧日志', bytes: logsBytes })
+  } catch {
+    /* logs 目录不存在 = 从未写日志，正常 */
+  }
+
+  return {
+    removedItems,
+    totalRemovedBytes: removedItems.reduce((s, x) => s + x.bytes, 0),
+  }
+}

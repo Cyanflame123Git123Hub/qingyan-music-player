@@ -246,6 +246,16 @@ export interface ElectronAPI {
   /** 列举自动备份文件（按 mtime 降序），供查最近备份时间 */
   listAutoBackups: () => Promise<Array<{ filePath: string; mtimeMs: number }>>
 
+  // ===== 清除旧缓存（设置 → 数据维护）=====
+  /**
+   * 清除可再生的旧缓存（Chromium 磁盘缓存 / 崩溃转储 / 轮转旧日志）。
+   * 不碰封面 / 曲库 / 设置 / 备份 / 授权白名单。返回被清除项与释放字节数。
+   */
+  clearOldCache: () => Promise<
+    | { ok: boolean; chromiumCacheCleared?: boolean; removedItems?: Array<{ label: string; bytes: number }>; totalRemovedBytes?: number; error?: string }
+    | null
+  >
+
   // 迷你窗口尺寸
   setMiniWindowExpanded: (expanded: boolean) => void
 

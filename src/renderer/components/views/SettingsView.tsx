@@ -24,6 +24,7 @@ import { FONT_BASE, FONT_MIN, FONT_MAX, FONT_STEP, clampFontSize } from '@/theme
 import { sanitizeImportedTheme } from '@/theme/themeImport'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { buildBackup, importBackup, runAutoBackup } from '@/services/DataBackup'
+import { clearLyricCache } from '@/services/LyricCache'
 import { clampNumber } from '@/utils/helpers'
 import type { CleanupRuleId, CleanupTrigger } from '@/types'
 
@@ -34,6 +35,18 @@ function desktopOnly(setter: (msg: string) => void): boolean {
     return false
   }
   return true
+}
+
+/** 字节数 → 人类可读（清除旧缓存的释放量反馈） */
+function fmtBytes(bytes: number): string {
+  const units = ['字节', 'KB', 'MB', 'GB']
+  let v = Math.max(0, bytes)
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`
 }
 
 /** 应用信息（版本号单一真源：来自主进程 app:get-info） */
@@ -201,6 +214,9 @@ export function SettingsView() {
   const albums = useLibraryStore((s) => s.albums)
   const playlistCount = usePlaylistStore((s) => s.playlists.length)
   const [exportMsg, setExportMsg] = React.useState<string | null>(null)
+  // 清除旧缓存反馈（数据维护分区展示）
+  const [cacheMsg, setCacheMsg] = React.useState<string | null>(null)
+  const [clearingCache, setClearingCache] = React.useState(false)
   /** 主题导入反馈（外观分区展示） */
   const [themeImportMsg, setThemeImportMsg] = React.useState<string | null>(null)
   // 数据备份：导出/导入/自动备份 反馈与最近自动备份时间
@@ -291,6 +307,36 @@ export function SettingsView() {
       albums: Array.from(albums.values()),
     })
     setExportMsg(path ? `已导出：${path}` : '已取消导出')
+  }
+
+  /** 清除旧缓存（可再生项：Chromium 磁盘缓存 / 崩溃转储 / 轮转旧日志 / 歌词内存缓存）。
+      不碰封面 / 曲库 / 设置 / 备份 / 授权白名单。清完给出释放字节反馈 */
+  const handleClearOldCache = async () => {
+    if (!desktopOnly(setCacheMsg)) return
+    setClearingCache(true)
+    setCacheMsg(null)
+    try {
+      const res = await window.electronAPI.clearOldCache()
+      // 渲染侧歌词内存 LRU 同步清空（主进程不清渲染进程内存）
+      const lyricCleared = clearLyricCache()
+      if (!res || res.ok === false) {
+        setCacheMsg(`清除失败：${res?.error ?? '未知错误'}`)
+        return
+      }
+      const parts: string[] = []
+      if (res.chromiumCacheCleared) parts.push('磁盘缓存')
+      for (const item of res.removedItems ?? []) parts.push(item.label)
+      const freed = fmtBytes(res.totalRemovedBytes ?? 0)
+      setCacheMsg(
+        parts.length > 0
+          ? `已清除：${parts.join('、')}（释放 ${freed}）` + (lyricCleared > 0 ? `，歌词缓存 ${lyricCleared} 条` : '')
+          : `无旧缓存可清除（已重置歌词内存缓存 ${lyricCleared} 条）`
+      )
+    } catch (e) {
+      setCacheMsg(`清除失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setClearingCache(false)
+    }
   }
 
   // ── 数据备份：导出 / 导入 / 手动自动备份 ──
@@ -1242,6 +1288,30 @@ export function SettingsView() {
             {exportMsg && (
               <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
                 {exportMsg}
+              </div>
+            )}
+          </div>
+
+          {/* 清除旧缓存（可再生项：Chromium 磁盘缓存 / 崩溃转储 / 轮转旧日志 / 歌词内存缓存）
+              明确不碰封面 / 曲库 / 设置 / 备份 / 授权白名单 */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 2 }}>
+              清除旧缓存
+            </div>
+            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              清除应用运行中产生的可再生缓存：Chromium 磁盘缓存、崩溃转储、轮转旧日志与歌词内存缓存。
+              不删除封面、曲库、设置、备份与已授权目录。磁盘缓存重启后自动重建。
+            </div>
+            <button
+              onClick={handleClearOldCache}
+              style={{ ...addBtn, borderColor: 'var(--border-accent)', color: 'var(--accent)' }}
+              disabled={clearingCache}
+            >
+              {clearingCache ? '清除中…' : '清除旧缓存'}
+            </button>
+            {cacheMsg && (
+              <div style={{ fontSize: 'var(--fs-xs)', color: cacheMsg.includes('失败') ? 'var(--danger)' : 'var(--text-muted)', wordBreak: 'break-all' }}>
+                {cacheMsg}
               </div>
             )}
           </div>

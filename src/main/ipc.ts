@@ -5,7 +5,7 @@
  * 歌词读取、托盘状态与主进程广播。
  */
 
-import { ipcMain, dialog, BrowserWindow, app, shell } from 'electron'
+import { ipcMain, dialog, BrowserWindow, app, shell, session } from 'electron'
 import { existsSync, promises as fsPromises, readFileSync } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename } from 'path'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
@@ -13,6 +13,7 @@ import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime
 import { state } from './state'
 import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_HEIGHT_COLLAPSED } from './windows'
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
+import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
 import { getBranding, getCustomTrayIcon, setBranding, resetBranding, getEffectiveAppName } from './branding'
@@ -905,5 +906,35 @@ export function registerIPCHandlers(): void {
         broadcastMiniWindowState()
       }
     }, MINI_EXPAND_EXIT_MS + 30)
+  })
+
+  // ===== 清除旧缓存（设置 → 数据维护）=====
+  // 只清「可再生、非用户数据」：Chromium 磁盘缓存（Cache / Code Cache / blob）、
+  // 崩溃转储（crashDumps）、轮转旧日志（logs/*.log.old，当前日志保留）。
+  // 封面 / 曲库 / 设置 / 备份 / 授权白名单一律不动。返回被清除项与释放字节数供渲染层反馈。
+  ipcMain.handle('cache:clear', async () => {
+    try {
+      // Chromium 磁盘缓存（失败不阻断后续项清理；session API 不报字节数，用标志表达“已清”）
+      let chromiumCacheCleared = false
+      try {
+        await session.defaultSession.clearCache()
+        chromiumCacheCleared = true
+      } catch (e) {
+        warn(`[Main] cache:clear session.clearCache 失败: ${String(e)}`)
+      }
+      const result = await clearRegenerableCacheFiles({
+        crashDumpsDir: app.getPath('crashDumps'),
+        logsDir: join(app.getPath('userData'), 'logs'),
+      })
+      return {
+        ok: true,
+        chromiumCacheCleared,
+        removedItems: result.removedItems,
+        totalRemovedBytes: result.totalRemovedBytes,
+      }
+    } catch (e) {
+      err(`[Main] cache:clear 失败: ${String(e)}`)
+      return { ok: false, error: String(e) }
+    }
   })
 }

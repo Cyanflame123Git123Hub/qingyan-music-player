@@ -271,6 +271,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listAutoBackups: () =>
     ipcRenderer.invoke('backup:list-auto'),
 
+  // ===== 清除旧缓存（设置 → 数据维护）=====
+  /** 清除可再生的旧缓存（Chromium 磁盘缓存 / 崩溃转储 / 轮转旧日志），返回被清除项与释放字节数 */
+  clearOldCache: () =>
+    ipcRenderer.invoke('cache:clear') as Promise<
+      | { ok: boolean; chromiumCacheCleared?: boolean; removedItems?: Array<{ label: string; bytes: number }>; totalRemovedBytes?: number; error?: string }
+      | null
+    >,
+
   // ===== 歌词文件读取/写入 =====
   readLyricFile: (filePath: string) => ipcRenderer.invoke('lyric:read', filePath),
   /** 写入歌词文件（编辑保存 / 手动关联后落盘）。越权/超大载荷/写失败均返回 false。 */

@@ -79,3 +79,18 @@ export function onLyricUpdated(listener: LyricUpdateListener): () => void {
     updateListeners.delete(listener)
   }
 }
+
+/**
+ * 清空全部歌词缓存（设置 → 数据维护「清除旧缓存」用）。
+ * 与 invalidateLyricText 不同：无差别丢弃全部条目并通知订阅者，
+ * 使歌词视图在下一次读取时重新走盘。LRU 本身会随 LRU 淘汰自动释放，
+ * 此函数用于用户显式「清旧缓存」场景，使行为即时可感知。
+ */
+export function clearLyricCache(): number {
+  const n = lyricCache.size
+  lyricCache.clear()
+  if (n > 0) {
+    for (const l of updateListeners) l()
+  }
+  return n
+}
