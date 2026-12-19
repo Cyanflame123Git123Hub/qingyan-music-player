@@ -34,8 +34,9 @@ function effectiveLyricPath(song: Song): string | null {
 /**
  * LyricsLibraryList - 主列表。
  * 不接 props：数据全部从 store 读取，作为歌词页无歌曲时的默认视图挂载。
+ * 可选 onPlayAfter：点击某行播放后回调（父级据此切回歌词 tab，实现管理→播放闭环）。
  */
-export function LyricsLibraryList() {
+export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } = {}) {
   const songs = useLibraryStore((s) => s.songs)
   const updateSong = useLibraryStore((s) => s.updateSong)
 
@@ -99,6 +100,7 @@ export function LyricsLibraryList() {
     useQueueStore.getState().setQueue(songList, idx)
     useAudioStore.getState().setSong(songList[idx])
     void useAudioStore.getState().play()
+    onPlayAfter?.()
   }
 
   // 手动关联：挑一个 .lrc / .txt 文件绑定到歌曲（持久化 lyricPath）

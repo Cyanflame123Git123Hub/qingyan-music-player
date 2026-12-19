@@ -8,9 +8,8 @@
  * - 纯音乐提示
  */
 
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
-import { useLibraryStore } from '@/stores/libraryStore'
 import { LyricSyncEngine } from '@/services/LyricSyncEngine'
 import { loadLyricText, onLyricUpdated } from '@/services/LyricCache'
 import { inferLyricPath } from '@/utils/inferLyricPath'
@@ -73,6 +72,8 @@ interface LyricLineRowProps {
   isNear: boolean
   onSeek: (time: number) => void
   registerRef: (index: number, el: HTMLDivElement | null) => void
+  /** 行内进度条 DOM（仅激活行渲染）：rAF tick 直接写 width，不触发重渲染 */
+  registerProgressRef: (index: number, el: HTMLDivElement | null) => void
 }
 
 /**
@@ -86,44 +87,89 @@ const LyricLineRow = memo(function LyricLineRow({
   isNear,
   onSeek,
   registerRef,
+  registerProgressRef,
 }: LyricLineRowProps) {
-  const opacity = isActive ? 1 : isNear ? 0.55 : 0.3
+  // 正在播放效果：激活行强调（accent + 加粗 + 光晕 + 左侧强调条 + 轻微放大），
+  // 近邻行半透明过渡，其余行弱化；opacity 分级避免整列每帧重建
+  const opacity = isActive ? 1 : isNear ? 0.6 : 0.32
   return (
     <div
       ref={(el) => registerRef(index, el)}
       onClick={() => onSeek(line.time)}
       style={{
+        position: 'relative',
         fontSize: 'var(--fs-xl)',
         lineHeight: 1.8,
-        padding: '6px 12px',
+        padding: '6px 12px 6px 16px',
         borderRadius: 8,
         cursor: 'pointer',
-        color: isActive ? 'var(--accent-soft)' : 'var(--text-secondary)',
+        color: isActive ? 'var(--accent)' : isNear ? 'var(--text-secondary)' : 'var(--text-muted)',
         fontWeight: isActive ? 700 : 400,
-        transition: 'all var(--transition-slow)',
+        transition: 'all var(--transition-normal)',
         background: isActive ? 'var(--accent-light)' : 'transparent',
-        transform: isActive ? 'scale(1.05)' : 'scale(1)',
+        borderLeft: isActive ? '3px solid var(--accent)' : '3px solid transparent',
+        transform: isActive ? 'scale(1.03)' : 'scale(1)',
         opacity,
-        textShadow: isActive ? '0 0 12px var(--accent-glow)' : 'none',
+        textShadow: isActive ? '0 0 14px var(--accent-glow)' : 'none',
       }}
     >
       {line.text || <Icon name="Music" size="xs" style={{ opacity: 0.3 }} />}
+      {/* 行内进度条：仅激活行渲染，宽度由 rAF tick 经 registerProgressRef 直接写入 */}
+      {isActive && (
+        <div
+          ref={(el) => registerProgressRef(index, el)}
+          style={{
+            position: 'absolute',
+            left: 16,
+            bottom: 2,
+            height: 2,
+            width: 0,
+            borderRadius: 2,
+            background: 'var(--accent)',
+            opacity: 0.7,
+            transition: 'width var(--transition-fast)',
+          }}
+        />
+      )}
     </div>
   )
 })
+
+/** 分段切换按钮样式（歌词 / 歌词库 tab） */
+function segTabBtn(active: boolean, disabled = false): CSSProperties {
+  return {
+    display: 'inline-flex', alignItems: 'center', gap: 5,
+    padding: '5px 12px', borderRadius: 6, border: 'none',
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    background: active ? 'var(--accent-light)' : 'transparent',
+    color: active ? 'var(--accent)' : disabled ? 'var(--text-muted)' : 'var(--text-secondary)',
+    fontSize: 'var(--fs-sm)', fontWeight: active ? 600 : 400,
+    opacity: disabled ? 0.5 : 1,
+    transition: 'all var(--transition-fast)',
+  }
+}
 
 export function LyricsView() {
   const currentSong = useAudioStore((s) => s.currentSong)
   const isPlaying = useAudioStore((s) => s.isPlaying)
   const duration = useAudioStore((s) => s.duration)
-  const songCount = useLibraryStore((s) => s.songs.size)
 
   const [lines, setLines] = useState<LyricLine[]>([])
   const [currentIndex, setCurrentIndex] = useState(-1)
   const [error, setError] = useState<string | null>(null)
+  /** 歌词 / 歌词库 手动切换（null = 跟随播放状态自动：有歌曲显歌词、无歌曲显歌词库） */
+  const [tabOverride, setTabOverride] = useState<'lyrics' | 'library' | null>(null)
+  // 手动切换优先；未手动切时跟随播放状态自动（原行为：无歌曲显歌词库、有歌曲显歌词）
+  const activeTab: 'lyrics' | 'library' = tabOverride ?? (currentSong ? 'lyrics' : 'library')
+  /** 列表内点播放后切回歌词 tab（完善列表管理 → 播放闭环，立即看到正在播放歌词） */
+  const handleLibraryPlay = useCallback(() => {
+    setTabOverride('lyrics')
+  }, [])
   const engineRef = useRef<LyricSyncEngine | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map())
+  /** 行内进度条 DOM：rAF tick 直接写 width，不触发重渲染（正在播放效果的行级进度） */
+  const progressRefs = useRef<Map<number, HTMLDivElement>>(new Map())
   /** 当前高亮行索引：与 state 同步写入 ref，供 tick 同帧比对，避免滚动滞后一帧 */
   const currentIndexRef = useRef(-1)
 
@@ -131,6 +177,11 @@ export function LyricsView() {
   const registerLineRef = useCallback((index: number, el: HTMLDivElement | null) => {
     if (el) lineRefs.current.set(index, el)
     else lineRefs.current.delete(index)
+  }, [])
+
+  const registerProgressRef = useCallback((index: number, el: HTMLDivElement | null) => {
+    if (el) progressRefs.current.set(index, el)
+    else progressRefs.current.delete(index)
   }, [])
 
   const handleLineSeek = useCallback((time: number) => {
@@ -244,6 +295,14 @@ export function LyricsView() {
             scrollIntoView(newIdx)
           }
         }
+        // 行内进度条（正在播放效果）：当前行从开始到下一行的进度，直接写 DOM width
+        // （ref 不触发重渲染；换行时旧行的进度条随该行走 memo 卸载而清除）
+        const activeIdx = currentIndexRef.current
+        const progressEl = activeIdx >= 0 ? progressRefs.current.get(activeIdx) : null
+        if (progressEl) {
+          const progress = engineRef.current ? engineRef.current.getLineProgress(now) : 1
+          progressEl.style.width = `${progress * 100}%`
+        }
       }
       rafId = requestAnimationFrame(tick)
     }
@@ -252,97 +311,125 @@ export function LyricsView() {
     return () => cancelAnimationFrame(rafId)
   }, [isPlaying, lines, scrollIntoView])
 
-  if (!currentSong) {
-    // 无当前歌曲（未播放）：展示全库歌词管理列表（搜索 / 状态筛选 / 手动关联 / 编辑保存）
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <header style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Icon name="FileText" size="sm" style={{ color: 'var(--accent)' }} />
-            <span style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>歌词库</span>
-            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>共 {songCount} 首</span>
-          </div>
-          <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', marginTop: 4 }}>
-            未播放时在此管理全部歌词：可自动 / 手动关联，编辑保存后即时生效
-          </div>
-        </header>
-        <div style={{ flex: 1, overflow: 'hidden' }}>
-          <LyricsLibraryList />
-        </div>
-      </div>
-    )
-  }
-
+  // 内容区高度契约：底部避让由 Shell 的 main padding-bottom 统一承担（固定播放栏 106/56px），
+  // 歌词页根节点不再自加 paddingBottom: var(--player-bar-height)——旧实现双重预留把歌词区
+  // 压矮（同 c930202 修 PlayerView 的口径）。「歌词 / 歌词库」现为常驻分段切换，不再靠
+  // 播放状态硬切视图：歌词 tab 仅在无歌曲时禁用，手动切到歌词库后可管理全库。
   return (
-    <div className="lyrics-view" style={{ display: 'flex', flexDirection: 'column', height: '100%', paddingBottom: 'var(--player-bar-height)' }}>
-      {/* 歌曲信息头 */}
-      <div
-        className="lyrics-header"
-        style={{
-        padding: '16px 20px',
-        borderBottom: '1px solid var(--border)',
-        display: 'flex',
-        alignItems: 'center',
-        gap: 12,
-      }}>
-        <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>{currentSong.title}</div>
-          <div style={{ fontSize: 'var(--fs-md)', color: 'var(--text-secondary)', marginTop: 4 }}>
-            {currentSong.artist} · {currentSong.album}
-          </div>
+    <div className="lyrics-view" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      {/* 顶部：标题 + 分段切换（歌词 / 歌词库） */}
+      <header style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <Icon name="FileText" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          {/* 标题恒为「歌词」；「歌词库」仅出现在右侧分段按钮里，避免 getByText('歌词库') 的 strict 歧义 */}
+          <span style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>歌词</span>
         </div>
-        <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
-          {duration > 0 ? formatDuration(duration) : '-:--'}
+        {/* 分段切换：歌词（无歌曲时禁用）/ 歌词库；未手动切时跟随播放状态自动 */}
+        <div role="tablist" aria-label="歌词视图切换" style={{ display: 'flex', gap: 4, background: 'var(--glass-subtle)', padding: 3, borderRadius: 8, flexShrink: 0 }}>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'lyrics'}
+            disabled={!currentSong}
+            onClick={() => setTabOverride('lyrics')}
+            title={!currentSong ? '先播放一首歌曲再看歌词' : '正在播放的歌词'}
+            style={segTabBtn(activeTab === 'lyrics', !currentSong)}
+          >
+            <Icon name="Music" size="xs" /> 歌词
+          </button>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'library'}
+            onClick={() => setTabOverride('library')}
+            title="全库歌词管理（搜索 / 关联 / 编辑）"
+            style={segTabBtn(activeTab === 'library')}
+          >
+            <Icon name="FileText" size="xs" /> 歌词库
+          </button>
         </div>
-      </div>
+      </header>
 
-      {/* 歌词列表：flex:1 + minHeight:0 保证滚动区高度随窗口/头部/进度条动态分配，
-          内容溢出时内部滚动而非整体撑破布局 */}
-      <div
-        ref={containerRef}
-        className="lyrics-scroll"
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflow: 'auto',
-          padding: '24px 20px',
-        }}
-      >
-        {error ? (
-          <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
-            <div style={{ fontSize: 'var(--fs-3xl)', marginBottom: 12 }}>📄</div>
-            <p>{error}</p>
-            <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8 }}>
-              请将 .lrc 歌词文件与音频文件放在同一目录，文件名保持一致
-            </p>
-          </div>
-        ) : lines.length === 0 ? (
-          <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
-            <div style={{ marginBottom: 12 }}><Icon name="Music" size="xl" style={{ opacity: 0.4 }} /></div>
-            <p>暂无歌词</p>
-            <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8 }}>
-              纯音乐或歌词文件尚未加载
-            </p>
-          </div>
-        ) : (
-          <div style={{ maxWidth: 600, margin: '0 auto' }}>
-            {lines.map((line, idx) => (
-              <LyricLineRow
-                key={idx}
-                line={line}
-                index={idx}
-                isActive={idx === currentIndex}
-                isNear={idx === currentIndex - 1 || idx === currentIndex + 1}
-                onSeek={handleLineSeek}
-                registerRef={registerLineRef}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+      {/* 内容区：歌词（正在播放效果）/ 歌词库（全库管理） */}
+      {activeTab === 'library' ? (
+        <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+          <LyricsLibraryList onPlayAfter={handleLibraryPlay} />
+        </div>
+      ) : (
+        <>
+          {/* 歌曲信息头（有当前歌曲时显示） */}
+          {currentSong && (
+            <div
+              className="lyrics-header"
+              style={{
+                padding: '14px 20px',
+                borderBottom: '1px solid var(--border)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                flexShrink: 0,
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 'var(--fs-lg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{currentSong.title}</div>
+                <div style={{ fontSize: 'var(--fs-md)', color: 'var(--text-secondary)', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {currentSong.artist} · {currentSong.album}
+                </div>
+              </div>
+              <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
+                {duration > 0 ? formatDuration(duration) : '-:--'}
+              </div>
+            </div>
+          )}
 
-      {/* 底部进度控制：独立组件订阅 currentTime，避免歌词列表每帧重渲染 */}
-      {lines.length > 0 && <LyricProgress />}
+          {/* 歌词列表：flex:1 + minHeight:0 保证滚动区高度随窗口/头部/进度条动态分配，
+              内容溢出时内部滚动而非整体撑破布局 */}
+          <div
+            ref={containerRef}
+            className="lyrics-scroll"
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflow: 'auto',
+              padding: '24px 20px',
+            }}
+          >
+            {error ? (
+              <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
+                <div style={{ fontSize: 'var(--fs-3xl)', marginBottom: 12 }}>📄</div>
+                <p>{error}</p>
+                <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8 }}>
+                  请将 .lrc 歌词文件与音频文件放在同一目录，文件名保持一致
+                </p>
+              </div>
+            ) : lines.length === 0 ? (
+              <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
+                <div style={{ marginBottom: 12 }}><Icon name="Music" size="xl" style={{ opacity: 0.4 }} /></div>
+                <p>暂无歌词</p>
+                <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8 }}>
+                  纯音乐或歌词文件尚未加载
+                </p>
+              </div>
+            ) : (
+              <div style={{ maxWidth: 600, margin: '0 auto' }}>
+                {lines.map((line, idx) => (
+                  <LyricLineRow
+                    key={idx}
+                    line={line}
+                    index={idx}
+                    isActive={idx === currentIndex}
+                    isNear={idx === currentIndex - 1 || idx === currentIndex + 1}
+                    onSeek={handleLineSeek}
+                    registerRef={registerLineRef}
+                    registerProgressRef={registerProgressRef}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 底部进度控制：独立组件订阅 currentTime，避免歌词列表每帧重渲染 */}
+          {lines.length > 0 && <LyricProgress />}
+        </>
+      )}
     </div>
   )
 }
