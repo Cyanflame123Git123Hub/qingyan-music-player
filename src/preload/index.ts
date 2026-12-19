@@ -150,16 +150,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // ===== 托盘事件 =====
+  // 通道名 → action 在 preload 侧派生：主进程（tray.ts 菜单 / index.ts 全局快捷键）
+  // 只发通道名（tray:prev 等）不携带 payload，旧实现从 IPC 第二参数取 action 恒为
+  // undefined → handleTrayOrShortcut(undefined) 落空，表现为「通知栏右键 播放/上一首/
+  // 下一首 全部无反应」（迷你窗口 audio-control 通道带 payload，故不受此缺陷影响）。
   onTrayAction: (callback: (action: string) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, action: string) => callback(action)
-    ipcRenderer.on('tray:play-pause', handler)
-    ipcRenderer.on('tray:prev', handler)
-    ipcRenderer.on('tray:next', handler)
-    // 返回清理函数
+    const hPlayPause = () => callback('play-pause')
+    const hPrev = () => callback('prev')
+    const hNext = () => callback('next')
+    ipcRenderer.on('tray:play-pause', hPlayPause)
+    ipcRenderer.on('tray:prev', hPrev)
+    ipcRenderer.on('tray:next', hNext)
+    // 返回清理函数（引用须与 on 时一致，否则 removeListener 不生效）
     return () => {
-      ipcRenderer.removeListener('tray:play-pause', handler)
-      ipcRenderer.removeListener('tray:prev', handler)
-      ipcRenderer.removeListener('tray:next', handler)
+      ipcRenderer.removeListener('tray:play-pause', hPlayPause)
+      ipcRenderer.removeListener('tray:prev', hPrev)
+      ipcRenderer.removeListener('tray:next', hNext)
     }
   },
   setTrayPlayingState: (isPlaying: boolean) =>
@@ -174,21 +180,29 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // ===== 全局快捷键事件 =====
+  // 同托盘事件：主进程（index.ts registerShortcuts）只发通道名不带 payload，
+  // action 由通道后缀在 preload 侧派生，避免从缺失的 IPC 第二参数取而落空。
   onGlobalShortcut: (callback: (action: string) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, action: string) => callback(action)
-    ipcRenderer.on('global-shortcut:play-pause', handler)
-    ipcRenderer.on('global-shortcut:prev', handler)
-    ipcRenderer.on('global-shortcut:next', handler)
-    ipcRenderer.on('global-shortcut:mute', handler)
-    ipcRenderer.on('global-shortcut:volume-up', handler)
-    ipcRenderer.on('global-shortcut:volume-down', handler)
+    const bind = (action: string) => () => callback(action)
+    const hPlayPause = bind('play-pause')
+    const hPrev = bind('prev')
+    const hNext = bind('next')
+    const hMute = bind('mute')
+    const hVolUp = bind('volume-up')
+    const hVolDown = bind('volume-down')
+    ipcRenderer.on('global-shortcut:play-pause', hPlayPause)
+    ipcRenderer.on('global-shortcut:prev', hPrev)
+    ipcRenderer.on('global-shortcut:next', hNext)
+    ipcRenderer.on('global-shortcut:mute', hMute)
+    ipcRenderer.on('global-shortcut:volume-up', hVolUp)
+    ipcRenderer.on('global-shortcut:volume-down', hVolDown)
     return () => {
-      ipcRenderer.removeListener('global-shortcut:play-pause', handler)
-      ipcRenderer.removeListener('global-shortcut:prev', handler)
-      ipcRenderer.removeListener('global-shortcut:next', handler)
-      ipcRenderer.removeListener('global-shortcut:mute', handler)
-      ipcRenderer.removeListener('global-shortcut:volume-up', handler)
-      ipcRenderer.removeListener('global-shortcut:volume-down', handler)
+      ipcRenderer.removeListener('global-shortcut:play-pause', hPlayPause)
+      ipcRenderer.removeListener('global-shortcut:prev', hPrev)
+      ipcRenderer.removeListener('global-shortcut:next', hNext)
+      ipcRenderer.removeListener('global-shortcut:mute', hMute)
+      ipcRenderer.removeListener('global-shortcut:volume-up', hVolUp)
+      ipcRenderer.removeListener('global-shortcut:volume-down', hVolDown)
     }
   },
 
