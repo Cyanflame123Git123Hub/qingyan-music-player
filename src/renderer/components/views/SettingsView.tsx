@@ -24,7 +24,17 @@ import { FONT_BASE, FONT_MIN, FONT_MAX, FONT_STEP, clampFontSize } from '@/theme
 import { sanitizeImportedTheme } from '@/theme/themeImport'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { buildBackup, importBackup, runAutoBackup } from '@/services/DataBackup'
+import { clampNumber } from '@/utils/helpers'
 import type { CleanupRuleId, CleanupTrigger } from '@/types'
+
+/** P6：浏览器模式（无 Electron 桥）下桌面专属功能守卫，点击给出就地提示而非报错 */
+function desktopOnly(setter: (msg: string) => void): boolean {
+  if (!window.electronAPI) {
+    setter('该功能仅在桌面应用中可用')
+    return false
+  }
+  return true
+}
 
 /** 应用信息（版本号单一真源：来自主进程 app:get-info） */
 interface AppInfo {
@@ -104,6 +114,7 @@ export function SettingsView() {
   }
 
   const handleSaveBrandName = async () => {
+    if (!desktopOnly(setBrandMsg)) return
     setBrandMsg(null)
     const res = await window.electronAPI.setBranding({ appName: brandNameDraft.trim() || null })
     setBrandingState(res)
@@ -112,6 +123,7 @@ export function SettingsView() {
   }
 
   const handlePickBrandIcon = async () => {
+    if (!desktopOnly(setBrandMsg)) return
     setBrandMsg(null)
     const paths = await window.electronAPI.openFiles(undefined, { '图标': ['ico', 'png'] })
     if (paths.length === 0) return
@@ -121,6 +133,7 @@ export function SettingsView() {
   }
 
   const handleResetBranding = async () => {
+    if (!desktopOnly(setBrandMsg)) return
     setBrandMsg(null)
     const res = await window.electronAPI.resetBranding()
     setBrandingState(res)
@@ -158,6 +171,13 @@ export function SettingsView() {
   }
   const updatePerformance = (patch: Partial<typeof govConfig.performance>) => {
     updateGovConfig({ performance: { ...govConfig.performance, ...patch } })
+  }
+  // P2：治理数值输入统一钳位收口（HTML min/max 不拦手输，越界值此前可直接写入 store）
+  const updateRetentionClamped = (key: 'playbackStatsDays' | 'resumeRecordDays' | 'auditLogDays', raw: string) => {
+    updateRetention({ [key]: clampNumber(parseInt(raw), 1, 3650, 1) } as Partial<typeof govConfig.retention>)
+  }
+  const updateAuditMaxEntries = (raw: string) => {
+    updateRetention({ auditLogMaxEntries: clampNumber(parseInt(raw), 20, 2000, 20) })
   }
   const toggleRule = (ruleId: CleanupRuleId, enabled: boolean) => {
     updateGovConfig({ rules: { ...govConfig.rules, [ruleId]: { enabled } } })
@@ -198,6 +218,8 @@ export function SettingsView() {
 
   // C3：授权确认状态（选到目录后、持久化授权前，向用户明示"将授权读取以下目录"）
   const [pendingDir, setPendingDir] = React.useState<string | null>(null)
+  /** P3：音乐文件夹分区提示（重复添加 / 授权失败） */
+  const [folderMsg, setFolderMsg] = React.useState<string | null>(null)
 
   // 插件列表刷新计数器：切换开关后 +1 触发重渲染，重新读取状态
   const [pluginRefresh, setPluginRefresh] = React.useState(0)
@@ -222,6 +244,8 @@ export function SettingsView() {
   void pluginRefresh
 
   const handleAddFolder = async () => {
+    if (!desktopOnly(setFolderMsg)) return
+    setFolderMsg(null)
     const path = await window.electronAPI.openDirectory()
     if (!path) return
     // C3：不立即持久化授权，先向用户明示"将授权读取以下目录"
@@ -232,21 +256,34 @@ export function SettingsView() {
   const handleConfirmAuthorization = async () => {
     if (!pendingDir) return
     const dir = pendingDir
+    // P3：重复目录去重（含路径歧义提示），不重复扫描
+    if (musicFolders.includes(dir)) {
+      setPendingDir(null)
+      setFolderMsg('该文件夹已在列表中，无需重复添加')
+      return
+    }
     setPendingDir(null)
-    await window.electronAPI.authorizeDirectory(dir)
-    const folders = [...musicFolders, dir]
-    setMusicFolders(folders)
-    setFolders(new Map(folders.map((f) => [f, []])))
-    await scanFolder(dir)
+    try {
+      await window.electronAPI.authorizeDirectory(dir)
+      const folders = [...musicFolders, dir]
+      setMusicFolders(folders)
+      setFolders(new Map(folders.map((f) => [f, []])))
+      await scanFolder(dir)
+    } catch (e) {
+      // P3：授权/扫描失败不再静默（此前 promise 拒绝未捕获，用户无从得知）
+      setFolderMsg(`授权或扫描失败：${e instanceof Error ? e.message : '未知错误'}`)
+    }
   }
 
   /** C3：用户取消授权，放弃该目录 */
   const handleCancelAuthorization = () => {
     setPendingDir(null)
+    setFolderMsg(null)
   }
 
   /** D7：导出当前曲库快照为 JSON，供离线完整性校验脚本消费 */
   const handleExportSnapshot = async () => {
+    if (!desktopOnly(setExportMsg)) return
     const path = await window.electronAPI.exportLibrarySnapshot({
       songs: Array.from(songs.values()),
       artists: Array.from(artists.values()),
@@ -258,6 +295,7 @@ export function SettingsView() {
   // ── 数据备份：导出 / 导入 / 手动自动备份 ──
   /** 导出全量备份（曲库 + 歌单 + 设置/UI/音频/队列/日记）到用户选定位置 */
   const handleExportBackup = async () => {
+    if (!desktopOnly(setBackupMsg)) return
     setBackupMsg(null)
     try {
       const backup = await buildBackup()
@@ -294,11 +332,12 @@ export function SettingsView() {
 
   /** 立即执行一次自动备份（写入 userData/backups，保留最近 10 份） */
   const handleRunBackupNow = async () => {
+    if (!desktopOnly(setBackupMsg)) return
     setBackupMsg('正在备份…')
     const path = await runAutoBackup()
     if (path) {
       setBackupMsg(`自动备份完成：${path}`)
-      const list = await window.electronAPI.listAutoBackups().catch(() => [])
+      const list = await window.electronAPI?.listAutoBackups?.().catch(() => []) ?? []
       setLastAutoBackupMs(list[0]?.mtimeMs ?? Date.now())
     } else {
       setBackupMsg('自动备份失败（见控制台日志）')
@@ -627,6 +666,12 @@ export function SettingsView() {
               <button onClick={() => handleRemoveFolder(i)} className="glass-btn glass-btn--danger glass-btn--sm"><Icon name="Trash2" size="xs" /></button>
             </div>
           ))}
+          {/* P3：分区提示（重复添加 / 授权失败） */}
+          {folderMsg && (
+            <div style={{ fontSize: 'var(--fs-xs)', color: folderMsg.includes('已在列表') ? 'var(--accent)' : 'var(--danger)', marginBottom: 8 }}>
+              {folderMsg}
+            </div>
+          )}
           {/* C3：授权确认条——选到目录后、持久化授权前，向用户明示"将授权读取以下目录" */}
           {pendingDir && (
             <div style={authConfirmStyle}>
@@ -876,31 +921,28 @@ export function SettingsView() {
             </label>
             <div style={govRowStyle}>
               <span style={govRowLabelStyle}>事件去抖</span>
-              <input
-                type="range" min={0} max={80} step={5}
+              <GovSlider
                 value={govConfig.realtime.debounceMs}
-                onChange={(e) => updateRealtime({ debounceMs: parseInt(e.target.value) })}
-                style={govSliderStyle}
+                min={0} max={80} step={5}
+                onCommit={(v) => updateRealtime({ debounceMs: v })}
               />
               <span style={govValueStyle}>{govConfig.realtime.debounceMs}ms</span>
             </div>
             <div style={govRowStyle}>
               <span style={govRowLabelStyle}>写入稳定阈值</span>
-              <input
-                type="range" min={0} max={80} step={5}
+              <GovSlider
                 value={govConfig.realtime.stabilityThresholdMs}
-                onChange={(e) => updateRealtime({ stabilityThresholdMs: parseInt(e.target.value) })}
-                style={govSliderStyle}
+                min={0} max={80} step={5}
+                onCommit={(v) => updateRealtime({ stabilityThresholdMs: v })}
               />
               <span style={govValueStyle}>{govConfig.realtime.stabilityThresholdMs}ms</span>
             </div>
             <div style={govRowStyle}>
               <span style={govRowLabelStyle}>同步硬时限</span>
-              <input
-                type="range" min={50} max={SYNC_HARD_BUDGET_MS} step={1}
+              <GovSlider
                 value={govConfig.realtime.latencyBudgetMs}
-                onChange={(e) => updateRealtime({ latencyBudgetMs: parseInt(e.target.value) })}
-                style={govSliderStyle}
+                min={50} max={SYNC_HARD_BUDGET_MS} step={1}
+                onCommit={(v) => updateRealtime({ latencyBudgetMs: v })}
               />
               <span style={govValueStyle}>{govConfig.realtime.latencyBudgetMs}ms</span>
             </div>
@@ -955,11 +997,10 @@ export function SettingsView() {
             </div>
             <div style={govRowStyle}>
               <span style={govRowLabelStyle}>变更合并窗口</span>
-              <input
-                type="range" min={1} max={120} step={1}
+              <GovSlider
                 value={Math.round(govConfig.schedule.changeCooldownMs / 1000)}
-                onChange={(e) => updateSchedule({ changeCooldownMs: parseInt(e.target.value) * 1000 })}
-                style={govSliderStyle}
+                min={1} max={120} step={1}
+                onCommit={(s) => updateSchedule({ changeCooldownMs: s * 1000 })}
               />
               <span style={govValueStyle}>{Math.round(govConfig.schedule.changeCooldownMs / 1000)}s</span>
             </div>
@@ -992,7 +1033,7 @@ export function SettingsView() {
                 <input
                   type="number" min={1} max={3650}
                   value={govConfig.retention.playbackStatsDays}
-                  onChange={(e) => updateRetention({ playbackStatsDays: parseInt(e.target.value) || 1 })}
+                  onChange={(e) => updateRetentionClamped('playbackStatsDays', e.target.value)}
                   style={govNumberInputStyle}
                 />
               </label>
@@ -1001,7 +1042,7 @@ export function SettingsView() {
                 <input
                   type="number" min={1} max={3650}
                   value={govConfig.retention.resumeRecordDays}
-                  onChange={(e) => updateRetention({ resumeRecordDays: parseInt(e.target.value) || 1 })}
+                  onChange={(e) => updateRetentionClamped('resumeRecordDays', e.target.value)}
                   style={govNumberInputStyle}
                 />
               </label>
@@ -1010,7 +1051,7 @@ export function SettingsView() {
                 <input
                   type="number" min={1} max={3650}
                   value={govConfig.retention.auditLogDays}
-                  onChange={(e) => updateRetention({ auditLogDays: parseInt(e.target.value) || 1 })}
+                  onChange={(e) => updateRetentionClamped('auditLogDays', e.target.value)}
                   style={govNumberInputStyle}
                 />
               </label>
@@ -1019,7 +1060,7 @@ export function SettingsView() {
                 <input
                   type="number" min={20} max={2000}
                   value={govConfig.retention.auditLogMaxEntries}
-                  onChange={(e) => updateRetention({ auditLogMaxEntries: parseInt(e.target.value) || 20 })}
+                  onChange={(e) => updateAuditMaxEntries(e.target.value)}
                   style={govNumberInputStyle}
                 />
               </label>
@@ -1031,21 +1072,19 @@ export function SettingsView() {
             <div style={govSubTitleStyle}>非阻塞性能</div>
             <div style={govRowStyle}>
               <span style={govRowLabelStyle}>单切片预算</span>
-              <input
-                type="range" min={5} max={50} step={1}
+              <GovSlider
                 value={govConfig.performance.taskBudgetMs}
-                onChange={(e) => updatePerformance({ taskBudgetMs: parseInt(e.target.value) })}
-                style={govSliderStyle}
+                min={5} max={50} step={1}
+                onCommit={(v) => updatePerformance({ taskBudgetMs: v })}
               />
               <span style={govValueStyle}>{govConfig.performance.taskBudgetMs}ms</span>
             </div>
             <div style={govRowStyle}>
               <span style={govRowLabelStyle}>批处理条数</span>
-              <input
-                type="range" min={10} max={500} step={10}
+              <GovSlider
                 value={govConfig.performance.chunkSize}
-                onChange={(e) => updatePerformance({ chunkSize: parseInt(e.target.value) })}
-                style={govSliderStyle}
+                min={10} max={500} step={10}
+                onCommit={(v) => updatePerformance({ chunkSize: v })}
               />
               <span style={govValueStyle}>{govConfig.performance.chunkSize}</span>
             </div>
@@ -1277,8 +1316,9 @@ export function SettingsView() {
   return (
     <div style={{ height: '100%', maxWidth: 1040, paddingBottom: 'var(--player-bar-height)' }}>
       <h2 style={{ marginBottom: 24 }}>设置</h2>
-      {/* 双栏网格：长内容（外观/播放设置/数据治理/数据维护）独占整行，短内容双栏并排 */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(480px, 1fr))', gap: '0 24px', alignItems: 'start' }}>
+      {/* 双栏网格：长内容（外观/播放设置/数据治理/数据维护）独占整行，短内容双栏并排；
+          P4：min(480px,100%) 防窄视口（<520px）列宽撑破容器产生横向溢出 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(480px, 100%), 1fr))', gap: '0 24px', alignItems: 'start' }}>
         {sections.map((section) => {
           const isLong = LONG_SECTION_TITLES.has(section.title)
           return (
@@ -1305,6 +1345,39 @@ export function SettingsView() {
 
 /** 长内容区块独占整行；其余区块进入双栏并排 */
 const LONG_SECTION_TITLES = new Set(['外观', '播放设置', '数据治理', '数据维护'])
+
+/** P5：治理滑条本地缓冲组件——拖动过程仅更新本地态（每帧写 localStorage 造成卡顿），
+ *  pointerup / keyup（键盘步进）/ blur 时才提交到 store。
+ *  必须定义在模块层：组件体内定义会让 React 每渲染视为新类型而重挂载，拖动即中断。 */
+function GovSlider({ value, min, max, step, onCommit }: {
+  value: number
+  min: number
+  max: number
+  step: number
+  onCommit: (v: number) => void
+}) {
+  const [local, setLocal] = React.useState(value)
+  // 外部 value 变化 → 渲染期同步本地态（React 官方 "adjusting state during render" 模式，
+  // 避免 effect 内同步 setState 触发级联渲染告警）
+  const [prevValue, setPrevValue] = React.useState(value)
+  if (prevValue !== value) {
+    setPrevValue(value)
+    setLocal(value)
+  }
+  const commitIfChanged = () => { if (local !== value) onCommit(local) }
+  return (
+    <input
+      type="range" min={min} max={max} step={step}
+      value={local}
+      aria-label="治理配置滑条"
+      onChange={(e) => setLocal(parseInt(e.target.value))}
+      onPointerUp={commitIfChanged}
+      onKeyUp={commitIfChanged}
+      onBlur={commitIfChanged}
+      style={govSliderStyle}
+    />
+  )
+}
 
 /** 字体大小步长按钮（±2px） */
 const fontStepBtn: React.CSSProperties = {

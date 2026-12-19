@@ -148,4 +148,15 @@ test.describe('可视化组件渲染一致性（浏览器）', () => {
     await expect(list).toBeVisible()
     await expectNoHorizontalOverflow(page)
   })
+
+  test('设置页极窄视口（480×600）：双栏网格不撑破容器（P4 回归）', async ({ page }) => {
+    // P4 修复验证：grid 列宽 min(480px,100%)，容器 <480px 时不再产生横向溢出
+    await page.setViewportSize({ width: 480, height: 600 })
+    await enterApp(page)
+    await clickNav(page, '设置')
+
+    await expect(page.getByRole('heading', { name: '设置', level: 2 })).toBeVisible()
+    await expect(page.locator('.app-shell')).toBeVisible()
+    await expectNoHorizontalOverflow(page)
+  })
 })

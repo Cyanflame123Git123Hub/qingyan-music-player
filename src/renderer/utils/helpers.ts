@@ -100,6 +100,15 @@ export function deepClone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj))
 }
 
+/**
+ * 数值钳位到 [min, max]（设置页审核 P2：治理数值输入 onChange 统一收口）。
+ * 非有限数值回落 fallback。
+ */
+export function clampNumber(v: number, min: number, max: number, fallback = min): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback
+  return Math.max(min, Math.min(max, v))
+}
+
 export default {
   generateId,
   formatDuration,

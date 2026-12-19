@@ -3,9 +3,27 @@
  */
 
 import { describe, it, expect, vi } from 'vitest'
-import { formatDuration, generateId, debounce, deepClone, escapeHtml } from '@/utils/helpers'
+import { formatDuration, generateId, debounce, deepClone, escapeHtml, clampNumber } from '@/utils/helpers'
 
 describe('helpers', () => {
+  describe('clampNumber（设置页审核 P2：治理数值钳位）', () => {
+    it('区间内原样返回', () => {
+      expect(clampNumber(50, 1, 3650)).toBe(50)
+      expect(clampNumber(1, 1, 3650)).toBe(1)
+      expect(clampNumber(3650, 1, 3650)).toBe(3650)
+    })
+
+    it('越界收敛到边界', () => {
+      expect(clampNumber(99999, 1, 3650)).toBe(3650)
+      expect(clampNumber(-5, 20, 2000, 20)).toBe(20)
+    })
+
+    it('非有限数值回落 fallback', () => {
+      expect(clampNumber(NaN, 1, 3650, 1)).toBe(1)
+      expect(clampNumber(parseInt('abc'), 20, 2000, 20)).toBe(20)
+    })
+  })
+
   describe('formatDuration', () => {
     it('should format seconds correctly', () => {
       expect(formatDuration(65)).toBe('1:05')
@@ -17,7 +35,7 @@ describe('helpers', () => {
     it('should handle invalid input', () => {
       expect(formatDuration(NaN)).toBe('0:00')
       expect(formatDuration(-1)).toBe('-1:-1')
-      expect(formatDuration(undefined as any)).toBe('0:00')
+      expect(formatDuration(undefined as unknown as number)).toBe('0:00')
     })
   })
 
