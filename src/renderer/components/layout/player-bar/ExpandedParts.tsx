@@ -131,8 +131,14 @@ function Progressbar({
   onSeek: (time: number) => void
 }) {
   const [isDragging, setIsDragging] = useState(false)
-  const dragRef = useRef<{ startX: number; startProgress: number; width: number } | null>(null)
+  // 按下即跳转：拖拽全程按「指针在轨道上的绝对比例」定位，保证按在 10%、拖到 90% 就落在 90%；
+  // 旧实现用 startProgress + dx/width（startProgress 是按下前的播放进度），会整体偏移按下点。
+  const dragRef = useRef<{ left: number; width: number } | null>(null)
   const isDraggingRef = useRef(false)
+  // 拖拽监听器在按下时绑定，若闭包直接捕获 duration 会停留在按下瞬间的值
+  //（例如时长尚未回填为 0 时，整个拖拽过程 seek 都被算成 0）；用 ref 读取最新值
+  const durationRef = useRef(duration)
+  useEffect(() => { durationRef.current = duration }, [duration])
 
   const progress = duration > 0 ? currentTime / duration : 0
   const formattedCurrent = formatDuration(currentTime)
@@ -141,17 +147,15 @@ function Progressbar({
   const updateProgress = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-    onSeek(ratio * duration)
-  }, [duration, onSeek])
+    onSeek(ratio * durationRef.current)
+  }, [onSeek])
 
   const handlePointerMove = useCallback((e: globalThis.MouseEvent) => {
-    if (!dragRef.current) return
-    const dx = e.clientX - dragRef.current.startX
-    // 按轨道真实宽度换算位移比例；宽度取不到时退回 400 兜底，避免除零
-    const trackWidth = dragRef.current.width || 400
-    const newProgress = Math.max(0, Math.min(1, dragRef.current.startProgress + dx / trackWidth))
-    onSeek(newProgress * duration)
-  }, [duration, onSeek])
+    const drag = dragRef.current
+    if (!drag) return
+    const ratio = drag.width > 0 ? Math.max(0, Math.min(1, (e.clientX - drag.left) / drag.width)) : 0
+    onSeek(ratio * durationRef.current)
+  }, [onSeek])
 
   const handlePointerUp = useCallback(function handleProgressPointerUp() {
     setIsDragging(false)
@@ -164,13 +168,14 @@ function Progressbar({
   const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     setIsDragging(true)
     isDraggingRef.current = true
-    // 记录轨道宽度，供拖拽时按真实像素比例换算
-    dragRef.current = { startX: e.clientX, startProgress: progress, width: e.currentTarget.getBoundingClientRect().width }
+    // 记录轨道左边界与宽度，供拖拽时按指针绝对位置换算比例
+    const rect = e.currentTarget.getBoundingClientRect()
+    dragRef.current = { left: rect.left, width: rect.width }
     updateProgress(e)
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progress, updateProgress])
+  }, [updateProgress])
 
   // cleanup
   useEffect(() => {

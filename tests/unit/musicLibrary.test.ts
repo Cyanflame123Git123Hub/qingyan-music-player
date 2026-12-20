@@ -491,9 +491,10 @@ describe('MusicLibrary 实例方法（dexie mock）', () => {
 
   describe('validate（A4 数据一致性校验）', () => {
     /** statFiles 单条结果 */
-    type StatEntry = { exists: boolean; mtimeMs: number; size: number }
-    const statExists = (): StatEntry => ({ exists: true, mtimeMs: 1, size: 1 })
-    const statMissing = (): StatEntry => ({ exists: false, mtimeMs: 0, size: 0 })
+    type StatEntry = { exists: boolean; mtimeMs: number; size: number; missing: boolean; error?: string }
+    const statExists = (): StatEntry => ({ exists: true, mtimeMs: 1, size: 1, missing: false })
+    const statMissing = (): StatEntry => ({ exists: false, mtimeMs: 0, size: 0, missing: true, error: 'not_found' })
+    const statUnknown = (): StatEntry => ({ exists: false, mtimeMs: 0, size: 0, missing: false, error: 'stat_failed' })
 
     /** 让 window.electronAPI.statFiles 返回给定的存在性映射 */
     function mockStatFiles(map: Map<string, StatEntry>): void {
@@ -521,6 +522,19 @@ describe('MusicLibrary 实例方法（dexie mock）', () => {
       expect(result.ok).toBe(false)
       const orphans = result.issues.filter((i) => i.type === 'orphan')
       expect(orphans.map((i) => i.songId)).toEqual(['b'])
+    })
+
+    it('stat 暂态故障（missing=false）不误报孤儿或封面失效', async () => {
+      const a = makeSong('a', { path: '/music/a.mp3', cover: '/covers/a.jpg' })
+      mockStatFiles(
+        new Map<string, StatEntry>([
+          ['/music/a.mp3', statUnknown()],
+          ['/covers/a.jpg', statUnknown()],
+        ]),
+      )
+      const result = await library.validate([a])
+      expect(result.issues.some((i) => i.type === 'orphan')).toBe(false)
+      expect(result.issues.some((i) => i.type === 'broken_cover')).toBe(false)
     })
 
     it('duration===0 被检出为 stale_duration', async () => {

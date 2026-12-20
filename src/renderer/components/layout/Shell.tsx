@@ -40,14 +40,14 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
     <div className="app-shell" style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-primary)', position: 'relative' }}>
       {/* 动态背景层（封面模糊背景，z-index 0；内容区保持在其上方） */}
       {dynamicBg && <DynamicBackground />}
-      {/* 频谱背景层（可调用插件 VisualizerBackground，z-index 0；DOM 顺序在封面层之上，内容区之下） */}
+      {/* 频谱背景层（可调用插件 VisualizerBackground，z-index 1；DOM 顺序在封面层之上、内容区之下） */}
       <VisualizerBackground />
 
       {/* 标题栏 */}
       <Titlebar />
 
       {/* 主体区域：开启任一背景层（封面 / 频谱）时透明化，让背景透过 app-main 的玻璃态显现 */}
-      <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: dynamicBg || spectrumBg ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 1 }}>
+      <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: dynamicBg || spectrumBg ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 2 }}>
         {/* 侧边栏 */}
         <Sidebar
           collapsed={sidebarCollapsed}
@@ -61,8 +61,12 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
           overflow: 'hidden',
           padding: `16px 16px ${mainPaddingBottom}px`,
           background: 'var(--glass-base)',
-          backdropFilter: 'blur(var(--blur-xs))',
-          WebkitBackdropFilter: 'blur(var(--blur-xs))',
+          // 频谱背景层持续动画时，大面积 backdrop-filter 会让合成器每帧重算模糊；
+          // 在无 GPU / 低端设备上会显著拖慢输入响应与实时事件处理。开启频谱背景时
+          // 保留 --glass-base 半透明玻璃底色但不做 backdrop 模糊，让画布直接透出。
+          ...(spectrumBg
+            ? {}
+            : { backdropFilter: 'blur(var(--blur-xs))', WebkitBackdropFilter: 'blur(var(--blur-xs))' }),
           transition: 'padding-bottom var(--transition-normal)',
         }}>
           {/* 视图切换淡入：key 随视图变化触发 view-enter 动画（迷你播放器展开 / 常规导航共用） */}

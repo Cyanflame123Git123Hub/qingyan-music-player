@@ -97,12 +97,28 @@ test.describe('歌曲封面上传（多格式）', () => {
     await stubOpenDialog(electronApp, bmpPath)
     await mainPage.getByRole('button', { name: '上传或更换封面' }).click()
 
+    // 第二次上传是异步的：旧 PNG 图片元素会立即满足 visible / naturalWidth>0，
+    // 必须先轮询到封面 src 已切换为 .bmp，再断言磁盘终态，避免在 IPC 完成前读目录。
+    await expect
+      .poll(() => coverImg.evaluate((el) => (el as HTMLImageElement).getAttribute('src') ?? ''), {
+        timeout: 10000,
+      })
+      .toContain('.bmp')
     await expect(coverImg).toBeVisible({ timeout: 10000 })
     await expect
       .poll(() => coverImg.evaluate((el) => (el as HTMLImageElement).naturalWidth), { timeout: 10000 })
       .toBeGreaterThan(0)
 
-    // 旧 .png 副本被清理，仅剩新 .bmp
+    // 旧 .png 副本被清理，仅剩新 .bmp（文件清理与写入在同一 IPC 内完成，轮询到终态）
+    await expect
+      .poll(async () => {
+        const current = await listCovers(mainPage)
+        return {
+          png: current.filter((f) => f.endsWith('.png')).length,
+          bmp: current.filter((f) => f.endsWith('.bmp')).length,
+        }
+      }, { timeout: 10000 })
+      .toEqual({ png: 0, bmp: 1 })
     files = await listCovers(mainPage)
     expect(files.filter((f) => f.endsWith('.png'))).toHaveLength(0)
     expect(files.filter((f) => f.endsWith('.bmp'))).toHaveLength(1)

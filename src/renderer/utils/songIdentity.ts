@@ -31,18 +31,32 @@ export function isDuplicateSong(a: Song, b: Song): boolean {
 /**
  * 对歌曲数组进行双维度去重（名称 + 时长）。
  * 保留每组重复中首个出现的条目，返回去重后的数组。
+ *
+ * 按规范化标题分桶后仅在同名桶内比较时长，避免全表 O(n²)
+ * （5000+ 曲库重复调用时曾耗时 2s+）。
  */
 export function deduplicateSongs(songs: Song[]): Song[] {
   const kept: Song[] = []
+  const buckets = new Map<string, Song[]>()
   for (const song of songs) {
+    const key = normalizeSongTitle(song.title)
+    const bucket = buckets.get(key)
+    if (!bucket) {
+      buckets.set(key, [song])
+      kept.push(song)
+      continue
+    }
     let duplicate = false
-    for (const existing of kept) {
+    for (const existing of bucket) {
       if (isDuplicateSong(song, existing)) {
         duplicate = true
         break
       }
     }
-    if (!duplicate) kept.push(song)
+    if (!duplicate) {
+      bucket.push(song)
+      kept.push(song)
+    }
   }
   return kept
 }

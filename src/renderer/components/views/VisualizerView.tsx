@@ -27,6 +27,62 @@ interface VizDiag {
   playing: boolean
 }
 
+/** 画布渲染层诊断：区分“音频无信号”与“渲染层不可见” */
+interface CanvasLayerDiag {
+  found: boolean
+  cssWidth: number
+  cssHeight: number
+  layoutWidth: number
+  layoutHeight: number
+  visibility: string
+  opacity: string
+  zIndex: string
+  pointerEvents: string
+  inViewport: boolean
+  reducedMotion: boolean
+}
+
+function readCanvasLayerDiagnostic(canvas: HTMLCanvasElement | null): CanvasLayerDiag {
+  if (!canvas) {
+    return {
+      found: false,
+      cssWidth: 0,
+      cssHeight: 0,
+      layoutWidth: 0,
+      layoutHeight: 0,
+      visibility: 'unknown',
+      opacity: 'unknown',
+      zIndex: 'unknown',
+      pointerEvents: 'unknown',
+      inViewport: false,
+      reducedMotion: useSettingsStore.getState().reduceMotion,
+    }
+  }
+
+  const rect = canvas.getBoundingClientRect()
+  const computed = window.getComputedStyle(canvas)
+  const viewportTop = window.scrollY + window.innerHeight
+  const inViewport =
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.bottom > 0 &&
+    rect.top < viewportTop
+
+  return {
+    found: true,
+    cssWidth: rect.width,
+    cssHeight: rect.height,
+    layoutWidth: canvas.offsetWidth,
+    layoutHeight: canvas.offsetHeight,
+    visibility: computed.visibility,
+    opacity: computed.opacity,
+    zIndex: computed.zIndex,
+    pointerEvents: computed.pointerEvents,
+    inViewport,
+    reducedMotion: useSettingsStore.getState().reduceMotion,
+  }
+}
+
 /** 轮询采样诊断：播放中 1s 一次（分析器数据帧帧变化，1s 足以判定“长期无信号”）；暂停时只采一次 */
 function useVisualizerDiagnostic(isPlaying: boolean): VizDiag | null {
   const [diag, setDiag] = useState<VizDiag | null>(null)
@@ -43,6 +99,22 @@ function useVisualizerDiagnostic(isPlaying: boolean): VizDiag | null {
     const id = setInterval(sample, 1000)
     return () => clearInterval(id)
   }, [isPlaying])
+  return diag
+}
+
+/** 轮询采样渲染层诊断：每 1.5s 一次，从 DOM 中读取真实 <canvas>，用于定位“音频正常但画布不可见” */
+function useCanvasLayerDiagnostic(hostSelector: string): CanvasLayerDiag | null {
+  const [diag, setDiag] = useState<CanvasLayerDiag | null>(null)
+  useEffect(() => {
+    const sample = () => {
+      const host = document.querySelector<HTMLDivElement>(hostSelector)
+      const canvas = host?.querySelector('canvas[aria-label="频谱可视化"]') as HTMLCanvasElement | null
+      setDiag(readCanvasLayerDiagnostic(canvas))
+    }
+    sample()
+    const id = setInterval(sample, 1500)
+    return () => clearInterval(id)
+  }, [hostSelector])
   return diag
 }
 
@@ -94,11 +166,14 @@ export function VisualizerView() {
   const accentColor = useSettingsStore((s) => s.accentColor)
   const spectrumBg = useSettingsStore((s) => s.spectrumBackgroundEnabled)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
+  const immersiveEnabled = useUIStore((s) => s.spectrumImmersiveEnabled)
+  const setImmersiveEnabled = useUIStore((s) => s.setSpectrumImmersiveEnabled)
   // 诊断探针：播放中轮询分析器真实信号，把“静默/空白”变成可读状态
   const diag = useVisualizerDiagnostic(isPlaying)
+  const canvasDiag = useCanvasLayerDiagnostic('[data-qy-visualizer-canvas-host]')
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 'var(--player-bar-height)' }}>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 'var(--player-bar-height)', overflowY: 'auto', overflowX: 'hidden' }}>
       {/* 头部：标题 + 状态信息分层（核心状态突出，次要信息弱化） */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0, fontSize: 'var(--fs-lg)' }}>可视化</h2>
@@ -120,13 +195,22 @@ export function VisualizerView() {
         </span>
       </div>
 
-      {/* 大画布预览（高度随视口自适应，多端一致） */}
-      <SpectrumVisualizer
-        height="clamp(180px, 32vh, 320px)"
-        barCount={56}
-        color={accentColor}
-        paused={!!currentSong && !isPlaying}
-      />
+      {/* 大画布预览（高度随视口自适应，多端一致）。
+          flexShrink: 0 必须保留：否则在 1280×800 等较矮视口下，下方诊断/效果卡片会把
+          画布宿主压缩到 0 高度并被 overflow:hidden 裁剪（画布 backing store 仍在绘制，
+          但视觉完全不可见，IntersectionObserver 也会判定离屏并停掉 rAF）。
+          内容超出视口时由本视图纵向滚动承载。 */}
+      <div
+        data-qy-visualizer-canvas-host
+        style={{ width: '100%', minHeight: 0, flexShrink: 0, borderRadius: 12, overflow: 'hidden' }}
+      >
+        <SpectrumVisualizer
+          height="clamp(180px, 32vh, 320px)"
+          barCount={56}
+          color={accentColor}
+          paused={!!currentSong && !isPlaying}
+        />
+      </div>
 
       {/* 自诊断：把「静默/空白」变成可读状态。三类：
           1) 未播放/已暂停 → 正常静默基线，提示恢复播放即出频谱；
@@ -174,6 +258,44 @@ export function VisualizerView() {
           <Icon name="CheckCircle" size="xs" />
           频谱正常：{diag.sourceType === 'blob' ? '本地同源加载（Blob）' : '正常信号源'}
         </span>
+      )}
+
+      {/* 4) 画布渲染层诊断：区分“音频无信号”与“渲染层不可见” */}
+      {canvasDiag && (
+        <div style={{
+          display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 14px', borderRadius: 10,
+          background: canvasDiag.found && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0
+            ? 'var(--glass-base)'
+            : 'var(--danger-bg, rgba(255,80,80,.10))',
+          border: canvasDiag.found && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0
+            ? '1px solid var(--border-subtle)'
+            : '1px solid var(--danger-border, var(--border-accent))',
+          color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)', flexShrink: 0, lineHeight: 1.7,
+        }}>
+          <Icon name={canvasDiag.found && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0 ? 'Info' : 'AlertTriangle'} size="sm" />
+          <div style={{ flex: 1 }}>
+            <strong style={{ color: 'var(--text-primary)' }}>画布渲染层诊断</strong>
+            {canvasDiag.found ? (
+              <>
+                <div>画布已找到：CSS 尺寸 {Math.round(canvasDiag.cssWidth)}×{Math.round(canvasDiag.cssHeight)}px · 布局盒 {canvasDiag.layoutWidth}×{canvasDiag.layoutHeight}px</div>
+                <div>可见性 {canvasDiag.visibility} · 不透明度 {canvasDiag.opacity} · z-index {canvasDiag.zIndex} · 指针事件 {canvasDiag.pointerEvents}</div>
+                <div>视口内 {canvasDiag.inViewport ? '是' : '否'} · 减少动态效果（应用） {canvasDiag.reducedMotion ? '是' : '否'}</div>
+                {canvasDiag.reducedMotion && canvasDiag.found && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0 && canvasDiag.inViewport && (
+                  <div style={{ color: 'var(--warn, var(--accent))' }}>
+                    应用当前开启「减少动态效果」：画布已正常挂载，可视化降为低频刷新保留功能性频谱律动；如需完整 30fps 效果，请在设置中关闭「减少动态效果」。
+                  </div>
+                )}
+                {(!canvasDiag.inViewport || canvasDiag.cssWidth <= 0 || canvasDiag.cssHeight <= 0) && (
+                  <div style={{ color: 'var(--danger, var(--accent))' }}>
+                    画布当前不可见或尺寸异常：若音频诊断显示“有信号”但画布空白，优先排查布局塌陷、z-index 遮挡或容器高度为 0。
+                  </div>
+                )}
+              </>
+            ) : (
+              <div style={{ color: 'var(--danger, var(--accent))' }}>未找到目标画布（canvas[aria-label="频谱可视化"]）：渲染层可能未挂载或选择器不匹配。</div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* 效果卡片（7 种效果；网格自适应宽度，矮窗可换行不截断） */}
@@ -228,6 +350,28 @@ export function VisualizerView() {
         <Icon name={spectrumBg ? 'Check' : 'X'} size="sm" />
       </label>
 
+      {/* 全屏沉浸模式（运行时开关，不持久化，避免刷新后误入沉浸层） */}
+      <label style={{
+        display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, cursor: 'pointer',
+        background: immersiveEnabled ? 'var(--accent-light)' : 'var(--glass-base)',
+        border: `1px solid ${immersiveEnabled ? 'var(--border-accent)' : 'var(--border-glass)'}`,
+        flexShrink: 0,
+      }}>
+        <input
+          type="checkbox"
+          checked={immersiveEnabled}
+          onChange={(e) => setImmersiveEnabled(e.target.checked)}
+          style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+        />
+        <span style={{ flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--text-primary)' }}>
+          <strong>全屏沉浸模式</strong>
+          <span style={{ display: 'block', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+            开启后隐藏所有应用 UI，仅保留全幅频谱画布与轻量控制层（Esc 退出）；关闭则恢复常规界面。
+          </span>
+        </span>
+        <Icon name={immersiveEnabled ? 'Check' : 'X'} size="sm" />
+      </label>
+
       {/* 说明 */}
       <div style={{
         padding: '10px 14px', borderRadius: 10,
@@ -237,7 +381,8 @@ export function VisualizerView() {
         · 7 种效果（粒子 / 瀑布 / 星球 / 火焰 / 蝴蝶 / 雷达 / 时钟）全局生效：作为任意页面的半透明背景（由上方「背景」开关控制），双击画布循环切换<br />
         · 单击画布任意位置触发光束爆炸（颜色随机）；各效果随音乐节拍实时律动，未播放时自动进入慢速待机律动（永不死白）<br />
         · 火焰 / 雷达 / 时钟效果显示当前曲目与播放进度；播放页顶部内嵌频谱已移除，可视化统一由本页管理<br />
-        · 动态背景的「音频律动」开关在 设置 → 外观 中调整（低频能量驱动背景呼吸缩放）
+        · 动态背景的「音频律动」开关在 设置 → 外观 中调整（低频能量驱动背景呼吸缩放）<br />
+        · 全屏沉浸模式：开启后隐藏所有应用 UI，仅保留全幅频谱画布 + 轻量控制层（Esc 退出）
       </div>
     </div>
   )

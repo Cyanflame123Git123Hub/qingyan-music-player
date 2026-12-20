@@ -15,7 +15,7 @@
  */
 import { _electron as electron, test as base } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { mkdirSync, rmSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import {
@@ -111,9 +111,12 @@ export const E2E_USER_DATA_DIR = join(PROJECT_ROOT, '.e2e-userdata')
 let launchSeq = 0
 
 function createIsolatedUserDataDir(): string {
-  const dir = join(E2E_USER_DATA_DIR, `run-${process.pid}-${launchSeq++}`)
-  mkdirSync(dir, { recursive: true })
-  return dir
+  // 用 mkdtemp 生成带随机后缀的唯一目录：仅靠 pid+seq 在跨进程/跨运行间可能撞上
+  // 上次运行残留的同名目录（Windows 会复用 PID），导致 localStorage / IndexedDB
+  // 串入陈旧状态（队列指向旧歌、旧设置等）污染用例。
+  launchSeq++
+  mkdirSync(E2E_USER_DATA_DIR, { recursive: true })
+  return mkdtempSync(join(E2E_USER_DATA_DIR, `run-${process.pid}-${launchSeq}-`))
 }
 
 /** 启动真实 Electron 应用（入口取 package.json 的 main：dist/electron/index.cjs） */
@@ -153,10 +156,11 @@ export async function launchElectronApp(): Promise<ElectronApplication> {
 /** 按页面标识等待窗口出现（主窗口/迷你窗口/DevTools 共存时按 URL 精确匹配） */
 export async function waitForWindow(
   app: ElectronApplication,
-  marker: string
+  marker: string,
+  timeout = 30_000
 ): Promise<Page> {
   const existing = app.windows().find((win) => win.url().includes(marker))
-  const page = existing ?? (await app.waitForEvent('window', { predicate: (win) => win.url().includes(marker) }))
+  const page = existing ?? (await app.waitForEvent('window', { predicate: (win) => win.url().includes(marker), timeout }))
   await page.waitForLoadState('domcontentloaded')
   return page
 }
@@ -238,16 +242,41 @@ export type ElectronFixtures = {
   miniPage: Page
 }
 
+/**
+ * 启动 Electron 并在确认主窗口可用后返回。
+ *
+ * Windows 下连续拉起 Electron 偶发进程在 debugger attach 后立即以 exitCode=1 退出
+ * （用户数据目录尚未写入任何文件；同类失败此前表现为 waitForWindow 30s/60s 超时）。
+ * 这里对「启动失败 / 主窗口未出现」做最多 3 次重试，每次使用全新隔离 userData，
+ * 避免偶发环境故障级联污染整个 E2E 套件（如 serial describe 后续用例 did not run）。
+ */
+async function launchReadyApp(): Promise<ElectronApplication> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let app: ElectronApplication | null = null
+    try {
+      app = await launchElectronApp()
+      await waitForWindow(app, MAIN_PAGE_MARKER, 20_000)
+      await closeDevTools(app)
+      return app
+    } catch (error) {
+      lastError = error
+      if (app) await app.close().catch(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    }
+  }
+  throw lastError
+}
+
 export const test = base.extend<ElectronFixtures>({
   electronApp: async ({}, use) => {
-    const app = await launchElectronApp()
+    const app = await launchReadyApp()
     await use(app)
     await app.close()
   },
 
   mainPage: async ({ electronApp }, use) => {
-    const page = await waitForWindow(electronApp, MAIN_PAGE_MARKER)
-    await closeDevTools(electronApp)
+    const page = await waitForWindow(electronApp, MAIN_PAGE_MARKER, 10_000)
     await use(page)
   },
 

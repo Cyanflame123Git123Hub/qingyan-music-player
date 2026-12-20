@@ -7,11 +7,12 @@
 
 import { ipcMain, dialog, BrowserWindow, app, shell, session } from 'electron'
 import { existsSync, promises as fsPromises, readFileSync } from 'fs'
-import { join, extname, dirname, relative, isAbsolute, basename } from 'path'
+import { join, extname, dirname, relative, isAbsolute, basename, resolve } from 'path'
+import type { FileStatEntry } from '../renderer/types/api'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
 import { state } from './state'
-import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_HEIGHT_COLLAPSED } from './windows'
+import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
 import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
@@ -41,7 +42,35 @@ const COVER_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.av
 /** 单张封面大小上限（20MB）：封面仅作显示用，防止超大原图灌满缓存目录 */
 const COVER_MAX_BYTES = 20 * 1024 * 1024
 
+/**
+ * 目录授权一次性令牌：仅允许授权“主窗口刚通过系统目录对话框选择”的目录。
+ * key = 主窗口 webContents.id；消费即删除；超时失效。
+ */
+const DIRECTORY_GRANT_TTL_MS = 10 * 60 * 1000
+const pendingDirectoryGrants = new Map<number, { path: string; expiresAt: number }>()
+
+/** 仅主窗口主 frame 可触发目录选择/授权（迷你窗口、桌面背景窗口不提供该能力） */
+function isTrustedMainFrameSender(event: {
+  sender?: { id?: unknown; mainFrame?: unknown }
+  senderFrame?: unknown
+}): boolean {
+  const sender = event?.sender
+  if (!sender || typeof sender.id !== 'number') return false
+  if (event.senderFrame && sender.mainFrame && event.senderFrame !== sender.mainFrame) return false
+  const main = state.mainWindow
+  if (!main || !main.webContents) return false
+  if (typeof main.isDestroyed === 'function' && main.isDestroyed()) return false
+  return sender === main.webContents
+}
+
+/** 授权路径比较用归一化（Windows 大小写不敏感） */
+function normalizeGrantPath(p: string): string {
+  const resolved = resolve(p)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
 export function registerIPCHandlers(): void {
+  pendingDirectoryGrants.clear()
   // 窗口控制
   ipcMain.on('window:minimize', () => state.mainWindow?.minimize())
   ipcMain.on('window:maximize', () => {
@@ -109,6 +138,17 @@ export function registerIPCHandlers(): void {
     const [x, y] = state.miniWindow.getPosition()
     return { x: Math.round(x), y: Math.round(y) }
   })
+
+  // ===== 桌面背景窗口（透明、无边框、非置顶；作为壁纸层渲染频谱动画）=====
+  // 启用/关闭：主进程为窗口可见状态真相源，渲染层通过 set-enabled 切换
+  ipcMain.on('desktop-background:set-enabled', (_event, enabled: boolean) => {
+    if (enabled) showDesktopBackgroundWindow()
+    else hideDesktopBackgroundWindow()
+  })
+  // 查询权威状态（渲染层启动/失步时主动纠正镜像）
+  ipcMain.handle('desktop-background:query-enabled', () => {
+    return state.desktopBackground.enabled
+  })
   // 保存迷你窗口位置偏好（debounce，避免高频磁盘写入）
   let _savePosTimer: ReturnType<typeof setTimeout> | null = null
   let _pendingPos: { x: number; y: number } | null = null
@@ -135,25 +175,43 @@ export function registerIPCHandlers(): void {
   })
 
   // 文件系统（安全路径校验）
-  ipcMain.handle('fs:open-directory', async (_event, defaultPath?: string) => {
+  ipcMain.handle('fs:open-directory', async (event, defaultPath?: string) => {
+    if (!isTrustedMainFrameSender(event)) return null
     const result = await dialog.showOpenDialog(state.mainWindow!, {
       properties: ['openDirectory'],
       defaultPath,
     })
     if (result.canceled || !result.filePaths[0]) return null
-    // C3：仅返回目录路径，不再自动持久化授权。
-    // 持久化授权由渲染进程在用户确认"将授权读取以下目录"后
-    // 通过 fs:authorize-directory 显式触发，符合《个人信息保护法》最小必要原则。
+    // C3：仅返回目录路径，不自动持久化授权；但由主进程登记一次性授权令牌，
+    // 绑定当前主窗口（sender）与系统对话框返回的路径，供用户确认后消费。
+    // 这样 Renderer 无法凭空授权任意路径，只能确认刚由系统对话框选中的目录。
+    const senderId = event.sender!.id
+    const now = Date.now()
+    for (const [id, grant] of pendingDirectoryGrants) {
+      if (grant.expiresAt <= now) pendingDirectoryGrants.delete(id)
+    }
+    pendingDirectoryGrants.set(senderId, {
+      path: result.filePaths[0],
+      expiresAt: now + DIRECTORY_GRANT_TTL_MS,
+    })
     return result.filePaths[0]
   })
 
-  // C3：显式授权目录（用户确认后调用）
-  ipcMain.handle('fs:authorize-directory', (_event, dirPath: string) => {
-    if (dirPath && typeof dirPath === 'string') {
-      authorizeDir(dirPath)
-      // 新增持久授权目录：重建 chokidar 监控以纳入新目录
-      refreshFsWatcher()
-    }
+  // C3：用户确认后消费一次性授权令牌（持久化授权路径必须与系统对话框返回值一致）
+  ipcMain.handle('fs:authorize-directory', (event, dirPath: string) => {
+    if (!dirPath || typeof dirPath !== 'string') return false
+    if (!isTrustedMainFrameSender(event)) return false
+    const senderId = event.sender!.id
+    const grant = pendingDirectoryGrants.get(senderId)
+    // 一次性：无论匹配成功与否都消费掉当前令牌，避免试探重放
+    pendingDirectoryGrants.delete(senderId)
+    if (!grant || grant.expiresAt <= Date.now()) return false
+    if (normalizeGrantPath(grant.path) !== normalizeGrantPath(dirPath)) return false
+    // 以主进程保存的对话框路径为准（不信任 Renderer 传入的字符串）
+    authorizeDir(grant.path)
+    // 新增持久授权目录：重建 chokidar 监控以纳入新目录
+    refreshFsWatcher()
+    return true
   })
 
   // 启动 chokidar 监控：在 IPC 处理器注册完成后立即启动，
@@ -177,7 +235,8 @@ export function registerIPCHandlers(): void {
     return applied
   })
 
-  ipcMain.handle('fs:open-files', async (_event, defaultPath?: string, filtersRaw?: Record<string, string[]>) => {
+  ipcMain.handle('fs:open-files', async (event, defaultPath?: string, filtersRaw?: Record<string, string[]>) => {
+    if (!isTrustedMainFrameSender(event)) return []
     // 扩展名归一化：Electron 对话框 filters.extensions 要求「不带前导点」（内部拼成 *.ext）。
     // 渲染层历史上对封面选择器传过 '.jpg' 这类带点形式，Windows 下会拼成畸形过滤串 *..jpg，
     // 导致「图片」过滤器匹配不到任何文件——「封面能显示但不能上传」的根因。统一在此剥点，
@@ -252,9 +311,15 @@ export function registerIPCHandlers(): void {
     // S-06: 累计计数器，用于周期性让出事件循环并向渲染进程推送进度
     let processedCount = 0
 
+    // 统一使用 realpath 形态的根目录（与 path-auth / chokidar 监控根同源）：
+    // Windows 下对话框返回值可能是小写盘符（e:\...），而 realpath/chokidar 返回
+    // 大写盘符（E:\...）。若两边路径大小写不一致，同一首歌在“扫描入库”与
+    // “watcher 新增/恢复”下会生成不同 id，导致歌单引用无法解析、去重失效。
+    const canonicalRoot = await fsPromises.realpath(folderPath).catch(() => folderPath)
+
     // 迭代式遍历：显式栈替代递归，避免目录嵌套很深（网络盘/符号链接循环）时
     // 触发调用栈溢出；每层只压入待访问子目录，不保留父调用帧。
-    const dirStack: string[] = [folderPath]
+    const dirStack: string[] = [canonicalRoot]
     while (dirStack.length > 0) {
       const dir = dirStack.pop()!
       const entries = await fsPromises
@@ -280,22 +345,29 @@ export function registerIPCHandlers(): void {
 
   // 批量检查音频文件是否存在（供渲染进程清理"已改名/已删除目录"的残留条目、A3 变更检测）。
   // 渲染进程把候选路径批量传入，主进程逐条 fs.stat 后返回
-  // Map<原路径, { exists, mtimeMs, size }>（A3：mtimeMs/size 作为文件指纹）。
+  // Map<原路径, { exists, missing, error?, mtimeMs, size }>（A3：mtimeMs/size 作为文件指纹）。
   // 路径必须全部位于已授权根目录内（与 scan-audio-files 同口径），防止越权探测文件系统。
-  // 批量接口避免 N 次独立 IPC 往返；单文件 stat 失败（不存在/权限/断链）一律记 exists=false。
+  // 关键语义：仅 ENOENT/ENOTDIR 记为 missing=true（可安全清理）；权限、I/O、网络盘断连、
+  // 越权等无法判定情况记为 missing=false + error，调用方必须保留条目，禁止当作已删除。
   ipcMain.handle('fs:stat-files', async (_event, paths: string[]) => {
-    const result = new Map<string, { exists: boolean; mtimeMs: number; size: number }>()
+    const result = new Map<string, FileStatEntry>()
     if (!Array.isArray(paths) || paths.length === 0) return result
     for (const p of paths) {
       if (typeof p !== 'string' || !isPathInAllowedRoot(p)) {
-        result.set(p, { exists: false, mtimeMs: 0, size: 0 })
+        result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: false, error: 'unauthorized' })
         continue
       }
       try {
         const st = await fsPromises.stat(p)
-        result.set(p, { exists: true, mtimeMs: st.mtimeMs, size: st.size })
-      } catch {
-        result.set(p, { exists: false, mtimeMs: 0, size: 0 })
+        result.set(p, { exists: true, mtimeMs: st.mtimeMs, size: st.size, missing: false })
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException | undefined)?.code
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+          result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: true, error: 'not_found' })
+        } else {
+          warn(`[Main] fs:stat-files 无法判定（保留条目）${p}: ${code || String(e)}`)
+          result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: false, error: 'stat_failed' })
+        }
       }
     }
     return result
@@ -839,7 +911,7 @@ export function registerIPCHandlers(): void {
   // ===== 主进程广播处理器 =====
   // S-02: 通道白名单，防止渲染进程通过 main:broadcast 向任意通道发送数据
   // 注意：preload 侧使用 ipcRenderer.send，此处必须用 ipcMain.on 接收（handle 无法接收 send）
-  const ALLOWED_BROADCAST_CHANNELS = new Set(['audio-state:update'])
+  const ALLOWED_BROADCAST_CHANNELS = new Set(['audio-state:update', 'desktop-background:visible'])
   ipcMain.on('main:broadcast', (_event, channel: string, data?: unknown) => {
     if (typeof channel !== 'string' || !ALLOWED_BROADCAST_CHANNELS.has(channel)) {
       warn(`[Main] main:broadcast rejected unknown channel: ${channel}`)

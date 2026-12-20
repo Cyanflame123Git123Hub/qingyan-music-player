@@ -16,6 +16,7 @@
 import React, { useEffect, useRef, useCallback } from 'react'
 import { getAudioService, useAudioStore } from '@/stores/audioStore'
 import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
 import {
@@ -85,6 +86,8 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   // 秒级粒度（粒子时钟的时间标签）：currentTime 每帧变化，若直接订阅会让全局背景层每帧重渲染；
   // 取整后同秒内不变，zustand 原始值比较 → 每秒至多一次重渲染
   const currentTimeSec = useAudioStore((s) => Math.floor(s.currentTime))
+  // 应用内「减少动态效果」开关（默认跟随系统，可在设置中覆盖）
+  const reduceMotion = useSettingsStore((s) => s.reduceMotion)
 
   // 引擎选项：火焰标题 / 雷达中心显示曲目名，粒子时钟显示播放进度（每秒粒度更新）
   useEffect(() => {
@@ -99,17 +102,22 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
     // 离屏跳过：不绘制也不排下一帧；重新进入视口时由 IntersectionObserver 恢复
     if (!visibleRef.current) return
     const now = performance.now()
-    // 节流到 ~30fps（足够流畅且节省 GPU/CPU）
-    if (now - lastDrawTime.current < 33) {
-      animFrameRef.current = requestAnimationFrame(draw)
-      return
-    }
-    lastDrawTime.current = now
 
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
+
+    // 减少动态效果：分层降级，避免“完全冻结”导致功能不可见，同时保留可访问性收益。
+    // - 播放中且有音频信号：保持 ~30fps（视觉可读性优先）
+    // - 未播放/无信号：降为 ~10fps（减少非必要动效与能耗）
+    const snap = getAudioSnapshot()
+    const frameInterval = reduceMotion ? (snap.active ? 33 : 100) : 33
+    if (now - lastDrawTime.current < frameInterval) {
+      animFrameRef.current = requestAnimationFrame(draw)
+      return
+    }
+    lastDrawTime.current = now
 
     const rect = canvas.getBoundingClientRect()
     const w = rect.width
@@ -121,17 +129,11 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
     }
 
     if (!fxStateRef.current) fxStateRef.current = createFxState()
-    const snap = getAudioSnapshot()
-
-    // prefers-reduced-motion：dt 归零只画一帧静态布局（可访问性），不进入循环
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reducedMotion) fxStateRef.current.lastNow = now
 
     renderFx(ctx, w, h, mode, color, snap.data, snap.active, now, fxStateRef.current, optsRef.current)
 
-    if (reducedMotion) return // 静态帧：不再请求下一帧（模式/选项变化时 effect 重新触发）
     animFrameRef.current = requestAnimationFrame(draw)
-  }, [mode, color])
+  }, [mode, color, reduceMotion])
 
   useEffect(() => {
     const canvas = canvasRef.current

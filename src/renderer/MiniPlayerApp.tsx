@@ -172,6 +172,9 @@ export function MiniPlayerApp() {
       <div
         className="mini-player"
         onMouseEnter={handleMouseEnter}
+        // 展开动画期间卡片高度变化可能让指针短暂被判定离开（触发 3s 收起计时）；
+        // 鼠标再次在卡片上移动时立刻恢复展开并清除计时，避免控件被裁剪后点不到。
+        onMouseMove={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         style={{
           position: 'fixed',

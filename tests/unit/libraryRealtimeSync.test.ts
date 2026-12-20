@@ -136,13 +136,14 @@ describe('libraryStore 文件变更实时链路', () => {
     const songs = Array.from(useLibraryStore.getState().songs.values())
     expect(songs).toHaveLength(1)
     expect(songs[0].title).toBe('Artist - New Song')
-    // 占位条目初始 duration=0，由异步探测补全
+    // 占位条目初始 duration=0，由后台异步探测补全
     expect(songs[0].duration).toBe(0)
-    expect(libMocks.upsertSongs).toHaveBeenCalled()
 
+    // 结构同步立即完成（SLA 计入），ID3 解析与落库在后台旁路执行
     const metrics = syncMonitor.getMetrics()
     expect(metrics.total).toBe(1)
     expect(metrics.recent[0].withinBudget).toBe(true)
+    await vi.waitFor(() => expect(libMocks.upsertSongs).toHaveBeenCalled())
   })
 
   it('changed 事件标记 enrich，不计入 100ms 结构同步 SLA', async () => {
@@ -158,10 +159,12 @@ describe('libraryStore 文件变更实时链路', () => {
     })
 
     const metrics = syncMonitor.getMetrics()
-    // 结构同步采样为 0；最近一条为 enrich，且不计入预算
+    // 结构同步采样为 0；背景 enrich 完成后最近一条为 enrich，且不计入预算
     expect(metrics.total).toBe(0)
-    expect(metrics.recent[0].kind).toBe('enrich')
-    expect(metrics.recent[0].countsTowardBudget).toBe(false)
+    await vi.waitFor(() => expect(syncMonitor.getMetrics().recent[0]?.kind).toBe('enrich'))
+    const after = syncMonitor.getMetrics()
+    expect(after.total).toBe(0)
+    expect(after.recent[0].countsTowardBudget).toBe(false)
   })
 
   it('非音频扩展名不会生成占位歌曲', async () => {

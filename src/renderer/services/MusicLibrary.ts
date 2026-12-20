@@ -636,17 +636,18 @@ export class MusicLibrary {
       targets.push(s.path)
       if (s.cover) targets.push(s.cover)
     }
-    let stats = new Map<string, { exists: boolean; mtimeMs: number; size: number }>()
+    let stats = new Map<string, { exists: boolean; mtimeMs: number; size: number; missing?: boolean }>()
     try {
       stats = await window.electronAPI.statFiles(targets)
     } catch {
       // stat 通道不可用：跳过依赖文件系统的规则，仅做纯内存规则
     }
     const statAvailable = stats.size > 0
-    const fileExists = (p: string): boolean => stats.get(p)?.exists === true
+    // 仅明确缺失（ENOENT/ENOTDIR）才报孤儿/封面失效；权限/I/O 等未知故障与未返回路径不误报
+    const fileMissing = (p: string): boolean => stats.get(p)?.missing === true
 
     for (const s of songs) {
-      if (statAvailable && !fileExists(s.path)) {
+      if (statAvailable && fileMissing(s.path)) {
         issues.push({ type: 'orphan', songId: s.id, detail: `文件不存在：${s.path}` })
         continue
       }
@@ -656,7 +657,7 @@ export class MusicLibrary {
       if (s.artist === '未知艺术家') {
         issues.push({ type: 'missing_meta', songId: s.id, detail: '艺术家标签缺失，已退化为文件名推断' })
       }
-      if (statAvailable && s.cover && !fileExists(s.cover)) {
+      if (statAvailable && s.cover && fileMissing(s.cover)) {
         issues.push({ type: 'broken_cover', songId: s.id, detail: `封面文件不存在：${s.cover}` })
       }
     }

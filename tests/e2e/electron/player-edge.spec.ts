@@ -96,6 +96,9 @@ test.describe('异常操作路径', () => {
     for (const ratio of [0.2, 0.4, 0.15, 0.6, 0.3, 0.8, 0.5, 0.9]) {
       await mainPage.mouse.move(box!.x + w * ratio, midY)
     }
+    // 快速连续 mouse.move 会被 Chromium 合并到下一渲染帧；松手前等一帧，
+    // 确保最终 0.9 落点的 pointermove 已派发，避免停在 0.8 中间态造成误报。
+    await mainPage.waitForTimeout(80)
     await mainPage.mouse.up()
 
     await expect
@@ -281,11 +284,17 @@ test.describe('边界与容错', () => {
     // 迷你窗口 sendControl → 主窗口 store.setVolume → App.tsx sendSync 广播是异步链路，
     // poll 等待期间 at(-1) 可能仍停在 playSong 触发的广播（volume: 0.8），
     // 而 volume 变更广播还没到；累积数组里只要有一条 < 0.05 就证明回传成功。
+    // 重新悬停卡片：进度拖拽/等待期间可能触发 3s 自动收起，先恢复展开并确认卡片已展开，
+    // 否则音量控件虽在 DOM 中但被 maxHeight/overflow 裁剪，点击会被卡片本身拦截。
+    await miniPage.locator('.mini-player').hover()
+    await expect
+      .poll(async () => (await miniPage.locator('.mini-player').boundingBox())?.height ?? 0, { timeout: 3000 })
+      .toBeGreaterThan(80)
     const volBox = await miniVolume.boundingBox()
     expect(volBox).not.toBeNull()
-    await miniPage.mouse.move(volBox!.x, volBox!.y + volBox!.height / 2)
-    await miniPage.mouse.down()
-    await miniPage.mouse.up()
+    // 用 locator.click 按元素实时包围盒定位到轨道内 2px 处（2/64 ≈ 0.031 < 0.05 容差），
+    // 避免迷你窗口展开/高度过渡期间缓存的坐标过期或精确落在边界外导致命中失败。
+    await miniVolume.click({ position: { x: 2, y: Math.max(1, Math.floor(volBox!.height / 2)) } })
     await expect
       .poll(async () => {
         const states = await readAudioStates(mainPage)

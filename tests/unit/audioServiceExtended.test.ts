@@ -259,6 +259,17 @@ describe('AudioService 扩展回归（边界 / 事件 / 缓冲监控）', () => 
       expect(service.audioSrcReady()).toBe(true)
     })
 
+    it('元数据就绪即广播初始进度与时长（暂停态进度条可立即 seek）', async () => {
+      const updates: Array<[number, number]> = []
+      service.onTimeUpdate((currentTime, duration) => updates.push([currentTime, duration]))
+      const loading = service.load(song)
+      // load() 先异步读取本地文件字节、再挂 oncanplaythrough：等挂载完成再触发
+      await vi.waitFor(() => expect(typeof manualAudio.oncanplaythrough).toBe('function'))
+      manualAudio.oncanplaythrough?.()
+      expect(await loading).toBe(true)
+      expect(updates).toContainEqual([0, 180])
+    })
+
     it('加载失败（onerror）时拒绝且不更新 currentSong 播放态', async () => {
       // 静默化错误事件，避免未捕获事件干扰断言（_emitError 为私有成员，测试侧强转）
       ;(service as unknown as { _emitError: (msg: string) => void })._emitError = () => {}

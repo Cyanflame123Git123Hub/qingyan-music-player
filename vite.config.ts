@@ -94,6 +94,7 @@ export default defineConfig({
       input: {
         app: resolve(__dirname, 'src/renderer/index.html'),
         mini: resolve(__dirname, 'src/renderer/mini.html'),
+        desktopBackground: resolve(__dirname, 'src/renderer/desktop-background.html'),
       },
     },
   },

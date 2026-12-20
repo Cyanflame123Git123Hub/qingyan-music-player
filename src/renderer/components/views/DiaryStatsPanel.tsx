@@ -15,6 +15,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useDiaryStore, todayKey } from '@/stores/diaryStore'
+import { MusicCalendar } from './MusicCalendar'
 import { inferLyricPath } from '@/utils/inferLyricPath'
 import { formatDuration } from '@/utils/helpers'
 import { PluginManager } from '@/plugins/PluginManager'
@@ -169,6 +170,12 @@ export function DiaryStatsPanel() {
             在「设置 → 插件」中启用「播放统计」后可在此查看累计播放数据
           </div>
         )}
+      </div>
+
+      {/* 音乐日历 */}
+      <div>
+        <div style={{ fontSize: 'var(--fs-xs)', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 8 }}>音乐日历</div>
+        <MusicCalendar />
       </div>
 
       {/* 今日速览 */}

@@ -111,13 +111,18 @@ import { registerIPCHandlers } from '@main/ipc'
 import { getRealtimeConfig, resetRealtimeConfig } from '@main/realtime-config'
 import { dialog } from 'electron'
 
-/** 触发某个已注册的 handle 型处理器 */
+/** 触发某个已注册的 handle 型处理器（默认以当前主窗口 webContents 身份调用） */
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   const h = handlers.handle.get(channel)
   if (!h) throw new Error(`未注册的 IPC handle 通道: ${channel}`)
-  const event = { senderFrame: { url: 'file://' } }
+  const sender = (state.mainWindow?.webContents as unknown as { id?: number; mainFrame?: unknown } | undefined)
+  const event = sender?.id !== undefined
+    ? { sender, senderFrame: sender.mainFrame }
+    : { sender: defaultSender, senderFrame: defaultSender.mainFrame }
   return h(event, ...args)
 }
+
+const defaultSender = { id: 1, mainFrame: {} }
 
 /** 触发某个已注册的 on 型处理器 */
 function emit(channel: string, ...args: unknown[]): void {
@@ -138,7 +143,7 @@ function resetState(): void {
 /** 构造 mock BrowserWindow 实例（返回对象，方便断言时直接访问方法） */
 function makeWindow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const win: Record<string, unknown> = {
-    webContents: { send: vi.fn() },
+    webContents: { id: 1, mainFrame: {}, send: vi.fn() },
     ...overrides,
   }
   return win
@@ -318,13 +323,32 @@ describe('文件系统', () => {
     expect(pathAuth.authorizeDir).not.toHaveBeenCalled()
   })
 
-  it('fs:authorize-directory 对合法字符串调用持久授权', async () => {
-    await invoke('fs:authorize-directory', '/allowed/music')
+  it('fs:authorize-directory 仅在系统目录对话框选中后、确认同一路径时持久授权', async () => {
+    state.mainWindow = makeWindow() as never
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({
+      canceled: false,
+      filePaths: ['/allowed/music'],
+    } as never)
+    expect(await invoke('fs:open-directory')).toBe('/allowed/music')
+    expect(pathAuth.authorizeDir).not.toHaveBeenCalled()
+
+    expect(await invoke('fs:authorize-directory', '/allowed/music')).toBe(true)
     expect(pathAuth.authorizeDir).toHaveBeenCalledWith('/allowed/music')
+
+    // 一次性令牌：重放被拒绝
+    expect(await invoke('fs:authorize-directory', '/allowed/music')).toBe(false)
+    expect(pathAuth.authorizeDir).toHaveBeenCalledTimes(1)
   })
 
-  it('fs:authorize-directory 对非字符串静默跳过', async () => {
-    await invoke('fs:authorize-directory', 123 as never)
+  it('fs:authorize-directory 无对话框令牌时拒绝任意路径', async () => {
+    state.mainWindow = makeWindow() as never
+    expect(await invoke('fs:authorize-directory', '/allowed/other')).toBe(false)
+    expect(pathAuth.authorizeDir).not.toHaveBeenCalled()
+  })
+
+  it('fs:authorize-directory 对非字符串静默拒绝', async () => {
+    state.mainWindow = makeWindow() as never
+    expect(await invoke('fs:authorize-directory', 123 as never)).toBe(false)
     expect(pathAuth.authorizeDir).not.toHaveBeenCalled()
   })
 
@@ -393,19 +417,50 @@ describe('文件系统', () => {
     expect(result.size).toBe(0)
   })
 
-  it('fs:stat-files 未授权路径记 exists=false', async () => {
-    const result = (await invoke('fs:stat-files', ['/forbidden/x.mp3'])) as Map<string, { exists: boolean }>
-    expect(result.get('/forbidden/x.mp3')?.exists).toBe(false)
+  it('fs:stat-files 未授权路径记 exists=false 且 missing=false（不可作为删除依据）', async () => {
+    const result = (await invoke('fs:stat-files', ['/forbidden/x.mp3'])) as Map<
+      string,
+      { exists: boolean; missing: boolean; error?: string }
+    >
+    expect(result.get('/forbidden/x.mp3')).toMatchObject({
+      exists: false,
+      missing: false,
+      error: 'unauthorized',
+    })
   })
 
-  it('fs:stat-files 非字符串项记 exists=false', async () => {
-    const result = (await invoke('fs:stat-files', [42, null, 'ok'] as never)) as Map<string, { exists: boolean }>
+  it('fs:stat-files 非字符串项记 exists=false / missing=false', async () => {
+    const result = (await invoke('fs:stat-files', [42, null, 'ok'] as never)) as Map<
+      string,
+      { exists: boolean; missing: boolean }
+    >
     // typeof 42 !== 'string' → 直接 set(42, {exists:false})，Map key 为数字 42
-    expect(result.get(42 as never)?.exists).toBe(false)
+    expect(result.get(42 as never)).toMatchObject({ exists: false, missing: false })
     // typeof null !== 'string' → 直接 set(null, {exists:false})，Map key 为 null
-    expect(result.get(null as never)?.exists).toBe(false)
+    expect(result.get(null as never)).toMatchObject({ exists: false, missing: false })
     // 'ok' 是字符串但非 /allowed 前缀 → isAllowed 返回 false → set('ok', {exists:false})
-    expect(result.get('ok')?.exists).toBe(false)
+    expect(result.get('ok')).toMatchObject({ exists: false, missing: false })
+  })
+
+  it('fs:stat-files 真实 ENOENT 记 missing=true，非文件系统错误不误判为缺失', async () => {
+    const { mkdtempSync, writeFileSync } = await import('fs')
+    const root = mkdtempSync(join(tmpdir(), 'qymp-stat-'))
+    try {
+      const existing = join(root, 'exists.mp3')
+      const absent = join(root, 'absent.mp3')
+      const invalid = join(root, 'bad\0name.mp3')
+      writeFileSync(existing, 'x')
+      pathAuth.isAllowed.mockImplementation((p: string) => p.startsWith(root))
+      const result = (await invoke('fs:stat-files', [existing, absent, invalid])) as Map<
+        string,
+        { exists: boolean; missing: boolean; error?: string; size: number }
+      >
+      expect(result.get(existing)).toMatchObject({ exists: true, missing: false, size: 1 })
+      expect(result.get(absent)).toMatchObject({ exists: false, missing: true, error: 'not_found' })
+      expect(result.get(invalid)).toMatchObject({ exists: false, missing: false, error: 'stat_failed' })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('fs:read-audio-header 未授权路径返回 null', async () => {

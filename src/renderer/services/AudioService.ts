@@ -460,6 +460,9 @@ export class AudioService {
         }
         this._duration = this.audio.duration
         bindPlaybackListeners()
+        // 元数据就绪即广播初始进度/时长：否则用户快速暂停时 store.duration 仍为 0，
+        // 进度条按 ratio * 0 计算 seek 恒为 0，拖拽完全失效
+        this._emitTimeUpdate(this._currentTime, this._duration)
         finish(true)
       }
       this.audio.onerror = () => {
@@ -488,6 +491,8 @@ export class AudioService {
           if (this.audio.readyState >= 2) {
             this._duration = this.audio.duration
             bindPlaybackListeners()
+            // 与 oncanplaythrough 分支一致：就绪即同步时长，避免暂停态 seek 恒为 0
+            this._emitTimeUpdate(this._currentTime, this._duration)
             finish(true)
             return
           }

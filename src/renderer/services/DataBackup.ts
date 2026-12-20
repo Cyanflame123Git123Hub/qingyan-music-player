@@ -171,6 +171,7 @@ function unionRecordMap(local: unknown, backup: unknown): Record<string, unknown
 function mergeDiary(local: Record<string, unknown>, backup: Record<string, unknown>): Record<string, unknown> {
   const merged = mergeState(local, backup)
   merged.dailyRecords = unionRecordMap(local.dailyRecords, backup.dailyRecords)
+  merged.calendarEvents = unionRecordMap(local.calendarEvents, backup.calendarEvents)
   merged.posts = unionById(
     Array.isArray(local.posts) ? local.posts : [],
     Array.isArray(backup.posts) ? backup.posts : [],
@@ -322,6 +323,7 @@ function applyMergedStorageToStores(key: BackupStorageKey, state: Record<string,
       useDiaryStore.setState({
         dailyRecords: (state.dailyRecords as DP['dailyRecords']) ?? undefined,
         posts: (state.posts as DP['posts']) ?? undefined,
+        calendarEvents: (state.calendarEvents as DP['calendarEvents']) ?? undefined,
       })
       break
     }

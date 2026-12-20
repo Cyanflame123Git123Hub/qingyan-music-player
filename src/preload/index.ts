@@ -48,6 +48,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('mini-window:get-position'),
   saveMiniWindowPosition: (pos: { x: number; y: number }) =>
     ipcRenderer.invoke('mini-window:save-position', pos),
+  /** 桌面背景窗口：启用/关闭（主进程真相源为窗口可见状态） */
+  setDesktopBackgroundEnabled: (enabled: boolean) => ipcRenderer.send('desktop-background:set-enabled', !!enabled),
+  /** 权威查询：桌面背景窗口真实启用状态（主进程为真相源） */
+  queryDesktopBackgroundEnabled: () =>
+    ipcRenderer.invoke('desktop-background:query-enabled') as Promise<boolean>,
+  /** 订阅主进程广播的桌面背景窗口状态（幂等纠正，无副作用） */
+  onDesktopBackgroundVisible: (callback: (visible: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, visible: boolean) => callback(!!visible)
+    ipcRenderer.on('desktop-background:visible', handler)
+    return () => ipcRenderer.removeListener('desktop-background:visible', handler)
+  },
   /** 向迷你窗口发送音频状态更新（广播到所有窗口） */
   sendToMiniWindow: (channel: string, data: unknown) =>
     ipcRenderer.send('main:broadcast', channel, data),

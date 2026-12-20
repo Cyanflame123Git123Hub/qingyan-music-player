@@ -87,4 +87,44 @@ test.describe('可视化频谱（prod 构建可见性）', () => {
 
     expectNoPageError(pageErrors)
   })
+
+  // 回归：画布渲染层诊断（区分“音频无信号”与“渲染层不可见”）
+  // 守护“效果不可见”的根因链路：音频正常但画布因布局塌陷 / z-index / 容器高度 0 而不可见时，
+  // 诊断面板应读出非零 CSS 尺寸且 inViewport=true；若画布尺寸异常，面板应给出红色告警文案。
+  test('可视化页画布渲染层诊断面板可读且状态正确', async ({ electronApp, mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+
+    await clickNav(mainPage, '可视化')
+
+    // 画布渲染层诊断面板应渲染（无论音频是否有信号，渲染层诊断都独立于音频）
+    const diagPanel = mainPage.getByText('画布渲染层诊断')
+    await expect(diagPanel).toBeVisible({ timeout: 15000 })
+
+    // 读取画布真实 CSS 尺寸（与诊断面板同源逻辑，直接读 DOM）
+    const canvasDims = await mainPage.evaluate(() => {
+      const canvas = document.querySelector('canvas[aria-label="频谱可视化"]') as HTMLCanvasElement | null
+      if (!canvas) return { found: false, cssW: 0, cssH: 0, inViewport: false }
+      const rect = canvas.getBoundingClientRect()
+      const viewportTop = window.scrollY + window.innerHeight
+      const inViewport = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < viewportTop
+      return { found: true, cssW: rect.width, cssH: rect.height, inViewport }
+    })
+
+    // 断言：画布存在且 CSS 尺寸非零（正常渲染时不应出现容器高度塌陷为 0 的根因）
+    expect(canvasDims.found, '可视化页画布未挂载（canvas[aria-label=频谱可视化] 缺失）').toBe(true)
+    expect(canvasDims.cssW, `画布 CSS 宽度为 0（布局塌陷根因）: ${JSON.stringify(canvasDims)}`).toBeGreaterThan(0)
+    expect(canvasDims.cssH, `画布 CSS 高度为 0（容器高度 0 根因）: ${JSON.stringify(canvasDims)}`).toBeGreaterThan(0)
+
+    // 画布在视口内（z-index 遮挡 / 不在视口 根因）
+    expect(canvasDims.inViewport, `画布不在视口内: ${JSON.stringify(canvasDims)}`).toBe(true)
+
+    // 画布渲染层诊断面板在正常渲染下不应出现红色告警文案
+    const warningText = mainPage.getByText('画布当前不可见或尺寸异常')
+    expect(await warningText.count(), '正常渲染下不应出现画布不可见告警').toBe(0)
+
+    expectNoPageError(pageErrors)
+  })
 })

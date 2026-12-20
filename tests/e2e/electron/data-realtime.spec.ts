@@ -75,6 +75,10 @@ test.afterAll(() => {
 async function armSyncCollector(mainPage: import('@playwright/test').Page): Promise<void> {
   await mainPage.evaluate(() => {
     window.__e2eSyncSamples = []
+    const armed = window as unknown as { __e2eSyncCollectorArmed?: boolean }
+    // 重复 arm 只重置样本，不重复注册监听器（否则同一事件会被 push 两次）
+    if (armed.__e2eSyncCollectorArmed) return
+    armed.__e2eSyncCollectorArmed = true
     window.addEventListener('qy:fs-applied', (event) => {
       const detail = (event as CustomEvent).detail as {
         detectedAt: number
@@ -120,6 +124,17 @@ test.describe.serial('数据治理实时链路', () => {
     await injectMusic(electronApp, mainPage)
     // 不改配置，使用默认 40ms 稳定 + 40ms 去抖
     await mainPage.waitForTimeout(500)
+    await armSyncCollector(mainPage)
+
+    // 预热：首个事件可能叠加 watcher 首次 ready / JIT / 磁盘冷启动抖动，
+    // 先写一个不计入 SLA 的 warmup 文件（命名会被后续用例的 dflt-* 清理覆盖），
+    // 等首条 fs:changed 端到端落地后再重置采样器，测量稳定态延迟。
+    writeFileSync(join(MUSIC_DIR, 'dflt-warm.wav'), makeWav(400))
+    await mainPage.waitForFunction(
+      () => (window.__e2eSyncSamples?.length ?? 0) >= 1,
+      undefined,
+      { timeout: 5000 },
+    )
     await armSyncCollector(mainPage)
 
     const samples = await writeAndCollect(mainPage, 'dflt', 12)

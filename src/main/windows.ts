@@ -15,6 +15,11 @@ import {
   MINI_WIN_HEIGHT_COLLAPSED as SHARED_MINI_WIN_HEIGHT_COLLAPSED,
   MINI_WIN_HEIGHT_EXPANDED as SHARED_MINI_WIN_HEIGHT_EXPANDED,
 } from '../shared/miniGeometry'
+import {
+  DESKTOP_BG_COVER_WORKAREA,
+  DESKTOP_BG_ALWAYS_ON_TOP,
+  DESKTOP_BG_SKIP_TASKBAR,
+} from '../shared/desktopBackgroundGeometry'
 
 /**
  * S-10: 导航加固
@@ -218,4 +223,98 @@ export function createMiniWindow(): BrowserWindow {
   })
 
   return win
+}
+
+/**
+ * 桌面背景窗口：透明、无边框、非置顶、不显示任务栏，铺满主显示器工作区。
+ * 作为「壁纸层」渲染实时频谱动画；不拦截指针事件，桌面图标与常规窗口仍可交互。
+ *
+ * 与迷你窗口共用同一套 webPreferences（preload / contextIsolation / sandbox）。
+ * 窗口创建后初始为隐藏态，由 IPC 控制 show/hide；销毁时同步 state 与广播。
+ */
+export function createDesktopBackgroundWindow(): BrowserWindow {
+  const display = screen.getPrimaryDisplay()
+  const workArea = DESKTOP_BG_COVER_WORKAREA ? display.workArea : display.bounds
+
+  const win = new BrowserWindow({
+    x: workArea.x,
+    y: workArea.y,
+    width: workArea.width,
+    height: workArea.height,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: DESKTOP_BG_ALWAYS_ON_TOP,
+    skipTaskbar: DESKTOP_BG_SKIP_TASKBAR,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: join(MAIN_DIR, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  state.desktopBackgroundWindow = win
+
+  // 与迷你窗口一致的导航加固：阻止页面自发导航与弹出
+  hardenNavigation(win)
+
+  win.loadURL(getHTMLPath('desktop-background.html'))
+
+  // 黑屏诊断
+  win.webContents.on('did-fail-load', (_event, code, desc, url) => {
+    err(`[Main] desktop-background did-fail-load code=${code} desc=${desc} url=${url}`)
+  })
+
+  // 窗口销毁时回收引用并同步广播
+  win.on('closed', () => {
+    if (state.desktopBackgroundWindow === win) {
+      state.desktopBackgroundWindow = null
+    }
+    state.desktopBackground.enabled = false
+    broadcastDesktopBackgroundState()
+  })
+
+  // 初始隐藏：窗口创建不立即显示，由 IPC set-enabled(true) 触发
+  state.desktopBackground.enabled = false
+
+  return win
+}
+
+/** 桌面背景窗口可见/启用状态广播（幂等同步，供渲染层镜像纠正） */
+export function broadcastDesktopBackgroundState(): void {
+  const visible = !!state.desktopBackgroundWindow && !state.desktopBackgroundWindow.isDestroyed() && state.desktopBackgroundWindow.isVisible()
+  state.desktopBackground.enabled = visible
+  for (const win of BrowserWindow.getAllWindows()) {
+    safeSend(win.webContents, 'desktop-background:visible', visible)
+  }
+}
+
+/** 显示桌面背景窗口（若已销毁则重建） */
+export function showDesktopBackgroundWindow(): void {
+  const win = state.desktopBackgroundWindow
+  if (win && !win.isDestroyed()) {
+    win.show()
+  } else {
+    createDesktopBackgroundWindow()
+    const w = state.desktopBackgroundWindow
+    if (w) w.show()
+  }
+  state.desktopBackground.enabled = true
+  broadcastDesktopBackgroundState()
+}
+
+/** 隐藏桌面背景窗口（不销毁，保留窗口实例以便快速恢复） */
+export function hideDesktopBackgroundWindow(): void {
+  const win = state.desktopBackgroundWindow
+  if (win && !win.isDestroyed()) {
+    win.hide()
+  }
+  state.desktopBackground.enabled = false
+  broadcastDesktopBackgroundState()
 }

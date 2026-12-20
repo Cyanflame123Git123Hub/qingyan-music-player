@@ -77,15 +77,19 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import type { Song } from '@/types'
 
 /** statFiles 单条结果（与 FileStatEntry 同形） */
-type StatEntry = { exists: boolean; mtimeMs: number; size: number }
+type StatEntry = { exists: boolean; mtimeMs: number; size: number; missing: boolean; error?: string }
 
 /** 构造存在的 stat 条目 */
 function statExists(mtimeMs = 1, size = 1): StatEntry {
-  return { exists: true, mtimeMs, size }
+  return { exists: true, mtimeMs, size, missing: false }
 }
-/** 构造不存在的 stat 条目 */
+/** 构造明确不存在（ENOENT/ENOTDIR）的 stat 条目 */
 function statMissing(): StatEntry {
-  return { exists: false, mtimeMs: 0, size: 0 }
+  return { exists: false, mtimeMs: 0, size: 0, missing: true, error: 'not_found' }
+}
+/** 构造无法判定（权限/越权/IO）的 stat 条目 */
+function statUnknown(error: string = 'stat_failed'): StatEntry {
+  return { exists: false, mtimeMs: 0, size: 0, missing: false, error }
 }
 
 /** 构造最小合法 Song（duration 默认 0，避免触发 enrichDurations） */
@@ -162,7 +166,7 @@ describe('statFiles IPC 通道', () => {
   /**
    * 模拟主进程 ipc.ts 中 fs:stat-files 处理器的核心逻辑：
    * - 路径必须位于已授权根目录内（模拟 isPathInAllowedRoot 校验）
-   * - 单文件 stat 失败一律记 { exists: false }
+   * - 单文件 stat 仅明确缺失记 missing=true；越权/未知记 missing=false
    * - 存在时返回文件指纹（mtimeMs + size），供扫描做变更检测（A3）
    */
   function mockStatFilesHandler(allowedRoots: string[], actualFiles: string[]) {
@@ -174,7 +178,7 @@ describe('statFiles IPC 通道', () => {
       if (!Array.isArray(paths) || paths.length === 0) return result
       for (const p of paths) {
         if (typeof p !== 'string' || !isAllowed(p)) {
-          result.set(p, statMissing())
+          result.set(p, statUnknown('unauthorized'))
           continue
         }
         result.set(p, exists(p) ? statExists() : statMissing())
@@ -198,10 +202,14 @@ describe('statFiles IPC 通道', () => {
     expect(result.get('/music/c.mp3')?.exists).toBe(false)
   })
 
-  it('路径不在授权根目录内 → 直接返回 exists=false（不触发 fs.stat）', async () => {
+  it('路径不在授权根目录内 → 返回 exists=false 且 missing=false（不可作为删除依据）', async () => {
     const handler = mockStatFilesHandler(['/music/'], ['/etc/passwd'])
     const result = await handler(['/etc/passwd'])
-    expect(result.get('/etc/passwd')?.exists).toBe(false)
+    expect(result.get('/etc/passwd')).toMatchObject({
+      exists: false,
+      missing: false,
+      error: 'unauthorized',
+    })
   })
 
   it('空数组 → 返回空 Map', async () => {
@@ -355,15 +363,28 @@ describe('pruneStaleSongs — 完整清理链路', () => {
     expect(libMocks.removeStaleSongs).not.toHaveBeenCalled()
   })
 
-  it('statFiles 返回 Map 缺少某路径 → 视为不存在（保守清理）', async () => {
+  it('statFiles 返回 Map 缺少某路径 → 视为未知并保留（禁止未返回即删库）', async () => {
     const songA = makeSong('a', { path: '/music/a.mp3' })
     const songB = makeSong('b', { path: '/music/b.mp3' })
     useLibraryStore.getState().setSongs([songA, songB])
-    // 只返回 a，b 缺失 → b 视为不存在
+    // 只返回 a，b 未返回 → b 属于“无法判定”，必须保留
     statFilesMock.mockResolvedValue(new Map<string, StatEntry>([['/music/a.mp3', statExists()]]))
     const result = await useLibraryStore.getState().pruneStaleSongs()
-    expect(result.removed).toBe(1)
-    expect(libMocks.removeStaleSongs).toHaveBeenCalledWith(['b'])
+    expect(result.removed).toBe(0)
+    expect(libMocks.removeStaleSongs).not.toHaveBeenCalled()
+    expect(useLibraryStore.getState().songs.size).toBe(2)
+  })
+
+  it('stat 暂态故障（missing=false）不触发误删', async () => {
+    const songA = makeSong('a', { path: '/music/a.mp3' })
+    useLibraryStore.getState().setSongs([songA])
+    statFilesMock.mockResolvedValue(
+      new Map<string, StatEntry>([['/music/a.mp3', statUnknown('stat_failed')]]),
+    )
+    const result = await useLibraryStore.getState().pruneStaleSongs()
+    expect(result.removed).toBe(0)
+    expect(libMocks.removeStaleSongs).not.toHaveBeenCalled()
+    expect(useLibraryStore.getState().songs.has('a')).toBe(true)
   })
 
   it('持久层删除失败 → 内存 Map 仍然清理（最终一致性）', async () => {

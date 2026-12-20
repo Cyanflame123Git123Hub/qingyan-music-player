@@ -42,7 +42,7 @@ describe('SpectrumVisualizer 绘制结构守护', () => {
     expect(fx).not.toMatch(/\.every\(\(v\) => v < 2\)/)
   })
 
-  it('渲染委托 visualizerFx 引擎（7 效果 + 光束爆炸），reduced-motion 走静态帧', () => {
+  it('渲染委托 visualizerFx 引擎（7 效果 + 光束爆炸），reduced-motion 分层降级', () => {
     // 组件是薄壳：渲染委托引擎 renderFx（不再内嵌旧 bars/wave/circle 绘制函数）
     expect(src).toContain('renderFx')
     expect(src).toContain("from './visualizerFx'")
@@ -50,14 +50,29 @@ describe('SpectrumVisualizer 绘制结构守护', () => {
     // 引擎提供 7 种效果 + 点击光束爆炸（交互）
     expect(fx).toContain('export function triggerBurst(')
     expect(fx).toContain('export const FX_MODES')
-    // reduced-motion：只画一帧静态布局，不循环动画（可访问性）
-    expect(src).toContain('if (reducedMotion) return')
-    expect(src).toContain('prefers-reduced-motion: reduce')
+    // 减少动态效果：由应用内开关（settingsStore.reduceMotion）控制，仍分层降频：
+    // 播放且有信号保持 30fps，无信号降为 ~10fps。
+    expect(src).toContain('useSettingsStore((s) => s.reduceMotion)')
+    expect(src).toMatch(/const frameInterval = reduceMotion \? \(snap\.active \? 33 : 100\) : 33/)
   })
 
   it('离屏暂停 + ~30fps 节流保留（省 GPU/CPU）', () => {
     expect(src).toMatch(/IntersectionObserver\(/)
-    expect(src).toMatch(/now - lastDrawTime\.current < 33/)
+    expect(src).toMatch(/now - lastDrawTime\.current < frameInterval/)
+  })
+})
+
+describe('减少动态效果开关守护', () => {
+  it('全局动画降级由 html[data-reduce-motion] 驱动，不再被系统媒体查询强制锁死', () => {
+    const css = readSource('src/renderer/index.css')
+    expect(css).toContain("html[data-reduce-motion='true'] *")
+    expect(css).not.toMatch(/@media \(prefers-reduced-motion: reduce\)/)
+  })
+
+  it('应用启动时把设置写入 DOM，开关切换即时生效', () => {
+    const app = readSource('src/renderer/App.tsx')
+    expect(app).toContain("document.documentElement.setAttribute('data-reduce-motion'")
+    expect(app).toContain('useSettingsStore((s) => s.reduceMotion)')
   })
 })
 

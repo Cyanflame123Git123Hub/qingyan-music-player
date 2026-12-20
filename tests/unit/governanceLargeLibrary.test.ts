@@ -71,7 +71,7 @@ function createHost(
         const match = /track-(\d+)\.mp3$/.exec(path)
         const index = match ? Number(match[1]) : -1
         const exists = !(missingEvery > 0 && index >= 0 && index % missingEvery === 0)
-        result.set(path, { exists, mtimeMs: 1, size: 2 })
+        result.set(path, { exists, mtimeMs: 1, size: 2, missing: !exists })
       }
       return result
     },

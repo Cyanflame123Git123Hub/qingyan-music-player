@@ -466,19 +466,18 @@ select:focus-visible {
   font-weight: 700;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .dyn-bg-layer-enter {
-    animation: none;
-  }
+/* ── 减少动态效果全局降级：由应用内「减少动态效果」开关控制（html[data-reduce-motion]）──
+   默认值跟随系统 prefers-reduced-motion，但用户可在设置中关闭/开启，不再被系统强制锁死。
+   所有动画/过渡瞬时完成。 */
+html[data-reduce-motion='true'] .dyn-bg-layer-enter {
+  animation: none;
 }
-
-/* ── 减少动态效果全局降级：所有动画/过渡瞬时完成 ── */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
+html[data-reduce-motion='true'] *,
+html[data-reduce-motion='true'] *::before,
+html[data-reduce-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }
 
 /* 播放器进度条 */

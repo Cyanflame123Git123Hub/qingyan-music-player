@@ -17,6 +17,13 @@ interface SettingsStore extends AppSettings {
   resetSettings: () => void
 }
 
+/** 首次运行默认跟随系统「动画效果」设置；之后由设置页开关持久化覆盖 */
+function getSystemReduceMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false
+}
+
 const defaultSettings: AppSettings = {
   theme: 'dark',
   themePreset: 'default',
@@ -33,9 +40,11 @@ const defaultSettings: AppSettings = {
   dynBgEffect: 'blur',
   dynBgPulse: false,
   spectrumBackgroundEnabled: true,
+  desktopBackgroundEnabled: false,
   autoBackupEnabled: false,
   autoBackupIntervalDays: 7,
   baseFontSize: 13,
+  reduceMotion: getSystemReduceMotion(),
 }
 
 export const useSettingsStore = create<SettingsStore>()(
@@ -73,9 +82,11 @@ export const useSettingsStore = create<SettingsStore>()(
         dynBgEffect: s.dynBgEffect,
         dynBgPulse: s.dynBgPulse,
         spectrumBackgroundEnabled: s.spectrumBackgroundEnabled,
+        desktopBackgroundEnabled: s.desktopBackgroundEnabled,
         autoBackupEnabled: s.autoBackupEnabled,
         autoBackupIntervalDays: s.autoBackupIntervalDays,
         baseFontSize: s.baseFontSize,
+        reduceMotion: s.reduceMotion,
       }),
       // 旧持久化数据缺少 autoBackup*/baseFontSize 字段：rehydrate 时补齐默认值，避免 undefined 污染
       merge: (persisted, current) => {
@@ -88,8 +99,14 @@ export const useSettingsStore = create<SettingsStore>()(
             typeof saved.spectrumBackgroundEnabled === 'boolean'
               ? saved.spectrumBackgroundEnabled
               : current.spectrumBackgroundEnabled,
+          desktopBackgroundEnabled:
+            typeof saved.desktopBackgroundEnabled === 'boolean'
+              ? saved.desktopBackgroundEnabled
+              : current.desktopBackgroundEnabled,
           autoBackupEnabled: typeof saved.autoBackupEnabled === 'boolean' ? saved.autoBackupEnabled : current.autoBackupEnabled,
           autoBackupIntervalDays: typeof saved.autoBackupIntervalDays === 'number' ? saved.autoBackupIntervalDays : current.autoBackupIntervalDays,
+          // 旧数据无该字段时保留 current（= 本次启动读取到的系统偏好）
+          reduceMotion: typeof saved.reduceMotion === 'boolean' ? saved.reduceMotion : current.reduceMotion,
           // 字号钳位 10-20 并取整：手改 localStorage / 旧版本数据的非法值一律收敛到合法区间
           baseFontSize: clampFontSize(saved.baseFontSize),
         }

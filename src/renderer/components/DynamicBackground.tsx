@@ -11,7 +11,7 @@
  * - 律动（dynBgPulse）：useAudioPulse 写 --pulse 驱动呼吸缩放，仅 transform 合成层；
  * - 预加载：当前曲变化时预载队列下一首封面（peekNext），消除切歌首帧延迟；
  * - 降级：无封面或设置关闭时不渲染图层，应用回落为主题默认背景；
- * - 可访问性：prefers-reduced-motion 时禁用淡入动画与律动（见 index.css 与 hook）。
+ * - 可访问性：应用内「减少动态效果」开启时禁用淡入动画与律动（见 index.css 与 hook）。
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -23,7 +23,7 @@ import { useAudioPulse } from '@/hooks/useAudioPulse'
 
 /** 淡入动画时长，需与 index.css 的 .dyn-bg-layer-enter（--dyn-bg-duration）一致 */
 const TRANSITION_MS = 800
-/** 多封面轮播间隔：单曲关联多张封面时，背景按展示顺序交叉淡入切换（仅播放中 + 未 reduced-motion） */
+/** 多封面轮播间隔：单曲关联多张封面时，背景按展示顺序交叉淡入切换（仅播放中 + 未开启减少动态效果） */
 const MULTI_COVER_ROTATE_MS = 6000
 
 interface CoverLayerProps {
@@ -59,6 +59,7 @@ export function DynamicBackground() {
   const blur = useSettingsStore((s) => s.dynBgBlur)
   const brightness = useSettingsStore((s) => s.dynBgBrightness)
   const pulseEnabled = useSettingsStore((s) => s.dynBgPulse)
+  const reduceMotion = useSettingsStore((s) => s.reduceMotion)
 
   // 当前歌曲的全部关联封面（按主进程展示顺序，剔除磁盘缺失项）；单封面 / 无关联时列表长度为 0/1，
   // 回落 song.cover 单图行为（轮播仅在 ≥2 张时激活）
@@ -95,13 +96,12 @@ export function DynamicBackground() {
   // 多封面轮播：仅播放中 + 多封面时推进；切歌 / 暂停 / 关闭时复位索引避免跳帧
   useEffect(() => {
     if (!multi || !isPlaying) return
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reduced) return // 无障碍：reduced-motion 下不轮播，固定首图
+    if (reduceMotion) return // 无障碍：减少动态效果下不轮播，固定首图
     const id = setInterval(() => {
       setRotateIdx((i) => (i + 1) % Math.max(1, coverList.length))
     }, MULTI_COVER_ROTATE_MS)
     return () => clearInterval(id)
-  }, [multi, isPlaying, coverList.length])
+  }, [multi, isPlaying, coverList.length, reduceMotion])
   useEffect(() => {
     // 切歌时复位轮播索引：setTimeout 宏任务延迟避免同步 setState（react-hooks/set-state-in-effect）
     const id = setTimeout(() => setRotateIdx(0), 0)

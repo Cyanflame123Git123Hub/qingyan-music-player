@@ -127,3 +127,51 @@ console.log('dist/assets/ 存在:', assetsDirExists(header) ? '✓' : '✗')
 function assetsDirExists(h) {
   return h.files && h.files.dist && h.files.dist.files && h.files.dist.files.assets
 }
+
+// ===== 生产 unpacked/asar 级可视化渲染验收 =====
+// 目的：直接检查“最终 app.asar”是否包含可视化渲染所需的资源与音频同源链路，
+// 而不是只验证 dist/ 或本地源码，防止“安装包仍是旧包/坏包”导致生产环境不可见。
+const assetsDirForCheck = header.files.dist && header.files.dist.files && header.files.dist.files.assets
+const assetNames = assetsDirForCheck && assetsDirForCheck.files ? Object.keys(assetsDirForCheck.files) : []
+let visualizerChunkName = null
+let mainBundleName = null
+let sharedChunkName = null
+for (const n of assetNames) {
+  if (/^SpectrumVisualizer-.*\.js$/.test(n)) visualizerChunkName = n
+  if (/^app-.*\.js$/.test(n)) mainBundleName = n
+  if (/^index-.*\.js$/.test(n)) sharedChunkName = n
+}
+
+function readAsarAsset(name) {
+  if (!name || !assetsDirForCheck || !assetsDirForCheck.files || !assetsDirForCheck.files[name]) return ''
+  const entry = assetsDirForCheck.files[name]
+  const dataStart = dataBase + parseInt(entry.offset)
+  return buf.slice(dataStart, dataStart + entry.size).toString('utf8')
+}
+
+const mainBundleText = readAsarAsset(mainBundleName)
+const visualizerText = readAsarAsset(visualizerChunkName)
+const sharedChunkText = readAsarAsset(sharedChunkName)
+
+const productionChecks = [
+  ['asar 包含主渲染 bundle (app-*.js)', !!mainBundleName],
+  ['asar 包含共享 chunk (index-*.js)', !!sharedChunkName],
+  ['asar 包含可视化 chunk (SpectrumVisualizer-*.js)', !!visualizerChunkName],
+  ['主 bundle 引用可视化 chunk', mainBundleText.includes(visualizerChunkName || '\0')],
+  ['可视化 chunk 保留 renderFx', visualizerText.includes('renderFx')],
+  ['可视化 chunk 保留 createFxState', visualizerText.includes('createFxState')],
+  ['可视化 chunk 保留 hasAudioSignal', visualizerText.includes('hasAudioSignal')],
+  ['音频同源链路保留 readAudioFile', mainBundleText.includes('readAudioFile') || sharedChunkText.includes('readAudioFile')],
+  ['音频同源链路保留 fs:read-audio-file', mainBundleText.includes('fs:read-audio-file') || sharedChunkText.includes('fs:read-audio-file')],
+]
+
+console.log('\n--- 生产 unpacked/asar 可视化验收 ---')
+let productionOk = true
+for (const [label, ok] of productionChecks) {
+  console.log(`${ok ? '✓' : '✗'} ${label}`)
+  if (!ok) productionOk = false
+}
+if (!productionOk) {
+  console.error('\nERROR: 生产 unpacked/asar 可视化验收未通过')
+  process.exit(1)
+}

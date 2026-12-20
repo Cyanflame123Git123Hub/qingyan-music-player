@@ -33,7 +33,7 @@ interface FixtureSnapshot {
   albums?: unknown[]
 }
 
-type StatEntry = { exists: boolean; mtimeMs: number; size: number }
+type StatEntry = { exists: boolean; mtimeMs: number; size: number; missing: boolean }
 
 /** 按 _meta.existingFiles 构造 statFiles 替身：仅列表内路径「存在」 */
 function mockStatFilesFromFixture(existingFiles: string[]): void {
@@ -46,8 +46,8 @@ function mockStatFilesFromFixture(existingFiles: string[]): void {
         map.set(
           p,
           existing.has(p)
-            ? { exists: true, mtimeMs: 1, size: 1 }
-            : { exists: false, mtimeMs: 0, size: 0 },
+            ? { exists: true, mtimeMs: 1, size: 1, missing: false }
+            : { exists: false, mtimeMs: 0, size: 0, missing: true },
         )
       }
       return map

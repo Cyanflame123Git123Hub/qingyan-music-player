@@ -9,15 +9,19 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { Song } from '@/types'
 
 /** statFiles 单条结果（与 FileStatEntry 同形） */
-type StatEntry = { exists: boolean; mtimeMs: number; size: number }
+type StatEntry = { exists: boolean; mtimeMs: number; size: number; missing: boolean; error?: string }
 
 /** 构造存在的 stat 条目 */
 function statExists(mtimeMs = 1, size = 1): StatEntry {
-  return { exists: true, mtimeMs, size }
+  return { exists: true, mtimeMs, size, missing: false }
 }
-/** 构造不存在的 stat 条目 */
+/** 构造明确不存在（ENOENT/ENOTDIR）的 stat 条目 */
 function statMissing(): StatEntry {
-  return { exists: false, mtimeMs: 0, size: 0 }
+  return { exists: false, mtimeMs: 0, size: 0, missing: true, error: 'not_found' }
+}
+/** 构造无法判定（权限/I/O/越权等暂态故障）的 stat 条目 */
+function statUnknown(): StatEntry {
+  return { exists: false, mtimeMs: 0, size: 0, missing: false, error: 'stat_failed' }
 }
 
 // 模拟 MusicLibrary 实例方法（持久化层），并保留纯静态方法
@@ -617,17 +621,33 @@ describe('useLibraryStore', () => {
       expect(remaining.has('c')).toBe(true)
     })
 
-    it('statFiles 未包含某路径时该路径被视为不存在（保守清理）', async () => {
+    it('statFiles 未包含某路径时视为未知并保留（禁止因未返回而删库）', async () => {
       const songA = makeSong('a', { path: '/music/a.mp3' })
       const songB = makeSong('b', { path: '/music/b.mp3' })
       useLibraryStore.getState().setSongs([songA, songB])
-      // 只返回 a 存在，b 缺失 → b 视为不存在
+      // 只返回 a 存在，b 未返回 → b 属于“无法判定”，必须保留
       statFilesMock.mockResolvedValue(new Map<string, StatEntry>([
         ['/music/a.mp3', statExists()],
       ]))
       const result = await useLibraryStore.getState().pruneStaleSongs()
-      expect(result.removed).toBe(1)
-      expect(libMocks.removeStaleSongs).toHaveBeenCalledWith(['b'])
+      expect(result.checked).toBe(2)
+      expect(result.removed).toBe(0)
+      expect(libMocks.removeStaleSongs).not.toHaveBeenCalled()
+      expect(useLibraryStore.getState().songs.size).toBe(2)
+    })
+
+    it('stat 暂态故障（权限/断连/IO，missing=false）不得删除歌曲', async () => {
+      const songA = makeSong('a', { path: '/music/a.mp3' })
+      const songB = makeSong('b', { path: '/music/b.mp3' })
+      useLibraryStore.getState().setSongs([songA, songB])
+      statFilesMock.mockResolvedValue(new Map<string, StatEntry>([
+        ['/music/a.mp3', statUnknown()],
+        ['/music/b.mp3', statUnknown()],
+      ]))
+      const result = await useLibraryStore.getState().pruneStaleSongs()
+      expect(result.removed).toBe(0)
+      expect(libMocks.removeStaleSongs).not.toHaveBeenCalled()
+      expect(useLibraryStore.getState().songs.size).toBe(2)
     })
 
     it('statFiles 通道不可用（throw）时静默返回，不删除任何歌曲', async () => {

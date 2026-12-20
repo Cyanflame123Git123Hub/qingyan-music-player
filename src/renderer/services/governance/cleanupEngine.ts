@@ -294,8 +294,8 @@ export async function runCleanup(options: RunCleanupOptions): Promise<RunCleanup
         songs,
         (song) => {
           const entry = stats.get(song.path)
-          // 未返回条目的路径视为"未知"，不删除（保守策略）
-          if (entry && entry.exists === false) detected.missingSongs.set(song.id, song)
+          // 仅明确缺失（ENOENT/ENOTDIR）才判定失效；权限/I/O 等未知故障与未返回条目一律保留
+          if (entry && entry.missing === true) detected.missingSongs.set(song.id, song)
         },
         {
           budgetMs: config.performance.taskBudgetMs,
@@ -360,7 +360,7 @@ export async function runCleanup(options: RunCleanupOptions): Promise<RunCleanup
         (song) => {
           if (!song.cover) return
           const entry = stats.get(song.cover)
-          if (entry && entry.exists === false) detected.covers.push({ song, cover: song.cover })
+          if (entry && entry.missing === true) detected.covers.push({ song, cover: song.cover })
         },
         {
           budgetMs: config.performance.taskBudgetMs,

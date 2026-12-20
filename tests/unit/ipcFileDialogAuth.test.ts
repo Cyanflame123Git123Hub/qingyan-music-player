@@ -50,13 +50,20 @@ vi.mock('@main/path-auth', async (importOriginal) => {
 })
 
 import { registerIPCHandlers } from '@main/ipc'
+import { state } from '@main/state'
 import { dialog } from 'electron'
 
-/** 触发某个已注册的 handle 型处理器 */
-async function invokeHandler(channel: string, ...args: unknown[]): Promise<unknown> {
+/** 主窗口 webContents 替身：主进程仅信任 from mainWindow/mainFrame 的目录授权 */
+const mainSender = { id: 1, mainFrame: {}, send: vi.fn() }
+
+/** 触发某个已注册的 handle 型处理器（默认以主窗口身份调用） */
+async function invokeHandler(
+  channel: string,
+  ...args: unknown[]
+): Promise<unknown> {
   const handler = handlers.get(channel)
   if (!handler) throw new Error(`未注册的 IPC 通道: ${channel}`)
-  const event = { senderFrame: { url: 'file://' } }
+  const event = { sender: mainSender, senderFrame: mainSender.mainFrame }
   return handler(event, ...args)
 }
 
@@ -65,6 +72,7 @@ describe('IPC 文件对话框的授权级别', () => {
     handlers.clear()
     authSpies.persist.mockClear()
     authSpies.session.mockClear()
+    state.mainWindow = { webContents: mainSender } as never
     registerIPCHandlers()
   })
 
@@ -79,7 +87,7 @@ describe('IPC 文件对话框的授权级别', () => {
     expect(authSpies.persist).not.toHaveBeenCalled()
   })
 
-  it('选目录（曲库）不自动授权，由 fs:authorize-directory 显式触发', async () => {
+  it('选目录（曲库）不自动授权，确认后消费一次性令牌显式授权', async () => {
     const folder = 'E:\\Music'
     vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: [folder] } as never)
 
@@ -89,9 +97,42 @@ describe('IPC 文件对话框的授权级别', () => {
     expect(authSpies.persist).not.toHaveBeenCalled()
     expect(authSpies.session).not.toHaveBeenCalled()
 
-    // 用户确认后通过 fs:authorize-directory 显式授权
-    await invokeHandler('fs:authorize-directory', folder)
+    // 用户确认后通过 fs:authorize-directory 显式授权（路径与对话框一致）
+    expect(await invokeHandler('fs:authorize-directory', folder)).toBe(true)
     expect(authSpies.persist).toHaveBeenCalledWith(folder)
+
+    // 一次性令牌：再次授权同一路径被拒绝
+    expect(await invokeHandler('fs:authorize-directory', folder)).toBe(false)
+    expect(authSpies.persist).toHaveBeenCalledTimes(1)
+  })
+
+  it('未经过系统目录对话框时，直接自报路径授权被拒绝', async () => {
+    expect(await invokeHandler('fs:authorize-directory', 'E:\\Secrets')).toBe(false)
+    expect(authSpies.persist).not.toHaveBeenCalled()
+  })
+
+  it('确认路径与对话框返回路径不一致时拒绝授权并消费令牌', async () => {
+    const folder = 'E:\\Music'
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: [folder] } as never)
+    expect(await invokeHandler('fs:open-directory')).toBe(folder)
+
+    expect(await invokeHandler('fs:authorize-directory', 'E:\\Other')).toBe(false)
+    expect(authSpies.persist).not.toHaveBeenCalled()
+    // 令牌已被消费，原路径也不能再使用（防试探重放）
+    expect(await invokeHandler('fs:authorize-directory', folder)).toBe(false)
+    expect(authSpies.persist).not.toHaveBeenCalled()
+  })
+
+  it('非主窗口 sender 无法选择或授权目录', async () => {
+    const folder = 'E:\\Music'
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: [folder] } as never)
+    const otherSender = { id: 2, mainFrame: {} }
+    const handler = handlers.get('fs:open-directory')!
+    expect(await handler({ sender: otherSender, senderFrame: otherSender.mainFrame })).toBeNull()
+    expect(await handler({ sender: mainSender, senderFrame: mainSender.mainFrame })).toBe(folder)
+    // 其他 sender 即使拿着路径也无法消费主窗口令牌
+    const authHandler = handlers.get('fs:authorize-directory')!
+    expect(await authHandler({ sender: otherSender, senderFrame: otherSender.mainFrame }, folder)).toBe(false)
   })
 
   it('取消选择时不授权任何目录', async () => {

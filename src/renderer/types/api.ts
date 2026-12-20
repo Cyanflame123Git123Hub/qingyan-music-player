@@ -8,6 +8,9 @@ import type { DataBackup } from './backup'
 
 /**
  * fs:stat-files 单条结果（A3 文件指纹 + 存在性）。
+ *
+ * 区分“明确不存在”与“无法判定（权限/I/O/越权等暂态故障）”：
+ * 只有 missing=true 才能作为删除/清理依据，未知故障必须保留条目。
  */
 export interface FileStatEntry {
   exists: boolean
@@ -15,6 +18,10 @@ export interface FileStatEntry {
   mtimeMs: number
   /** 文件字节大小 */
   size: number
+  /** 仅当能确定文件缺失（ENOENT/ENOTDIR）时为 true；未知故障/越权/存在均为 false */
+  missing: boolean
+  /** 非存在时的失败原因，便于诊断 */
+  error?: 'not_found' | 'unauthorized' | 'stat_failed'
 }
 
 /** cover:list 单条结果（封面图库条目） */
@@ -98,12 +105,16 @@ export interface AppSettings {
   dynBgPulse: boolean
   /** 频谱背景层：把实时频谱渲染为应用背景（任意视图透显），默认开启；关闭后回落纯色背景 */
   spectrumBackgroundEnabled: boolean
+  /** 桌面背景窗口：独立透明窗口渲染实时频谱，作为系统级壁纸层，默认关闭 */
+  desktopBackgroundEnabled: boolean
   /** 自动备份：启动时检查是否过期即写 userData/backups（保留 10 份），默认关闭 */
   autoBackupEnabled: boolean
   /** 自动备份间隔天数（1-30，默认 7） */
   autoBackupIntervalDays: number
   /** 正文基准字号 px（10-20，默认 13；全部 --fs-* 令牌乘 --font-scale 缩放，见 theme/fontScale.ts） */
   baseFontSize: number
+  /** 减少动态效果：关闭界面动画、律动与轮播（默认跟随系统 prefers-reduced-motion，可在设置中手动切换） */
+  reduceMotion: boolean
 }
 
 /**
@@ -132,11 +143,17 @@ export interface ElectronAPI {
   queryMiniWindowVisible: () => Promise<boolean>
   /** 订阅迷你窗口可见状态广播（幂等纠正渲染层镜像漂移） */
   onMiniWindowVisible: (callback: (visible: boolean) => void) => () => void
+  /** 桌面背景窗口：启用/关闭（主进程真相源为窗口可见状态） */
+  setDesktopBackgroundEnabled: (enabled: boolean) => void
+  /** 权威查询：桌面背景窗口真实启用状态（主进程为真相源） */
+  queryDesktopBackgroundEnabled: () => Promise<boolean>
+  /** 订阅主进程广播的桌面背景窗口状态（幂等纠正，无副作用） */
+  onDesktopBackgroundVisible: (callback: (visible: boolean) => void) => () => void
 
   // 文件系统
   openDirectory: (defaultPath?: string) => Promise<string | null>
-  /** C3：显式授权目录（持久化到 allowed-roots.json），由渲染进程在用户确认后调用 */
-  authorizeDirectory: (dirPath: string) => Promise<void>
+  /** C3：显式授权目录（持久化到 allowed-roots.json），仅接受主进程目录对话框刚返回的路径；返回是否授权成功 */
+  authorizeDirectory: (dirPath: string) => Promise<boolean>
   openFiles: (
     defaultPath?: string,
     filters?: Record<string, string[]>

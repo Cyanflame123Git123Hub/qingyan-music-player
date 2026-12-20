@@ -35,6 +35,14 @@ jobs:
       - name: 类型检查
         run: pnpm type-check
 
+      # 生产构建门禁：覆盖 app / mini / desktop-background 三个渲染入口与主进程、preload，
+      # 防止 AUD-016 类 HTML inline proxy 构建失败直到打包阶段才发现。
+      - name: 生产构建
+        run: pnpm exec vite build
+
+      - name: 产物完整性检查
+        run: node scripts/verify-dist.cjs
+
       - name: 单元测试
         run: pnpm test
 
@@ -78,6 +86,14 @@ jobs:
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
+
+      # 先产出 dist/（electron-builder 不会运行 vite build；package.json main 与
+      # build.files 均依赖 dist，缺失会导致干净 CI 打包失败或产出空壳应用）。
+      - name: 构建应用产物
+        run: pnpm exec vite build
+
+      - name: 产物完整性检查
+        run: node scripts/verify-dist.cjs
 
       # electron-builder 按目标平台调用 --win / --mac / --linux
       # 未配置签名凭据时 signExecutable=false，产物仍可生成（未签名）

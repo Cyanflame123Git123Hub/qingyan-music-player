@@ -305,18 +305,6 @@ function PostComposer() {
     return () => clearTimeout(id)
   }, [composerError, publishedMsg])
 
-  /** 点击「发布」：先完成内容合法性检查，不通过就地提示且不弹窗 */
-  const handlePublishClick = () => {
-    if (publishing) return
-    if (!canPublish) {
-      setPublishedMsg(null)
-      setComposerError('请先输入灵感内容再发布')
-      return
-    }
-    setComposerError(null)
-    setConfirmOpen(true)
-  }
-
   /** 模态内确认发布：加载态 → 实际发布 → 清空编辑器 → 关窗 + 成功提示（列表自动更新） */
   const handleConfirmPublish = () => {
     if (publishing) return
@@ -409,22 +397,34 @@ function PostComposer() {
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <button
-          onClick={handlePublishClick}
           disabled={!canPublish}
+          onClick={() => {
+            if (!canPublish) {
+              setComposerError('请先输入灵感内容再发布')
+              return
+            }
+            setConfirmOpen(true)
+          }}
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 6,
             padding: '7px 16px',
             borderRadius: 8,
-            border: 'none',
-            background: canPublish ? 'var(--accent)' : 'var(--glass-subtle)',
-            color: canPublish ? 'var(--text-on-accent)' : 'var(--text-muted)',
+            border: '1px solid var(--border-subtle)',
+            background: 'var(--glass-base)',
+            color: 'var(--text-primary)',
+            // 空内容时禁用发布：与 E2E「空内容校验：发布按钮禁用，不弹窗」契约一致
             cursor: canPublish ? 'pointer' : 'not-allowed',
+            opacity: canPublish ? 1 : 0.5,
             fontSize: 'var(--fs-sm)',
             fontWeight: 600,
-            opacity: canPublish ? 1 : 0.7,
+            transition: 'border var(--transition-fast), background var(--transition-fast), opacity var(--transition-fast)',
           }}
+          onMouseEnter={(e) => {
+            if (canPublish) (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--accent)'
+          }}
+          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-subtle)' }}
         >
           <Icon name="Send" size="xs" /> 发布
         </button>

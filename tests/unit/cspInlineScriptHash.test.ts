@@ -21,6 +21,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const HTML_FILES = [
   'src/renderer/index.html',
   'src/renderer/mini.html',
+  'src/renderer/desktop-background.html',
 ] as const
 
 interface CspInfo {
@@ -60,10 +61,20 @@ describe('CSP 内联脚本哈希一致性', () => {
     expect(info.declaredHashes).toContain(actual)
   })
 
-  it('两份 HTML 的 CSP 完全一致（协议放行/哈希同步更新）', () => {
+  it('所有 HTML 的 CSP 完全一致（协议放行/哈希同步更新）', () => {
     const infos = HTML_FILES.map((f) => readCspInfo(f))
     // 历史教训：只改 index.html 不改 mini.html 导致迷你窗口封面被拦
-    expect(infos[1].content).toBe(infos[0].content)
+    for (const info of infos.slice(1)) {
+      expect(info.content).toBe(infos[0].content)
+    }
+  })
+
+  it('渲染入口 HTML 不包含内联 <style>（规避 vite html-inline-proxy 偶发构建失败）', () => {
+    for (const rel of HTML_FILES) {
+      // 先剥离 HTML 注释（注释中可能说明“原内联 <style>”文字）
+      const html = readFileSync(resolve(ROOT, rel), 'utf8').replace(/<!--[\s\S]*?-->/g, '')
+      expect(html, `${rel} 含内联 <style>，请外链化`).not.toMatch(/<style\b/i)
+    }
   })
 
   it('CSP 放行可视化/封面的必需协议（blob: 与 local-media:）', () => {

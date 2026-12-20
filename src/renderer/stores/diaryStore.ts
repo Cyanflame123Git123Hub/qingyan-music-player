@@ -12,7 +12,7 @@
 
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { DailyDiaryEntry, DiaryPost, DiarySongRef } from '@/types'
+import type { CalendarEvent, DailyDiaryEntry, DiaryPost, DiarySongRef } from '@/types'
 import { generateId } from '@/utils/helpers'
 
 /** 每日记录保留天数上限（超出裁剪最旧，控制 localStorage 体积） */
@@ -32,6 +32,8 @@ interface DiaryStore {
   // State
   dailyRecords: Record<string, DailyDiaryEntry>
   posts: DiaryPost[]
+  /** 音乐日历事件日志（自动记录，按日期键分组，保留最近 CALENDAR_RETENTION_DAYS 天） */
+  calendarEvents: Record<string, CalendarEvent[]>
 
   // Actions
   /**
@@ -40,14 +42,17 @@ interface DiaryStore {
    * - totalListenSeconds += listenSeconds（仅传真实收听秒数，未听完不计）
    * - songs 按 path 去重合并
    * - lastPlayedAt 刷新
+   * - 日历自动记录一条听歌事件
    */
   recordPlayEnd: (song: DiarySongRef, listenSeconds: number) => void
-  /** 仅累加当日真实收听秒数（由 1s 计时器驱动；不触碰 playCount / songs） */
+  /** 仅累加当日真实收听秒数（由 1s 计时器驱动；不触碰 playCount / songs / 日历） */
   addListenSeconds: (seconds: number) => void
-  /** 手动发布一条日记灵感 */
+  /** 手动发布一条日记灵感（同时自动记录一条日记发布事件到日历） */
   publishPost: (content: string, mood?: string) => void
   /** 删除一条日记灵感 */
   deletePost: (id: string) => void
+  /** 记录一条音乐日历事件（设置修改 / 其他手动事件；听歌与发布由对应 action 内部自动写入） */
+  recordCalendarEvent: (kind: CalendarEvent['kind'], label: string) => void
 }
 
 export const useDiaryStore = create<DiaryStore>()(
@@ -55,6 +60,7 @@ export const useDiaryStore = create<DiaryStore>()(
     (set, get) => ({
       dailyRecords: {},
       posts: [],
+      calendarEvents: {},
 
       recordPlayEnd: (song, listenSeconds) => {
         const date = todayKey()
@@ -91,6 +97,8 @@ export const useDiaryStore = create<DiaryStore>()(
         })
         // 裁剪超限日期（保留最近 DAILY_RETENTION_DAYS 天）
         pruneDailyRecords(get())
+        // 自动记录一条听歌日历事件（纯后台，用户无感）
+        get().recordCalendarEvent('song_play', `播放 ${song.title} · ${song.artist}`)
       },
 
       addListenSeconds: (seconds) => {
@@ -123,10 +131,34 @@ export const useDiaryStore = create<DiaryStore>()(
           createdAt: Date.now(),
         }
         set((s) => ({ posts: [post, ...s.posts] }))
+        // 自动记录一条日记发布事件到日历（截断内容作展示用 label）
+        const label = trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed
+        get().recordCalendarEvent('diary_publish', `发布灵感「${label}」${mood ? `· ${mood}` : ''}`)
       },
 
       deletePost: (id) => {
         set((s) => ({ posts: s.posts.filter((p) => p.id !== id) }))
+      },
+
+      recordCalendarEvent: (kind, label) => {
+        const date = todayKey()
+        const now = Date.now()
+        set((s) => {
+          const prev = s.calendarEvents[date] ?? []
+          // 同一日内相同事件去重（同 kind + label 在 60s 内视为重复，跳过）
+          const lastSame = prev[prev.length - 1]
+          if (lastSame && lastSame.kind === kind && lastSame.label === label && now - lastSame.at < 60_000) {
+            return s
+          }
+          const event: CalendarEvent = { date, kind, label: label.slice(0, 60), at: now }
+          return {
+            calendarEvents: {
+              ...s.calendarEvents,
+              [date]: [...prev, event].slice(-CALENDAR_PER_DAY_LIMIT),
+            },
+          }
+        })
+        pruneCalendarEvents(get())
       },
     }),
     {
@@ -134,6 +166,7 @@ export const useDiaryStore = create<DiaryStore>()(
       partialize: (s) => ({
         dailyRecords: s.dailyRecords,
         posts: s.posts,
+        calendarEvents: s.calendarEvents,
       }),
     }
   )
@@ -152,6 +185,26 @@ function pruneDailyRecords(store: { dailyRecords: Record<string, DailyDiaryEntry
     if (!drop.has(k)) next[k] = store.dailyRecords[k]
   }
   useDiaryStore.setState({ dailyRecords: next })
+}
+
+/** 音乐日历事件保留天数上限 */
+const CALENDAR_RETENTION_DAYS = 180
+/** 每日日历事件上限 */
+const CALENDAR_PER_DAY_LIMIT = 100
+
+/**
+ * 裁剪超限的日历事件：按日期键降序保留最近 CALENDAR_RETENTION_DAYS 个，
+ * 其余删除。调用后若发生裁剪则写回 store。
+ */
+function pruneCalendarEvents(store: { calendarEvents: Record<string, CalendarEvent[]> }): void {
+  const keys = Object.keys(store.calendarEvents).sort()
+  if (keys.length <= CALENDAR_RETENTION_DAYS) return
+  const drop = new Set(keys.slice(0, keys.length - CALENDAR_RETENTION_DAYS))
+  const next: Record<string, CalendarEvent[]> = {}
+  for (const k of Object.keys(store.calendarEvents)) {
+    if (!drop.has(k)) next[k] = store.calendarEvents[k]
+  }
+  useDiaryStore.setState({ calendarEvents: next })
 }
 
 export default useDiaryStore

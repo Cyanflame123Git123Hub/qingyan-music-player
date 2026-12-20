@@ -23,6 +23,7 @@ import { _resetGovernanceScheduler } from '@/stores/governanceStore'
 import { useAppBootstrap } from '@/hooks/useAppBootstrap'
 import { useAppEventListeners } from '@/hooks/useAppEventListeners'
 import { useDiaryAutoLog } from '@/hooks/useDiaryAutoLog'
+import { useMusicCalendarLog } from '@/hooks/useMusicCalendarLog'
 import { DiaryView } from '@/components/views/DiaryView'
 import type { ViewKey } from '@/stores/uiStore'
 import { Shell } from '@/components/layout/Shell'
@@ -35,6 +36,7 @@ import { CoverGalleryView } from '@/components/views/CoverGalleryView'
 import { VisualizerView } from '@/components/views/VisualizerView'
 import { UnifiedPlayerBar } from '@/components/layout/UnifiedPlayerBar'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
+import { SpectrumImmersiveOverlay } from '@/components/SpectrumImmersiveOverlay'
 
 export function App() {
   const activeTab = useUIStore((s) => s.activeTab)
@@ -58,6 +60,9 @@ export function App() {
   // 自动累积每日听歌记录（日记首页数据源）：全局挂一次，随播放状态启停 1s 计时器
   useDiaryAutoLog()
 
+  // 音乐日历自动日志：监听 settingsStore 变更，自动写入日历事件（纯后台，用户无感）
+  useMusicCalendarLog()
+
   // 应用卸载时：重置治理调度器 + 销毁音频服务（插件系统销毁由 useAppBootstrap 清理函数负责）
   useEffect(() => {
     return () => {
@@ -65,6 +70,15 @@ export function App() {
       destroyAudio()
     }
   }, [destroyAudio])
+
+  // 桌面背景窗口（独立透明窗口，系统级壁纸层）：
+  // - 启动时按持久设置 desktopBackgroundEnabled 恢复主进程窗口显隐；
+  // - 之后由「设置 → 外观」开关经 setDesktopBackgroundEnabled 即时控制，不在此重复监听。
+  const desktopBackgroundEnabled = useSettingsStore((s) => s.desktopBackgroundEnabled)
+  useEffect(() => {
+    window.electronAPI?.setDesktopBackgroundEnabled(desktopBackgroundEnabled)
+    // 仅启动时同步一次：后续变更由设置页开关驱动，避免与用户操作产生竞争
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // P2-1/P2-2：窗口内键盘快捷键（Space/←/→/M/R/F + Ctrl+K 聚焦搜索）
   useEffect(() => {
@@ -139,6 +153,13 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-preset', themePreset)
   }, [themePreset])
+
+  // A1c: 应用内「减少动态效果」开关写入 DOM，驱动 [data-reduce-motion] CSS 降级
+  // （默认值跟随系统偏好，用户可在设置中覆盖）
+  const reduceMotion = useSettingsStore((s) => s.reduceMotion)
+  useEffect(() => {
+    document.documentElement.setAttribute('data-reduce-motion', reduceMotion ? 'true' : 'false')
+  }, [reduceMotion])
 
   // A2: 将 accentColor 写入 CSS 变量，驱动全局 accent 样式
   const accentColor = useSettingsStore((s) => s.accentColor)
@@ -277,6 +298,8 @@ export function App() {
         </Shell>
         {/* 统一底部播放控制栏（含歌词展开功能） */}
         <UnifiedPlayerBar />
+        {/* 可视化全屏沉浸模式：隐藏所有 UI，仅保留背景化频谱画布 + 轻量控制层 */}
+        <SpectrumImmersiveOverlay />
       </>
     </ErrorBoundary>
   )

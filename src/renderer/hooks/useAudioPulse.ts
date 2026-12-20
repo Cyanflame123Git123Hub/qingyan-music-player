@@ -8,12 +8,13 @@
  * 性能预算：
  * - rAF + ~30fps 节流（对齐 SpectrumVisualizer）；
  * - 仅写 CSS 变量，不触发 React 重渲染；消费方只用 transform/opacity（合成层）；
- * - 暂停/无数据时能量自然衰减回 0；prefers-reduced-motion 时完全不启动。
+ * - 暂停/无数据时能量自然衰减回 0；应用内「减少动态效果」开启时完全不启动。
  */
 
 import { useEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { getAudioService } from '@/stores/audioStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 
 /** 帧间隔 ms（~30fps） */
 const FRAME_MS = 33
@@ -22,10 +23,12 @@ export function useAudioPulse(enabled: boolean, target: RefObject<HTMLElement | 
   const rafRef = useRef(0)
   const lastFrameRef = useRef(0)
   const smoothRef = useRef(0)
+  // 应用内「减少动态效果」开关（默认跟随系统，可在设置中覆盖）
+  const reduceMotion = useSettingsStore((s) => s.reduceMotion)
 
   useEffect(() => {
     if (!enabled) return
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (reduceMotion) return
 
     const tick = (now: number) => {
       rafRef.current = requestAnimationFrame(tick)
@@ -57,5 +60,5 @@ export function useAudioPulse(enabled: boolean, target: RefObject<HTMLElement | 
       smoothRef.current = 0
       target.current?.style.setProperty('--pulse', '0')
     }
-  }, [enabled, target])
+  }, [enabled, target, reduceMotion])
 }

@@ -1,0 +1,14 @@
+/* 桌面背景窗口基础样式（原 desktop-background.html 内联 <style>，外链化规避 vite 6.4.4
+   html-inline-proxy 偶发 "No matching HTML proxy module found" 构建失败，与 mini-inline.css 同因）。
+   index.css 会为 html/body/#root 设置不透明主题背景且注入时序晚于本文件，
+   故用 !important 锁死整页透明，并停用暗色主题 body::before / body::after 装饰层，
+   避免透明窗口出现黑底或光晕。仅影响桌面背景窗口，主窗口不受影响。 */
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  overflow: hidden;
+}
+body::before, body::after { content: none !important; }

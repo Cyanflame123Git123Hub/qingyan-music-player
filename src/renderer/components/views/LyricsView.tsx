@@ -218,14 +218,30 @@ export function LyricsView() {
       // 优先用歌曲手动关联的 lyricPath，其次按文件同名校验
       const path = currentSong.lyricPath ?? inferLyricPath(currentSong.path)
       if (!path) {
-        setError('未找到歌词文件')
+        // 无候选歌词路径（非受支持音频等）：属于「无歌词」空态，而非加载错误
+        setLines([])
+        setError(null)
         return
       }
       try {
         const text = await loadLyricText(path)
         if (cancelled) return
         if (!text) {
-          setError('歌词文件为空或无法读取')
+          // 受支持音频总会推断出同名 .lrc 路径（即使文件不存在）。
+          // 区分「无歌词文件 / 空文件」与真实读取失败：前者走「暂无歌词」空态，
+          // 只有确认文件存在但有内容却读取失败、或无法判定（权限/I/O）时才显示错误。
+          let noLyricContent = false
+          try {
+            const stats = await window.electronAPI.statFiles([path])
+            const entry = stats.get(path)
+            noLyricContent =
+              entry?.missing === true || (entry?.exists === true && entry.size === 0)
+          } catch {
+            noLyricContent = false
+          }
+          if (cancelled) return
+          setLines([])
+          setError(noLyricContent ? null : '歌词加载失败')
           return
         }
         engine.loadFromLRC(text)

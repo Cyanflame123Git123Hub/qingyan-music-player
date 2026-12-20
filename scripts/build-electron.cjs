@@ -88,6 +88,17 @@ try {
 console.log('\n🔄 Converting ESM → CJS...')
 convertEsmToCjs()
 
+// 3.1 出包前 dist 级验收：先确认本地 dist/ 的可视化渲染链与音频同源链路完整，
+//     避免把坏 dist 打进 asar（与出包后 verify-asar.cjs 的两道门分工）
+console.log('\n🔎 出包前 dist 级可视化验收...')
+try {
+  execSync('node scripts/verify-dist.cjs', { cwd: projectRoot, stdio: 'inherit' })
+  console.log('✓ 出包前 dist 级验收通过')
+} catch (e) {
+  console.error('\n✗ 出包前 dist 级可视化验收失败：请先修复 dist 产物，再执行 electron-builder')
+  process.exit(1)
+}
+
 // 4. 验证关键图标文件
 const requiredIcons = [
   'assets/build/icon.ico',
@@ -214,6 +225,17 @@ try {
   } catch (e) {
     console.error('\n✗ 构建产物版本校验失败：dist 内嵌版本与 package.json 不一致（产物可能过期）')
     console.error('  请确认 package.json version 后重新 vite build / 重试')
+    process.exit(1)
+  }
+
+  // 生产 unpacked/asar 级可视化验收：检查最终 win-unpacked/resources/app.asar
+  // 是否包含可视化 chunk、关键渲染函数与音频同源链路，防止“安装包旧/坏”导致生产不可见。
+  try {
+    console.log('\n🔎 生产 unpacked/asar 可视化验收...')
+    execSync(`node scripts/verify-asar.cjs ${outputDir}`, { cwd: projectRoot, stdio: 'inherit' })
+    console.log('✓ 最终 app.asar 可视化渲染链路验收通过')
+  } catch (e) {
+    console.error('\n✗ 生产 unpacked/asar 可视化验收失败：请检查构建产物或重新打包')
     process.exit(1)
   }
 } catch (error) {

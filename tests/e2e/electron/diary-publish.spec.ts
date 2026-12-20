@@ -51,8 +51,10 @@ test.describe('日记灵感发布（确认模态）', () => {
     await expect(mainPage.getByText('发布成功')).toBeVisible({ timeout: 5000 })
     await expect(modal).toHaveCount(0)
     await expect(mainPage.getByRole('textbox', { name: '日记灵感内容' })).toHaveValue('')
-    // 列表更新：新灵感卡出现在瀑布流
-    await expect(mainPage.getByText('夜跑时单曲循环这首，鼓点像心跳')).toBeVisible()
+    // 列表更新：新灵感卡出现在瀑布流。
+    // 用 exact 限定到灵感卡片正文 <p>，避免与音乐日历同步生成的事件标签
+    // 「发布灵感「…」· 专注」产生 strict mode 多元素命中。
+    await expect(mainPage.getByText('夜跑时单曲循环这首，鼓点像心跳', { exact: true })).toBeVisible()
 
     expectNoPageError(pageErrors)
   })

@@ -23,6 +23,8 @@ interface UIStore {
   miniWindowPos: { x: number; y: number }
   spectrumMode: SpectrumMode
   spectrumHintDismissed: boolean
+  /** 可视化全屏沉浸模式：隐藏应用 UI，仅保留背景化频谱画布 */
+  spectrumImmersiveEnabled: boolean
 
   // 布局
   sidebarWidth: number
@@ -41,6 +43,7 @@ interface UIStore {
   setMiniWindowPos: (pos: { x: number; y: number }) => void
   setSpectrumMode: (mode: SpectrumMode) => void
   cycleSpectrumMode: () => void
+  setSpectrumImmersiveEnabled: (enabled: boolean) => void
   dismissSpectrumHint: () => void
   pushAudioError: (message: string) => void
   clearAudioError: () => void
@@ -68,6 +71,7 @@ export const useUIStore = create<UIStore>()(
       miniWindowPos: { x: 0, y: 0 },
       spectrumMode: 'particles',
       spectrumHintDismissed: false,
+      spectrumImmersiveEnabled: false,
       sidebarWidth: 240,
       audioError: null,
 
@@ -98,6 +102,8 @@ export const useUIStore = create<UIStore>()(
           const next = SPECTRUM_MODES[(idx + 1) % SPECTRUM_MODES.length]
           return { spectrumMode: next, spectrumHintDismissed: true }
         }),
+
+      setSpectrumImmersiveEnabled: (spectrumImmersiveEnabled) => set({ spectrumImmersiveEnabled }),
 
       dismissSpectrumHint: () => set({ spectrumHintDismissed: true }),
 

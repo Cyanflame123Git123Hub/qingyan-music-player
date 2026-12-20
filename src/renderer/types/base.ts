@@ -219,3 +219,26 @@ export interface DiaryPost {
   mood?: string
   createdAt: number
 }
+
+// ============================================================================
+// 音乐日历事件日志
+// ============================================================================
+
+/** 日历事件类型 */
+export type CalendarEventKind =
+  | 'song_play'      // 听歌记录（自动）
+  | 'diary_publish'  // 日记发布
+  | 'settings_change'// 设置修改
+  | 'other'
+
+/** 单条日历事件（自动记录，用户无感） */
+export interface CalendarEvent {
+  /** 本地日期键 YYYY-MM-DD */
+  date: string
+  /** 事件类型 */
+  kind: CalendarEventKind
+  /** 简短描述（展示用，≤60字） */
+  label: string
+  /** 事件发生时间戳 */
+  at: number
+}

@@ -78,6 +78,8 @@ export function SettingsView() {
   const dynBgEffect = useSettingsStore((s) => s.dynBgEffect)
   const dynBgPulse = useSettingsStore((s) => s.dynBgPulse)
   const spectrumBackgroundEnabled = useSettingsStore((s) => s.spectrumBackgroundEnabled)
+  const reduceMotion = useSettingsStore((s) => s.reduceMotion)
+  const desktopBackgroundEnabled = useSettingsStore((s) => s.desktopBackgroundEnabled)
   const autoBackupEnabled = useSettingsStore((s) => s.autoBackupEnabled)
   const autoBackupIntervalDays = useSettingsStore((s) => s.autoBackupIntervalDays)
   const baseFontSize = useSettingsStore((s) => s.baseFontSize)
@@ -281,7 +283,10 @@ export function SettingsView() {
     }
     setPendingDir(null)
     try {
-      await window.electronAPI.authorizeDirectory(dir)
+      const authorized = await window.electronAPI.authorizeDirectory(dir)
+      if (!authorized) {
+        throw new Error('授权未通过：请重新从系统对话框选择目录')
+      }
       const folders = [...musicFolders, dir]
       setMusicFolders(folders)
       setFolders(new Map(folders.map((f) => [f, []])))
@@ -634,6 +639,39 @@ export function SettingsView() {
             />
             <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
               频谱背景（将实时频谱作为任意页面半透明背景，效果在「可视化」页管理）
+            </span>
+          </label>
+
+          {/* 减少动态效果：应用内开关，覆盖系统 prefers-reduced-motion 的强制降级 */}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={reduceMotion}
+              onChange={(e) => updateSetting('reduceMotion', e.target.checked)}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+            />
+            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
+              减少动态效果（关闭界面动画与律动；默认跟随系统「动画效果」设置）
+            </span>
+          </label>
+
+          {/* 桌面背景插件（系统级独立透明窗口；仅桌面应用可用） */}
+          <label style={{
+            display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer',
+            opacity: window.electronAPI ? 1 : 0.55,
+          }}>
+            <input
+              type="checkbox"
+              checked={desktopBackgroundEnabled}
+              disabled={!window.electronAPI}
+              onChange={(e) => {
+                updateSetting('desktopBackgroundEnabled', e.target.checked)
+                window.electronAPI?.setDesktopBackgroundEnabled(e.target.checked)
+              }}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+            />
+            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
+              桌面背景插件（独立透明窗口，把实时频谱作为系统级桌面背景）
             </span>
           </label>
 

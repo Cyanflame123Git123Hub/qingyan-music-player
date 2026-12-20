@@ -69,7 +69,7 @@ function createHost(
       const result = new Map<string, FileStatEntry>()
       for (const path of paths) {
         const exists = !path.includes('missing') && !path.includes('/covers/')
-        result.set(path, { exists, mtimeMs: 1, size: 2 })
+        result.set(path, { exists, mtimeMs: 1, size: 2, missing: !exists })
       }
       return result
     },

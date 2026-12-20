@@ -32,15 +32,18 @@ test.describe('迷你播放器封面展开至主界面', () => {
       .poll(async () => (await readAudioStates(mainPage)).at(-1)?.isPlaying, { timeout: 10000 })
       .toBe(true)
 
-    // 离开播放页（日记视图无频谱），使「展开后回到播放页」的断言可观测
+    // 离开播放页（日记视图无播放列表表格），使「展开后回到播放页」的断言可观测
     await clickNav(mainPage, '日记')
-    await expect(mainPage.locator('canvas[aria-label="频谱可视化"]')).toHaveCount(0)
+    await expect(mainPage.locator('table.data-table')).toHaveCount(0)
 
     // 点击迷你窗口封面（热区覆盖整个封面按钮）
     await miniPage.getByRole('button', { name: '展开到主播放器' }).click()
 
-    // 主窗口切回播放页：频谱可视化出现
-    await expect(mainPage.locator('canvas[aria-label="频谱可视化"]')).toBeVisible({ timeout: 5000 })
+    // 主窗口切回播放页。注意：v2.1 起播放页已移除内嵌频谱画布（实时频谱改由全局
+    // 背景层 VisualizerBackground 呈现，见 PlayerView.tsx / visualizer-spectrum.spec.ts），
+    // 故这里不再断言 canvas[aria-label="频谱可视化"]，改断言“播放页列表”这一稳定标志物，
+    // 以及迷你窗口隐藏 + 播放未中断这两个本用例真正要锁定的语义。
+    await expect(mainPage.locator('table.data-table')).toBeVisible({ timeout: 5000 })
     // 底部播放栏为展开态（折叠按钮的 aria-label 翻转为「折叠播放栏」）
     await expect(
       mainPage.locator('footer.unified-player-bar').getByRole('button', { name: '折叠播放栏' }),

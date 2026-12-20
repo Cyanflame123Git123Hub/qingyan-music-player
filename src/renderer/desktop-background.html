@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'sha256-vr/DEK2jluHplUoXM6NhYfSN20EezmDMsuUnN6zCXjY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: local-media:; media-src 'self' local-media: blob: data:; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>桌面背景</title>
+  <!-- 桌面背景窗口：透明窗口下首帧背景保持透明，避免黑闪。
+       外链 CSS（与 first-paint.css / mini-inline.css 同因）：规避 vite 6.4.4
+       html-inline-proxy 对内联 <style> 偶发 "No matching HTML proxy module found" 构建失败。 -->
+  <link rel="stylesheet" href="./desktop-background-inline.css" />
+  <!-- 防闪烁：首帧前从持久化设置还原 data-theme/data-preset/--accent（CSP 哈希白名单） -->
+  <script>try{var s=JSON.parse(localStorage.getItem('qingyan-settings')||'{}').state||{};var t=s.theme||'dark';if(t==='system'){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}var d=document.documentElement;d.setAttribute('data-theme',t);d.setAttribute('data-preset',s.themePreset||'default');if(s.accentColor){d.style.setProperty('--accent',s.accentColor)}}catch(e){}</script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./desktop-background.tsx"></script>
+</body>
+</html>
