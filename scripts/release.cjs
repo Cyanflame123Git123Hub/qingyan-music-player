@@ -22,7 +22,15 @@ const projectRoot = path.resolve(__dirname, '..')
 const { parseVersion, bumpVersion, nextPrerelease, isVersionString } = require('./lib/version.cjs')
 
 function sh(cmd, opts = {}) {
-  return execSync(cmd, { cwd: projectRoot, stdio: opts.capture ? 'pipe' : 'inherit', encoding: 'utf8', ...opts }).trim()
+  const output = execSync(cmd, {
+    cwd: projectRoot,
+    stdio: opts.capture ? 'pipe' : 'inherit',
+    encoding: 'utf8',
+    ...opts,
+  })
+  // stdio: 'inherit' 时 execSync 不返回捕获输出（为 null），只有 capture 模式才有字符串；
+  // 统一返回 ''，避免对 null 调用 trim() 抛错（此前导致 tag/release 命令在 git 已成功后仍报错退出）
+  return typeof output === 'string' ? output.trim() : ''
 }
 function readPkg() {
   const raw = fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')
