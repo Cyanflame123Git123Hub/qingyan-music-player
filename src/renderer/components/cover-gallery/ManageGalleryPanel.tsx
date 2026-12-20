@@ -8,7 +8,7 @@
  * 全部 IPC / store 交互经由 galleryService 统一接口，数据派生经由 useGalleryData。
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { Icon, type IconName } from '@/components/Icon'
@@ -40,10 +40,22 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(item.baseName)
   const [assocTarget, setAssocTarget] = useState('')
+  /** 手动关联搜索词（输入即过滤，替代 <select>） */
+  const [assocQuery, setAssocQuery] = useState('')
+  const [assocResult, setAssocResult] = useState('')
   const [busy, setBusy] = useState(false)
   /** 手动关联后主进程回报的共享引用歌曲数（>0 时在卡片下方提示） */
   const [sharedCount, setSharedCount] = useState<number | null>(null)
   const updateSong = useLibraryStore((s) => s.updateSong)
+
+  /** 手动关联：搜索词过滤歌曲（≤ 30 条，避免渲染大量 DOM）；未输入时显示最近 12 条 */
+  const assocResults = useMemo(() => {
+    const q = (assocQuery || assocResult).trim().toLowerCase()
+    if (!q) return songs.slice(0, 12)
+    return songs
+      .filter((s) => s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q))
+      .slice(0, 30)
+  }, [songs, assocQuery, assocResult])
 
   const applyError = (e: unknown, fallback: string) => console.warn('[CoverGallery]', fallback, e)
 
@@ -185,25 +197,51 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
           </div>
         )}
 
-        {/* 手动关联 */}
-        <div style={{ display: 'flex', gap: 4 }}>
-          <select
-            value={assocTarget}
-            onChange={(e) => setAssocTarget(e.target.value)}
-            style={{
-              flex: 1, minWidth: 0, background: 'var(--glass-strong)',
-              border: '1px solid var(--border-subtle)', borderRadius: 6,
-              color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', padding: '3px 4px', outline: 'none',
-            }}
-          >
-            <option value="">选择歌曲手动关联…</option>
-            {songs.map((s) => (
-              <option key={s.id} value={s.id}>{s.title} - {s.artist}</option>
-            ))}
-          </select>
-          <button onClick={handleApplyAssociate} disabled={!assocTarget || busy} style={{ ...btnS, opacity: !assocTarget || busy ? 0.5 : 1 }} title="应用为该歌曲封面">
-            应用
-          </button>
+        {/* 手动关联：输入框 + 过滤结果（替代 <select>：歌曲多时原生下拉渲染上千 option
+            是首帧卡顿主因之一；改为输入即过滤，只渲染匹配项，无默认展开开销） */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={{ display: 'flex', gap: 4 }}>
+            <input
+              value={assocQuery}
+              onChange={(e) => { setAssocQuery(e.target.value); setAssocTarget('') }}
+              placeholder="输入歌名/歌手手动关联…"
+              aria-label="手动关联歌曲搜索"
+              style={{
+                flex: 1, minWidth: 0, background: 'var(--glass-strong)',
+                border: '1px solid var(--border-subtle)', borderRadius: 6,
+                color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', padding: '3px 6px', outline: 'none',
+              }}
+            />
+            <button onClick={handleApplyAssociate} disabled={!assocTarget || busy} style={{ ...btnS, opacity: !assocTarget || busy ? 0.5 : 1 }} title="应用为该歌曲封面">
+              应用
+            </button>
+          </div>
+          {assocResults.length > 0 && (
+            <div style={{
+              display: 'flex', flexDirection: 'column', maxHeight: 140, overflowY: 'auto',
+              border: '1px solid var(--border-subtle)', borderRadius: 6, background: 'var(--glass-base)',
+            }}>
+              {assocResults.map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => { setAssocTarget(s.id); setAssocQuery(''); setAssocResult('') }}
+                  style={{
+                    display: 'flex', gap: 6, alignItems: 'center',
+                    background: assocTarget === s.id ? 'var(--accent-light)' : 'transparent',
+                    border: 'none', borderLeft: assocTarget === s.id ? '2px solid var(--accent)' : '2px solid transparent',
+                    color: assocTarget === s.id ? 'var(--accent)' : 'var(--text-secondary)',
+                    cursor: 'pointer', padding: '4px 8px', fontSize: 'var(--fs-xs)', textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {s.title} - {s.artist}
+                  </span>
+                  {assocTarget === s.id && <Icon name="Check" size={11} />}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
@@ -379,6 +417,8 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   const [viewMode, setViewMode] = useState<'timeline' | 'grid'>('timeline')
   /** 按歌曲筛选：空串 = 全部歌曲（网格模式）；songId = 单歌曲管理模式 */
   const [songFilter, setSongFilter] = useState('')
+  /** 歌曲筛选输入框显示文本（与 songFilter 解耦：输入中未命中时保留原文，命中则写回 songId） */
+  const [songFilterLabel, setSongFilterLabel] = useState('')
   /** 单歌曲模式当前预览的封面文件名（基名） */
   const [previewName, setPreviewName] = useState<string | null>(null)
   /** 页面内提示条（共享引用 / 重复跳过） */
@@ -392,7 +432,47 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
     songGroups,
   } = useGalleryData(updateSong, filterUnlinked)
 
-  const songs = Array.from(songsMap.values())
+  const songs = useMemo(() => Array.from(songsMap.values()), [songsMap])
+
+  // 单歌曲模式下同步输入框显示文本为「歌名 - 歌手」，退出则清空
+  // setTimeout 宏任务延迟：避免在 effect 体内同步 setState（react-hooks/set-state-in-effect）
+  useEffect(() => {
+    const id = setTimeout(() => {
+      if (songFilter) {
+        const s = songsMap.get(songFilter)
+        setSongFilterLabel(s ? `${s.title} - ${s.artist}` : '')
+      } else {
+        setSongFilterLabel('')
+      }
+    }, 0)
+    return () => clearTimeout(id)
+  }, [songFilter, songsMap])
+
+  /** 歌曲筛选输入处理：精确匹配 songId / 歌名-歌手标签则进入单歌曲管理；
+      清空输入则退回图库模式并刷新；其余情况仅作临时文本（不触发加载） */
+  const handleSongFilterInput = (raw: string) => {
+    setSongFilterLabel(raw)
+    if (raw.trim() === '') {
+      if (songFilter) { setSongFilter(''); setPreviewName(null); setNotice(null); void refresh() }
+      return
+    }
+    // 精确命中当前筛选歌曲的显示标签 → 已选中，不重复处理
+    const current = songsMap.get(songFilter)
+    if (current && raw === `${current.title} - ${current.artist}`) return
+    // 尝试在全部歌曲中精确匹配「标题 - 歌手」
+    const q = raw.trim().toLowerCase()
+    const exact = songs.find((s) => `${s.title} - ${s.artist}`.toLowerCase() === q)
+    if (exact) {
+      setSongFilter(exact.id)
+      setPreviewName(null)
+      setNotice(null)
+    } else if (songFilter) {
+      // 文本被改写但未命中任何歌曲：退回图库模式，保留输入文本以便继续搜索
+      setSongFilter('')
+      setPreviewName(null)
+      setNotice(null)
+    }
+  }
 
   /** 单歌曲模式操作后刷新（主封面收敛在 loadSongMode 内完成） */
   const reloadSongMode = async () => {
@@ -547,32 +627,25 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
         <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
           {songFilter ? `${songCovers.length} 张` : `${items.length} 张`}
         </span>
-        {/* 按歌曲筛选：选中歌曲进入单歌曲管理模式 */}
-        <select
-          value={songFilter}
-          onChange={(e) => {
-            setSongFilter(e.target.value)
-            setPreviewName(null)
-            setNotice(null)
-            // 退回图库模式时刷新网格数据（单歌曲模式内可能发生过删除/移除）
-            if (!e.target.value) void refresh()
-          }}
-          title="按歌曲筛选并管理其全部关联封面"
+        {/* 按歌曲筛选：选中歌曲进入单歌曲管理模式。
+            歌曲多时（上千）原生 <select> 渲染全部 option 是首帧卡顿来源，
+            改为输入过滤：默认占位，输入歌名/歌手后才渲染匹配项（≤30 条）。 */}
+        <input
+          value={songFilterLabel}
+          onChange={(e) => handleSongFilterInput(e.target.value)}
+          placeholder="按歌曲筛选…"
+          title="输入歌名/歌手筛选，进入该歌曲封面管理"
+          aria-label="按歌曲筛选"
           style={{
             background: 'var(--glass-strong)', border: '1px solid var(--border-subtle)', borderRadius: 8,
             color: 'var(--text-primary)', fontSize: 'var(--fs-sm)', padding: '6px 8px', outline: 'none',
-            maxWidth: 200,
+            maxWidth: 200, width: 160,
           }}
-        >
-          <option value="">全部歌曲</option>
-          {songs.map((s) => (
-            <option key={s.id} value={s.id}>{s.title} - {s.artist}</option>
-          ))}
-        </select>
-        {/* 单歌曲管理模式：显式退出入口（旧版只能靠下拉框选“全部歌曲”退回，入口太隐蔽） */}
+        />
+        {/* 单歌曲管理模式：显式退出入口（清空输入框 / 点「退出管理」均可返回图库总览） */}
         {songFilter && filterSong && (
           <button
-            onClick={() => { setSongFilter(''); setPreviewName(null); setNotice(null); void refresh() }}
+            onClick={() => { setSongFilter(''); setSongFilterLabel(''); setPreviewName(null); setNotice(null); void refresh() }}
             title="退出该歌曲管理，返回图库总览"
             style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4 }}
           >

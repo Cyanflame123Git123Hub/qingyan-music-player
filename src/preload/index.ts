@@ -16,7 +16,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ===== 窗口控制 =====
   minimizeWindow: () => ipcRenderer.send('window:minimize'),
   maximizeWindow: () => ipcRenderer.send('window:maximize'),
-  closeWindow: () => ipcRenderer.send('window:close'),
+  closeWindow: () => ipcRenderer.send('window:close'), // 关闭主窗口 = 隐藏到后台（不销毁渲染进程），音频服务继续播放
   /** 应用信息（版本号单一真源：主进程 getBuildVersion() 构建期冻结版本，回退 app.getVersion()） */
   getAppInfo: () =>
     ipcRenderer.invoke('app:get-info') as Promise<{

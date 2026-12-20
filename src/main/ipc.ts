@@ -79,7 +79,9 @@ export function registerIPCHandlers(): void {
       else state.mainWindow.maximize()
     }
   })
-  ipcMain.on('window:close', () => state.mainWindow?.close())
+  // 关闭主窗口 = 隐藏到后台（不销毁渲染进程），音频服务随渲染进程继续播放。
+  // 完整退出请走托盘「退出」或系统关机；隐藏后托盘图标常驻，单击托盘或「显示主窗口」可恢复。
+  ipcMain.on('window:close', () => state.mainWindow?.hide())
 
   // 应用信息：版本号单一真源。主进程 app.getVersion() 读 electron-builder 打包时
   // 写入 package.json 的 version（本地运行 = 当前 package.json）；渲染层「关于」区

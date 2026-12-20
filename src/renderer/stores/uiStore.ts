@@ -25,6 +25,8 @@ interface UIStore {
   spectrumHintDismissed: boolean
   /** 可视化全屏沉浸模式：隐藏应用 UI，仅保留背景化频谱画布 */
   spectrumImmersiveEnabled: boolean
+  /** 画布渲染层诊断块是否已被用户关闭（持久化）；关闭后不再显示该诊断卡 */
+  canvasDiagDismissed: boolean
 
   // 布局
   sidebarWidth: number
@@ -45,6 +47,8 @@ interface UIStore {
   cycleSpectrumMode: () => void
   setSpectrumImmersiveEnabled: (enabled: boolean) => void
   dismissSpectrumHint: () => void
+  /** 关闭画布渲染层诊断块（持久化） */
+  dismissCanvasDiag: () => void
   pushAudioError: (message: string) => void
   clearAudioError: () => void
 }
@@ -72,6 +76,7 @@ export const useUIStore = create<UIStore>()(
       spectrumMode: 'particles',
       spectrumHintDismissed: false,
       spectrumImmersiveEnabled: false,
+      canvasDiagDismissed: false,
       sidebarWidth: 240,
       audioError: null,
 
@@ -107,6 +112,8 @@ export const useUIStore = create<UIStore>()(
 
       dismissSpectrumHint: () => set({ spectrumHintDismissed: true }),
 
+      dismissCanvasDiag: () => set({ canvasDiagDismissed: true }),
+
       pushAudioError: (message) => set({ audioError: message }),
 
       clearAudioError: () => set({ audioError: null }),
@@ -118,6 +125,7 @@ export const useUIStore = create<UIStore>()(
         spectrumHintDismissed: s.spectrumHintDismissed,
         miniWindowPos: s.miniWindowPos,
         playerCollapsed: s.playerCollapsed,
+        canvasDiagDismissed: s.canvasDiagDismissed,
       }),
       // miniWindowVisible 已改为纯运行时镜像（主进程为真相源，启动问询 + 广播纠正）：
       // 旧版本曾把它写入磁盘，rehydrate 时会把过期的 true 带回来导致「切换无反应」，

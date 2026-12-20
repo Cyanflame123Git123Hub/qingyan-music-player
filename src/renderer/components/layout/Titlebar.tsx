@@ -73,7 +73,7 @@ export function Titlebar() {
         <WindowBtn
           icon="X"
           onClick={() => window.electronAPI.closeWindow()}
-          tooltip="关闭"
+          tooltip="关闭到后台（继续播放）"
           accent
         />
       </div>

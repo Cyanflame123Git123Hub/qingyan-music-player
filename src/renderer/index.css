@@ -466,6 +466,12 @@ select:focus-visible {
   font-weight: 700;
 }
 
+/* 数据表格行内播放状态声波动画（LibraryView 歌名前播放按钮专用） */
+@keyframes qy-eq-bounce {
+  from { transform: scaleY(0.35); }
+  to   { transform: scaleY(1); }
+}
+
 /* ── 减少动态效果全局降级：由应用内「减少动态效果」开关控制（html[data-reduce-motion]）──
    默认值跟随系统 prefers-reduced-motion，但用户可在设置中关闭/开启，不再被系统强制锁死。
    所有动画/过渡瞬时完成。 */

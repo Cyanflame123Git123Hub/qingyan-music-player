@@ -10,6 +10,7 @@
  * - 循环模式三态：sequential（顺序）/ loop（列表循环）/ single（单曲循环）
  */
 import { expect, MINI_PAGE_MARKER, readWindowInfo, test } from './fixtures/electronApp'
+import type { Page } from '@playwright/test'
 import {
   attachAudioStateCollector,
   attachErrorCollectors,
@@ -22,6 +23,55 @@ import {
   readAudioStates,
 } from './fixtures/appHelpers'
 import { injectMusic } from './fixtures/testMusic'
+
+/**
+ * 在播放栏内安装响应耗时探针：记录点击按钮的事件时间戳，
+ * 以及目标按钮出现在 DOM 中的时间戳。
+ */
+async function installLatencyProbe(page: Page, clickLabel: string, expectLabel: string): Promise<void> {
+  await page.evaluate(({ clickLabel, expectLabel }) => {
+    const footer = document.querySelector('footer.unified-player-bar')
+    if (!footer) throw new Error('未找到播放控制栏')
+    const probe = { clickAt: 0, shownAt: 0 }
+    ;(window as unknown as { __e2eLatencyProbe?: typeof probe }).__e2eLatencyProbe = probe
+    footer.addEventListener(
+      'click',
+      (e) => {
+        const btn = (e.target as HTMLElement | null)?.closest('button[aria-label]')
+        if (btn?.getAttribute('aria-label') === clickLabel) probe.clickAt = performance.now()
+      },
+      { capture: true, once: true }
+    )
+    const observer = new MutationObserver(() => {
+      if (probe.clickAt > 0 && footer.querySelector(`button[aria-label="${expectLabel}"]`)) {
+        probe.shownAt = performance.now()
+        observer.disconnect()
+      }
+    })
+    observer.observe(footer, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['aria-label'],
+    })
+  }, { clickLabel, expectLabel })
+}
+
+/** 读取探针记录的应用内响应耗时（毫秒） */
+async function readLatency(page: Page): Promise<number> {
+  await page.waitForFunction(
+    () => {
+      const p = (window as unknown as { __e2eLatencyProbe?: { clickAt: number; shownAt: number } }).__e2eLatencyProbe
+      return !!p && p.clickAt > 0 && p.shownAt > 0
+    },
+    null,
+    { timeout: 1000 }
+  )
+  const probe = await page.evaluate(
+    () => (window as unknown as { __e2eLatencyProbe?: { clickAt: number; shownAt: number } }).__e2eLatencyProbe
+  )
+  return probe!.shownAt - probe!.clickAt
+}
 
 test.describe('播放控制（真实播放链路）', () => {
   test('点击歌曲开始播放：按钮翻转 + 广播 isPlaying 且进度递增', async ({ electronApp, mainPage }) => {
@@ -56,19 +106,21 @@ test.describe('播放控制（真实播放链路）', () => {
     await injectMusic(electronApp, mainPage)
     await playSong(mainPage, 'e2e-song-a')
 
-    // 播放 → 暂停
-    const t0 = Date.now()
+    // 播放 → 暂停：耗时只统计「按钮 click 事件 → 目标按钮渲染」的应用内响应，
+    // 不把 Playwright click 的 actionability 检查、CDP 往返与 expect 轮询间隔
+    // 计入 200ms 预算（这些驱动开销会使边界误报）；真实点击与可见性仍由下方断言兜底。
+    await installLatencyProbe(mainPage, '暂停', '播放')
     await controlButton(mainPage, '暂停').click()
     await expect(controlButton(mainPage, '播放')).toBeVisible()
-    const pauseLatency = Date.now() - t0
-    expect(pauseLatency, `暂停响应 ${pauseLatency}ms 应 < 200ms`).toBeLessThan(200)
+    const pauseLatency = await readLatency(mainPage)
+    expect(pauseLatency, `暂停响应 ${pauseLatency.toFixed(1)}ms 应 < 200ms`).toBeLessThan(200)
 
     // 暂停 → 播放
-    const t1 = Date.now()
+    await installLatencyProbe(mainPage, '播放', '暂停')
     await controlButton(mainPage, '播放').click()
     await expect(controlButton(mainPage, '暂停')).toBeVisible()
-    const resumeLatency = Date.now() - t1
-    expect(resumeLatency, `恢复播放响应 ${resumeLatency}ms 应 < 200ms`).toBeLessThan(200)
+    const resumeLatency = await readLatency(mainPage)
+    expect(resumeLatency, `恢复播放响应 ${resumeLatency.toFixed(1)}ms 应 < 200ms`).toBeLessThan(200)
 
     expectNoPageError(pageErrors)
   })

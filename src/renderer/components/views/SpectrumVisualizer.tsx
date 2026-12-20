@@ -7,7 +7,7 @@
  *
  * 模式（双击循环切换，持久化到 uiStore.spectrumMode）：
  * particles 粒子律动 / waterfall 瀑布流光 / planet 3D 星球 / fire 火焰标题 /
- * butterfly 蝴蝶飞舞 / radar 3D 雷达 / clock 粒子时钟
+ * butterfly 蝴蝶飞舞 / radar 3D 雷达 / clock 歌曲倒计时
  *
  * 无信号（未播放 / 暂停 / 跨源 taint）时各效果自动进入「空闲律动」，
  * 画布永不死白；颜色跟随主题 accentColor。
@@ -17,7 +17,6 @@ import React, { useEffect, useRef, useCallback } from 'react'
 import { getAudioService, useAudioStore } from '@/stores/audioStore'
 import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
 import {
   createFxState,
@@ -48,6 +47,17 @@ interface SpectrumVisualizerProps {
 
 // 非播放 / 无分析器时共用的空缓冲（避免每帧分配）
 const EMPTY_AUDIO_DATA = new Uint8Array(0)
+
+/** 倒计时格式化：h:mm:ss（≥1 小时）或 mm:ss；分钟补零，保证大字排版稳定 */
+function formatCountdown(totalSeconds: number): string {
+  const s = Math.max(0, Math.ceil(totalSeconds))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  const mm = String(m).padStart(2, '0')
+  const ss = String(sec).padStart(2, '0')
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
+}
 
 /** 当前帧音频快照：频域数据 + 是否有效信号（空缓冲 / 全静默 → active=false） */
 function getAudioSnapshot(): { data: Uint8Array; active: boolean } {
@@ -83,20 +93,23 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   const hintDismissed = useUIStore((s) => s.spectrumHintDismissed)
   const cycleMode = useUIStore((s) => s.cycleSpectrumMode)
   const currentSong = useAudioStore((s) => s.currentSong)
-  // 秒级粒度（粒子时钟的时间标签）：currentTime 每帧变化，若直接订阅会让全局背景层每帧重渲染；
+  const isPlaying = useAudioStore((s) => s.isPlaying)
+  const duration = useAudioStore((s) => s.duration)
+  // 秒级粒度（倒计时标签）：currentTime 每帧变化，若直接订阅会让全局背景层每帧重渲染；
   // 取整后同秒内不变，zustand 原始值比较 → 每秒至多一次重渲染
   const currentTimeSec = useAudioStore((s) => Math.floor(s.currentTime))
   // 应用内「减少动态效果」开关（默认跟随系统，可在设置中覆盖）
   const reduceMotion = useSettingsStore((s) => s.reduceMotion)
 
-  // 引擎选项：火焰标题 / 雷达中心显示曲目名，粒子时钟显示播放进度（每秒粒度更新）
+  // 引擎选项：火焰标题 / 雷达中心显示曲目名，歌曲倒计时显示剩余时间（每秒粒度更新）
   useEffect(() => {
+    const remainingSec = Math.max(0, Math.ceil(duration - currentTimeSec))
     optsRef.current = {
       title: currentSong?.title || undefined,
-      timeLabel: formatDuration(currentTimeSec),
+      countdownLabel: isPlaying && currentSong?.id && duration > 0 ? formatCountdown(remainingSec) : undefined,
       barCount,
     }
-  }, [currentSong?.title, currentTimeSec, barCount])
+  }, [currentSong?.title, currentSong?.id, currentTimeSec, duration, isPlaying, barCount])
 
   const draw = useCallback(() => {
     // 离屏跳过：不绘制也不排下一帧；重新进入视口时由 IntersectionObserver 恢复

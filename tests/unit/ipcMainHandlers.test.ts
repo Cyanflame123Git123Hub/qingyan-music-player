@@ -176,13 +176,13 @@ describe('窗口控制', () => {
     }).not.toThrow()
   })
 
-  it('window:minimize / close 在窗口存在时调用对应方法', () => {
-    const win = makeWindow({ minimize: vi.fn(), close: vi.fn() })
+  it('window:minimize 在窗口存在时调用 minimize；window:close 隐藏到后台（不销毁，音频继续播放）', () => {
+    const win = makeWindow({ minimize: vi.fn(), hide: vi.fn() })
     state.mainWindow = win as never
     emit('window:minimize')
     expect(win.minimize).toHaveBeenCalled()
     emit('window:close')
-    expect(win.close).toHaveBeenCalled()
+    expect(win.hide).toHaveBeenCalled()
   })
 
   it('window:maximize 在最大化时还原、未最大化时最大化', () => {

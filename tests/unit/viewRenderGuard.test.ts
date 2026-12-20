@@ -62,6 +62,30 @@ describe('SpectrumVisualizer 绘制结构守护', () => {
   })
 })
 
+describe('歌曲倒计时时钟守护', () => {
+  const fx = readSource('src/renderer/components/views/visualizerFx.ts')
+  const viz = readSource('src/renderer/components/views/SpectrumVisualizer.tsx')
+
+  it('clock 模式直接绘制彩色大字，不再用粒子拼字', () => {
+    expect(fx).not.toContain('CLOCK_PARTICLES')
+    expect(fx).not.toContain('buildClockTargets')
+    expect(fx).toContain('function renderClock(')
+    expect(fx).toMatch(/ctx\.fillText\(chars\[i\]/)
+    expect(fx).toMatch(/hsl\(\$\{hue\}, 92%/)
+    expect(fx).toContain('systemTimeLabel()')
+  })
+
+  it('组件按播放状态传入倒计时标签（未播放时由引擎回落系统时间）', () => {
+    expect(viz).toContain('countdownLabel')
+    expect(viz).toContain('formatCountdown(remainingSec)')
+    expect(viz).toContain('isPlaying && currentSong?.id && duration > 0')
+  })
+
+  it('模式名称已更新为歌曲倒计时', () => {
+    expect(fx).toContain("label: '歌曲倒计时'")
+  })
+})
+
 describe('减少动态效果开关守护', () => {
   it('全局动画降级由 html[data-reduce-motion] 驱动，不再被系统媒体查询强制锁死', () => {
     const css = readSource('src/renderer/index.css')

@@ -44,6 +44,14 @@ export function LibraryView() {
   const scanProgress = useLibraryStore((s) => s.scanProgress)
   const error = useLibraryStore((s) => s.error)
   const musicFolders = useSettingsStore((s) => s.musicFolders)
+  // 正在播放的歌曲信息（用于音乐库快速定位 + 播放按钮同步状态）
+  const currentSong = useAudioStore((s) => s.currentSong)
+  const isPlaying = useAudioStore((s) => s.isPlaying)
+  const togglePlayPause = isPlaying
+    ? useAudioStore.getState().pause
+    : () => void useAudioStore.getState().play()
+  // 行引用映射：songId → DOM 节点（用于定位滚动）
+  const rowRefs = useRef(new Map<string, HTMLElement | null>())
   const [editingSong, setEditingSong] = useState<Song | null>(null)
   const [scanning, setScanning] = useState(false)
   // P1-#8: 部分文件夹扫描失败时，记录失败项（含原因）并报告给用户
@@ -122,6 +130,31 @@ export function LibraryView() {
     viewportHeight,
     songList.length
   )
+
+  // 当前正在播放的歌曲在排序后的列表中的索引（-1 表示未找到）
+  const playingIndex = useMemo(() => {
+    if (!currentSong) return -1
+    const song = songList.find((s) => s.id === currentSong.id || s.path === currentSong.path)
+    return song ? songList.indexOf(song) : -1
+  }, [currentSong, songList])
+
+  const isCurrentSongInView = playingIndex >= 0 && playingIndex >= start && playingIndex < end
+
+  // 悬浮定位 FAB 显隐：有当前歌曲且目标行不在可视窗口内时显示
+  // 直接派生而非 effect + setState，避免额外渲染与 react-hooks/set-state-in-effect
+  const showLocateFab = playingIndex >= 0 && !isCurrentSongInView
+
+  // 定位到当前歌曲：滚动到目标行并短暂高亮（用 pendingScrollTop 走 rAF 合并通道，与正常滚动一致）
+  const scrollToCurrentSong = () => {
+    if (playingIndex < 0) return
+    const targetTop = Math.max(0, playingIndex * ROW_HEIGHT - Math.floor((viewportHeight - ROW_HEIGHT) / 2))
+    pendingScrollTop.current = targetTop
+    if (rafId.current !== null) cancelAnimationFrame(rafId.current)
+    rafId.current = requestAnimationFrame(() => {
+      rafId.current = null
+      setScrollTop(pendingScrollTop.current)
+    })
+  }
 
   // 全部播放
   const handlePlayAll = () => {
@@ -216,7 +249,49 @@ export function LibraryView() {
 
   return (
     <>
-      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', paddingBottom: 'var(--player-bar-height)' }}>
+      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', paddingBottom: 'var(--player-bar-height)', position: 'relative' }}>
+        {/* 音乐库背景：微妙的双色晕光（accent 左上方 + 暖色右下方），让列表页更有层次 */}
+        <div
+          aria-hidden
+          style={{
+            position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 0,
+            background: `radial-gradient(ellipse 60% 50% at 15% 8%, color-mix(in srgb, var(--accent) 10%, transparent) 0%, transparent 55%), radial-gradient(ellipse 45% 35% at 85% 92%, color-mix(in srgb, var(--accent-soft) 7%, transparent) 0%, transparent 55%)`,
+          }}
+        />
+        {/* 悬浮定位按钮：有当前歌曲且不在可视窗口时显示，点击平滑滚动到该行 */}
+        {showLocateFab && (
+          <button
+            onClick={scrollToCurrentSong}
+            title={`定位到正在播放：${currentSong?.title ?? ''}`}
+            aria-label="定位到正在播放的歌曲"
+            style={{
+              position: 'absolute',
+              right: 20,
+              bottom: 20,
+              zIndex: 2,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 14px',
+              borderRadius: 999,
+              border: '1px solid var(--border-accent)',
+              background: 'var(--accent)',
+              color: 'var(--text-on-accent)',
+              fontSize: 'var(--fs-xs)',
+              fontWeight: 600,
+              cursor: 'pointer',
+              boxShadow: 'var(--shadow-accent)',
+              transition: 'transform var(--transition-fast), opacity var(--transition-fast)',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-2px)' }}
+            onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)' }}
+          >
+            <Icon name="LocateFixed" size="xs" />
+            定位正在播放
+          </button>
+        )}
+
+        <div style={{ position: 'relative', zIndex: 1, height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div
           style={{
             padding: '16px 20px',
@@ -395,36 +470,75 @@ export function LibraryView() {
               {songList.slice(start, end).map((song, i) => {
                 // idx 必须是全局索引：播放时要按曲库中的真实位置设置队列
                 const idx = start + i
+                const isCurrent = playingIndex === idx
+                const rowRefCb = (el: HTMLElement | null) => {
+                  if (el) rowRefs.current.set(song.id, el)
+                  else rowRefs.current.delete(song.id)
+                }
                 return (
-                <tr key={song.id} style={{ ...trStyle, height: ROW_HEIGHT }}>
+                <tr
+                  key={song.id}
+                  ref={rowRefCb}
+                  style={{
+                    ...trStyle, height: ROW_HEIGHT,
+                    background: isCurrent ? 'var(--accent-light)' : undefined,
+                    boxShadow: isCurrent ? 'inset 3px 0 0 var(--accent)' : undefined,
+                  }}
+                >
                   <td style={{ ...tdStyle, textAlign: 'center', width: 36 }}>
                     <button
-                      onClick={() => playFromLibrary(songList, idx)}
-                      title={`播放 ${song.title}`}
-                      aria-label={`播放 ${song.title}`}
+                      onClick={() => {
+                        if (isCurrent) togglePlayPause()
+                        else playFromLibrary(songList, idx)
+                      }}
+                      title={isCurrent ? (isPlaying ? '暂停' : '继续播放') : `播放 ${song.title}`}
+                      aria-label={isCurrent ? (isPlaying ? '暂停' : '继续播放') : `播放 ${song.title}`}
                       style={{
-                        background: 'none', border: 'none', cursor: 'pointer',
-                        color: 'var(--text-muted)', padding: '2px 4px',
+                        background: isCurrent ? 'var(--accent-light)' : 'none',
+                        border: 'none', cursor: 'pointer',
+                        color: isCurrent ? 'var(--accent)' : 'var(--text-muted)',
+                        padding: '2px 4px',
                         borderRadius: 4, fontSize: 'var(--fs-body)', lineHeight: 1,
-                        transition: 'color var(--transition-fast)',
+                        transition: 'color var(--transition-fast), background var(--transition-fast)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
                       }}
                       onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)' }}
-                      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)' }}
+                      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = isCurrent ? 'var(--accent)' : 'var(--text-muted)' }}
                     >
-                      <Icon name="Play" size="sm" />
+                      {/* 正在播放时显示暂停图标 + 跳动声波；已暂停/未选中显示播放图标 */}
+                      {isCurrent && isPlaying ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                          <Icon name="Pause" size="sm" />
+                          <span style={{ display: 'inline-flex', gap: 1.5, marginLeft: 3, alignItems: 'flex-end', height: 12 }}>
+                            {[0, 1, 2].map((n) => (
+                              <span
+                                key={n}
+                                style={{
+                                  width: 2, borderRadius: 1, background: 'var(--accent)',
+                                  display: 'inline-block',
+                                  animation: `qy-eq-bounce 0.9s ${n * 0.18}s ease-in-out infinite alternate`,
+                                  height: 6,
+                                }}
+                              />
+                            ))}
+                          </span>
+                        </span>
+                      ) : (
+                        <Icon name="Play" size="sm" />
+                      )}
                     </button>
                   </td>
-                  <td style={{ ...tdStyle, fontWeight: 500, maxWidth: 200 }}>
+                  <td style={{ ...tdStyle, fontWeight: isCurrent ? 600 : 500, color: isCurrent ? 'var(--accent)' : 'var(--text-primary)', maxWidth: 200 }}>
                     {song.cover ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <LazyCover src={song.cover} alt={song.title} />
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{song.title}</span>
                       </div>
                     ) : (
-                      song.title
+                      <span style={{ color: isCurrent ? 'var(--accent)' : undefined }}>{song.title}</span>
                     )}
                   </td>
-                  <td style={{ ...tdStyle, color: 'var(--text-secondary)', maxWidth: 140 }}>{song.artist}</td>
+                  <td style={{ ...tdStyle, color: isCurrent ? 'var(--text-primary)' : 'var(--text-secondary)', maxWidth: 140 }}>{song.artist}</td>
                   <td style={{ ...tdStyle, color: 'var(--text-secondary)', maxWidth: 140 }}>{song.album}</td>
                   <td className="col-muted" style={{ ...tdStyle, width: 52 }}>{song.year ?? '—'}</td>
                   <td className="col-muted" style={{ ...tdStyle, width: 80 }}>{song.genre ?? '—'}</td>
@@ -473,6 +587,7 @@ export function LibraryView() {
             </tbody>
           </table>
         </div>
+      </div>
       </div>
 
       {editingSong && <SongDetailPanel song={editingSong} onClose={refresh} />}

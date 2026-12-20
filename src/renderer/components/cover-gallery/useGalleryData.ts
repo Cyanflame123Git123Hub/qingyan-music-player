@@ -4,9 +4,16 @@
  * 管理模块专属的数据生命周期：封面列表 / 关联索引的并行加载、派生条目
  * （GalleryItem：基名 + 匹配歌曲 + 反向引用）、单歌曲模式数据。
  * 阅览模块（CoverViewer）不使用本 Hook —— 它只消费纯 props 图片列表。
+ *
+ * 性能优化（修复打开卡顿）：
+ * - 模块级 stale-while-revalidate 缓存：首次打开异步加载并显示占位；
+ *   后续打开先同步渲染缓存数据（loading=false，零首帧卡顿），后台刷新合并新数据。
+ * - 打开时不再强制 loadLibrary()：legacy 种子合并只影响关联索引，缓存已覆盖；
+ *   后台 refresh 仍走 loadLibrary 保证种子新鲜（不阻塞首帧）。
+ * - 后台刷新使用 isAlive 守卫，避免组件卸载/切视图后 setState。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useUIStore } from '@/stores/uiStore'
 import type { CoverAssociationEntry, CoverFileInfo, Song } from '@/types'
@@ -51,16 +58,22 @@ export interface GalleryData {
   songGroups: SongGroup[]
 }
 
+/** 模块级缓存：跨组件挂载/卸载保留，打开页面即同步命中 */
+let cachedCovers: CoverFileInfo[] = []
+let cachedAssociations: Record<string, CoverAssociationEntry> = {}
+
 export function useGalleryData(
   updateSong: (id: string, updates: Partial<Song>) => Promise<void>,
   filterUnlinked: boolean,
 ): GalleryData {
   const songsMap = useLibraryStore((s) => s.songs)
   const searchQuery = useUIStore((s) => s.searchQuery)
-  const [covers, setCovers] = useState<CoverFileInfo[]>([])
-  /** 关联索引（songId → { order, primary }），文件基名均为 covers 目录内文件名 */
-  const [associations, setAssociations] = useState<Record<string, CoverAssociationEntry>>({})
-  const [loading, setLoading] = useState(true)
+
+  // 初始化即取缓存（同步，零首帧等待）；无缓存时为空 + loading
+  const [covers, setCovers] = useState<CoverFileInfo[]>(cachedCovers)
+  const [associations, setAssociations] = useState<Record<string, CoverAssociationEntry>>(cachedAssociations)
+  const [loading, setLoading] = useState(cachedCovers.length === 0 && Object.keys(cachedAssociations).length === 0)
+
   /** 单歌曲模式的关联封面（按展示顺序，主进程已剔除缺失文件） */
   const [songCovers, setSongCovers] = useState<CoverFileInfo[]>([])
   /** 单歌曲模式数据是否加载中 */
@@ -68,37 +81,62 @@ export function useGalleryData(
 
   const songs = useMemo(() => Array.from(songsMap.values()), [songsMap])
 
-  /** 图库数据加载：并行拉取封面列表与关联索引 */
-  const refresh = async () => {
-    setLoading(true)
+  // 守卫：后台刷新时组件可能已卸载（切走视图）；卸载后停止 setState
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const isAlive = () => mountedRef.current
+
+  /** 图库数据加载：并行拉取封面列表与关联索引；结果写入模块级缓存（SWR） */
+  const refresh = async (): Promise<void> => {
+    // 无缓存时才显示加载态（有缓存 → 立即展示旧数据，后台静默更新，消除卡顿）
+    if (cachedCovers.length === 0 && Object.keys(cachedAssociations).length === 0) {
+      setLoading(true)
+    }
     try {
       const [list, assoc] = await fetchGalleryData()
+      if (!isAlive()) return
+      cachedCovers = list
+      cachedAssociations = assoc
       setCovers(list)
       setAssociations(assoc)
     } finally {
-      setLoading(false)
+      if (isAlive()) setLoading(false)
     }
   }
 
   /** 单歌曲模式数据加载（筛选变化与操作后刷新共用），并把 song.cover 收敛到当前主封面 */
-  const loadSongMode = async (songId: string, isAlive?: () => boolean) => {
+  const loadSongMode = async (songId: string, alive?: () => boolean): Promise<void> => {
     setSongLoading(true)
     try {
       const [list, assoc] = await fetchSongCovers(songId)
-      if (isAlive && !isAlive()) return
+      const stillAlive = alive ?? isAlive
+      if (!stillAlive()) return
+      cachedAssociations = assoc
       setAssociations(assoc)
       setSongCovers(list)
       await convergeSongCover(songId, assoc, list, updateSong)
     } finally {
-      if (!isAlive || isAlive()) setSongLoading(false)
+      if ((alive ?? isAlive)()) setSongLoading(false)
     }
   }
 
+  // 首次打开：有缓存则立即渲染（loading 初值已 false），后台刷新取最新；
+  // 无缓存则同步进入加载态并拉取。后续打开永远命中缓存，零卡顿。
   useEffect(() => {
-    // setTimeout 宏任务延迟：避免在 effect 体内同步 setState（react-hooks/set-state-in-effect）
+    const hasCache = cachedCovers.length > 0 || Object.keys(cachedAssociations).length > 0
     const id = setTimeout(() => {
-      // 先加载曲库再拉取图库：legacy 种子（songId → 旧封面基名）构造依赖 songs
-      void useLibraryStore.getState().loadLibrary().then(() => refresh())
+      if (!hasCache) {
+        // 仅无缓存时先 loadLibrary（保证 legacy 种子完整）再拉取；有缓存时直接后台刷新
+        void useLibraryStore.getState().loadLibrary().then(() => refresh()).catch(() => {})
+      } else {
+        void refresh().catch(() => {})
+      }
     }, 0)
     return () => clearTimeout(id)
   }, [])

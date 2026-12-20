@@ -9,12 +9,12 @@
  * - fire       火焰标题：歌曲标题上方冒出火焰，闪烁随音乐
  * - butterfly  蝴蝶飞舞：蝴蝶振翅游走，播放时振翅加快
  * - radar      3D 雷达：立体扫描 + 频谱光点，中心显示当前曲目
- * - clock      粒子时钟：粒子拼出播放时间（无播放时显示系统时间）
+ * - clock      歌曲倒计时：彩色大字显示歌曲剩余时间（无播放时显示系统时间）
  *
  * 交互：点击画布 → 光束爆炸（triggerBurst，颜色随机切换，16 光束 + 扩散环 + 核心闪光）。
  * 性能：渲染由组件层 requestAnimationFrame 节流至 ~30fps；全部粒子数量有界
  * （≤320），无逐帧对象分配热点（实体池常驻 FxState）。
- * 本模块纯 canvas 逻辑（仅 clock 目标重建用 document.createElement），零 React / 零 IPC。
+ * 本模块纯 canvas 逻辑，零 React / 零 IPC。
  */
 
 // ── 类型 ──────────────────────────────────────────────────────
@@ -36,8 +36,8 @@ export const FX_MODES: FxMode[] = [
 export interface FxOptions {
   /** 歌曲标题（火焰标题 / 雷达中心信息） */
   title?: string
-  /** 播放时间标签 mm:ss（驱动粒子时钟；缺省用系统时间） */
-  timeLabel?: string
+  /** 歌曲剩余时间 mm:ss（驱动歌曲倒计时；缺省时显示系统时间） */
+  countdownLabel?: string
   /** 瀑布列密度提示（可选） */
   barCount?: number
 }
@@ -47,7 +47,6 @@ interface PStar { x: number; y: number; r: number; tw: number; ph: number }
 interface PAsteroid { a: number; s: number }
 interface PFire { xn: number; yn: number; vx: number; vy: number; life: number; age: number; size: number; ph: number }
 interface PButterfly { xn: number; yn: number; heading: number; seed: number; phase: number; size: number }
-interface PClock { xn: number; yn: number; tx: number; ty: number; ph: number }
 interface PBurst { x: number; y: number; hue: number; t0: number }
 
 export interface FxState {
@@ -69,8 +68,6 @@ export interface FxState {
   butterflies: PButterfly[]
   // ⑥ 雷达
   sweep: number
-  // ⑦ 粒子时钟
-  clock: { off: HTMLCanvasElement | null; label: string; w: number; h: number; particles: PClock[] }
   // 光束爆炸
   bursts: PBurst[]
 }
@@ -111,7 +108,6 @@ export function createFxState(): FxState {
       size: 10 + Math.random() * 8,
     })),
     sweep: 0,
-    clock: { off: null, label: '', w: 0, h: 0, particles: [] },
     bursts: [],
   }
 }
@@ -526,90 +522,81 @@ function renderRadar(
   ctx.restore()
 }
 
-// ── ⑦ 粒子数字时钟 ───────────────────────────────────────────
+// ── ⑦ 歌曲倒计时（彩色大字） ─────────────────────────────────
 
-const CLOCK_W = 240
-const CLOCK_H = 72
-const CLOCK_PARTICLES = 240
+const pad2 = (n: number): string => String(n).padStart(2, '0')
 
-/** 把时间标签烧进离屏画布，采样出粒子目标点（label / 尺寸变化时重建） */
-function buildClockTargets(state: FxState, label: string): void {
-  let off = state.clock.off
-  if (!off) {
-    off = document.createElement('canvas')
-    state.clock.off = off
-  }
-  off.width = CLOCK_W
-  off.height = CLOCK_H
-  const octx = off.getContext('2d')
-  if (!octx) return
-  octx.clearRect(0, 0, CLOCK_W, CLOCK_H)
-  octx.fillStyle = '#ffffff'
-  octx.font = '700 52px "Consolas", "SF Mono", monospace'
-  octx.textAlign = 'center'
-  octx.textBaseline = 'middle'
-  octx.fillText(label, CLOCK_W / 2, CLOCK_H / 2 + 2)
-  const img = octx.getImageData(0, 0, CLOCK_W, CLOCK_H).data
-  const targets: Array<{ x: number; y: number }> = []
-  for (let y = 0; y < CLOCK_H; y += 2) {
-    for (let x = 0; x < CLOCK_W; x += 2) {
-      if (img[(y * CLOCK_W + x) * 4 + 3] > 128) targets.push({ x: x / CLOCK_W, y: y / CLOCK_H })
-    }
-  }
-  // 均匀采样出最多 CLOCK_PARTICLES 个目标点（步长 = ceil(len/N)）；
-  // 直接重建 state.clock.particles（旧粒子丢弃，从四周随机位置重新汇聚）
-  const step = Math.max(1, Math.ceil(targets.length / CLOCK_PARTICLES))
-  const rebuilt: PClock[] = []
-  for (let i = 0; i < targets.length && rebuilt.length < CLOCK_PARTICLES; i += step) {
-    const tg = targets[i]
-    // 复用已有粒子（若有）的位置作为起点，否则随机汇聚
-    const prev = state.clock.particles[rebuilt.length]
-    rebuilt.push({
-      xn: prev ? prev.xn : Math.random(),
-      yn: prev ? prev.yn : Math.random(),
-      tx: tg.x, ty: tg.y,
-      ph: Math.random() * Math.PI * 2,
-    })
-  }
-  state.clock.particles = rebuilt
-  state.clock.label = label
+/** 系统时间 HH:MM:SS（无播放时的兜底显示） */
+function systemTimeLabel(): string {
+  const d = new Date()
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
 }
 
+/**
+ * 歌曲倒计时时钟：
+ * - 播放中：显示歌曲剩余时间（mm:ss / h:mm:ss），彩色大字 + 辉光，色相随时间流动；
+ * - 无播放：显示系统时间（HH:MM:SS），色相缓慢流动。
+ * 直接绘制文本（不再用粒子拼字），任意尺寸下都保持清晰，且无离屏画布与粒子池开销。
+ */
 function renderClock(
   ctx: CanvasRenderingContext2D, w: number, h: number, color: string,
-  t: number, active: boolean, state: FxState, opts: FxOptions,
+  t: number, active: boolean, opts: FxOptions,
 ): void {
-  // 无播放时显示系统时间（分钟粒度）；播放中用传入的 timeLabel
-  let label = opts.timeLabel?.trim() || ''
-  if (!label) {
-    const d = new Date()
-    label = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
+  const countdown = opts.countdownLabel?.trim()
+  const label = countdown || systemTimeLabel()
+  const isCountdown = !!countdown
+  const fontOf = (size: number) => `800 ${size}px "Consolas", "SF Mono", "Menlo", monospace`
+
+  // 字号自适应：先按字符数估算，再用实测宽度收敛，保证大字且不溢出
+  let fontSize = Math.max(28, Math.min(144, (w * 0.82) / (Math.max(4, label.length) * 0.62), h * 0.46))
+
+  ctx.save()
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.font = fontOf(fontSize)
+  let total = ctx.measureText(label).width
+  const maxW = w * 0.9
+  if (total > maxW) {
+    fontSize = Math.max(20, fontSize * (maxW / total))
+    ctx.font = fontOf(fontSize)
+    total = ctx.measureText(label).width
   }
-  if (state.clock.label !== label || state.clock.w !== w || state.clock.h !== h) {
-    buildClockTargets(state, label)
-    state.clock.w = w
-    state.clock.h = h
+
+  // 逐字符上色：色相随时间流动，形成彩色大字
+  const chars = [...label]
+  const widths = chars.map((c) => ctx.measureText(c).width)
+  const hueBase = (t * (isCountdown ? 46 : 20)) % 360
+  const y = h / 2
+  let x = w / 2 - total / 2
+  ctx.globalAlpha = active || isCountdown ? 1 : 0.88
+  ctx.shadowBlur = fontSize * 0.38
+  for (let i = 0; i < chars.length; i++) {
+    const hue = (hueBase + i * 38) % 360
+    ctx.fillStyle = `hsl(${hue}, 92%, ${isCountdown ? 68 : 62}%)`
+    ctx.shadowColor = `hsla(${hue}, 95%, 60%, 0.85)`
+    ctx.fillText(chars[i], x + widths[i] / 2, y)
+    x += widths[i]
   }
-  // 粒子在画布中央区域活动
-  const ox = (w - Math.min(CLOCK_W, w * 0.8)) / 2
-  const scale = Math.min(1, (w * 0.8) / CLOCK_W)
-  const pw = CLOCK_W * scale
-  const ph = CLOCK_H * scale
-  const oy = h / 2 - ph / 2
-  for (const p of state.clock.particles) {
-    // 向目标点收敛（带轻微相位漂移，保证粒子感而非死钉）
-    const drift = 0.006 * Math.sin(t * 1.4 + p.ph)
-    p.xn += ((p.tx + drift * 0.3) - p.xn) * 0.08
-    p.yn += ((p.ty + Math.cos(t * 1.1 + p.ph) * 0.006) - p.yn) * 0.08
-    const x = ox + p.xn * pw
-    const y = oy + p.yn * ph
-    ctx.globalAlpha = active ? 0.9 : 0.7
-    ctx.fillStyle = p.ph > 3 ? '#ffffff' : color
-    ctx.beginPath()
-    ctx.arc(x, y, 1.5, 0, Math.PI * 2)
-    ctx.fill()
+
+  // 辅助说明：播放中显示曲名 / 无播放显示「系统时间」
+  ctx.shadowBlur = 0
+  ctx.font = '600 13px "Microsoft YaHei", "Segoe UI", sans-serif'
+  if (isCountdown) {
+    const title = (opts.title || '').trim().slice(0, 24)
+    if (title) {
+      ctx.globalAlpha = 0.72
+      ctx.fillStyle = color
+      ctx.fillText(title, w / 2, y - fontSize * 0.72)
+    }
+    ctx.globalAlpha = 0.55
+    ctx.fillStyle = '#cbd5e1'
+    ctx.fillText('剩余时间', w / 2, y + fontSize * 0.72)
+  } else {
+    ctx.globalAlpha = 0.55
+    ctx.fillStyle = '#cbd5e1'
+    ctx.fillText('系统时间', w / 2, y + fontSize * 0.72)
   }
-  ctx.globalAlpha = 1
+  ctx.restore()
 }
 
 // ── ⑧ 光束爆炸（点击交互，所有效果层上方叠加） ─────────────
@@ -688,7 +675,7 @@ export function renderFx(
     case 'fire': renderFire(ctx, w, h, color, dt, t, active, e, state, opts); break
     case 'butterfly': renderButterfly(ctx, w, h, color, dt, t, active, e, state); break
     case 'radar': renderRadar(ctx, w, h, color, t, active, e, state, opts, data); break
-    case 'clock': renderClock(ctx, w, h, color, t, active, state, opts); break
+    case 'clock': renderClock(ctx, w, h, color, t, active, opts); break
   }
   renderBursts(ctx, now, state)
 }
@@ -701,5 +688,5 @@ export const FX_LABELS: Record<FxMode, { label: string; desc: string; icon: stri
   fire: { label: '火焰标题', desc: '歌曲标题上方火焰闪烁随音乐', icon: 'Flame' },
   butterfly: { label: '蝴蝶飞舞', desc: '蝴蝶自由振翅游走，播放时振翅加快', icon: 'Bug' },
   radar: { label: '3D 雷达', desc: '立体雷达扫描，中心显示曲目信息', icon: 'Radar' },
-  clock: { label: '粒子时钟', desc: '播放时间由粒子拼出，无播放时显示系统时间', icon: 'Clock' },
+  clock: { label: '歌曲倒计时', desc: '彩色大字倒计时显示歌曲剩余时间，无播放时显示系统时间', icon: 'Clock' },
 }
