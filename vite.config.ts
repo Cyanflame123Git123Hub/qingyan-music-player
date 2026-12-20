@@ -20,9 +20,15 @@ export default defineConfig({
         vite: {
           define: versionDefines,
           build: {
+            // 插件 1.2.0 在 package.json "type": "module" 下会注入 build.lib.formats:['es']，
+            // Vite 6 的 resolveBuildOutputs 会用 lib.formats 覆盖 rollupOptions.output.format，
+            // 导致 .cjs 产物内是 ESM 语法（Electron 报 Cannot use import statement outside a module）。
+            // 关闭 lib 模式并显式指定 input，让下方 output.format: 'cjs' 生效。
+            lib: false,
             outDir: 'dist/electron',
             target: 'esnext',
             rollupOptions: {
+              input: resolve(__dirname, 'src/main/index.ts'),
               external: ['electron'],
               output: {
                 // Electron 主进程在 asar 内以 CJS 加载（sandbox 模式下 ESM 不支持）
@@ -45,9 +51,12 @@ export default defineConfig({
         vite: {
           define: versionDefines,
           build: {
+            // 同主进程：关闭插件注入的 lib 模式，避免 lib.formats 覆盖 output.format
+            lib: false,
             outDir: 'dist/electron',
             target: 'esnext',
             rollupOptions: {
+              input: resolve(__dirname, 'src/preload/index.ts'),
               external: ['electron'],
               output: {
                 // Electron 沙箱 preload 以 CJS 解析，必须输出 CommonJS
@@ -91,5 +100,11 @@ export default defineConfig({
   // optimizeDeps for development
   optimizeDeps: {
     exclude: ['electron'],
+    esbuildOptions: {
+      // esbuild 0.28.2 对默认预构建目标里的 safari14 判定为不支持解构，依赖预构建会报
+      // "Transforming destructuring to the configured target environment is not supported yet"；
+      // 渲染进程运行于 Electron 内置 Chromium，原生支持解构，显式声明避免 esbuild 尝试降级。
+      supported: { destructuring: true },
+    },
   },
 })

@@ -66,7 +66,7 @@
     "typescript": "^5.5.0",
     "typescript-eslint": "^8.70.1",
     "vite": "^6.4.4",
-    "vite-plugin-electron": "^1.1.2",
+    "vite-plugin-electron": "^1.2.0",
     "vite-plugin-electron-renderer": "^1.0.0",
     "vitest": "^4.1.11"
   },
