@@ -7,6 +7,7 @@
 import React from 'react'
 import { Icon, type IconName } from '@/components/Icon'
 import type { PlayMode } from '@/types'
+import { PLAY_MODE_META } from './modeMeta'
 
 // ============================================================================
 // 折叠态歌曲信息（40px 高）
@@ -39,20 +40,6 @@ export function CollapsedSongInfo({ title, artist, cover, isPlaying }: {
 // ============================================================================
 // 折叠态控制按钮（无进度条，含播放模式）
 // ============================================================================
-
-const COLLAPSED_MODE_ICON: Record<PlayMode, IconName> = {
-  sequential: 'List',
-  single: 'Repeat1',
-  loop: 'Repeat',
-  shuffle: 'Shuffle',
-}
-
-const COLLAPSED_MODE_LABEL: Record<PlayMode, string> = {
-  sequential: '顺序播放',
-  single: '单曲循环',
-  loop: '列表循环',
-  shuffle: '随机播放',
-}
 
 export function CollapsedControls({ isPlaying, onPrev, onPlayPause, onNext, mode, onCycleMode }: {
   isPlaying: boolean; onPrev: () => void; onPlayPause: () => void; onNext: () => void
@@ -87,12 +74,12 @@ export function CollapsedControls({ isPlaying, onPrev, onPlayPause, onNext, mode
       {mode && onCycleMode && (
         <button
           onClick={onCycleMode}
-          title={`播放模式：${COLLAPSED_MODE_LABEL[mode]}`}
+          title={`播放模式：${PLAY_MODE_META[mode].label}`}
           aria-label="切换播放模式"
           style={{ ...btnS, color: mode !== 'sequential' ? 'var(--accent)' : 'var(--text-secondary)', background: mode !== 'sequential' ? 'var(--accent-light)' : 'transparent' }}
           onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)' }}
           onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = mode !== 'sequential' ? 'var(--accent)' : 'var(--text-secondary)' }}>
-          <Icon name={COLLAPSED_MODE_ICON[mode]} size="sm" />
+          <Icon name={PLAY_MODE_META[mode].icon} size="sm" />
         </button>
       )}
     </div>

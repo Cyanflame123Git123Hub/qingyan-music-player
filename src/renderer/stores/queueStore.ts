@@ -35,13 +35,14 @@ function indexFromHistory(items: QueueItem[], history: QueueItem[]): number {
 
 /**
  * 无有效历史时，按播放模式解析"上一首"应落到的索引。
+ * @param manual 是否为用户手动切歌（P7）：单曲循环下自动回退重播当前曲，
+ *               手动按「上一首」应回到队列上一首（循环回绕），符合主流播放器习惯
  * @returns 索引，或 -1 表示没有上一首
  */
-function resolveModePrevIndex(items: QueueItem[], currentIndex: number, mode: PlayMode): number {
+function resolveModePrevIndex(items: QueueItem[], currentIndex: number, mode: PlayMode, manual = false): number {
   switch (mode) {
     case 'single':
-      // 单曲循环：重播当前曲
-      return currentIndex
+      return manual ? (currentIndex - 1 + items.length) % items.length : currentIndex
     case 'loop':
       return (currentIndex - 1 + items.length) % items.length
     case 'shuffle':
@@ -78,8 +79,10 @@ interface QueueStore extends QueueState {
   moveInQueue: (fromIndex: number, toIndex: number) => void
   setQueueMode: (mode: PlayMode) => void
   setCurrentIndex: (index: number) => void
-  playNext: () => QueueItem | null
-  playPrev: () => QueueItem | null
+  /** 播放下一首；options.manual=true 表示用户手动切歌（单曲循环下切到下一首而非重播当前曲，P4） */
+  playNext: (options?: { manual?: boolean }) => QueueItem | null
+  /** 播放上一首；options.manual=true 表示用户手动切歌（单曲循环下无历史时回退上一首而非重播，P7） */
+  playPrev: (options?: { manual?: boolean }) => QueueItem | null
   clearHistory: () => void
   /** 只读：查看下一首（不推进索引） */
   peekNext: () => QueueItem | null
@@ -141,15 +144,18 @@ export const useQueueStore = create<QueueStore>()(
 
       setCurrentIndex: (currentIndex) => set({ currentIndex }),
 
-      playNext: () => {
+      playNext: (options) => {
         const { items, currentIndex, mode, history } = get()
         if (items.length === 0) return null
+        const manual = options?.manual === true
 
         let nextIndex: number
 
         switch (mode) {
           case 'single':
-            nextIndex = currentIndex
+            // P4：自动播完（单曲循环语义）仍重播当前曲；用户手动点下一首时切到下一首
+            // （循环回绕），避免"手动点下一首却重播当前曲"与主流播放器习惯不符
+            nextIndex = manual ? (currentIndex + 1) % items.length : currentIndex
             break
           case 'shuffle':
             // F-03: 排除当前索引，避免随机到自身形成"死循环"
@@ -171,12 +177,14 @@ export const useQueueStore = create<QueueStore>()(
         const nextItem = items[nextIndex]
         set({
           currentIndex: nextIndex,
-          history: pushHistory(history, items[currentIndex]),
+          // P6：单曲循环自动重播（含单曲队列 loop/shuffle 原地回绕）索引未变时不入历史栈，
+          // 否则最多 50 条的历史会被同一首歌刷满，切到其他模式后「上一首」回溯异常
+          history: nextIndex !== currentIndex ? pushHistory(history, items[currentIndex]) : history,
         })
         return nextItem
       },
 
-      playPrev: () => {
+      playPrev: (options) => {
         const { items, currentIndex, mode, history } = get()
         if (items.length === 0) return null
 
@@ -189,7 +197,7 @@ export const useQueueStore = create<QueueStore>()(
         }
 
         // 无可用历史（如用户点选歌曲后直接按上一首）：按播放模式回退
-        const prevIndex = resolveModePrevIndex(items, currentIndex, mode)
+        const prevIndex = resolveModePrevIndex(items, currentIndex, mode, options?.manual === true)
         if (prevIndex === -1) return null
         set({ currentIndex: prevIndex })
         return items[prevIndex]

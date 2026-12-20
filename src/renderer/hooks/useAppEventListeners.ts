@@ -32,7 +32,8 @@ export function handleTrayOrShortcut(action: string, value?: number): void {
         useUIStore.getState().pushAudioError?.(qs.items.length === 0 ? '无播放队列' : '已播放到第一首')
         break
       }
-      store.playPrev()
+      // P4/P7：托盘/迷你窗口/全局快捷键切歌同属用户手动切歌
+      store.playPrev({ manual: true })
       break
     }
     case 'next': {
@@ -41,7 +42,7 @@ export function handleTrayOrShortcut(action: string, value?: number): void {
         useUIStore.getState().pushAudioError?.(qs.items.length === 0 ? '无播放队列' : '播放列表已结束')
         break
       }
-      store.playNext()
+      store.playNext({ manual: true })
       break
     }
     case 'play-pause':

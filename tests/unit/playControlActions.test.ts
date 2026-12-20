@@ -120,6 +120,30 @@ describe('handleTrayOrShortcut 边界反馈（P1）', () => {
 
   // ── P3：queueExhausted 在用户主动点歌（setSong）时复位 ──
 
+  // ── P4/P7：单曲循环下手动切歌（托盘/迷你/快捷键）按手动语义调用 ──
+
+  it('P4：单曲循环 next 经托盘/快捷键触发时以 manual:true 调用 playNext', () => {
+    useQueueStore.setState({ currentIndex: 0, mode: 'single' })
+    const playNextSpy = vi.spyOn(useAudioStore.getState(), 'playNext').mockImplementation(() => {})
+    playNextSpy.mockClear()
+
+    handleTrayOrShortcut('next')
+
+    expect(audioErrorSpy).not.toHaveBeenCalled()
+    expect(playNextSpy).toHaveBeenCalledWith({ manual: true })
+  })
+
+  it('P7：单曲循环 prev 经托盘/快捷键触发时以 manual:true 调用 playPrev', () => {
+    useQueueStore.setState({ currentIndex: 0, mode: 'single' })
+    const playPrevSpy = vi.spyOn(useAudioStore.getState(), 'playPrev').mockImplementation(() => {})
+    playPrevSpy.mockClear()
+
+    handleTrayOrShortcut('prev')
+
+    expect(audioErrorSpy).not.toHaveBeenCalled()
+    expect(playPrevSpy).toHaveBeenCalledWith({ manual: true })
+  })
+
   it('setSong 复位 queueExhausted：残留 true 不会抑制下一次队尾 Toast', () => {
     useQueueStore.setState({ currentIndex: 2, mode: 'sequential' })
     // 模拟自然播完到队尾：queueExhausted 落 true

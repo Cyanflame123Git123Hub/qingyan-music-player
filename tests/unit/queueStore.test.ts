@@ -375,4 +375,83 @@ describe('useQueueStore', () => {
       expect(s.currentIndex).toBe(999)
     })
   })
+
+  describe('播放模式审核 P4-P7', () => {
+    it('P4：单曲循环下手动 playNext({manual:true}) 切到下一首而非重播当前曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().setQueueMode('single')
+      const next = useQueueStore.getState().playNext({ manual: true })
+      expect(next?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('P4：单曲循环手动下一首在队尾回绕到首曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 2)
+      useQueueStore.getState().setQueueMode('single')
+      const next = useQueueStore.getState().playNext({ manual: true })
+      expect(next?.song.id).toBe('s0')
+      expect(useQueueStore.getState().currentIndex).toBe(0)
+    })
+
+    it('P4：单曲循环自动 playNext()（播完续播）仍重播当前曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 1)
+      useQueueStore.getState().setQueueMode('single')
+      const next = useQueueStore.getState().playNext()
+      expect(next?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('P4：单曲循环手动下一首记入历史，手动上一首可回到原曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().setQueueMode('single')
+      useQueueStore.getState().playNext({ manual: true })
+      expect(useQueueStore.getState().history.map((i) => i.song.id)).toEqual(['s0'])
+      const prev = useQueueStore.getState().playPrev({ manual: true })
+      expect(prev?.song.id).toBe('s0')
+    })
+
+    it('P7：单曲循环无历史时手动 playPrev({manual:true}) 首曲回绕到末曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().setQueueMode('single')
+      const prev = useQueueStore.getState().playPrev({ manual: true })
+      expect(prev?.song.id).toBe('s2')
+      expect(useQueueStore.getState().currentIndex).toBe(2)
+    })
+
+    it('P7：单曲循环手动上一首在队列中间回退到前一曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 2)
+      useQueueStore.getState().setQueueMode('single')
+      const prev = useQueueStore.getState().playPrev({ manual: true })
+      expect(prev?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('P7：单曲循环自动 playPrev() 无历史时仍重播当前曲（索引不变）', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 1)
+      useQueueStore.getState().setQueueMode('single')
+      const prev = useQueueStore.getState().playPrev()
+      expect(prev?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('P6：单曲循环自动重播不重复压入历史栈，切模式后上一首仍回到真实历史', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().setQueueMode('loop')
+      useQueueStore.getState().playNext() // s0 -> s1，历史 [s0]
+      useQueueStore.getState().setQueueMode('single')
+      for (let i = 0; i < 60; i++) useQueueStore.getState().playNext()
+      expect(useQueueStore.getState().history.map((i) => i.song.id)).toEqual(['s0'])
+      const prev = useQueueStore.getState().playPrev()
+      expect(prev?.song.id).toBe('s0')
+      expect(useQueueStore.getState().currentIndex).toBe(0)
+    })
+
+    it('P6：单曲队列随机原地回绕也不污染历史', () => {
+      useQueueStore.getState().setQueue(makeSongs(1))
+      useQueueStore.getState().setQueueMode('shuffle')
+      const next = useQueueStore.getState().playNext()
+      expect(next?.song.id).toBe('s0')
+      expect(useQueueStore.getState().history).toEqual([])
+    })
+  })
 })

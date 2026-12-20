@@ -90,7 +90,8 @@ export function UnifiedPlayerBar() {
       showEdgeFeedback(qs.items.length === 0 ? 'empty' : 'start')
       return
     }
-    useAudioStore.getState().playPrev()
+    // P4/P7（播放模式审核）：按钮点击属于用户手动切歌——单曲循环下切到上一首而非重播当前曲
+    useAudioStore.getState().playPrev({ manual: true })
   }, [showEdgeFeedback])
 
   const handlePlayNext = useCallback(() => {
@@ -100,7 +101,8 @@ export function UnifiedPlayerBar() {
       showEdgeFeedback(qs.items.length === 0 ? 'empty' : 'end')
       return
     }
-    useAudioStore.getState().playNext()
+    // P4（播放模式审核）：手动下一首在单曲循环下切到下一首，而非重播当前曲
+    useAudioStore.getState().playNext({ manual: true })
   }, [showEdgeFeedback])
 
   // 清理 edge feedback timer

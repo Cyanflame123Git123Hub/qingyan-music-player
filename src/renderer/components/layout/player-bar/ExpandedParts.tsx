@@ -8,6 +8,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import type { PlayMode } from '@/types'
 import { formatDuration } from '@/utils/helpers'
 import { Icon, type IconName } from '@/components/Icon'
+import { PLAY_MODE_META } from './modeMeta'
 
 // ============================================================================
 // 类型
@@ -70,15 +71,8 @@ export const UpbSongInfo = React.memo(function UpbSongInfo({ title, artist, cove
 // 子组件：播放控制
 // ============================================================================
 
-const MODE_CONFIG: Record<string, { icon: string; label: string }> = {
-  sequential: { icon: 'List', label: '顺序' },
-  single: { icon: 'Repeat1', label: '单曲循环' },
-  loop: { icon: 'Repeat', label: '列表循环' },
-  shuffle: { icon: 'Shuffle', label: '随机' },
-}
-
 export const UpbControls = React.memo(function UpbControls({ isPlaying, currentTime, duration, mode, onPrev, onPlayPause, onNext, onCycleMode, onSeek }: UpbControlsProps) {
-  const modeConfig = MODE_CONFIG[mode]
+  const modeConfig = PLAY_MODE_META[mode]
 
   const btnStyle = (active: boolean): React.CSSProperties => ({
     background: active ? 'var(--accent-light)' : 'transparent',
@@ -112,10 +106,10 @@ export const UpbControls = React.memo(function UpbControls({ isPlaying, currentT
           onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}>
           <Icon name="SkipForward" size="sm" />
         </button>
-        <button onClick={onCycleMode} title={`播放模式：${modeConfig?.label}`} aria-label="切换播放模式" style={btnStyle(mode !== 'sequential')}
+        <button onClick={onCycleMode} title={`播放模式：${modeConfig.label}`} aria-label="切换播放模式" style={btnStyle(mode !== 'sequential')}
           onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)' }}
           onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = mode !== 'sequential' ? 'var(--accent-light)' : 'transparent' }}>
-          <Icon name={modeConfig?.icon as IconName} size="sm" />
+          <Icon name={modeConfig.icon} size="sm" />
         </button>
       </div>
 

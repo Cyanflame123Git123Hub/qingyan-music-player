@@ -108,10 +108,10 @@ interface AudioStore extends PlayingState {
   seek: (time: number) => void
   setVolume: (volume: number) => void
   toggleMute: () => void
-  /** 播放下一首（从队列获取） */
-  playNext: () => void
-  /** 播放上一首（从队列获取） */
-  playPrev: () => void
+  /** 播放下一首（从队列获取）；manual=true 为用户手动切歌（P4：单曲循环下切到下一首） */
+  playNext: (options?: { manual?: boolean }) => void
+  /** 播放上一首（从队列获取）；manual=true 为用户手动切歌（P7：单曲循环下回退上一首） */
+  playPrev: (options?: { manual?: boolean }) => void
   setEQEnabled: (enabled: boolean) => void
   setEQPreset: (preset: EQPreset) => void
   setEQBand: (index: number, gain: number) => void
@@ -212,9 +212,9 @@ export const useAudioStore = create<AudioStore>()(
         set({ isMuted: svc.toggleMute() })
       },
 
-      playNext: () => {
+      playNext: (options) => {
         const queueStore = useQueueStore.getState()
-        const next = queueStore.playNext()
+        const next = queueStore.playNext(options)
         if (!next) return
 
         const svc = getAudioService()
@@ -242,13 +242,14 @@ export const useAudioStore = create<AudioStore>()(
           })
         }).catch((e) => {
           err('[AudioStore] playNext failed:', e)
-          get().playNext()
+          // 透传 manual：重试续播保持「手动切歌」语义（单曲循环下继续试下一首而非原地重播）
+          get().playNext(options)
         })
       },
 
-      playPrev: () => {
+      playPrev: (options) => {
         const queueStore = useQueueStore.getState()
-        const prev = queueStore.playPrev()
+        const prev = queueStore.playPrev(options)
         if (!prev) return
 
         const svc = getAudioService()
