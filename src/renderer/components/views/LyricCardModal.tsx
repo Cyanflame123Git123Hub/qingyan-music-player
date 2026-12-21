@@ -7,12 +7,13 @@
  * 保存走主进程 card:save（保存对话框落盘）；预览直接 <img src=dataURL>。
  * 浏览器模式（无 Electron 桥）降级：只预览，保存按钮提示不可用。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Song } from '@/types'
 import type { LyricLine } from '@/parsers/LyricParser'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
+import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { pickQuoteLines, renderLyricCard } from '@/utils/lyricCard'
 import { FX_MODES, FX_LABELS, type FxMode } from '@/components/views/visualizerFx'
 import { Icon } from '@/components/Icon'
@@ -83,14 +84,8 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
     }
   }, [dataUrl, saving])
 
-  // Escape 关闭
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [onClose])
+  // Escape 关闭（复用全局 useEscapeClose；onClose 经 ref 始终取最新，无需依赖数组）
+  useEscapeClose(onClose)
 
   if (quoteLines.length === 0 || !dataUrl) {
     // 没有可用歌词时不显示卡片（调用方应据此隐藏入口）

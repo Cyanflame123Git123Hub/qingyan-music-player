@@ -9,8 +9,9 @@
  * 不引入额外 effect，避免重渲染传播到瀑布流。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useDiaryStore, todayKey } from '@/stores/diaryStore'
+import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { Icon } from '@/components/Icon'
 import type { CalendarEvent, CalendarEventKind } from '@/types'
 
@@ -90,12 +91,7 @@ function DayDetailModal({ dateKey, events, onClose }: {
     setTimeout(onClose, 160)
   }
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose() }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [closing])
+  useEscapeClose(requestClose)
 
   const isToday = dateKey === todayKey()
   const dateDisplay = new Date(dateKey).toLocaleDateString('zh-CN', {

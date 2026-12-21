@@ -70,6 +70,19 @@ function extOf(path: string): string {
   return dot >= 0 ? path.slice(dot + 1).toLowerCase() : ''
 }
 
+/**
+ * 统一歌曲搜索匹配（T-搜索优化）：按 searchKey（title/artist/album 小写拼接）做子串匹配。
+ * - 单一真源：播放页 / 音乐库 / 歌词库等各视图共用同一匹配口径，避免逻辑漂移；
+ * - searchKey 缺失（旧数据）时 fallback 临时拼接，与入库 generateSearchKey 口径一致。
+ * 空词返回 true（不过滤）。
+ */
+export function matchSongQuery(song: Song, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const key = song.searchKey ?? `${song.title} ${song.artist} ${song.album}`.toLowerCase().trim()
+  return key.includes(q)
+}
+
 /** 核心筛选函数：对 songs 数组按 filter 过滤（AND 语义） */
 export function filterSongs(songs: Song[], f: LibraryFilter): Song[] {
   // 快速路径：筛选未激活时直接返回原数组（避免无谓 O(n) 遍历）

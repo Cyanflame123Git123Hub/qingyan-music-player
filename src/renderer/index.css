@@ -492,6 +492,28 @@ html[data-reduce-motion='true'] *::after {
   border-radius: 2px;
 }
 
+/* 统一搜索框（播放 / 音乐库 / 歌词库共用）：高度、字号、圆角、边框、背景、焦点环一致，
+   宽度仍由调用方容器控制（flex:1 / width:100%），带放大镜图标时预留左侧 padding */
+.search-input {
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--border-glass);
+  border-radius: 8px;
+  background: var(--glass-subtle);
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  outline: none;
+  transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
+}
+.search-input.has-icon {
+  padding-left: 32px;
+}
+.search-input:focus {
+  border-color: var(--border-accent, var(--accent));
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
 /* 歌单列表单元格悬停 */
 .playlist-row:hover td {
   background: var(--bg-hover);

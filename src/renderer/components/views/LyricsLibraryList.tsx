@@ -1,4 +1,4 @@
-/**
+﻿/**
  * LyricsLibraryList - 全库歌词管理列表
  *
  * 在未播放（无当前歌曲）时于歌词页展示，让歌词页不再是空态：
@@ -19,6 +19,7 @@ import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useUIStore } from '@/stores/uiStore'
 import { lyricCandidatesFor } from '@/utils/inferLyricPath'
+import { matchSongQuery } from '@/utils/libraryFilter'
 import { formatDuration, err } from '@/utils/helpers'
 import { invalidateLyricText, loadLyricText } from '@/services/LyricCache'
 import { Icon } from '@/components/Icon'
@@ -98,15 +99,12 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
     return () => { cancelled = true }
   }, [songs])
 
-  // 排序 + 搜索 + 筛选
+  // 排序 + 搜索 + 筛选（搜索统一走 matchSongQuery：与播放页/音乐库同一匹配口径，
+  // 空词不过滤；旧数据无 searchKey 时内部 fallback 临时拼接，与入库口径一致）
   const songList = useMemo(() => {
     const all = Array.from(songs.values()).sort(compareSongsByTitle)
-    const q = query.trim().toLowerCase()
-    let list = q
-      ? all.filter((s) =>
-          s.title.toLowerCase().includes(q) ||
-          s.artist.toLowerCase().includes(q) ||
-          s.album.toLowerCase().includes(q))
+    let list = query.trim()
+      ? all.filter((s) => matchSongQuery(s, query))
       : all
     if (onlyMissing) {
       list = list.filter((s) => statusMap.get(s.id) !== 'has')
@@ -164,26 +162,15 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
         flexWrap: 'wrap',
       }}>
         <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
-          <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: 10, opacity: 0.5, pointerEvents: 'none' }} />
+          <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', opacity: 0.5, pointerEvents: 'none', color: 'var(--text-muted)' }} />
           <input
+            data-search-input
+            className="search-input has-icon"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索歌曲 / 歌手 / 专辑…"
             aria-label="搜索歌词"
-            style={{
-              width: '100%',
-              boxSizing: 'border-box',
-              paddingLeft: 32,
-              paddingRight: 10,
-              paddingTop: 7,
-              paddingBottom: 7,
-              background: 'var(--bg-input, var(--glass))',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 8,
-              color: 'var(--text-primary)',
-              fontSize: 'var(--fs-md)',
-              outline: 'none',
-            }}
+            style={{ width: '100%' }}
           />
         </div>
         <button

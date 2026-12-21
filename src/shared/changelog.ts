@@ -30,6 +30,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     improved: [
       '歌曲信息编辑后检索键（searchKey）自动重算，迷你窗口同歌元数据即时刷新（跨列表同步补全）',
       '品牌名称/图标变更后主进程广播 branding:changed，页面内标题栏等展示点被动即时刷新，无需手动重载',
+      '搜索与筛选结合：音乐库页新增搜索框（消费全局搜索词，与 8 维筛选 AND 结合），统一 matchSongQuery 匹配口径；Ctrl+K 改为聚焦当前页可见搜索框（不再仅限播放页，非播放页不再静默失效）',
     ],
     fixed: [],
   },

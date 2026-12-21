@@ -12,6 +12,7 @@ import { useState, useCallback, useRef, useEffect } from 'react'
 import type { Song, ReleasePlatform, CoverFileInfo } from '@/types'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { Icon, type IconName } from '@/components/Icon'
+import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { parseAudioHeader } from '@/parsers/Id3Parser'
 import { PluginManager } from '@/plugins/PluginManager'
@@ -529,15 +530,17 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
     }
   }
 
-  // Escape 关闭
+  // Escape 关闭（复用全局 useEscapeClose；handleSave 经 ref 始终取最新闭包）
+  useEscapeClose(onClose)
+
+  // Ctrl/Cmd + Enter 保存（保留在独立监听，依赖表单各字段）
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) handleSave()
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [title, artist, album, year, genre, cover, onClose])
+  }, [title, artist, album, year, genre, cover])
 
   const handleChangeCover = useCallback((path: string | null) => {
     setCover(path ?? undefined)

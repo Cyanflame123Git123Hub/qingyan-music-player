@@ -2,13 +2,13 @@
  * LibraryView - 音乐库视图
  */
 
-import React, { useRef, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import React, { useRef, useEffect, useLayoutEffect, useMemo, useState, useDeferredValue } from 'react'
 import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
-import { filterSongs, deriveFilterOptions, activeFilterCount } from '@/utils/libraryFilter'
+import { filterSongs, deriveFilterOptions, activeFilterCount, matchSongQuery } from '@/utils/libraryFilter'
 import type { LibraryFilter } from '@/utils/libraryFilter'
 import { formatDuration } from '@/utils/helpers'
 import { ROW_HEIGHT, OVERSCAN, computeVirtualWindow } from '@/utils/virtualScroll'
@@ -106,7 +106,18 @@ export function LibraryView() {
   const libraryFilter = useUIStore((s) => s.libraryFilter)
   const setLibraryFilter = useUIStore((s) => s.setLibraryFilter)
   const resetLibraryFilter = useUIStore((s) => s.resetLibraryFilter)
-  const visibleList = useMemo(() => filterSongs(songList, libraryFilter), [songList, libraryFilter])
+  // T-搜索优化：叠加全局搜索（uiStore.searchQuery），与筛选 AND 结合——
+  // 音乐库页首次拥有搜索能力，全局搜索词在音乐库页不再失效。
+  // useDeferredValue 把搜索词与输入解耦，keystroke 不触发全表重算（与播放页同口径）。
+  const searchQuery = useUIStore((s) => s.searchQuery)
+  const setSearchQuery = useUIStore((s) => s.setSearchQuery)
+  const deferredQuery = useDeferredValue(searchQuery)
+  const filteredList = useMemo(() => filterSongs(songList, libraryFilter), [songList, libraryFilter])
+  const visibleList = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase()
+    if (!q) return filteredList
+    return filteredList.filter((s) => matchSongQuery(s, q))
+  }, [filteredList, deferredQuery])
   const filterOptions = useMemo(() => deriveFilterOptions(songList), [songList])
 
   // ===== 虚拟滚动：只渲染可视区 ± OVERSCAN 行 =====
@@ -276,8 +287,9 @@ export function LibraryView() {
     )
   }
 
-  // T15：全库非空但筛选后无结果 → 提示「筛选无匹配」+ 一键清除筛选
+  // T15：全库非空但筛选/搜索后无结果 → 提示 + 一键清除（区分搜索与筛选来源）
   const filterActiveCount = activeFilterCount(libraryFilter)
+  const hasSearch = searchQuery.trim().length > 0
   const showNoFilterMatch = visibleList.length === 0
 
   if (showNoFilterMatch) {
@@ -285,17 +297,33 @@ export function LibraryView() {
       <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
         <div style={{ marginBottom: 16 }}><Icon name="SearchX" size="xl" /></div>
         <p style={{ fontSize: 'var(--fs-lg)' }}>没有符合条件的歌曲</p>
-        <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8, opacity: 0.6 }}>当前筛选 {filterActiveCount} 项，尝试放宽条件</p>
-        <button
-          onClick={() => resetLibraryFilter()}
-          style={{
-            marginTop: 16, padding: '6px 16px', fontSize: 'var(--fs-md)',
-            color: 'var(--text-primary)', background: 'var(--glass-subtle)',
-            border: '1px solid var(--border-accent)', borderRadius: 6, cursor: 'pointer',
-          }}
-        >
-          清除筛选
-        </button>
+        <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8, opacity: 0.6 }}>
+          {hasSearch ? `搜索「${searchQuery.trim()}」+ 筛选 ${filterActiveCount} 项无匹配` : `当前筛选 ${filterActiveCount} 项，尝试放宽条件`}
+        </p>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 16 }}>
+          {hasSearch && (
+            <button
+              onClick={() => setSearchQuery('')}
+              style={{
+                padding: '6px 16px', fontSize: 'var(--fs-md)',
+                color: 'var(--text-primary)', background: 'var(--glass-subtle)',
+                border: '1px solid var(--border-subtle)', borderRadius: 6, cursor: 'pointer',
+              }}
+            >
+              清除搜索
+            </button>
+          )}
+          <button
+            onClick={() => resetLibraryFilter()}
+            style={{
+              padding: '6px 16px', fontSize: 'var(--fs-md)',
+              color: 'var(--text-primary)', background: 'var(--glass-subtle)',
+              border: '1px solid var(--border-accent)', borderRadius: 6, cursor: 'pointer',
+            }}
+          >
+            清除筛选
+          </button>
+        </div>
       </div>
     )
   }
@@ -364,6 +392,21 @@ export function LibraryView() {
               ? `${visibleList.length} / ${songList.length} 首（已筛选 ${filterActiveCount} 项）`
               : `${songList.length} 首歌曲`}
           </span>
+          {/* T-搜索优化：音乐库搜索框（消费全局 uiStore.searchQuery，与筛选 AND 结合） */}
+          <div style={{ position: 'relative', flex: 1, minWidth: 140, maxWidth: 280 }}>
+            <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+            <input
+              type="text"
+              id="library-search-input"
+              data-search-input
+              className="search-input has-icon"
+              placeholder="搜索歌曲 / 歌手 / 专辑…"
+              aria-label="搜索音乐库"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              style={{ width: '100%' }}
+            />
+          </div>
           <div style={{ flex: 1 }} />
           <button
             onClick={handlePlayAll}

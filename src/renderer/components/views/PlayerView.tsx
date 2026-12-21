@@ -1,4 +1,4 @@
-/**
+﻿/**
  * PlayerView - 播放视图（完整实现）
  *
  * 功能：
@@ -15,6 +15,7 @@ import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { formatDuration } from '@/utils/helpers'
+import { matchSongQuery } from '@/utils/libraryFilter'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
 import { PlayerStatsPanel, readPlayerOverviewStats } from './PlayerStatsPanel'
 import { Icon } from '@/components/Icon'
@@ -85,16 +86,12 @@ export function PlayerView() {
   // 搜索过滤：useDeferredValue 将搜索词与输入解耦，每 keystroke 不再触发全表 O(n) filter 重渲染
   // React 自动调度：低优先级时跳过中间帧，仅最终稳定值触发过滤
   const deferredQuery = useDeferredValue(searchQuery)
-  // 过滤后的歌曲列表
+  // 过滤后的歌曲列表：统一走 matchSongQuery（单字段 searchKey 子串，O(n)；
+  // searchKey 入库时由 generateSearchKey 生成，旧数据无此字段时内部 fallback 临时拼接，
+  // 与播放/音乐库/歌词库同一匹配口径，避免逻辑漂移）
   const filteredSongs = useMemo(() => {
     if (!deferredQuery.trim()) return songs
-    const q = deferredQuery.toLowerCase()
-    // P1-2：优先走 searchKey（单字段 O(n)），避免对 3 字段各做一次 toLowerCase + includes（O(3n)）
-    // searchKey 在入库时由 generateSearchKey 生成（title/artist/album 小写拼接）；
-    // 旧数据无此字段时 fallback 临时计算
-    return songs.filter(
-      (s) => (s.searchKey ?? `${s.title} ${s.artist} ${s.album}`.toLowerCase()).includes(q)
-    )
+    return songs.filter((s) => matchSongQuery(s, deferredQuery))
   }, [songs, deferredQuery])
 
   // ===== 虚拟滚动：曲库上千时整表 map 会阻塞主线程数百毫秒 =====
@@ -148,24 +145,20 @@ export function PlayerView() {
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* 搜索栏（不压缩：任何窗口高度下始终完整可见） */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
-        <input
-          type="text"
-          id="search-input"
-          placeholder="搜索歌曲..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          style={{
-            flex: 1,
-            padding: '8px 12px',
-            borderRadius: 8,
-            border: '1px solid var(--border-glass)',
-            background: 'var(--glass-strong)',
-            color: 'var(--text-primary)',
-            fontSize: 'var(--fs-md)',
-            outline: 'none',
-          }}
-        />
-        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
+        <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+          <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+          <input
+            type="text"
+            id="search-input"
+            data-search-input
+            className="search-input has-icon"
+            placeholder="搜索歌曲..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{ width: '100%' }}
+          />
+        </div>
+        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
           {filteredSongs.length} 首
         </span>
       </div>

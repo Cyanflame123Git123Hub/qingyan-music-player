@@ -1,4 +1,4 @@
-/**
+﻿/**
  * App - 主应用根组件
  *
  * 架构分层：
@@ -89,10 +89,15 @@ export function App() {
       const tag = (document.activeElement?.tagName ?? '').toLowerCase()
       const isTyping = tag === 'input' || tag === 'textarea' || (document.activeElement as HTMLElement | null)?.isContentEditable
 
-      // Ctrl+K / Cmd+K 聚焦搜索框（始终响应，与焦点无关）
+      // Ctrl+K / Cmd+K 聚焦当前页可见的搜索框（始终响应，与焦点无关）。
+      // 各搜索框统一挂 data-search-input 标记：优先取当前在 DOM 且可见的框，
+      // 找不到再回落播放页 #search-input（兼容既有 E2E）。此前硬找 #search-input
+      // 导致切到非播放页时 Ctrl+K 静默失效。
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        const input = document.getElementById('search-input') as HTMLInputElement | null
+        const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('[data-search-input]'))
+        const visible = inputs.find((el) => el.offsetParent !== null)
+        const input = visible ?? (document.getElementById('search-input') as HTMLInputElement | null)
         if (input) {
           input.focus()
           input.select()

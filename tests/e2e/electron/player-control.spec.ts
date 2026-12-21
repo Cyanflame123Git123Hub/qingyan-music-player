@@ -403,4 +403,42 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
 
     expectNoPageError(pageErrors)
   })
+
+  // T-搜索优化：音乐库页拥有搜索框（消费全局 searchQuery）且与筛选 AND 结合；
+  // Ctrl+K 聚焦当前页可见的搜索框（不再静默失效）
+  test('音乐库：搜索与筛选 AND 结合，Ctrl+K 聚焦当前页搜索框', async ({
+    electronApp,
+    mainPage,
+  }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+
+    await clickNav(mainPage, '音乐库')
+    // ① 音乐库搜索框存在，可输入并过滤列表（全局搜索词在音乐库页生效）
+    const libSearch = mainPage.locator('#library-search-input')
+    await expect(libSearch).toBeVisible()
+
+    // 先选一个筛选维度（格式 wav），再叠加搜索词：结果应同时满足两者（AND 结合）
+    await mainPage.getByRole('button', { name: 'wav', exact: true }).click()
+    await mainPage.getByPlaceholder('搜索歌曲 / 歌手 / 专辑…').fill('e2e-song-a')
+    // 命中：e2e-song-a（wav）保留；其他同名搜索词但格式不符的歌曲被筛掉
+    await expect(mainPage.locator('tr').filter({ hasText: 'e2e-song-a' }).first()).toBeVisible()
+
+    // 搜索一个不存在的词 → 空结果提示 + 「清除搜索」入口（区分搜索/筛选来源）
+    await mainPage.getByPlaceholder('搜索歌曲 / 歌手 / 专辑…').fill('不存在的歌zzzz')
+    await expect(mainPage.getByRole('button', { name: '清除搜索' })).toBeVisible()
+    await mainPage.getByRole('button', { name: '清除搜索' }).click()
+    // 清除搜索后仅剩筛选结果（wav 歌曲），列表恢复非空
+    await expect(mainPage.locator('tr').filter({ hasText: 'e2e-song-a' }).first()).toBeVisible()
+
+    // ② Ctrl+K 聚焦当前页（音乐库）搜索框，而非静默失效或误聚焦播放页
+    await mainPage.keyboard.press('Control+k')
+    await expect(libSearch).toBeFocused()
+
+    // 复位筛选，避免影响其他用例
+    await mainPage.getByRole('button', { name: /清除/ }).click()
+
+    expectNoPageError(pageErrors)
+  })
 })

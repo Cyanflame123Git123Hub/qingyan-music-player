@@ -19,6 +19,7 @@ import type { ReactNode } from 'react'
 import { useDiaryStore, todayKey } from '@/stores/diaryStore'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
+import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { DiaryStatsPanel } from './DiaryStatsPanel'
 import type { DiaryPost, DailyDiaryEntry } from '@/types'
 
@@ -150,16 +151,9 @@ function PublishConfirmModal({ content, mood, publishing, onConfirm, onClose }: 
     setTimeout(onClose, 160)
   }
 
-  // ESC 快速关闭（发布中不响应，防误关丢状态）
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') requestClose()
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  // requestClose 闭包随渲染变化，但仅用到 publishing/closing 与 onClose（稳定 props）
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [publishing, closing, onClose])
+  // ESC 快速关闭（发布中不响应，防误关丢状态）—— requestClose 已含 publishing/closing 守卫，
+  // 经 useEscapeClose 的 ref 始终取最新闭包，无需再挂监听与依赖数组
+  useEscapeClose(requestClose)
 
   return (
     <>
