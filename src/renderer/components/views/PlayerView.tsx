@@ -143,26 +143,6 @@ export function PlayerView() {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* 搜索栏（不压缩：任何窗口高度下始终完整可见） */}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
-        <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
-          <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
-          <input
-            type="text"
-            id="search-input"
-            data-search-input
-            className="search-input has-icon"
-            placeholder="搜索歌曲..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{ width: '100%' }}
-          />
-        </div>
-        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
-          {filteredSongs.length} 首
-        </span>
-      </div>
-
       {/* 歌曲相关数据速览（T1：从日记页迁移） */}
       <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
         <div style={{ flex: 1, minWidth: 0, padding: '8px 12px', background: 'var(--glass-base)', border: '1px solid var(--border-glass)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -209,6 +189,27 @@ export function PlayerView() {
       {/* 双栏主区（T-布局优化）：左侧歌曲列表占主宽，右侧 7 天统计窄栏；
           统计不再压在列表上方，列表不再被遮挡；矮窗时右栏内部滚动、左栏保持主高度 */}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 16 }}>
+      {/* 左栏：搜索框固定在列表上方（不随列表滚动），列表本体独立滚动 */}
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* 搜索栏（左栏列表上方，不压缩：任何窗口高度下始终完整可见） */}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+        <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+          <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+          <input
+            type="text"
+            id="search-input"
+            data-search-input
+            className="search-input has-icon"
+            placeholder="搜索歌曲..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{ width: '100%' }}
+          />
+        </div>
+        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
+          {filteredSongs.length} 首
+        </span>
+      </div>
       {/* 歌曲列表（左）：虚拟滚动；flex:1 占主宽。底部避让已由 Shell 的 main padding-bottom 统一承担 */}
       <div
         ref={scrollRef}
@@ -312,6 +313,7 @@ export function PlayerView() {
             </tbody>
           </table>
         )}
+      </div>
       </div>
 
       {/* 右栏：7 天统计（纵向双卡：最近 7 天播放 / 播放次数 7 天累计）；窄视口自动隐藏右栏

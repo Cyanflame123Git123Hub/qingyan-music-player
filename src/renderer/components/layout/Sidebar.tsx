@@ -50,9 +50,9 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
     <aside
       className="sidebar"
       style={{
-        // 折叠 104px＝刚好完整显示「迷你播放器」（全栏最长标签，以此为最小宽基准，不截断）；
+        // 折叠 116px＝完整显示「迷你播放器」（全栏最长标签，5 字 + 图标 + 间距，留 12px 余量防省略）；
         // 展开 200px（较原 240 收窄）
-        width: collapsed ? '104px' : '200px',
+        width: collapsed ? '116px' : '200px',
         background: 'var(--glass-panel)',
         backdropFilter: 'blur(var(--blur-md))',
         WebkitBackdropFilter: 'blur(var(--blur-md))',

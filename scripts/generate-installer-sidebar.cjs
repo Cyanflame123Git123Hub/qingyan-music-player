@@ -22,11 +22,14 @@ const { createCanvas } = require('canvas')
 function encodeBmp(width, height, rgba) {
   const rowBytes = Math.ceil((width * 3) / 4) * 4
   const pixelDataLen = rowBytes * height
-  const fileSize = 14 + 40 + 108 + 0 + pixelDataLen // BITMAPFILE + DIB header(40) + 调色板(108 保留) + 像素
+  // BITMAPFILEHEADER(14) + BITMAPINFOHEADER(40) + 像素数据（24-bit 无需调色板）
+  const fileSize = 54 + pixelDataLen
   const buf = Buffer.alloc(fileSize)
 
   // BITMAPFILEHEADER (14 bytes)
-  buf.writeUInt16LE(0x424d, 0) // 'BM'
+  // 注意：必须按 ASCII 写入 'BM'；writeUInt16LE(0x424d) 会写成 4D 42（'MB'），
+  // GDI+/NSIS 均无法解析，导致安装向导品牌侧栏不生效。
+  buf.write('BM', 0, 'ascii')
   buf.writeUInt32LE(fileSize, 2)
   buf.writeUInt16LE(0, 6)
   buf.writeUInt16LE(0, 8)
@@ -133,6 +136,17 @@ function drawSidebar(ctx, { uninst = false } = {}) {
   ctx.fillText(uninst ? '移除应用' : '聆听每一天', W / 2, H - 22)
 }
 
+/** 构建期自检：文件头必须为 'BM'，尺寸/位深符合 NSIS MUI 侧栏要求，避免坏位图静默进包 */
+function assertBmp(buf, name) {
+  const magic = buf.subarray(0, 2).toString('ascii')
+  const w = buf.readInt32LE(18)
+  const h = buf.readInt32LE(22)
+  const bpp = buf.readUInt16LE(28)
+  if (magic !== 'BM' || w !== W || h !== H || bpp !== 24) {
+    throw new Error(`${name} 自检失败：magic=${JSON.stringify(magic)} size=${w}x${h} bpp=${bpp}`)
+  }
+}
+
 function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true })
   const targets = [
@@ -147,7 +161,8 @@ function main() {
     const bmp = encodeBmp(W, H, data)
     const out = path.join(OUT_DIR, t.file)
     fs.writeFileSync(out, bmp)
-    console.log(`✓ ${t.label} → ${path.relative(path.join(__dirname, '..'), out)} (${(bmp.length / 1024).toFixed(1)} KB, ${W}×${H} 24-bit BMP)`)
+    assertBmp(fs.readFileSync(out), t.file)
+    console.log(`✓ ${t.label} → ${path.relative(path.join(__dirname, '..'), out)} (${(bmp.length / 1024).toFixed(1)} KB, ${W}×${H} 24-bit BMP，自检通过)`)
   }
 }
 

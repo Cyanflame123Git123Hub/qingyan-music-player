@@ -221,7 +221,7 @@ export function LyricsView() {
         exists = entry?.exists === true
         empty = exists && entry?.size === 0
       } catch {
-        exists = false
+        // 探测失败视为不存在（exists 保持 false），不重复赋值
       }
       if (exists && !empty) {
         const text = await loadLyricText(p)
@@ -400,15 +400,18 @@ export function LyricsView() {
               <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
                 {duration > 0 ? formatDuration(duration) : '-:--'}
               </div>
-              {/* T25：生成歌词金句分享卡片（有歌词时可点） */}
-              {currentSong && lines.length > 0 && (
+              {/* T25：生成歌词金句分享卡片（入口常驻，无歌词时禁用，避免功能“看不见”） */}
+              {currentSong && (
                 <button
                   onClick={() => setCardOpen(true)}
-                  title="生成歌词金句分享卡片"
+                  disabled={lines.length === 0}
+                  title={lines.length === 0 ? '暂无歌词，无法生成金句卡片' : '生成歌词金句分享卡片'}
                   aria-label="生成歌词卡片"
                   style={{
                     display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0,
-                    padding: '5px 12px', borderRadius: 8, cursor: 'pointer',
+                    padding: '5px 12px', borderRadius: 8,
+                    cursor: lines.length === 0 ? 'not-allowed' : 'pointer',
+                    opacity: lines.length === 0 ? 0.45 : 1,
                     border: '1px solid var(--border-accent, var(--border-subtle))',
                     background: 'var(--glass-base, transparent)',
                     color: 'var(--accent)', fontSize: 'var(--fs-xs)', fontWeight: 500,

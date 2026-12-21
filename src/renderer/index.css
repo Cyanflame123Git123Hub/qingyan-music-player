@@ -74,7 +74,7 @@
 
   /* ── 布局 ── */
   --sidebar-width: 200px;
-  --sidebar-collapsed: 104px;
+  --sidebar-collapsed: 116px;
   --player-bar-height: 90px;
   --titlebar-height: 38px;
 
@@ -549,9 +549,9 @@ table tbody tr:hover {
   .player-bar-card { max-width: 100% !important; }
 }
 
-/* 侧边栏在小屏下宽度收缩（与折叠宽 104 一致；保持图标+文字同显示，不隐藏文字） */
+/* 侧边栏在小屏下宽度收缩（与折叠宽 116 一致；保持图标+文字同显示，不隐藏文字） */
 @media (max-width: 768px) { /* ≤ --bp-md */
-  .sidebar { width: 104px !important; }
+  .sidebar { width: 116px !important; }
 }
 
 /* ── 歌词视图 / 歌曲详情面板高度响应式（inline style 优先级高，覆盖需 !important） ── */
