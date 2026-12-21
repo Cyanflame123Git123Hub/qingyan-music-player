@@ -115,6 +115,8 @@ export interface AppSettings {
   baseFontSize: number
   /** 减少动态效果：关闭界面动画、律动与轮播（默认跟随系统 prefers-reduced-motion，可在设置中手动切换） */
   reduceMotion: boolean
+  /** 启动时显示欢迎页（欢迎页勾选「不再显示」或设置页关闭后为 false，启动直接进入应用） */
+  showWelcome: boolean
 }
 
 /**
@@ -167,6 +169,8 @@ export interface ElectronAPI {
   readLyricFile: (filePath: string) => Promise<string | null>
   /** 写入歌词文件（编辑保存 / 手动关联后落盘）。越权 / 超大载荷 / 写失败均返回 false */
   writeLyricFile: (filePath: string, text: string) => Promise<boolean>
+  /** 保存渲染层生成的 PNG 歌词分享卡片（dataURL）到用户选定路径；取消/主进程拒绝返回 null（T25） */
+  saveLyricCard: (pngDataUrl: string) => Promise<string | null>
   /**
    * 监听文件系统变更（chokidar 主进程监控广播）。
    * 载荷为去抖聚合后的事件：added=新增音频文件、removed=删除的文件/目录、changed=内容变更。
@@ -243,6 +247,13 @@ export interface ElectronAPI {
   setBranding: (patch: { appName?: string | null; iconPath?: string | null }) => Promise<{ appName?: string; iconPath?: string; error?: string }>
   /** 清除全部自定义，名称/图标/快捷方式回落默认 */
   resetBranding: () => Promise<{ appName?: string; iconPath?: string }>
+  /**
+   * 订阅品牌变更广播（T19 被动刷新）：主进程 branding:set/reset/启动应用后广播，
+   * 页面内展示点（Titlebar 应用名等）据此即时跟随，无需手动重载。
+   * @param callback 接收当前生效应用名（自定义优先，回落默认「青焰音乐日记」）
+   * @returns 取消订阅函数
+   */
+  onBrandingChanged: (callback: (appName: string) => void) => () => void
 
   // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
   /** 打开外链（系统浏览器）。仅放行 http/https；非法 URL / 协议返回 false */

@@ -1,15 +1,29 @@
 /**
  * HomePage - 启动欢迎页
+ *
+ * T9：新增「不再显示」勾选（写入 settingsStore.showWelcome，下次启动直接进入应用）；
+ * 设置页「通用」区亦可开关（showWelcome=false 时 main.tsx 跳过本页）。
  * 统一使用 SVG 图标替代 Unicode emoji。
  */
 
+import { useState } from 'react'
 import { Icon, type IconName } from '@/components/Icon'
+import { useSettingsStore } from '@/stores/settingsStore'
 
 interface HomePageProps {
   onStart?: () => void
 }
 
 export function HomePage({ onStart }: HomePageProps) {
+  const setShowWelcome = useSettingsStore((s) => s.updateSetting)
+  const [skipNextTime, setSkipNextTime] = useState(false)
+
+  const handleStart = () => {
+    // 勾选「不再显示」时持久化关闭欢迎页（后续启动 main.tsx 直接进应用）
+    if (skipNextTime) setShowWelcome('showWelcome', false)
+    onStart?.()
+  }
+
   return (
     <div className="animate-fade-in" style={{
       minHeight: '100vh',
@@ -79,7 +93,7 @@ export function HomePage({ onStart }: HomePageProps) {
 
       {/* CTA 按钮 */}
       <button
-        onClick={onStart}
+        onClick={handleStart}
         style={{
           marginTop: '2.5rem',
           padding: '1rem 3rem',
@@ -108,6 +122,26 @@ export function HomePage({ onStart }: HomePageProps) {
         <Icon name="Play" size="sm" />
         开始使用
       </button>
+
+      {/* T9：勾选后下次启动跳过欢迎页 */}
+      <label style={{
+        marginTop: '1rem',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '6px',
+        color: 'var(--text-muted)',
+        fontSize: 'var(--fs-sm)',
+        cursor: 'pointer',
+        userSelect: 'none',
+      }}>
+        <input
+          type="checkbox"
+          checked={skipNextTime}
+          onChange={(e) => setSkipNextTime(e.target.checked)}
+          style={{ width: 14, height: 14, accentColor: 'var(--accent)' }}
+        />
+        不再显示此页（可在「设置 → 通用」中恢复）
+      </label>
     </div>
   )
 }

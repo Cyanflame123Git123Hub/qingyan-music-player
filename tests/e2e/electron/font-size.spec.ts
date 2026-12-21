@@ -2,7 +2,7 @@
  * 字体大小自定义 E2E
  *
  * 验证链路（真实渲染层 + localStorage 持久化）：
- * 1. 设置页滑块调节 → --font-scale 实时写入 html（无刷新预览），正文计算字号同步缩放
+ * 1. 个性主题页滑块调节 → --font-scale 实时写入 html（无刷新预览），正文计算字号同步缩放
  * 2. 步长按钮 ±2px 与上下边界钳位（到边界后按钮禁用）
  * 3. 重置按钮恢复基准 13px（scale=1）
  * 4. 持久化记忆：reload 后自动恢复上次字号（--font-scale 不变）
@@ -33,7 +33,7 @@ test.describe('字体大小自定义', () => {
   test('滑块实时生效 → 步长边界钳位 → 持久化恢复 → 重置基准', async ({ mainPage }) => {
     const { pageErrors } = attachErrorCollectors(mainPage)
     await enterApp(mainPage)
-    await clickNav(mainPage, '设置')
+    await clickNav(mainPage, '个性主题')
 
     // 基准态：默认 13px → scale 1.0000
     await expect(mainPage.locator('input[aria-label="字体大小"]')).toHaveValue('13')
@@ -73,7 +73,7 @@ test.describe('字体大小自定义', () => {
       .toBe((18 / 13).toFixed(4))
 
     // ── 重置：恢复基准 13px ──
-    await clickNav(mainPage, '设置')
+    await clickNav(mainPage, '个性主题')
     await mainPage.getByRole('button', { name: /恢复默认 13px|重置/ }).click()
     await expect(mainPage.locator('input[aria-label="字体大小"]')).toHaveValue('13')
     await expect.poll(() => readFontScale(mainPage)).toBe('1.0000')

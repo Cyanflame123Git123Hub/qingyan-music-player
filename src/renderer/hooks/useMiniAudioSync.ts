@@ -47,6 +47,11 @@ export function useMiniAudioSync(isPlaying: boolean, duration: number): void {
         // 避免 store.play() 在迷你窗口内重复播放同一首歌（与主窗口形成双重声音）
         store.setSong({ ...song, path: '' })
         store.onTimeUpdate(0, 0)
+      } else if (song && store.currentSong && (song.updatedAt ?? 0) !== (store.currentSong.updatedAt ?? 0)) {
+        // T23：同歌被编辑元数据（改标题/艺术家等，主窗口 currentSong 已刷新）——
+        // id 相同不会触发上面的切歌分支，须按 updatedAt 变化单独刷新，否则迷你窗口残留旧标题。
+        // 仅刷新元数据，进度/播放态保持不变（不调 onTimeUpdate，避免进度回跳）。
+        store.setSong({ ...store.currentSong, ...song, path: '' })
       }
       // 音量/静音同样以主窗口为准
       if (curVol !== store.volume || curMuted !== store.isMuted) {

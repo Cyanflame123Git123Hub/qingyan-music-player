@@ -13,6 +13,7 @@ import type { Song, ReleasePlatform, CoverFileInfo } from '@/types'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { Icon, type IconName } from '@/components/Icon'
 import { resolveCoverUrl } from '@/utils/coverUrl'
+import { parseAudioHeader } from '@/parsers/Id3Parser'
 import { PluginManager } from '@/plugins/PluginManager'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 
@@ -449,6 +450,33 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
   const [album, setAlbum] = useState(song.album)
   const [year, setYear] = useState<number | undefined>(song.year)
   const [genre, setGenre] = useState<string | undefined>(song.genre)
+  // T22：流派自动分析（读取文件头 ID3 TCON / FLAC GENRE 标签回填）
+  const [genreAnalyzing, setGenreAnalyzing] = useState(false)
+  const [genreMsg, setGenreMsg] = useState<string | null>(null)
+  const handleAnalyzeGenre = useCallback(async () => {
+    setGenreAnalyzing(true)
+    setGenreMsg(null)
+    try {
+      // 与 MusicLibrary.enrichSong 同口径：读前 16KB 头部解析标签
+      const header = await window.electronAPI?.readAudioHeader(song.path, 16384)
+      if (!header) {
+        setGenreMsg('无法读取文件头（文件不可读或格式不支持）')
+        return
+      }
+      const meta = parseAudioHeader(new Uint8Array(header), song.path)
+      const g = typeof meta.genre === 'string' ? meta.genre.trim() : ''
+      if (g) {
+        setGenre(g)
+        setGenreMsg(`已从标签读取：${g}`)
+      } else {
+        setGenreMsg('标签中未找到流派（TCON/GENRE）')
+      }
+    } catch {
+      setGenreMsg('流派分析失败')
+    } finally {
+      setGenreAnalyzing(false)
+    }
+  }, [song.path])
   const [cover, setCover] = useState<string | undefined>(song.cover)
   // 发行信息（多平台 + 链接 + 发行公司）
   const [releaseDate, setReleaseDate] = useState<number | undefined>(song.releaseDate)
@@ -629,8 +657,41 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
               <div style={{ flex: '1 1 120px', minWidth: 0 }}>
                 <Field label="发行年份" value={year} onChange={(v) => setYear(v ? Number(v) : undefined)} error={errors.year} type="number" placeholder="如：2024" maxLength={4} />
               </div>
-              <div style={{ flex: '1 1 120px', minWidth: 0 }}>
+              <div style={{ flex: '1 1 160px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <Field label="流派" value={genre} onChange={setGenre} error={errors.genre} maxLength={MAX_FIELD_LEN.genre} placeholder="如：流行" />
+                {/* T22：自动分析流派（读 ID3 TCON / FLAC GENRE 标签回填） */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    onClick={() => void handleAnalyzeGenre()}
+                    disabled={genreAnalyzing}
+                    aria-label="自动分析流派"
+                    title="从文件标签读取流派（ID3 TCON / FLAC GENRE）"
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 4,
+                      padding: '3px 10px', borderRadius: 6,
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--glass-subtle)',
+                      color: genreAnalyzing ? 'var(--text-muted)' : 'var(--text-secondary)',
+                      cursor: genreAnalyzing ? 'wait' : 'pointer',
+                      fontSize: 'var(--fs-xs)',
+                      transition: 'color var(--transition-fast), background var(--transition-fast)',
+                    }}
+                    onMouseEnter={(e) => { if (!genreAnalyzing) { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--glass-hover)' } }}
+                    onMouseLeave={(e) => { if (!genreAnalyzing) { e.currentTarget.style.color = 'var(--text-secondary)'; e.currentTarget.style.background = 'var(--glass-subtle)' } }}
+                  >
+                    <Icon name={genreAnalyzing ? 'Loader' : 'Wand2'} size="xs" />
+                    {genreAnalyzing ? '分析中…' : '自动分析'}
+                  </button>
+                  {genreMsg && (
+                    <span style={{
+                      fontSize: 'var(--fs-xs)',
+                      color: genreMsg.startsWith('已') ? 'var(--accent)' : 'var(--text-muted)',
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }} title={genreMsg}>
+                      {genreMsg}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 

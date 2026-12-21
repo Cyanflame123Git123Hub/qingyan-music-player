@@ -24,6 +24,8 @@ const NAV_ITEMS = [
 ] as const
 
 const TOOL_ITEMS = [
+  { key: 'theme' as const, label: '个性主题', icon: 'Palette' },
+  { key: 'about' as const, label: '关于', icon: 'Info' },
   { key: 'settings' as const, label: '设置', icon: 'Settings' },
 ] as const
 
@@ -48,7 +50,9 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
     <aside
       className="sidebar"
       style={{
-        width: collapsed ? '64px' : '240px',
+        // 折叠 104px＝刚好完整显示「迷你播放器」（全栏最长标签，以此为最小宽基准，不截断）；
+        // 展开 200px（较原 240 收窄）
+        width: collapsed ? '104px' : '200px',
         background: 'var(--glass-panel)',
         backdropFilter: 'blur(var(--blur-md))',
         WebkitBackdropFilter: 'blur(var(--blur-md))',
@@ -60,51 +64,61 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
         overflow: 'hidden',
       }}
     >
-      {/* 折叠按钮 */}
-      <button
-        onClick={toggleSidebar}
-        title={collapsed ? '展开' : '收起'}
-        aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-        style={{
-          height: '40px',
-          border: 'none',
-          background: 'transparent',
-          color: 'var(--text-secondary)',
-          cursor: 'pointer',
-          paddingLeft: collapsed ? '0' : '12px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: collapsed ? 'center' : 'flex-start',
-          outline: 'none',
-          transition: 'color var(--transition-fast)',
-          flexShrink: 0,
-        }}
-        onFocus={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)' }}
-        onBlur={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-secondary)' }}
-        onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)' }}
-        onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-secondary)' }}
-      >
-        <Icon name="ChevronLeft" size="sm" />
-      </button>
+      {/* T8：顶部行——"导航"标签居左，折叠按钮居右 */}
+      <div style={{
+        height: 40,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: collapsed ? '0 6px' : '0 12px',
+        flexShrink: 0,
+      }}>
+        <span style={{
+          fontSize: 'var(--fs-xs)',
+          letterSpacing: '0.08em',
+          textTransform: 'uppercase',
+          color: 'var(--text-muted)',
+          userSelect: 'none',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}>导航</span>
+        <button
+          onClick={toggleSidebar}
+          title={collapsed ? '展开' : '收起'}
+          aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: 28,
+            height: 28,
+            border: 'none',
+            background: 'transparent',
+            color: 'var(--text-secondary)',
+            cursor: 'pointer',
+            borderRadius: 6,
+            outline: 'none',
+            flexShrink: 0,
+            transition: 'color var(--transition-fast), background var(--transition-fast)',
+          }}
+          onFocus={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)'; (e.currentTarget as HTMLButtonElement).style.background = 'var(--bg-hover)' }}
+          onBlur={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-secondary)'; (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
+          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)'; (e.currentTarget as HTMLButtonElement).style.background = 'var(--bg-hover)' }}
+          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-secondary)'; (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
+        >
+          <Icon name={collapsed ? 'ChevronRight' : 'ChevronLeft'} size="sm" />
+        </button>
+      </div>
 
-      {/* 导航项 */}
+      {/* 导航项（T8：折叠态图标+文字同显示） */}
       <nav style={{ flex: 1, padding: '4px 0', display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
-        {!collapsed && (
-          <span style={{
-            padding: '8px 16px 4px',
-            fontSize: 'var(--fs-xs)',
-            letterSpacing: '0.08em',
-            textTransform: 'uppercase',
-            color: 'var(--text-muted)',
-            userSelect: 'none',
-          }}>导航</span>
-        )}
         {[...NAV_ITEMS, ...TOOL_ITEMS].map((item, i) => {
           const isActive = activeView === item.key
-          const showDivider = !collapsed && i === NAV_ITEMS.length
+          const showDivider = i === NAV_ITEMS.length
           return (
             <div key={item.key} style={{ display: 'contents' }}>
-              {showDivider && <div style={{ height: 1, background: 'var(--border-subtle)', margin: '6px 12px' }} />}
+              {showDivider && <div style={{ height: 1, background: 'var(--border-subtle)', margin: collapsed ? '6px 8px' : '6px 12px' }} />}
               <button
                 onClick={() => onNavigate(item.key)}
                 title={collapsed ? item.label : undefined}
@@ -114,18 +128,19 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
                   position: 'relative',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '12px',
+                  gap: collapsed ? '8px' : '12px',
                   width: '100%',
-                  padding: collapsed ? '10px 0' : '10px 16px',
-                  justifyContent: collapsed ? 'center' : 'flex-start',
+                  padding: collapsed ? '10px 8px' : '10px 16px',
+                  justifyContent: 'flex-start',
                   border: 'none',
                   background: isActive ? 'var(--accent-light)' : 'transparent',
                   color: isActive ? 'var(--accent)' : 'var(--text-secondary)',
                   cursor: 'pointer',
-                  fontSize: 'var(--fs-body)',
+                  // 展开字号升一档（fs-body→fs-lg）；折叠降一档但不缩到 11px（fs-xs→fs-sm）
+                  fontSize: collapsed ? 'var(--fs-sm)' : 'var(--fs-lg)',
                   transition: 'background var(--transition-fast), color var(--transition-fast)',
                   outline: 'none',
-                  borderRadius: collapsed ? '0' : '0 8px 8px 0',
+                  borderRadius: collapsed ? '6px' : '0 8px 8px 0',
                 }}
                 onFocus={(e) => {
                   if (!isActive) (e.currentTarget as HTMLButtonElement).style.background = 'var(--bg-hover)'
@@ -140,7 +155,7 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
                   if (!isActive) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'
                 }}
               >
-                {/* 激活态左侧 3px accent 指示条 */}
+                {/* 激活态左侧 3px accent 指示条（展开态显示） */}
                 {isActive && !collapsed && (
                   <span style={{
                     position: 'absolute',
@@ -157,16 +172,24 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
                 <span style={{ flexShrink: 0 }}>
                   <Icon name={item.icon as IconName} size="sm" active={isActive} />
                 </span>
-                {!collapsed && <span>{item.label}</span>}
+                {/* T8：折叠态也显示文字（小号字体 + 截断） */}
+                <span style={{
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  minWidth: 0,
+                }}>{item.label}</span>
               </button>
             </div>
           )
         })}
       </nav>
 
-      {/* 底部：迷你窗口按钮 */}
-      <div style={{ padding: '4px 8px 8px' }}>
-        <div style={{ borderTop: '1px solid var(--border-subtle)', margin: '0 4px 8px' }} />
+      {/* 底部：迷你窗口按钮（T8：折叠态也显示文字）。容器水平 padding 取 0，
+          与上方导航容器（nav padding:'4px 0'）一致——使迷你按钮全宽对齐导航项，
+          文字可用宽度与导航项相同（否则多出的 6/8px 内缩会让 5 字「迷你播放器」被截断） */}
+      <div style={{ padding: '4px 0 8px' }}>
+        <div style={{ borderTop: '1px solid var(--border-subtle)', margin: collapsed ? '0 2px 8px' : '0 4px 8px' }} />
         <button
           onClick={handleMiniToggle}
           title="迷你播放器"
@@ -176,15 +199,16 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
             width: '100%',
             display: 'flex',
             alignItems: 'center',
-            gap: '12px',
-            padding: collapsed ? '10px 0' : '10px 16px',
-            justifyContent: collapsed ? 'center' : 'flex-start',
+            gap: collapsed ? '8px' : '12px',
+            padding: collapsed ? '10px 8px' : '10px 16px',
+            justifyContent: 'flex-start',
             border: 'none',
             background: miniWindowVisible ? 'var(--accent-light)' : 'transparent',
             color: miniWindowVisible ? 'var(--accent)' : 'var(--text-secondary)',
             cursor: 'pointer',
-            fontSize: 'var(--fs-body)',
-            borderRadius: collapsed ? '0' : '0 8px 8px 0',
+            // 与导航项一致：展开 fs-lg / 折叠 fs-sm
+            fontSize: collapsed ? 'var(--fs-sm)' : 'var(--fs-lg)',
+            borderRadius: collapsed ? '6px' : '0 8px 8px 0',
             transition: 'background var(--transition-fast), color var(--transition-fast)',
             outline: 'none',
           }}
@@ -204,7 +228,7 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
           <span style={{ flexShrink: 0 }}>
             <Icon name="Monitor" size="sm" active={miniWindowVisible} />
           </span>
-          {!collapsed && <span>迷你播放器</span>}
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>迷你播放器</span>
         </button>
       </div>
     </aside>

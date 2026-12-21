@@ -371,4 +371,36 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
 
     expectNoPageError(pageErrors)
   })
+
+  // T-双栏同步回归：播放页左「歌曲列表」右「7 天统计」并存，编辑歌曲信息后
+  // 7 天卡片标题经 libByPath 即时同步（原缺陷：7 天标题取自播放快照、不随编辑更新）
+  test('播放页双栏：7 天统计与歌曲列表并存，编辑歌曲信息后 7 天标题即时同步', async ({
+    electronApp,
+    mainPage,
+  }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+
+    // ① 双栏并存（弱几何）：最近 7 天统计卡片出现且含刚播放的 e2e-song-a（起播即写入 dailyRecords）
+    await clickNav(mainPage, '播放')
+    await expect(mainPage.getByText('最近 7 天播放').first()).toBeVisible()
+    await expect(mainPage.getByRole('button', { name: '播放 e2e-song-a' }).first()).toBeVisible()
+
+    // ② 编辑歌曲信息：音乐库 → 该行「编辑元数据」→ 改标题 → 保存（等「保存成功」，不落在自动关闭窗口内断言）
+    await clickNav(mainPage, '音乐库')
+    const rowA = mainPage.locator('tr').filter({ hasText: 'e2e-song-a' })
+    await expect(rowA.first()).toBeVisible({ timeout: 10000 })
+    await rowA.first().getByRole('button', { name: '编辑元数据' }).click()
+    await mainPage.getByPlaceholder('歌曲标题').fill('E2E-已改名')
+    await mainPage.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(mainPage.getByText('保存成功')).toBeVisible()
+
+    // ③ 回播放页：7 天卡片中该曲行标题即时变为「E2E-已改名」（未重载、经 libByPath 回查同步）
+    await clickNav(mainPage, '播放')
+    await expect(mainPage.getByRole('button', { name: '播放 E2E-已改名' }).first()).toBeVisible()
+
+    expectNoPageError(pageErrors)
+  })
 })

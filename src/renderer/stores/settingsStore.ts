@@ -45,6 +45,7 @@ const defaultSettings: AppSettings = {
   autoBackupIntervalDays: 7,
   baseFontSize: 13,
   reduceMotion: getSystemReduceMotion(),
+  showWelcome: true,
 }
 
 export const useSettingsStore = create<SettingsStore>()(
@@ -87,6 +88,7 @@ export const useSettingsStore = create<SettingsStore>()(
         autoBackupIntervalDays: s.autoBackupIntervalDays,
         baseFontSize: s.baseFontSize,
         reduceMotion: s.reduceMotion,
+        showWelcome: s.showWelcome,
       }),
       // 旧持久化数据缺少 autoBackup*/baseFontSize 字段：rehydrate 时补齐默认值，避免 undefined 污染
       merge: (persisted, current) => {
@@ -107,6 +109,8 @@ export const useSettingsStore = create<SettingsStore>()(
           autoBackupIntervalDays: typeof saved.autoBackupIntervalDays === 'number' ? saved.autoBackupIntervalDays : current.autoBackupIntervalDays,
           // 旧数据无该字段时保留 current（= 本次启动读取到的系统偏好）
           reduceMotion: typeof saved.reduceMotion === 'boolean' ? saved.reduceMotion : current.reduceMotion,
+          // 旧数据无 showWelcome 时保留默认 true（旧版本无此开关，行为不变）
+          showWelcome: typeof saved.showWelcome === 'boolean' ? saved.showWelcome : current.showWelcome,
           // 字号钳位 10-20 并取整：手改 localStorage / 旧版本数据的非法值一律收敛到合法区间
           baseFontSize: clampFontSize(saved.baseFontSize),
         }

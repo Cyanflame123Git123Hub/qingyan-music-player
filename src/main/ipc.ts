@@ -837,6 +837,31 @@ export function registerIPCHandlers(): void {
     }
   })
 
+  // ===== 歌词金句分享卡片导出（T25）=====
+  // 渲染层把金句卡片画到离屏 canvas 后转成 PNG dataURL，主进程弹保存对话框落盘。
+  // dataURL 格式校验（必须 image/png，防把任意 base64 写盘）；大小上限 20MB（卡片实际远小于此）。
+  const CARD_MAX_BYTES = 20 * 1024 * 1024
+  ipcMain.handle('card:save', async (_event, pngDataUrl: unknown) => {
+    if (typeof pngDataUrl !== 'string' || !pngDataUrl.startsWith('data:image/png;base64,')) return null
+    const b64 = pngDataUrl.slice('data:image/png;base64,'.length)
+    if (b64.length > CARD_MAX_BYTES) return null
+    const buf = Buffer.from(b64, 'base64')
+    const today = new Date().toISOString().slice(0, 10)
+    const result = await dialog.showSaveDialog(state.mainWindow!, {
+      title: '保存歌词分享卡片',
+      defaultPath: `lyric-card-${today}.png`,
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+    })
+    if (result.canceled || !result.filePath) return null
+    try {
+      await fsPromises.writeFile(result.filePath, buf)
+      return result.filePath
+    } catch (e) {
+      err(`[Main] card:save 写入失败: ${String(e)}`)
+      return null
+    }
+  })
+
   // ===== 统一数据备份 =====
   // 渲染层 DataBackup.buildBackup 产出全量备份（曲库/歌单/设置/UI/音频/队列/日记），
   // 主进程负责落盘：导出走保存对话框（用户选位置），自动备份写 userData/backups/ 保留最近 10 份。
@@ -911,10 +936,27 @@ export function registerIPCHandlers(): void {
     }
   })
   // ===== 主进程广播处理器 =====
-  // S-02: 通道白名单，防止渲染进程通过 main:broadcast 向任意通道发送数据
+  // S-02: 通道白名单 + P1-3 发送端来源校验（双防线）
+  // 白名单：通道名仅允许已知广播频道，防止渲染进程借此向任意通道发数据
+  // 来源校验：仅接受来自已知窗口（主 / 迷你 / 桌面背景）webContents 的广播，
+  // 一旦渲染层被注入恶意脚本，其伪造的广播也会因 sender 不在白名单而被拒绝
   // 注意：preload 侧使用 ipcRenderer.send，此处必须用 ipcMain.on 接收（handle 无法接收 send）
   const ALLOWED_BROADCAST_CHANNELS = new Set(['audio-state:update', 'desktop-background:visible'])
-  ipcMain.on('main:broadcast', (_event, channel: string, data?: unknown) => {
+  const knownSenderIds = (): Set<number> => {
+    const ids = new Set<number>()
+    for (const win of [state.mainWindow, state.miniWindow, state.desktopBackgroundWindow]) {
+      if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+        ids.add(win.webContents.id)
+      }
+    }
+    return ids
+  }
+  ipcMain.on('main:broadcast', (event, channel: string, data?: unknown) => {
+    // P1-3：发送端身份校验（纵深防御）——非已知窗口的 webContents 一律拒绝
+    if (!knownSenderIds().has(event.sender.id)) {
+      warn(`[Main] main:broadcast rejected unknown sender: webContents.id=${event.sender.id}`)
+      return
+    }
     if (typeof channel !== 'string' || !ALLOWED_BROADCAST_CHANNELS.has(channel)) {
       warn(`[Main] main:broadcast rejected unknown channel: ${channel}`)
       return

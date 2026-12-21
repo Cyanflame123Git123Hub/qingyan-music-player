@@ -16,7 +16,7 @@ import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { formatDuration } from '@/utils/helpers'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
-import { PlayerStatsPanel } from './PlayerStatsPanel'
+import { PlayerStatsPanel, readPlayerOverviewStats } from './PlayerStatsPanel'
 import { Icon } from '@/components/Icon'
 
 // 封面图懒加载组件（IntersectionObserver）
@@ -74,6 +74,13 @@ export function PlayerView() {
   useEffect(() => {
     loadLibrary()
   }, [])
+
+  // 歌曲相关数据速览（迁移自日记页）：曲库总数 / 歌词数 / 累计播放 / 累计收听 / 今日收听
+  const [overview, setOverview] = useState(() => readPlayerOverviewStats())
+  useEffect(() => {
+    const id = setTimeout(() => setOverview(readPlayerOverviewStats()), 0)
+    return () => clearTimeout(id)
+  }, [songsMap])
 
   // 搜索过滤：useDeferredValue 将搜索词与输入解耦，每 keystroke 不再触发全表 O(n) filter 重渲染
   // React 自动调度：低优先级时跳过中间帧，仅最终稳定值触发过滤
@@ -163,18 +170,60 @@ export function PlayerView() {
         </span>
       </div>
 
-      {/* 双栏统计面板：最近 7 天播放 / 播放次数（各 10 首，次数可升/降序切换） */}
-      <PlayerStatsPanel />
+      {/* 歌曲相关数据速览（T1：从日记页迁移） */}
+      <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
+        <div style={{ flex: 1, minWidth: 0, padding: '8px 12px', background: 'var(--glass-base)', border: '1px solid var(--border-glass)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Icon name="Music" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>曲库</div>
+            <div style={{ fontSize: 'var(--fs-lg)', fontWeight: 600, color: 'var(--text-primary)' }}>{overview.songCount} 首</div>
+          </div>
+          <div style={{ marginLeft: 'auto', minWidth: 0 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>歌词</div>
+            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)' }}>{overview.lyricCount} 首</div>
+          </div>
+        </div>
+        <div style={{ flex: 1, minWidth: 0, padding: '8px 12px', background: 'var(--glass-base)', border: '1px solid var(--border-glass)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Icon name="Activity" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>累计播放</div>
+            <div style={{ fontSize: 'var(--fs-lg)', fontWeight: 600, color: 'var(--text-primary)' }}>{overview.totalPlays} 次</div>
+          </div>
+          <div style={{ marginLeft: 'auto', minWidth: 0 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>累计收听</div>
+            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)' }}>{formatDuration(overview.totalTime)}</div>
+          </div>
+        </div>
+        <div style={{ flex: 1, minWidth: 0, padding: '8px 12px', background: 'var(--glass-base)', border: '1px solid var(--border-glass)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Icon name="CalendarDays" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>今日收听</div>
+            <div style={{ fontSize: 'var(--fs-lg)', fontWeight: 600, color: 'var(--text-primary)' }}>{overview.todayPlays} 次 · {formatDuration(overview.todaySeconds)}</div>
+          </div>
+        </div>
+        {/* 热门歌曲（原「设置 → 播放统计」迁出项；StatsPlugin 未启用时占位提示） */}
+        <div style={{ flex: 1, minWidth: 0, padding: '8px 12px', background: 'var(--glass-base)', border: '1px solid var(--border-glass)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Icon name="Flame" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>热门歌曲</div>
+            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {overview.mostPlayed ?? '暂无记录'}
+            </div>
+          </div>
+        </div>
+      </div>
 
-      {/* 歌曲列表：flex-basis 160px 保证矮窗下仍有最小可视高度（统计面板可被压缩，列表不被挤没）。
-          底部避让已由 Shell 的 main padding-bottom 统一承担（fixed 播放栏 106px），此处不再重复预留 */}
+      {/* 双栏主区（T-布局优化）：左侧歌曲列表占主宽，右侧 7 天统计窄栏；
+          统计不再压在列表上方，列表不再被遮挡；矮窗时右栏内部滚动、左栏保持主高度 */}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 16 }}>
+      {/* 歌曲列表（左）：虚拟滚动；flex:1 占主宽。底部避让已由 Shell 的 main padding-bottom 统一承担 */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
         style={{
-          flex: '1 1 160px',
-          // 最小可视高度：矮窗下统计面板封顶后，列表至少保留 160px（而非被压到 0）
-          minHeight: 160,
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
           overflow: 'auto',
           borderRadius: 12,
           border: '1px solid var(--border-glass)',
@@ -270,6 +319,14 @@ export function PlayerView() {
             </tbody>
           </table>
         )}
+      </div>
+
+      {/* 右栏：7 天统计（纵向双卡：最近 7 天播放 / 播放次数 7 天累计）；窄视口自动隐藏右栏
+          避免挤占列表（1100px 以下）——Electron 主窗 minWidth 900 + 侧栏后主区约 700px，
+          此时右栏以内部纵向滚动承载，保持可用 */}
+      <div style={{ flexShrink: 0, width: 360, maxWidth: '38%', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <PlayerStatsPanel />
+      </div>
       </div>
     </div>
   )

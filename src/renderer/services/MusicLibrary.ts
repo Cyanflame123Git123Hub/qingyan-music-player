@@ -9,7 +9,7 @@ import Dexie, { type Table } from 'dexie'
 import type { Song, Artist, Album, ValidationIssue, ValidationResult } from '@/types'
 import { inferLyricPath } from '@/utils/inferLyricPath'
 import { toMediaUrl } from '@/utils/helpers'
-import { parseAudioHeader } from '@/parsers/Id3Parser'
+import { parseAudioHeader, estimateDurationFromHeader } from '@/parsers/Id3Parser'
 import {
   DURATION_TOLERANCE_SEC,
   deduplicateSongs,
@@ -565,6 +565,28 @@ export class MusicLibrary {
       }
       next()
     }).then(() => results)
+  }
+
+  /**
+   * T17：对 <audio> 探测仍为 0 的歌曲，用文件头容器解析估算时长（WAV/RIFF、MP4/mvhd）。
+   * 作为 probeDurations 的兜底层：Chromium 解不了 WMA/部分 M4A 时，至少 WAV/M4A 能拿到真实时长，
+   * FLAC/OGG 头不存时长字段则返回 null（调用方保持 0，UI 显示 --:--，不再误显示 0:00 假值）。
+   * 零额外 <audio> 加载，仅读已持有的 16KB 头部。
+   * @returns Map<原路径, duration(秒)>，估算不出的路径不收录
+   */
+  static async estimateHeaderDurations(paths: string[]): Promise<Map<string, number>> {
+    const results = new Map<string, number>()
+    for (const path of paths) {
+      try {
+        const header = await window.electronAPI?.readAudioHeader(path, 16384)
+        if (!header) continue
+        const d = estimateDurationFromHeader(new Uint8Array(header))
+        if (d !== null && d > 0 && Number.isFinite(d)) results.set(path, d)
+      } catch {
+        // 单首失败（文件不可读 / IPC 缺失）静默跳过，不影响其它路径
+      }
+    }
+    return results
   }
 
   /**

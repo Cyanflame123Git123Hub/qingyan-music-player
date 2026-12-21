@@ -8,7 +8,18 @@ import { readFileSync } from 'fs'
 // 版本单一真源：构建期冻结 package.json version 为常量注入主进程 bundle，
 // 使 dist 产物内嵌版本号（verify-version.cjs 据此做 embedded 一致性校验）。
 const pkgVersion = (JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')).version) as string
-const versionDefines = { __APP_VERSION__: JSON.stringify(pkgVersion) }
+// P1-2：周期性诊断探针（巡检）门控。默认按 dev/测试保留（true）。
+// 正式出包流程（build-electron.cjs）会注入 QY_ENABLE_INSPECT=0 以摘除探针；
+// 也支持显式覆盖：QY_ENABLE_INSPECT=1 强制开启，QY_ENABLE_INSPECT=0 强制关闭。
+const inspectEnv = process.env.QY_ENABLE_INSPECT
+const enableInspect =
+  inspectEnv === '1' ? true
+  : inspectEnv === '0' ? false
+  : true // 默认保留，确保 dev / E2E 不受影响
+const versionDefines = {
+  __APP_VERSION__: JSON.stringify(pkgVersion),
+  __QY_ENABLE_INSPECT__: JSON.stringify(enableInspect),
+}
 
 export default defineConfig({
   plugins: [

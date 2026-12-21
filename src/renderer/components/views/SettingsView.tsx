@@ -10,18 +10,12 @@
 
 import React from 'react'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useAudioStore } from '@/stores/audioStore'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useGovernanceStore } from '@/stores/governanceStore'
 import { CLEANUP_RULE_META, SYNC_HARD_BUDGET_MS } from '@/services/governance/config'
-import { EQ_PRESETS, EQ_PRESET_NAMES, EQ_FREQUENCIES } from '@/utils/eqPresets'
 import { Icon } from '@/components/Icon'
 import { PluginManager } from '@/plugins/PluginManager'
 import { PluginStatus } from '@/plugins/interfaces'
-import { StatsPlugin } from '@/plugins/StatsPlugin'
-import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
-import { FONT_BASE, FONT_MIN, FONT_MAX, FONT_STEP, clampFontSize } from '@/theme/fontScale'
-import { sanitizeImportedTheme } from '@/theme/themeImport'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { buildBackup, importBackup, runAutoBackup } from '@/services/DataBackup'
 import { clearLyricCache } from '@/services/LyricCache'
@@ -49,40 +43,16 @@ function fmtBytes(bytes: number): string {
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`
 }
 
-/** 应用信息（版本号单一真源：来自主进程 app:get-info） */
-interface AppInfo {
-  version: string
-  name: string
-  electron: string
-  chrome: string
-  node: string
-  platform: string
-  arch: string
-}
 
-const EQ_BANDS = Array.from(EQ_FREQUENCIES)
+
 
 export function SettingsView() {
-  const theme = useSettingsStore((s) => s.theme)
-  const setTheme = useSettingsStore((s) => s.setTheme)
-  const themePreset = useSettingsStore((s) => s.themePreset)
-  const accentColor = useSettingsStore((s) => s.accentColor)
-  const setAccentColor = useSettingsStore((s) => s.setAccentColor)
   const musicFolders = useSettingsStore((s) => s.musicFolders)
   const setMusicFolders = useSettingsStore((s) => s.setMusicFolders)
   const rememberLastPosition = useSettingsStore((s) => s.rememberLastPosition)
-  const dynamicBackgroundEnabled = useSettingsStore((s) => s.dynamicBackgroundEnabled)
-  const dynBgBlur = useSettingsStore((s) => s.dynBgBlur)
-  const dynBgBrightness = useSettingsStore((s) => s.dynBgBrightness)
-  const dynBgTransitionMs = useSettingsStore((s) => s.dynBgTransitionMs)
-  const dynBgEffect = useSettingsStore((s) => s.dynBgEffect)
-  const dynBgPulse = useSettingsStore((s) => s.dynBgPulse)
-  const spectrumBackgroundEnabled = useSettingsStore((s) => s.spectrumBackgroundEnabled)
-  const reduceMotion = useSettingsStore((s) => s.reduceMotion)
-  const desktopBackgroundEnabled = useSettingsStore((s) => s.desktopBackgroundEnabled)
+  const showWelcome = useSettingsStore((s) => s.showWelcome)
   const autoBackupEnabled = useSettingsStore((s) => s.autoBackupEnabled)
   const autoBackupIntervalDays = useSettingsStore((s) => s.autoBackupIntervalDays)
-  const baseFontSize = useSettingsStore((s) => s.baseFontSize)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
 
   // ===== 数据治理（实时同步 / 清理规则 / 保留期 / 审计回滚）=====
@@ -97,66 +67,6 @@ export function SettingsView() {
   const govRunning = useGovernanceStore((s) => s.isRunning)
   const govError = useGovernanceStore((s) => s.error)
   const [govMsg, setGovMsg] = React.useState<string | null>(null)
-
-  // 应用信息（版本）：挂载时从主进程获取，渲染层不再硬编码版本号（发新版不会漏改）
-  const [appInfo, setAppInfo] = React.useState<AppInfo | null>(null)
-  React.useEffect(() => {
-    let cancelled = false
-    // 可选链守卫：测试环境（happy-dom）可能未完整 mock electronAPI；获取失败仅降级为不显示版本，不抛错
-    void window.electronAPI?.getAppInfo?.()?.then((info) => {
-      if (!cancelled) setAppInfo(info)
-    })?.catch(() => {});
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  // ===== 品牌自定义（安装后）：应用名 / 图标 / 快捷方式 =====
-  const [branding, setBrandingState] = React.useState<{ appName?: string; iconPath?: string } | null>(null)
-  const [brandNameDraft, setBrandNameDraft] = React.useState('')
-  const [brandMsg, setBrandMsg] = React.useState<string | null>(null)
-  React.useEffect(() => {
-    let cancelled = false
-    void window.electronAPI?.getBranding?.()?.then((b) => {
-      if (cancelled) return
-      setBrandingState(b)
-      setBrandNameDraft(b.appName ?? '')
-    })?.catch(() => {})
-    return () => { cancelled = true }
-  }, [])
-
-  const refreshAppInfo = () => {
-    void window.electronAPI?.getAppInfo?.()?.then((info) => setAppInfo(info))?.catch(() => {})
-  }
-
-  const handleSaveBrandName = async () => {
-    if (!desktopOnly(setBrandMsg)) return
-    setBrandMsg(null)
-    const res = await window.electronAPI.setBranding({ appName: brandNameDraft.trim() || null })
-    setBrandingState(res)
-    setBrandMsg(res.error ?? `已保存：应用名与桌面/开始菜单快捷方式已更新`)
-    refreshAppInfo()
-  }
-
-  const handlePickBrandIcon = async () => {
-    if (!desktopOnly(setBrandMsg)) return
-    setBrandMsg(null)
-    const paths = await window.electronAPI.openFiles(undefined, { '图标': ['ico', 'png'] })
-    if (paths.length === 0) return
-    const res = await window.electronAPI.setBranding({ iconPath: paths[0] })
-    setBrandingState(res)
-    setBrandMsg(res.error ?? '图标已更新：托盘与任务栏即时生效；桌面/开始菜单快捷方式图标已同步')
-  }
-
-  const handleResetBranding = async () => {
-    if (!desktopOnly(setBrandMsg)) return
-    setBrandMsg(null)
-    const res = await window.electronAPI.resetBranding()
-    setBrandingState(res)
-    setBrandNameDraft('')
-    setBrandMsg('已恢复默认名称与图标，快捷方式已还原')
-    refreshAppInfo()
-  }
 
   const handleRunCleanup = async (trigger: CleanupTrigger = 'manual') => {
     setGovMsg(null)
@@ -199,13 +109,6 @@ export function SettingsView() {
     updateGovConfig({ rules: { ...govConfig.rules, [ruleId]: { enabled } } })
   }
 
-  const eqEnabled = useAudioStore((s) => s.eqEnabled)
-  const eqPreset = useAudioStore((s) => s.eqPreset)
-  const eqBands = useAudioStore((s) => s.eqBands)
-  const setEQEnabled = useAudioStore((s) => s.setEQEnabled)
-  const setEQPreset = useAudioStore((s) => s.setEQPreset)
-  const setEQBand = useAudioStore((s) => s.setEQBand)
-
   const setFolders = useLibraryStore((s) => s.setFolders)
   const scanFolder = useLibraryStore((s) => s.scanFolder)
   const isLoading = useLibraryStore((s) => s.isLoading)
@@ -219,8 +122,6 @@ export function SettingsView() {
   // 清除旧缓存反馈（数据维护分区展示）
   const [cacheMsg, setCacheMsg] = React.useState<string | null>(null)
   const [clearingCache, setClearingCache] = React.useState(false)
-  /** 主题导入反馈（外观分区展示） */
-  const [themeImportMsg, setThemeImportMsg] = React.useState<string | null>(null)
   // 数据备份：导出/导入/自动备份 反馈与最近自动备份时间
   const [backupMsg, setBackupMsg] = React.useState<string | null>(null)
   const [lastAutoBackupMs, setLastAutoBackupMs] = React.useState<number | null>(null)
@@ -257,10 +158,6 @@ export function SettingsView() {
     await pm.setEnabled(id, true)
     setPluginRefresh((n) => n + 1)
   }
-
-  // P2-4: 播放统计数据（来自 StatsPlugin，仅用户手动启用时展示卡片）
-  const statsEnabled = pm.isEnabled('stats')
-  void pluginRefresh
 
   const handleAddFolder = async () => {
     if (!desktopOnly(setFolderMsg)) return
@@ -402,359 +299,24 @@ export function SettingsView() {
     setFolders(new Map(folders.map((f) => [f, []])))
   }
 
-  const handleEqPreset = (preset: string) => {
-    // setEQPreset 内部已批量写 10 个滤波器（AudioService.setPreset），
-    // 无需再逐频段 setEQBand（否则 11 次 store set + 11 遍滤波器写 + 11 次重渲染）
-    setEQPreset(preset as import('@/types').EQPreset)
-  }
-
-  const handleEqBand = (index: number, value: number) => {
-    setEQBand(index, value)
-  }
-
-  // ── 主题预设 & accent ──
-  const handlePresetSelect = (id: import('@/types').ThemePreset) => {
-    updateSetting('themePreset', id)
-    // 选择预设时同步 accent 为该预设的默认色（用户可再覆盖）
-    const meta = THEME_PRESETS.find((p) => p.id === id)
-    if (meta) setAccentColor(meta.accent)
-  }
-
-  // ── 主题导入 / 导出 ──
-  const handleExportTheme = async () => {
-    const s = useSettingsStore.getState()
-    const data = JSON.stringify({
-      theme: s.theme,
-      themePreset: s.themePreset,
-      accentColor: s.accentColor,
-      dynBgBlur: s.dynBgBlur,
-      dynBgBrightness: s.dynBgBrightness,
-      dynBgTransitionMs: s.dynBgTransitionMs,
-      dynBgEffect: s.dynBgEffect,
-      dynBgPulse: s.dynBgPulse,
-    }, null, 2)
-    const blob = new Blob([data], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'theme-settings.json'
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  const handleImportTheme = async () => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = '.json,application/json'
-    input.onchange = async () => {
-      const file = input.files?.[0]
-      if (!file) return
-      try {
-        const text = await file.text()
-        const data = JSON.parse(text) as Record<string, unknown>
-        // P1 修复（设置页审核）：导入字段逐项校验 + 范围钳位，非法项跳过不落库
-        // （此前直接断言写入，非法 theme/dynBgBlur=9999 会破坏主题与渲染）
-        const { patch, skipped } = sanitizeImportedTheme(data)
-        const s = useSettingsStore.getState()
-        if (patch.theme !== undefined) s.updateSetting('theme', patch.theme)
-        if (patch.themePreset !== undefined) s.updateSetting('themePreset', patch.themePreset)
-        if (patch.accentColor !== undefined) s.setAccentColor(patch.accentColor)
-        if (patch.dynBgBlur !== undefined) s.updateSetting('dynBgBlur', patch.dynBgBlur)
-        if (patch.dynBgBrightness !== undefined) s.updateSetting('dynBgBrightness', patch.dynBgBrightness)
-        if (patch.dynBgTransitionMs !== undefined) s.updateSetting('dynBgTransitionMs', patch.dynBgTransitionMs)
-        if (patch.dynBgEffect !== undefined) s.updateSetting('dynBgEffect', patch.dynBgEffect)
-        if (patch.dynBgPulse !== undefined) s.updateSetting('dynBgPulse', patch.dynBgPulse)
-        setThemeImportMsg(
-          skipped.length > 0
-            ? `已导入（跳过非法项：${skipped.join('、')}）`
-            : '主题导入成功',
-        )
-      } catch {
-        setExportMsg('导入失败：无效的主题文件')
-      }
-    }
-    input.click()
-  }
-
   const sections = [
     {
-      title: '外观',
+      title: '通用',
       content: (
         <>
-          {/* 主题模式三态 */}
-          <div style={{ marginBottom: 12 }}>
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>主题模式</div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button onClick={() => setTheme('dark')} className={theme === 'dark' ? 'glass-btn glass-btn--accent' : 'glass-btn'}>
-                暗色
-              </button>
-              <button onClick={() => setTheme('light')} className={theme === 'light' ? 'glass-btn glass-btn--accent' : 'glass-btn'}>
-                亮色
-              </button>
-              <button onClick={() => setTheme('system')} className={theme === 'system' ? 'glass-btn glass-btn--accent' : 'glass-btn'}>
-                跟随系统
-              </button>
-            </div>
-          </div>
-
-          {/* 主题预设选择器 */}
-          <div style={{ marginBottom: 12 }}>
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>主题预设</div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {THEME_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => handlePresetSelect(p.id)}
-                  className={themePreset === p.id ? 'glass-btn glass-btn--accent' : 'glass-btn'}
-                  style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-                >
-                  <span style={{
-                    width: 14, height: 14, borderRadius: '50%',
-                    background: p.accent, flexShrink: 0,
-                    border: themePreset === p.id ? '2px solid var(--text-on-accent, #fff)' : '1px solid var(--border-subtle)',
-                  }} />
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* accent 强调色板 */}
-          <div style={{ marginBottom: 12 }}>
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>强调色</div>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              {ACCENT_SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setAccentColor(c)}
-                  style={{
-                    width: 24, height: 24, borderRadius: 6,
-                    background: c, cursor: 'pointer',
-                    border: accentColor === c ? '2px solid var(--text-on-accent, #fff)' : '1px solid var(--border-subtle)',
-                    outline: accentColor === c ? '2px solid var(--accent)' : 'none',
-                    outlineOffset: 2,
-                  }}
-                  title={c}
-                />
-              ))}
-              {/* 自定义色 */}
-              <label style={{
-                display: 'flex', alignItems: 'center', gap: 4,
-                fontSize: 'var(--fs-xs)', color: 'var(--text-muted)',
-                border: '1px dashed var(--border-subtle)',
-                borderRadius: 6, padding: '2px 8px', cursor: 'pointer',
-              }}>
-                <input
-                  type="color"
-                  value={accentColor}
-                  onChange={(e) => setAccentColor(e.target.value)}
-                  style={{ width: 18, height: 18, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
-                />
-                自定义
-              </label>
-            </div>
-          </div>
-
-          {/* 导入 / 导出 */}
-          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-            <button onClick={handleExportTheme} className="glass-btn glass-btn--sm">导出主题</button>
-            <button onClick={handleImportTheme} className="glass-btn glass-btn--sm">导入主题</button>
-          </div>
-          {themeImportMsg && (
-            <div style={{ fontSize: 'var(--fs-xs)', color: themeImportMsg.includes('非法') ? 'var(--danger)' : 'var(--accent)', marginBottom: 16 }}>
-              {themeImportMsg}
-            </div>
-          )}
-
-          {/* 字体大小自定义：滑块 + 步长按钮（±2px）+ 重置；实时无刷新全站缩放（--font-scale） */}
-          <div style={{ marginBottom: 16 }}>
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>
-              字体大小（{FONT_MIN}–{FONT_MAX}px，基准 {FONT_BASE}px）
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <input
-                type="range" min={FONT_MIN} max={FONT_MAX} step={1}
-                value={baseFontSize}
-                aria-label="字体大小"
-                onChange={(e) => updateSetting('baseFontSize', Number(e.target.value))}
-                style={{ flex: 1, accentColor: 'var(--accent)' }}
-              />
-              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', minWidth: 40, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                {baseFontSize}px
-              </span>
-              <button
-                onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize - FONT_STEP))}
-                disabled={baseFontSize <= FONT_MIN}
-                style={fontStepBtn}
-                title={`减小 ${FONT_STEP}px`}
-                aria-label="减小字体"
-              >−{FONT_STEP}</button>
-              <button
-                onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize + FONT_STEP))}
-                disabled={baseFontSize >= FONT_MAX}
-                style={fontStepBtn}
-                title={`增大 ${FONT_STEP}px`}
-                aria-label="增大字体"
-              >+{FONT_STEP}</button>
-              <button
-                onClick={() => updateSetting('baseFontSize', FONT_BASE)}
-                disabled={baseFontSize === FONT_BASE}
-                className="glass-btn glass-btn--sm"
-                title={`恢复默认 ${FONT_BASE}px`}
-              >
-                重置
-              </button>
-            </div>
-            {/* 实时预览样张：正文 / 辅助 / 标题三档随调节即时缩放 */}
-            <div style={{
-              marginTop: 8, padding: '8px 12px', borderRadius: 6,
-              background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
-            }}>
-              <span style={{ fontSize: 'var(--fs-md)', color: 'var(--text-primary)' }}>正文预览 青焰音乐日记</span>
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginLeft: 12 }}>辅助文本 11px 基准</span>
-              <span style={{ fontSize: 'var(--fs-xl)', color: 'var(--accent)', marginLeft: 12, fontWeight: 600 }}>标题 18px 基准</span>
-            </div>
-          </div>
-
-          {/* 动态背景总开关 */}
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }}>
+          {/* T9：欢迎页开关（与欢迎页「不再显示」勾选写同一持久化键） */}
+          <label style={labelStyle}>
             <input
               type="checkbox"
-              checked={dynamicBackgroundEnabled}
-              onChange={(e) => updateSetting('dynamicBackgroundEnabled', e.target.checked)}
+              checked={showWelcome}
+              onChange={(e) => updateSetting('showWelcome', e.target.checked)}
               style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
             />
-            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
-              动态背景（播放时将当前歌曲封面作为应用背景）
-            </span>
+            <span style={{ flex: 1 }}>启动时显示欢迎页（关闭后启动直接进入应用）</span>
           </label>
-
-          {/* 频谱背景总开关（可调用插件能力：实时频谱作为任意页面背景） */}
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={spectrumBackgroundEnabled}
-              onChange={(e) => updateSetting('spectrumBackgroundEnabled', e.target.checked)}
-              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-            />
-            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
-              频谱背景（将实时频谱作为任意页面半透明背景，效果在「可视化」页管理）
-            </span>
-          </label>
-
-          {/* 减少动态效果：应用内开关，覆盖系统 prefers-reduced-motion 的强制降级 */}
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={reduceMotion}
-              onChange={(e) => updateSetting('reduceMotion', e.target.checked)}
-              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-            />
-            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
-              减少动态效果（关闭界面动画与律动；默认跟随系统「动画效果」设置）
-            </span>
-          </label>
-
-          {/* 桌面背景插件（系统级独立透明窗口；仅桌面应用可用） */}
-          <label style={{
-            display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer',
-            opacity: window.electronAPI ? 1 : 0.55,
-          }}>
-            <input
-              type="checkbox"
-              checked={desktopBackgroundEnabled}
-              disabled={!window.electronAPI}
-              onChange={(e) => {
-                updateSetting('desktopBackgroundEnabled', e.target.checked)
-                window.electronAPI?.setDesktopBackgroundEnabled(e.target.checked)
-              }}
-              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-            />
-            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
-              桌面背景插件（独立透明窗口，把实时频谱作为系统级桌面背景）
-            </span>
-          </label>
-
-          {/* 动态背景参数（仅在启用时展开） */}
-          {dynamicBackgroundEnabled && (
-            <div style={{
-              display: 'flex', flexDirection: 'column', gap: 10,
-              padding: '10px 12px', borderRadius: 6,
-              background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
-              marginTop: 4,
-            }}>
-              {/* 效果模式 */}
-              <div>
-                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 }}>效果模式</div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  {([
-                    { id: 'blur', label: '模糊' },
-                    { id: 'clear', label: '清晰压暗' },
-                    { id: 'gradient', label: '渐变' },
-                  ] as const).map((m) => (
-                    <button
-                      key={m.id}
-                      onClick={() => updateSetting('dynBgEffect', m.id)}
-                      className={dynBgEffect === m.id ? 'glass-btn glass-btn--sm glass-btn--accent' : 'glass-btn glass-btn--sm'}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 模糊量 */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>模糊量</span>
-                <input
-                  type="range" min={0} max={60} step={2}
-                  value={dynBgBlur}
-                  onChange={(e) => updateSetting('dynBgBlur', parseInt(e.target.value))}
-                  style={{ flex: 1, accentColor: 'var(--accent)' }}
-                />
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{dynBgBlur}px</span>
-              </div>
-
-              {/* 亮度 */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>亮度</span>
-                <input
-                  type="range" min={0.3} max={1.2} step={0.05}
-                  value={dynBgBrightness}
-                  onChange={(e) => updateSetting('dynBgBrightness', parseFloat(e.target.value))}
-                  style={{ flex: 1, accentColor: 'var(--accent)' }}
-                />
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{Math.round(dynBgBrightness * 100)}%</span>
-              </div>
-
-              {/* 过渡时长 */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>过渡时长</span>
-                <input
-                  type="range" min={400} max={1500} step={100}
-                  value={dynBgTransitionMs}
-                  onChange={(e) => updateSetting('dynBgTransitionMs', parseInt(e.target.value))}
-                  style={{ flex: 1, accentColor: 'var(--accent)' }}
-                />
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{dynBgTransitionMs}ms</span>
-              </div>
-
-              {/* 音频律动开关 */}
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={dynBgPulse}
-                  onChange={(e) => updateSetting('dynBgPulse', e.target.checked)}
-                  style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-                />
-                <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>音频律动（低频驱动呼吸缩放）</span>
-              </label>
-            </div>
-          )}
         </>
       ),
-    },
-    {
+    },    {
       title: '音乐文件夹',
       content: (
         <>
@@ -800,51 +362,6 @@ export function SettingsView() {
       ),
     },
     {
-      title: '均衡器 (EQ)',
-      content: (
-        <>
-          {/* 预设选择 */}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-            {Object.keys(EQ_PRESETS).map((preset) => (
-              <button
-                key={preset}
-                onClick={() => handleEqPreset(preset)}
-                className={eqPreset === preset ? 'glass-btn glass-btn--sm glass-btn--accent' : 'glass-btn glass-btn--sm'}
-              >
-                {EQ_PRESET_NAMES[preset] || preset}
-              </button>
-            ))}
-          </div>
-          {/* EQ 开关 */}
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }}>
-            <input type="checkbox" checked={eqEnabled} onChange={(e) => setEQEnabled(e.target.checked)} />
-            <span style={{ fontSize: 'var(--fs-md)' }}>启用均衡器</span>
-          </label>
-          {/* 频段滑条 */}
-          <div style={{ display: 'flex', gap: 4, alignItems: 'flex-end', height: 120 }}>
-            {EQ_BANDS.map((freq, i) => (
-              <div key={freq} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 1, gap: 4 }}>
-                <input
-                  type="range"
-                  min={-12}
-                  max={12}
-                  step={0.5}
-                  value={eqBands[i]?.gain ?? 0}
-                  onChange={(e) => handleEqBand(i, parseFloat(e.target.value))}
-                  disabled={!eqEnabled}
-                  style={{ writingMode: 'vertical-lr', direction: 'rtl', height: 80, accentColor: 'var(--accent)' }}
-                  title={`${freq}Hz: ${eqBands[i]?.gain ?? 0}dB`}
-                />
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-                  {freq >= 1000 ? `${freq / 1000}k` : freq}
-                </span>
-              </div>
-            ))}
-          </div>
-        </>
-      ),
-    },
-    {
       title: '播放设置',
       content: (
         <>
@@ -855,60 +372,6 @@ export function SettingsView() {
         </>
       ),
     },
-    // P2-4: 播放统计卡片（仅 StatsPlugin 启用时展示）
-    ...(statsEnabled
-      ? [{
-          title: '播放统计',
-          content: (
-            (() => {
-              const p = pm.getPlugin<StatsPlugin>('stats')
-              const stats = p?.getStats()
-              const topSongs = p?.getTopSongs(5) ?? []
-              const topArtists = p?.getTopArtists(5) ?? []
-              return (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'flex', gap: 16 }}>
-                    <div style={{ flex: 1, padding: '8px 12px', background: 'var(--glass-base)', borderRadius: 6, border: '1px solid var(--border-subtle)' }}>
-                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>总播放</div>
-                      <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>{stats?.totalPlays ?? 0}</div>
-                    </div>
-                    <div style={{ flex: 1, padding: '8px 12px', background: 'var(--glass-base)', borderRadius: 6, border: '1px solid var(--border-subtle)' }}>
-                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>总时长</div>
-                      <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>{p?.getFormattedTotalTime() ?? '0分钟'}</div>
-                    </div>
-                    <div style={{ flex: 1, padding: '8px 12px', background: 'var(--glass-base)', borderRadius: 6, border: '1px solid var(--border-subtle)' }}>
-                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>最常播放</div>
-                      <div style={{ fontSize: 'var(--fs-md)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {stats?.mostPlayed ? `${stats.mostPlayed.song}（${stats.mostPlayed.count}次）` : '—'}
-                      </div>
-                    </div>
-                  </div>
-                  {topSongs.length > 0 && (
-                    <div>
-                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 }}>热门歌曲</div>
-                      {topSongs.slice(0, 5).map((s) => (
-                        <div key={s.path} style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', padding: '2px 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {s.title} — {s.artist}（{s.count}次）
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {topArtists.length > 0 && (
-                    <div>
-                      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 }}>热门艺术家</div>
-                      {topArtists.slice(0, 5).map((a) => (
-                        <div key={a.name} style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', padding: '2px 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {a.name}（{a.count}次）
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )
-            })()
-          ),
-        }]
-      : []),
     {
       title: '插件',
       content: (
@@ -1356,117 +819,72 @@ export function SettingsView() {
         </div>
       ),
     },
-    {
-      title: '关于',
-      content: (
-        <div>
-          <p style={{ color: 'var(--text-secondary)', margin: '4px 0' }}>
-            {(appInfo?.name || '青焰音乐日记')}{appInfo ? ` v${appInfo.version}` : ''}
-          </p>
-          <p style={{ color: 'var(--text-muted)', margin: '4px 0', fontSize: 'var(--fs-sm)' }}>
-            基于 Electron + React + TypeScript 构建
-          </p>
-          {appInfo && (
-            <p style={{ color: 'var(--text-muted)', margin: '4px 0', fontSize: 'var(--fs-xs)' }}>
-              Electron {appInfo.electron} · Chromium {appInfo.chrome} · Node {appInfo.node}
-            </p>
-          )}
-        </div>
-      ),
-    },
-    {
-      // 品牌自定义（安装后）：名称 / 图标 / 快捷方式即时生效
-      title: '应用品牌',
-      content: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <input
-              value={brandNameDraft}
-              onChange={(e) => setBrandNameDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') void handleSaveBrandName() }}
-              placeholder="自定义应用名（留空恢复默认）"
-              maxLength={60}
-              style={{
-                flex: 1, minWidth: 0, background: 'var(--glass-strong)',
-                border: '1px solid var(--border-subtle)', borderRadius: 8,
-                padding: '7px 10px', color: 'var(--text-primary)', fontSize: 'var(--fs-md)', outline: 'none',
-              }}
-            />
-            <button
-              onClick={() => void handleSaveBrandName()}
-              style={{
-                background: 'var(--accent)', border: 'none', color: 'var(--text-on-accent)',
-                borderRadius: 8, padding: '7px 16px', fontSize: 'var(--fs-md)',
-                fontWeight: 600, cursor: 'pointer', flexShrink: 0,
-              }}
-            >
-              保存名称
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button onClick={() => void handlePickBrandIcon()} style={addBtn}>
-              选择自定义图标（.ico / .png）
-            </button>
-            <button onClick={() => void handleResetBranding()} style={addBtn}>
-              恢复默认
-            </button>
-          </div>
-
-          {branding?.iconPath && (
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-              当前自定义图标已生效（托盘 / 任务栏即时应用）
-            </div>
-          )}
-
-          {brandMsg && (
-            <div style={{ fontSize: 'var(--fs-xs)', color: brandMsg.includes('失败') || brandMsg.includes('仅支持') || brandMsg.includes('过长') ? 'var(--danger)' : 'var(--accent)' }}>
-              {brandMsg}
-            </div>
-          )}
-
-          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6 }}>
-            · 名称生效范围：标题栏、托盘提示、桌面与开始菜单快捷方式（改名时旧快捷方式自动清理）<br />
-            · 安装前自定义：构建时传 --app-name="名称" --app-icon=图标.ico（详见构建脚本）<br />
-            · 恢复默认后快捷方式同步还原为「青焰音乐日记」
-          </div>
-        </div>
-      ),
-    },
   ]
 
   return (
     <div style={{ height: '100%', maxWidth: 1040, paddingBottom: 'var(--player-bar-height)' }}>
       <h2 style={{ marginBottom: 24 }}>设置</h2>
-      {/* 双栏网格：长内容（外观/播放设置/数据治理/数据维护）独占整行，短内容双栏并排；
-          P4：min(480px,100%) 防窄视口（<520px）列宽撑破容器产生横向溢出 */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(480px, 100%), 1fr))', gap: '0 24px', alignItems: 'start' }}>
-        {sections.map((section) => {
-          const isLong = LONG_SECTION_TITLES.has(section.title)
-          return (
-            <section
-              key={section.title}
-              style={{
-                marginBottom: 24,
-                gridColumn: isLong ? '1 / -1' : undefined,
-              }}
-            >
-              <h3 style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 12 }}>
-                {section.title}
-              </h3>
-              <div style={{ padding: '12px 16px', background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
-                {section.content}
-              </div>
-            </section>
-          )
-        })}
-      </div>
+      {/* 分组渲染（T-设置降噪）：按主题分 3 组，组间小标题分隔，组内 2 栏网格；
+          长区块（数据治理/数据维护）跨整行，短区块并排。section 卡片本体与 h3 标题不变，
+          保持既有 E2E 断言（h2 设置 + h3 通用/音乐文件夹/播放设置/数据治理）兼容 */}
+      {SETTINGS_GROUPS.map((group) => {
+        const groupSections = group.items
+          .map((t) => sections.find((s) => s.title === t))
+          .filter((s): s is typeof sections[number] => Boolean(s))
+        if (groupSections.length === 0) return null
+        return (
+          <div key={group.title} style={{ marginBottom: 28 }}>
+            <div style={{
+              fontSize: 'var(--fs-xs)',
+              color: 'var(--text-muted)',
+              letterSpacing: '0.08em',
+              textTransform: 'uppercase',
+              fontWeight: 600,
+              marginBottom: 14,
+              paddingBottom: 6,
+              borderBottom: '1px solid var(--border-subtle)',
+            }}>
+              {group.title}
+            </div>
+            {/* 双栏网格：长区块跨整行；P4：min(480px,100%) 防窄视口列宽撑破容器产生横向溢出 */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(480px, 100%), 1fr))', gap: '0 24px', alignItems: 'start' }}>
+              {groupSections.map((section) => {
+                const isLong = LONG_SECTION_TITLES.has(section.title)
+                return (
+                  <section
+                    key={section.title}
+                    style={{
+                      marginBottom: 24,
+                      gridColumn: isLong ? '1 / -1' : undefined,
+                    }}
+                  >
+                    <h3 style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 12 }}>
+                      {section.title}
+                    </h3>
+                    <div style={{ padding: '12px 16px', background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+                      {section.content}
+                    </div>
+                  </section>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }
 
-/** 长内容区块独占整行；其余区块进入双栏并排 */
-const LONG_SECTION_TITLES = new Set(['外观', '播放设置', '数据治理', '数据维护'])
+/** 长内容区块独占整行；其余区块双栏并排（T-设置降噪：播放设置已降为短卡，与插件并排） */
+const LONG_SECTION_TITLES = new Set(['数据治理', '数据维护'])
+
+/** 设置页分组（视觉降噪：按主题归组，组间小标题分隔；组内卡片仍为 2 栏网格，
+    长区块跨整行。h3 section 标题不变，保持既有 E2E 断言兼容） */
+const SETTINGS_GROUPS: Array<{ title: string; items: string[] }> = [
+  { title: '基本设置', items: ['通用', '音乐文件夹'] },
+  { title: '播放与插件', items: ['播放设置', '插件'] },
+  { title: '数据管理', items: ['数据治理', '数据维护'] },
+]
 
 /** P5：治理滑条本地缓冲组件——拖动过程仅更新本地态（每帧写 localStorage 造成卡顿），
  *  pointerup / keyup（键盘步进）/ blur 时才提交到 store。
@@ -1499,14 +917,6 @@ function GovSlider({ value, min, max, step, onCommit }: {
       style={govSliderStyle}
     />
   )
-}
-
-/** 字体大小步长按钮（±2px） */
-const fontStepBtn: React.CSSProperties = {
-  minWidth: 44, padding: '4px 8px', borderRadius: 6,
-  background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
-  color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 'var(--fs-xs)',
-  fontFamily: 'var(--font-mono)',
 }
 
 const folderStyle: React.CSSProperties = {

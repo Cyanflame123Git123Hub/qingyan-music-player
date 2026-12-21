@@ -145,16 +145,20 @@ export const useDiaryStore = create<DiaryStore>()(
         const now = Date.now()
         set((s) => {
           const prev = s.calendarEvents[date] ?? []
-          // 同一日内相同事件去重（同 kind + label 在 60s 内视为重复，跳过）
-          const lastSame = prev[prev.length - 1]
-          if (lastSame && lastSame.kind === kind && lastSame.label === label && now - lastSame.at < 60_000) {
-            return s
-          }
-          const event: CalendarEvent = { date, kind, label: label.slice(0, 60), at: now }
+          const truncatedLabel = label.slice(0, 60)
+          // 同一时间（±60s 窗口）+ 同 kind + 同 label 只保留最后一条：
+          // 从尾部向前扫描，移除所有同窗口同事件的旧条目，再追加当前条目
+          const windowMs = 60_000
+          const deduped = prev.filter((e) => {
+            if (e.kind !== kind || e.label !== truncatedLabel) return true
+            // 检查是否与当前时间在 60s 内（与任意一条同事件条目时间差 < 60s 则视为重复）
+            return Math.abs(e.at - now) >= windowMs
+          })
+          const event: CalendarEvent = { date, kind, label: truncatedLabel, at: now }
           return {
             calendarEvents: {
               ...s.calendarEvents,
-              [date]: [...prev, event].slice(-CALENDAR_PER_DAY_LIMIT),
+              [date]: [...deduped, event].slice(-CALENDAR_PER_DAY_LIMIT),
             },
           }
         })

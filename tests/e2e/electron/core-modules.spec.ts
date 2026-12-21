@@ -1,7 +1,7 @@
 /**
  * 核心模块功能 E2E
  *
- * 逐模块验证应用「可用且不崩溃」：侧边栏导航、播放页搜索、设置页主题/均衡器、
+ * 逐模块验证应用「可用且不崩溃」：侧边栏导航、播放页搜索、个性主题页主题三态、播放栏 EQ 按钮、
  * 播放控制栏折叠态、迷你窗口进度条、以及连续切换视图的健壮性。
  *
  * 环境事实：E2E 使用独立 userData 目录，音乐库默认为空，故断言均基于「空库」状态；
@@ -11,7 +11,7 @@ import { expect, test } from './fixtures/electronApp'
 import type { Page } from '@playwright/test'
 
 /** 侧边栏导航项（与 Sidebar.tsx 的 aria-label 一致；日记为默认首页） */
-const NAV_LABELS = ['日记', '播放', '歌单', '音乐库', '歌词', '设置'] as const
+const NAV_LABELS = ['日记', '播放', '歌单', '音乐库', '歌词', '设置', '个性主题', '关于'] as const
 type NavLabel = (typeof NAV_LABELS)[number]
 
 /** 点击「开始使用」从欢迎页进入应用外壳 */
@@ -70,6 +70,14 @@ async function expectViewReady(page: Page, label: NavLabel): Promise<void> {
     case '设置':
       await expect(page.getByRole('heading', { name: '设置', level: 2 })).toBeVisible()
       break
+    case '个性主题':
+      // 个性主题页：标题（外观设置 + 应用品牌已迁出到此处）
+      await expect(page.getByRole('heading', { name: '个性主题', level: 2 })).toBeVisible()
+      break
+    case '关于':
+      // 关于页：标题 + 版本记录
+      await expect(page.getByRole('heading', { name: '关于', level: 2 })).toBeVisible()
+      break
     case '日记':
       // 日记首页：标题 + 空态（空库、无记录时显示「今天还没有听歌记录」）
       await expect(page.getByText('听歌日记').first()).toBeVisible()
@@ -90,8 +98,10 @@ test.describe('核心模块功能', () => {
       expectNoPageError(pageErrors)
     }
 
-    // 设置页：四个分区三级标题
-    for (const section of ['外观', '音乐文件夹', '均衡器 (EQ)', '播放设置']) {
+    // 设置页：三个分区三级标题（外观/EQ/播放统计/关于/应用品牌已迁出）；
+    // 循环后停在最后一项「关于」，需先切回「设置」页再断言 section
+    await clickNav(mainPage, '设置')
+    for (const section of ['通用', '音乐文件夹', '播放设置']) {
       await expect(mainPage.getByRole('heading', { level: 3, name: section })).toBeVisible()
     }
 
@@ -122,10 +132,10 @@ test.describe('核心模块功能', () => {
     expectNoPageError(pageErrors)
   })
 
-  test('设置页主题三态切换正确写入 data-theme', async ({ mainPage }) => {
+  test('个性主题页主题三态切换正确写入 data-theme', async ({ mainPage }) => {
     const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
     await enterApp(mainPage)
-    await clickNav(mainPage, '设置')
+    await clickNav(mainPage, '个性主题')
 
     const readTheme = () =>
       mainPage.evaluate(() => document.documentElement.getAttribute('data-theme'))
@@ -152,26 +162,22 @@ test.describe('核心模块功能', () => {
     expectNoPageError(pageErrors)
   })
 
-  test('设置页均衡器开关可点击且状态翻转', async ({ mainPage }) => {
+  test('播放栏均衡器（EQ）按钮可点击且面板打开/关闭', async ({ mainPage }) => {
     const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
     await enterApp(mainPage)
-    await clickNav(mainPage, '设置')
 
+    // T11：EQ 已迁出设置页，改为底部播放栏 EQ 按钮点击弹出 EqPanel
+    const eqBtn = mainPage.locator('footer.unified-player-bar').getByRole('button', { name: '均衡器' })
+    await expect(eqBtn).toBeVisible()
+
+    // 点击打开 EQ 面板（启用开关可见）
+    await eqBtn.click()
     const eqToggle = mainPage.getByRole('checkbox', { name: '启用均衡器' })
     await expect(eqToggle).toBeVisible()
 
-    const before = await eqToggle.isChecked()
-    await eqToggle.click()
-    await expect(eqToggle).toBeChecked({ checked: !before })
-    // 元素仍在（未因切换而卸载/崩溃）
-    await expect(eqToggle).toBeVisible()
-
-    // 复位：显式回到 before 状态并确认
-    const target = before
-    if (await eqToggle.isChecked() !== target) {
-      await eqToggle.click()
-      await expect(eqToggle).toBeChecked({ checked: target })
-    }
+    // 关闭面板：点击关闭按钮后启用开关不可见
+    await mainPage.getByRole('button', { name: '关闭均衡器面板' }).click()
+    await expect(eqToggle).not.toBeVisible()
 
     if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)
     expectNoPageError(pageErrors)

@@ -12,10 +12,10 @@
  * 名称为空即视为清除自定义，回落默认（青焰音乐日记 / 构建图标）。
  */
 
-import { app, shell } from 'electron'
+import { app, shell, BrowserWindow } from 'electron'
 import { existsSync, promises as fsPromises, readFileSync } from 'fs'
 import { join, extname } from 'path'
-import { getTrayIconPath, log, warn, err } from './runtime'
+import { getTrayIconPath, log, warn, err, safeSend } from './runtime'
 import { buildIcoFromPng, buildTrayPngFromImage } from './iconPacker'
 import { state } from './state'
 
@@ -136,6 +136,18 @@ function updateShortcuts(appName: string, iconPath: string | undefined, prevAppN
 }
 
 /**
+ * 向所有窗口广播品牌变更（T19 被动刷新）：名称/图标变更后，已打开窗口内的页面
+ * （如 Titlebar 应用名、迷你窗口/桌面背景）订阅该事件即可跟随刷新，无需手动重载。
+ * 携带当前生效应用名（自定义优先，回落默认）。
+ */
+function broadcastBrandingChanged(): void {
+  const name = getEffectiveAppName()
+  for (const win of BrowserWindow.getAllWindows()) {
+    safeSend(win.webContents, 'branding:changed', name)
+  }
+}
+
+/**
  * 应用品牌到运行时对象（托盘 tooltip/图标、主窗口图标）。启动与 set 后各调用一次。
  */
 function applyBranding(branding: Branding): void {
@@ -185,6 +197,9 @@ function applyBranding(branding: Branding): void {
       warn('[Branding] window setIcon failed:', (e as Error).message)
     }
   }
+
+  // T19 被动刷新：向所有窗口广播品牌变更，页面内展示点（Titlebar/迷你窗口）订阅后即时跟随
+  broadcastBrandingChanged()
 }
 
 /**

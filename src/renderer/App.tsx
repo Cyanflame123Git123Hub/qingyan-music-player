@@ -34,6 +34,8 @@ import { SettingsView } from '@/components/views/SettingsView'
 import { LyricsView } from '@/components/views/LyricsView'
 import { CoverGalleryView } from '@/components/views/CoverGalleryView'
 import { VisualizerView } from '@/components/views/VisualizerView'
+import { AboutView } from '@/components/views/AboutView'
+import { ThemeView } from '@/components/views/ThemeView'
 import { UnifiedPlayerBar } from '@/components/layout/UnifiedPlayerBar'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { SpectrumImmersiveOverlay } from '@/components/SpectrumImmersiveOverlay'
@@ -283,6 +285,8 @@ export function App() {
       case 'lyrics': return <LyricsView />
       case 'covers': return <CoverGalleryView />
       case 'visualizer': return <VisualizerView />
+      case 'about': return <AboutView />
+      case 'theme': return <ThemeView />
       default: return <PlayerView />
     }
   }

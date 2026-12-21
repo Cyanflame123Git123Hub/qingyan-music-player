@@ -4,14 +4,18 @@
 
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import type { LibraryFilter } from '@/utils/libraryFilter'
+import { EMPTY_FILTER } from '@/utils/libraryFilter'
 
-export type ViewKey = 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics' | 'covers' | 'visualizer'
+export type ViewKey = 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics' | 'covers' | 'visualizer' | 'about' | 'theme'
 /**
- * 可视化效果模式（visualizerFx 引擎的 7 种效果）。
- * 旧版曾为 'bars' | 'wave' | 'circle'（低可见度已废弃）；迁移兼容见 UIStore.merge。
+ * 可视化效果模式（visualizerFx 引擎的 10 种效果：7 种 FX + 3 种经典频谱重建）。
+ * T12 重建 bars/wave/circle 引擎后，这三者重新成为合法模式；持久化值可直接复用，
+ * normalizeSpectrumMode 只兑底其它未知值。
  */
 export type SpectrumMode =
   | 'particles' | 'waterfall' | 'planet' | 'fire' | 'butterfly' | 'radar' | 'clock'
+  | 'bars' | 'wave' | 'circle'
 
 interface UIStore {
   // 导航
@@ -27,11 +31,16 @@ interface UIStore {
   spectrumImmersiveEnabled: boolean
   /** 画布渲染层诊断块是否已被用户关闭（持久化）；关闭后不再显示该诊断卡 */
   canvasDiagDismissed: boolean
+  /** T12：经典频谱柱数/列密度（bars/wave/circle 共用，设置聚合持久化） */
+  spectrumBarCount: number
 
   // 布局
   sidebarWidth: number
   playerCollapsed: boolean
   audioError: string | null
+
+  // 音乐库详细筛选（T15）：视图级状态，跨视图切换保留、不持久化到磁盘
+  libraryFilter: LibraryFilter
 
   // Actions
   setTab: (tab: ViewKey) => void
@@ -45,20 +54,22 @@ interface UIStore {
   setMiniWindowPos: (pos: { x: number; y: number }) => void
   setSpectrumMode: (mode: SpectrumMode) => void
   cycleSpectrumMode: () => void
+  setSpectrumBarCount: (n: number) => void
   setSpectrumImmersiveEnabled: (enabled: boolean) => void
   dismissSpectrumHint: () => void
   /** 关闭画布渲染层诊断块（持久化） */
   dismissCanvasDiag: () => void
   pushAudioError: (message: string) => void
   clearAudioError: () => void
+  /** 设置音乐库详细筛选（T15）：patch 合并，传 EMPTY_FILTER 语义可经 reset 重置 */
+  setLibraryFilter: (patch: Partial<LibraryFilter>) => void
+  resetLibraryFilter: () => void
 }
 
-const SPECTRUM_MODES: SpectrumMode[] = ['particles', 'waterfall', 'planet', 'fire', 'butterfly', 'radar', 'clock']
+const SPECTRUM_MODES: SpectrumMode[] = ['particles', 'waterfall', 'planet', 'fire', 'butterfly', 'radar', 'clock', 'bars', 'wave', 'circle']
 
 /** 旧版模式 → 新版映射（localStorage 迁移兜底：旧持久化值不再属于新联合类型） */
 export function normalizeSpectrumMode(v: unknown): SpectrumMode {
-  if (v === 'bars' || v === 'wave') return 'particles'
-  if (v === 'circle') return 'radar'
   if (SPECTRUM_MODES.includes(v as SpectrumMode)) return v as SpectrumMode
   return 'particles'
 }
@@ -77,8 +88,10 @@ export const useUIStore = create<UIStore>()(
       spectrumHintDismissed: false,
       spectrumImmersiveEnabled: false,
       canvasDiagDismissed: false,
-      sidebarWidth: 240,
+      spectrumBarCount: 64,
+      sidebarWidth: 200,
       audioError: null,
+      libraryFilter: EMPTY_FILTER,
 
       setTab: (tab) => set({ activeTab: tab }),
 
@@ -110,6 +123,8 @@ export const useUIStore = create<UIStore>()(
 
       setSpectrumImmersiveEnabled: (spectrumImmersiveEnabled) => set({ spectrumImmersiveEnabled }),
 
+      setSpectrumBarCount: (n) => set({ spectrumBarCount: Math.max(16, Math.min(128, Math.round(n) || 64)) }),
+
       dismissSpectrumHint: () => set({ spectrumHintDismissed: true }),
 
       dismissCanvasDiag: () => set({ canvasDiagDismissed: true }),
@@ -117,6 +132,11 @@ export const useUIStore = create<UIStore>()(
       pushAudioError: (message) => set({ audioError: message }),
 
       clearAudioError: () => set({ audioError: null }),
+
+      setLibraryFilter: (patch) =>
+        set((s) => ({ libraryFilter: { ...s.libraryFilter, ...patch } })),
+
+      resetLibraryFilter: () => set({ libraryFilter: EMPTY_FILTER }),
     }),
     {
       name: 'qingyan-ui',
@@ -126,6 +146,7 @@ export const useUIStore = create<UIStore>()(
         miniWindowPos: s.miniWindowPos,
         playerCollapsed: s.playerCollapsed,
         canvasDiagDismissed: s.canvasDiagDismissed,
+        spectrumBarCount: s.spectrumBarCount,
       }),
       // miniWindowVisible 已改为纯运行时镜像（主进程为真相源，启动问询 + 广播纠正）：
       // 旧版本曾把它写入磁盘，rehydrate 时会把过期的 true 带回来导致「切换无反应」，
@@ -134,6 +155,11 @@ export const useUIStore = create<UIStore>()(
         const merged = { ...current, ...((persisted ?? {}) as Partial<UIStore>) }
         // 旧持久化 spectrumMode（bars/wave/circle）归一化到新版 7 模式，非法值回落默认
         merged.spectrumMode = normalizeSpectrumMode(merged.spectrumMode)
+        // T12 经典频谱柱数：旧数据缺该字段时回落默认 64，非整数/越界收敛到 16-128
+        merged.spectrumBarCount =
+          typeof merged.spectrumBarCount === 'number' && Number.isFinite(merged.spectrumBarCount)
+            ? Math.max(16, Math.min(128, Math.round(merged.spectrumBarCount)))
+            : 64
         // miniWindowVisible 纯运行时镜像（主进程为真相源，启动问询 + 广播纠正）：
         // 旧版本曾把它写入磁盘，rehydrate 时把过期 true 带回来会导致「切换无反应」，强制归零
         merged.miniWindowVisible = false

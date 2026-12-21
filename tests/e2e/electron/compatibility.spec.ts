@@ -208,8 +208,9 @@ test.describe('兼容性', () => {
   test('明暗主题切换确实改变外壳背景色', async ({ mainPage }) => {
     const { pageErrors, consoleErrors } = attachErrorCollectors(mainPage)
     await enterApp(mainPage)
-    await mainPage.getByRole('button', { name: '设置', exact: true }).click()
-    await expect(mainPage.getByRole('heading', { name: '设置', level: 2 })).toBeVisible()
+    // T21：主题三态按钮已迁出「设置 → 外观」至「个性主题」页
+    await mainPage.getByRole('button', { name: '个性主题', exact: true }).click()
+    await expect(mainPage.getByRole('heading', { name: '个性主题', level: 2 })).toBeVisible()
 
     const readTheme = () =>
       mainPage.evaluate(() => document.documentElement.getAttribute('data-theme'))

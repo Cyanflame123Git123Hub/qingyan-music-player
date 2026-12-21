@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import { HomePage } from './pages/HomePage'
 import { App } from './App'
+import { useSettingsStore } from './stores/settingsStore'
 import './index.css'
 
 // 黑屏诊断：捕获未捕获的 JS 错误与未处理的 Promise 拒绝
@@ -21,7 +22,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 )
 
 function AppBoot() {
-  const [started, setStarted] = useState(false)
+  // T9：showWelcome=false（欢迎页勾选「不再显示」或设置页关闭）时跳过欢迎页
+  const showWelcome = useSettingsStore((s) => s.showWelcome)
+  const [started, setStarted] = useState(!showWelcome)
   if (!started) return <HomePage onStart={() => setStarted(true)} />
   return <App />
 }

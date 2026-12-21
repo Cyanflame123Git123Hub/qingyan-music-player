@@ -17,6 +17,7 @@ import React, { useEffect, useRef, useCallback } from 'react'
 import { getAudioService, useAudioStore } from '@/stores/audioStore'
 import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { themeInk } from '@/theme/themeInk'
 import { Icon } from '@/components/Icon'
 import {
   createFxState,
@@ -100,16 +101,20 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   const currentTimeSec = useAudioStore((s) => Math.floor(s.currentTime))
   // 应用内「减少动态效果」开关（默认跟随系统，可在设置中覆盖）
   const reduceMotion = useSettingsStore((s) => s.reduceMotion)
+  // T-可见度审核：中性墨色随主题深浅（深底近白 / 浅底近黑），亮色主题下引擎中性元素保持可读
+  const theme = useSettingsStore((s) => s.theme)
 
-  // 引擎选项：火焰标题 / 雷达中心显示曲目名，歌曲倒计时显示剩余时间（每秒粒度更新）
+  // 引擎选项：火焰标题 / 雷达中心显示曲目名，歌曲倒计时显示剩余时间（每秒粒度更新）；
+  // ink 随主题切换重算（ref 更新不重启 rAF，下一帧自动生效）
   useEffect(() => {
     const remainingSec = Math.max(0, Math.ceil(duration - currentTimeSec))
     optsRef.current = {
       title: currentSong?.title || undefined,
       countdownLabel: isPlaying && currentSong?.id && duration > 0 ? formatCountdown(remainingSec) : undefined,
       barCount,
+      ink: themeInk(theme),
     }
-  }, [currentSong?.title, currentSong?.id, currentTimeSec, duration, isPlaying, barCount])
+  }, [currentSong?.title, currentSong?.id, currentTimeSec, duration, isPlaying, barCount, theme])
 
   const draw = useCallback(() => {
     // 离屏跳过：不绘制也不排下一帧；重新进入视口时由 IntersectionObserver 恢复

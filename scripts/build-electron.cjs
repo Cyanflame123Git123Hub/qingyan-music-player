@@ -83,6 +83,17 @@ try {
   console.log('⚠ ICO generation skipped')
 }
 
+// 2.1 生成 NSIS 安装向导侧栏位图（T20 安装页美化：安装/卸载向导左侧品牌侧栏）
+//     落盘 assets/build/installerSidebar.bmp + uninstallerSidebar.bmp，
+//     electron-builder 构建时经 nsis.installerSidebar/uninstallerSidebar 消费
+console.log('\n🎨 Generating installer sidebar bitmaps...')
+try {
+  execSync('node scripts/generate-installer-sidebar.cjs', { cwd: projectRoot, stdio: 'inherit' })
+  console.log('✓ Installer sidebar bitmaps generated')
+} catch (e) {
+  console.log('⚠ Installer sidebar generation skipped (canvas unavailable; NSIS falls back to default sidebar)')
+}
+
 // 3. ESM → CJS 转换（Electron 主进程/preload 在 asar 内以 CJS 加载，
 //    vite build 输出的产物却是 ESM 语法，必须先转换；实现见 scripts/lib/esm-to-cjs.cjs）
 console.log('\n🔄 Converting ESM → CJS...')
@@ -194,6 +205,20 @@ if (signingConfigured) {
 }
 
 try {
+  // P1-2：正式发行包摘除周期性诊断探针。在 electron-builder 之前重新出一次 dist，
+  // 注入 QY_ENABLE_INSPECT（默认 0）使主进程 bundle 内 __QY_ENABLE_INSPECT__ 冻结为 false，
+  // inspection.startInspection() 据此跳过 30min 定时器与 inspect:* 处理器注册。
+  // 若调用方显式设了 QY_ENABLE_INSPECT（排查用），则尊重该值不覆盖。
+  const inspectGate = process.env.QY_ENABLE_INSPECT ?? '0'
+  console.log(`\n🔎 出包前重跑 vite build（QY_ENABLE_INSPECT=${inspectGate}，正式包默认摘除巡检探针）...`)
+  execSync('pnpm exec vite build', {
+    cwd: projectRoot,
+    env: { ...process.env, QY_ENABLE_INSPECT: inspectGate },
+    stdio: 'inherit',
+    timeout: 300000,
+  })
+  convertEsmToCjs()
+
   const cmd = `npx electron-builder --win${extraBuilderArgs} --config.directories.output=${outputDir} --config.electronDist="${electronDist}" ${signingArgs} --publish=never`
   console.log(`\n🔨 Building to: ${path.join(projectRoot, outputDir)}`)
   execSync(cmd, {

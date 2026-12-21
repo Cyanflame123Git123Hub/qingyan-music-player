@@ -263,6 +263,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('branding:set', patch),
   resetBranding: () => ipcRenderer.invoke('branding:reset'),
 
+  /**
+   * T19 被动刷新：订阅品牌变更广播。主进程在 branding:set / reset / 启动应用品牌后
+   * 广播 'branding:changed'（携带当前生效应用名），页面内展示点据此即时跟随。
+   * 返回取消订阅函数（对齐 onMiniWindowVisible 幂等纠正范式）。
+   */
+  onBrandingChanged: (callback: (appName: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, appName: string) => callback(typeof appName === 'string' ? appName : '')
+    ipcRenderer.on('branding:changed', handler)
+    return () => ipcRenderer.removeListener('branding:changed', handler)
+  },
+
   // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url) as Promise<boolean>,
 
@@ -295,6 +306,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** 写入歌词文件（编辑保存 / 手动关联后落盘）。越权/超大载荷/写失败均返回 false。 */
   writeLyricFile: (filePath: string, text: string) =>
     ipcRenderer.invoke('lyric:write', filePath, text) as Promise<boolean>,
+
+  // ===== 歌词金句分享卡片导出（T25）=====
+  /** 保存渲染层生成的 PNG 卡片（dataURL）到用户选定路径；取消/失败返回 null */
+  saveLyricCard: (pngDataUrl: string) =>
+    ipcRenderer.invoke('card:save', pngDataUrl) as Promise<string | null>,
 })
 
 // ============================================================================

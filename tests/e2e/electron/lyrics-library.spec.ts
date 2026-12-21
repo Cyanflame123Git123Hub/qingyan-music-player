@@ -18,6 +18,7 @@ import {
   clickNav,
   enterApp,
   expectNoPageError,
+  playSong,
 } from './fixtures/appHelpers'
 import { injectMusic, MUSIC_DIR, SONG_TITLES } from './fixtures/testMusic'
 import { writeFileSync } from 'fs'
@@ -147,6 +148,43 @@ test.describe('歌词库（未播放态全库歌词管理）', () => {
       return text ?? ''
     }, lrcFile)
     expect(saved).toContain('E2E 编辑新增行')
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('歌词金句卡片模态挂 body（Portal），视图滚动后仍在视口可见', async ({ electronApp, mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    // e2e-song-a 自带同名 .lrc：播放后歌词页有金句卡片入口
+    await playSong(mainPage, SONG_TITLES[0])
+    await clickNav(mainPage, '歌词')
+    await expect(mainPage.getByRole('button', { name: '生成歌词卡片' })).toBeVisible({ timeout: 10000 })
+    await mainPage.getByRole('button', { name: '生成歌词卡片' }).click()
+
+    const dialog = mainPage.getByRole('dialog', { name: '歌词金句分享卡片' })
+    await expect(dialog).toBeVisible()
+
+    // Portal 修复守护：模态必须挂到 document.body，且不在 .view-enter（带
+    // will-change:transform 的动画层）内——否则 fixed 定位基准被祖先 transform
+    // 劫持，歌词页滚动后模态被推出视口（即用户报告的「卡片 UI 看不到」根因）
+    await mainPage.evaluate(() => {
+      const dlg = document.querySelector<HTMLElement>('[role="dialog"][aria-label="歌词金句分享卡片"]')
+      if (!dlg) throw new Error('卡片模态未挂载')
+      if (dlg.closest('.view-enter')) throw new Error('卡片模态仍在 .view-enter 变换层内（未走 Portal）')
+      if (!document.body.contains(dlg)) throw new Error('卡片模态未挂到 body')
+    })
+
+    // 滚动视图容器后（scrollTop 被钳位也无妨），模态仍占据视口、不被推出
+    await mainPage.evaluate(() => {
+      const view = document.querySelector<HTMLDivElement>('.view-enter')
+      if (view) view.scrollTop = 400
+    })
+    const box = await dialog.boundingBox()
+    expect(box, '滚动视图后卡片模态应在视口内').toBeTruthy()
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.y).toBeGreaterThanOrEqual(0)
+    await expect(dialog).toBeVisible()
 
     expectNoPageError(pageErrors)
   })

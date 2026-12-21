@@ -32,10 +32,11 @@ interface CanvasStats {
   ratio: number
 }
 
-async function readCanvasStats(page: Page): Promise<CanvasStats> {
-  // 仅取 aria-label 精确的频谱画布（可视化页与播放页顶部频谱共用，取首个存在的）
-  return page.evaluate(() => {
-    const canvas = document.querySelector('canvas[aria-label="频谱可视化"]') as HTMLCanvasElement | null
+async function readCanvasStats(page: Page, ariaLabel = '频谱可视化'): Promise<CanvasStats> {
+  // 按 aria-label 取目标画布（默认页内「频谱可视化」；可传「频谱背景」读全局背景层）
+  const label = ariaLabel
+  return page.evaluate((lbl: string) => {
+    const canvas = document.querySelector(`canvas[aria-label="${lbl}"]`) as HTMLCanvasElement | null
     if (!canvas) return { nonEmpty: 0, total: 0, ratio: 0 }
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx || canvas.width === 0 || canvas.height === 0) return { nonEmpty: 0, total: 0, ratio: 0 }
@@ -46,7 +47,12 @@ async function readCanvasStats(page: Page): Promise<CanvasStats> {
       if (data[i + 3] > 8) nonEmpty++
     }
     return { nonEmpty, total, ratio: total > 0 ? nonEmpty / total : 0 }
-  })
+  }, label)
+}
+
+/** 按 aria-label 读取画布渲染统计（背景层默认） */
+function readCanvasStatsByLabel(page: Page, ariaLabel: string): Promise<CanvasStats> {
+  return readCanvasStats(page, ariaLabel)
 }
 
 test.describe('可视化频谱（prod 构建可见性）', () => {
@@ -61,20 +67,18 @@ test.describe('可视化频谱（prod 构建可见性）', () => {
     const playerCanvasCount = await mainPage.locator('canvas[aria-label="频谱可视化"]').count()
     expect(playerCanvasCount, '播放页不应有内嵌频谱画布（已移除，改由全局背景层呈现）').toBe(0)
 
-    // ② 全局频谱背景层存在（aria-label="频谱背景"）
-    await expect(mainPage.locator('canvas[aria-label="频谱背景"]')).toBeVisible()
+    // ② 全局频谱背景层存在（aria-label="频谱背景"）且可见
+    const bgCanvas = mainPage.locator('canvas[aria-label="频谱背景"]')
+    await expect(bgCanvas).toBeVisible()
 
-    // ③ 可视化页大画布（aria-label="频谱可视化"）渲染出非基线频谱
+    // ③ 背景模式（默认开启）下，频谱由全局背景层呈现；
+    // 页内大画布（aria-label="频谱可视化"）按设计 0×0 隐藏，不作为可见性判据。
+    // 故非基线频谱断言改在「频谱背景」画布上进行，锁定 prod 构建可出频谱这一回归面。
     await clickNav(mainPage, '可视化')
-    const visualizerCanvas = mainPage.locator('canvas[aria-label="频谱可视化"]')
-    await expect(visualizerCanvas).toBeVisible()
-
-    // 静默基线（暂停/未出频谱）下可见像素比例极低（一条 ~1.5px 细线）；
-    // 播放出频谱（柱状）后可见像素比例应显著抬升。以 >1% 作为「有效果」判据。
     await expect
       .poll(
         async () => {
-          const stats = await readCanvasStats(mainPage)
+          const stats = await readCanvasStatsByLabel(mainPage, '频谱背景')
           return stats.ratio
         },
         { timeout: 15000 },
@@ -82,16 +86,29 @@ test.describe('可视化频谱（prod 构建可见性）', () => {
       .toBeGreaterThan(0.01)
 
     // 效果稳定：再采一次仍高于基线量级（排除首帧偶发）
-    const settled = await readCanvasStats(mainPage)
-    expect(settled.ratio, `播放中频谱可见像素比例 ${settled.ratio}`).toBeGreaterThan(0.01)
+    const settled = await readCanvasStatsByLabel(mainPage, '频谱背景')
+    expect(settled.ratio, `播放中频谱背景可见像素比例 ${settled.ratio}`).toBeGreaterThan(0.01)
+
+    // 页内大画布在背景模式下应处于隐藏/0×0 设计态（P0-1），不应误报为渲染故障
+    const pageCanvas = mainPage.locator('canvas[aria-label="频谱可视化"]')
+    const pageCanvasCount = await pageCanvas.count()
+    if (pageCanvasCount > 0) {
+      const box = await pageCanvas.first().boundingBox()
+      const isHiddenByDesign = !box || box.width === 0 || box.height === 0
+      expect(
+        isHiddenByDesign || box === null,
+        '背景模式下页内画布应为 0×0 设计态或不存在，不应出现非 0 尺寸导致双画布重复渲染',
+      ).toBe(true)
+    }
 
     expectNoPageError(pageErrors)
   })
 
-  // 回归：画布渲染层诊断（区分“音频无信号”与“渲染层不可见”）
-  // 守护“效果不可见”的根因链路：音频正常但画布因布局塌陷 / z-index / 容器高度 0 而不可见时，
-  // 诊断面板应读出非零 CSS 尺寸且 inViewport=true；若画布尺寸异常，面板应给出红色告警文案。
-  test('可视化页画布渲染层诊断面板可读且状态正确', async ({ electronApp, mainPage }) => {
+  // 回归：画布渲染层诊断面板在两种模式下都不误报异常
+  // - 背景模式（默认开）：页内画布按设计 0×0 隐藏，诊断应判为“正常设计态”，不弹红框
+  // - 背景模式关：页内画布应有非零 CSS 尺寸且位于视口内，诊断不应弹异常红框
+  // 守护“效果不可见”被误诊为“渲染层故障”的根因链路。
+  test('可视化页画布渲染层诊断面板可读且不误报异常', async ({ electronApp, mainPage }) => {
     const { pageErrors } = attachErrorCollectors(mainPage)
     await enterApp(mainPage)
     await injectMusic(electronApp, mainPage)
@@ -99,31 +116,75 @@ test.describe('可视化频谱（prod 构建可见性）', () => {
 
     await clickNav(mainPage, '可视化')
 
-    // 画布渲染层诊断面板应渲染（无论音频是否有信号，渲染层诊断都独立于音频）
+    // 画布渲染层诊断面板应渲染（无论背景模式开/关、音频是否有信号）
     const diagPanel = mainPage.getByText('画布渲染层诊断')
     await expect(diagPanel).toBeVisible({ timeout: 15000 })
 
-    // 读取画布真实 CSS 尺寸（与诊断面板同源逻辑，直接读 DOM）
-    const canvasDims = await mainPage.evaluate(() => {
+    // 读取当前背景模式开关与画布 CSS 尺寸
+    const probe = await mainPage.evaluate(() => {
       const canvas = document.querySelector('canvas[aria-label="频谱可视化"]') as HTMLCanvasElement | null
-      if (!canvas) return { found: false, cssW: 0, cssH: 0, inViewport: false }
-      const rect = canvas.getBoundingClientRect()
+      const rect = canvas?.getBoundingClientRect() ?? null
       const viewportTop = window.scrollY + window.innerHeight
-      const inViewport = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < viewportTop
-      return { found: true, cssW: rect.width, cssH: rect.height, inViewport }
+      const inViewport = !!rect && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < viewportTop
+      // 通过 React 挂载的宿主属性间接读不到 settings store，改由 DOM 文案判断背景模式是否开启
+      const bgHint = document.body.innerHTML.includes('作为任意页面背景') &&
+        document.body.innerHTML.includes('已开启')
+      return { found: !!canvas, cssW: rect?.width ?? 0, cssH: rect?.height ?? 0, inViewport, bgModeOn: bgHint }
     })
 
-    // 断言：画布存在且 CSS 尺寸非零（正常渲染时不应出现容器高度塌陷为 0 的根因）
-    expect(canvasDims.found, '可视化页画布未挂载（canvas[aria-label=频谱可视化] 缺失）').toBe(true)
-    expect(canvasDims.cssW, `画布 CSS 宽度为 0（布局塌陷根因）: ${JSON.stringify(canvasDims)}`).toBeGreaterThan(0)
-    expect(canvasDims.cssH, `画布 CSS 高度为 0（容器高度 0 根因）: ${JSON.stringify(canvasDims)}`).toBeGreaterThan(0)
+    // 画布 DOM 始终挂载（display:none 不销毁节点）
+    expect(probe.found, '可视化页画布未挂载（canvas[aria-label=频谱可视化] 缺失）').toBe(true)
 
-    // 画布在视口内（z-index 遮挡 / 不在视口 根因）
-    expect(canvasDims.inViewport, `画布不在视口内: ${JSON.stringify(canvasDims)}`).toBe(true)
+    if (probe.bgModeOn) {
+      // 背景模式开：0×0 是设计态，不应出现“画布当前不可见或尺寸异常”告警
+      const warning = mainPage.getByText('画布当前不可见或尺寸异常')
+      expect(await warning.count(), '背景模式下不应误报画布尺寸异常').toBe(0)
+      // 且应出现“已开启背景”的中性说明
+      expect(await mainPage.getByText('按设计隐藏').count()).toBeGreaterThanOrEqual(1)
+    } else {
+      // 背景模式关：画布应正常可见且非 0
+      expect(probe.cssW, `页内画布 CSS 宽度为 0: ${JSON.stringify(probe)}`).toBeGreaterThan(0)
+      expect(probe.cssH, `页内画布 CSS 高度为 0: ${JSON.stringify(probe)}`).toBeGreaterThan(0)
+      expect(probe.inViewport, `页内画布不在视口: ${JSON.stringify(probe)}`).toBe(true)
+      const warning = mainPage.getByText('画布当前不可见或尺寸异常')
+      expect(await warning.count(), '页内画布正常时不应出现异常告警').toBe(0)
+    }
 
-    // 画布渲染层诊断面板在正常渲染下不应出现红色告警文案
-    const warningText = mainPage.getByText('画布当前不可见或尺寸异常')
-    expect(await warningText.count(), '正常渲染下不应出现画布不可见告警').toBe(0)
+    expectNoPageError(pageErrors)
+  })
+
+  // T12 回归守护：可视化页效果卡由 7 扩到 10（FX 特效 7 + 经典频谱 3），
+  // 经典频谱分组与帮助弹窗、频谱密度滑条均渲染，锁死本轮 UI 扩展面不回归。
+  test('可视化页渲染 10 种效果卡（FX + 经典分组）与帮助/密度控件', async ({ mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await clickNav(mainPage, '可视化')
+
+    // 效果卡（FX 特效 + 经典频谱共 10 张）：按卡片标题文本命中
+    const fxCard = mainPage.getByRole('button', { name: /粒子律动/ })
+    const classicCard = mainPage.getByRole('button', { name: /经典频谱柱/ })
+    await expect(fxCard).toBeVisible({ timeout: 15000 })
+    await expect(classicCard).toBeVisible()
+
+    // 两个分组标签（FX 特效 / 经典频谱）均在页上
+    expect(await mainPage.getByText('FX 特效').count()).toBeGreaterThanOrEqual(1)
+    expect(await mainPage.getByText('经典频谱').count()).toBeGreaterThanOrEqual(1)
+
+    // 经典三效果卡：柱 / 波形 / 圆环（T12 重建引擎）
+    await expect(mainPage.getByRole('button', { name: /镜像波形/ })).toBeVisible()
+    await expect(mainPage.getByRole('button', { name: /圆环频谱/ })).toBeVisible()
+
+    // 设置聚合：频谱密度滑条（range）与帮助按钮
+    expect(await mainPage.getByLabel('频谱列密度').count()).toBeGreaterThanOrEqual(1)
+    const helpBtn = mainPage.getByRole('button', { name: /可视化帮助/ })
+    await expect(helpBtn).toBeVisible()
+
+    // 帮助弹窗：打开后出现说明文案，关闭后消失
+    await helpBtn.click()
+    await expect(mainPage.getByRole('dialog', { name: '可视化帮助' })).toBeVisible()
+    await expect(mainPage.getByText('可视化使用说明')).toBeVisible()
+    await mainPage.getByRole('dialog', { name: '可视化帮助' }).getByRole('button', { name: '关闭帮助' }).click()
+    await expect(mainPage.getByRole('dialog', { name: '可视化帮助' })).toHaveCount(0)
 
     expectNoPageError(pageErrors)
   })

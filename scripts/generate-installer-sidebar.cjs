@@ -1,0 +1,160 @@
+/**
+ * NSIS 安装向导侧栏位图生成（T20 安装页美化）
+ *
+ * NSIS MUI2 向导左侧竖条（MUI_WELCOMEFINISHPAGE_BITMAP）标准尺寸 164×314。
+ * electron-builder 通过 nsis.installerSidebar / nsis.uninstallerSidebar 消费这份 BMP，
+ * 让「安装 / 卸载」向导左侧不再是默认空白，而是带品牌视觉（青焰渐变 + 音符 + 竖排应用名）。
+ *
+ * 纯 node-canvas 实现（devDependency），生成 BMP 落盘到 assets/build/。
+ * 与 scripts/generate-ico.cjs 同一设计源（BRAND 色板），保证安装器与图标视觉一致。
+ *
+ * 用法：node scripts/generate-installer-sidebar.cjs
+ * 本脚本只产资源，不改 NSIS 行为；真正生效需在 electron-builder 构建时（build-resources
+ * 目录自动拾取），故「安装向导左侧显示品牌侧栏」的最终呈现以真机安装验证为准。
+ */
+
+const fs = require('fs')
+const path = require('path')
+const { createCanvas } = require('canvas')
+
+// node-canvas 3.x 的 toBuffer 不支持 image/bmp；从 RGBA 像素手动编码 24-bit BMP
+// （BI_RGB，无压缩，行末补 0 对齐到 4 字节，自下而上存储——NSIS MUI 侧栏 BMP 标准格式）
+function encodeBmp(width, height, rgba) {
+  const rowBytes = Math.ceil((width * 3) / 4) * 4
+  const pixelDataLen = rowBytes * height
+  const fileSize = 14 + 40 + 108 + 0 + pixelDataLen // BITMAPFILE + DIB header(40) + 调色板(108 保留) + 像素
+  const buf = Buffer.alloc(fileSize)
+
+  // BITMAPFILEHEADER (14 bytes)
+  buf.writeUInt16LE(0x424d, 0) // 'BM'
+  buf.writeUInt32LE(fileSize, 2)
+  buf.writeUInt16LE(0, 6)
+  buf.writeUInt16LE(0, 8)
+  buf.writeUInt32LE(54, 10) // pixel offset
+
+  // BITMAPINFOHEADER (40 bytes)
+  buf.writeUInt32LE(40, 14)
+  buf.writeInt32LE(width, 18)
+  buf.writeInt32LE(height, 22)
+  buf.writeUInt16LE(1, 26)
+  buf.writeUInt16LE(24, 28)
+  buf.writeUInt32LE(0, 30)
+  buf.writeUInt32LE(pixelDataLen, 34)
+  buf.writeInt32LE(0, 38)
+  buf.writeInt32LE(0, 42)
+  buf.writeInt32LE(0, 46)
+  buf.writeInt32LE(0, 50)
+
+  // 像素数据（BMP 自下而上；BGR 序）
+  let p = 54
+  for (let y = height - 1; y >= 0; y--) {
+    for (let x = 0; x < width; x++) {
+      const src = (y * width + x) * 4
+      buf[p++] = rgba[src + 2] // B
+      buf[p++] = rgba[src + 1] // G
+      buf[p++] = rgba[src + 0] // R
+    }
+    // 行补零对齐到 4 字节
+    for (let i = 0; i < rowBytes - width * 3; i++) buf[p++] = 0
+  }
+  return buf
+}
+
+// 统一品牌色（与 generate-ico.cjs / 应用主题默认 accent 同源）
+const BRAND = {
+  primary: [124, 108, 240], // #7c6cf0 强调紫
+  accent: [253, 121, 168], // #fd79a8 火焰粉
+  bgTop: [16, 14, 38],
+  bgBottom: [8, 8, 26],
+  ink: [243, 241, 255],
+  inkDim: [154, 149, 184],
+}
+
+const W = 164
+const H = 314
+
+const OUT_DIR = path.join(__dirname, '../assets/build')
+
+function drawSidebar(ctx, { uninst = false } = {}) {
+  // 背景竖渐变（上深下更深，接近应用「动态背景」基调）
+  const bg = ctx.createLinearGradient(0, 0, 0, H)
+  bg.addColorStop(0, `rgb(${BRAND.bgTop.join(',')})`)
+  bg.addColorStop(1, `rgb(${BRAND.bgBottom.join(',')})`)
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, W, H)
+
+  // 左上强调光晕（品牌呼吸感）
+  const glow = ctx.createRadialGradient(46, 64, 4, 46, 64, 150)
+  const glowC = uninst ? BRAND.accent : BRAND.primary
+  glow.addColorStop(0, `rgba(${glowC.join(',')},0.55)`)
+  glow.addColorStop(1, 'rgba(0,0,0,0)')
+  ctx.fillStyle = glow
+  ctx.fillRect(0, 0, W, H)
+
+  // 音符（与 logo.svg 造型语言一致的抽象音符：实心头 + 旗杆 + 尾）
+  ctx.save()
+  ctx.translate(W / 2, 96)
+  // 音符头
+  ctx.fillStyle = `rgba(${BRAND.ink.join(',')},0.96)`
+  ctx.beginPath()
+  ctx.ellipse(-14, 18, 15, 11, -0.32, 0, Math.PI * 2)
+  ctx.fill()
+  // 旗杆
+  ctx.strokeStyle = `rgba(${BRAND.ink.join(',')},0.96)`
+  ctx.lineWidth = 5
+  ctx.lineCap = 'round'
+  ctx.beginPath()
+  ctx.moveTo(2, 18)
+  ctx.lineTo(2, -26)
+  ctx.stroke()
+  // 尾
+  ctx.beginPath()
+  ctx.moveTo(2, -26)
+  ctx.quadraticCurveTo(20, -22, 22, -4)
+  ctx.stroke()
+  ctx.restore()
+
+  // 竖排应用名（卸载态改「卸载」提示）
+  ctx.fillStyle = uninst ? `rgba(${BRAND.accent.join(',')},0.9)` : `rgba(${BRAND.inkDim.join(',')},0.95)`
+  ctx.font = '600 15px "Microsoft YaHei","PingFang SC",sans-serif'
+  ctx.textAlign = 'center'
+  const label = uninst ? '卸载' : '青焰音乐日记'
+  // 逐字竖排（侧栏窄，横排会溢出）
+  const startX = W / 2
+  let ly = 150
+  for (const ch of label) {
+    ctx.fillText(ch, startX, ly)
+    ly += 20
+  }
+
+  // 底部版本/标语
+  ctx.fillStyle = `rgba(${BRAND.inkDim.join(',')},0.7)`
+  ctx.font = '400 11px "Microsoft YaHei","PingFang SC",sans-serif'
+  ctx.fillText(uninst ? '移除应用' : '聆听每一天', W / 2, H - 22)
+}
+
+function main() {
+  fs.mkdirSync(OUT_DIR, { recursive: true })
+  const targets = [
+    { file: 'installerSidebar.bmp', uninst: false, label: '安装向导侧栏' },
+    { file: 'uninstallerSidebar.bmp', uninst: true, label: '卸载向导侧栏' },
+  ]
+  for (const t of targets) {
+    const canvas = createCanvas(W, H)
+    const ctx = canvas.getContext('2d')
+    drawSidebar(ctx, { uninst: t.uninst })
+    const { data } = ctx.getImageData(0, 0, W, H)
+    const bmp = encodeBmp(W, H, data)
+    const out = path.join(OUT_DIR, t.file)
+    fs.writeFileSync(out, bmp)
+    console.log(`✓ ${t.label} → ${path.relative(path.join(__dirname, '..'), out)} (${(bmp.length / 1024).toFixed(1)} KB, ${W}×${H} 24-bit BMP)`)
+  }
+}
+
+try {
+  main()
+} catch (e) {
+  // canvas 原生不可用时跳过（与 generate-ico 的降级口径一致），不影响构建
+  console.warn(`⚠ installer sidebar generation skipped (${e.message})`)
+  process.exit(0)
+}

@@ -73,8 +73,8 @@
   --transition-progress: 100ms linear;
 
   /* ── 布局 ── */
-  --sidebar-width: 240px;
-  --sidebar-collapsed: 64px;
+  --sidebar-width: 200px;
+  --sidebar-collapsed: 104px;
   --player-bar-height: 90px;
   --titlebar-height: 38px;
 
@@ -518,23 +518,18 @@ table tbody tr:hover {
 }
 
 @media (max-width: 768px) { /* ≤ --bp-md */
-  /* 小屏时隐藏侧边栏文字，只保留图标 */
-  .sidebar nav button span:not([style*="opacity"]) { display: none; }
-  .sidebar .mini-label { display: none; }
-
   /* 响应式：底部播放栏在小屏下隐藏音量条和歌词按钮 */
   .unified-player-bar .upb-volume { display: none !important; }
   .unified-player-bar .upb-lyric-btn { display: none !important; }
   .unified-player-bar .upb-song { width: 120px !important; }
 
-  /* 居中播放栏卡片在小屏下进一步收窄（侧边栏已收缩为 64px） */
+  /* 居中播放栏卡片在小屏下进一步收窄（侧边栏已收缩为 104px） */
   .player-bar-card { max-width: 100% !important; }
 }
 
-/* 侧边栏在小屏下宽度收缩 */
+/* 侧边栏在小屏下宽度收缩（与折叠宽 104 一致；保持图标+文字同显示，不隐藏文字） */
 @media (max-width: 768px) { /* ≤ --bp-md */
-  .sidebar { width: 64px !important; }
-  .sidebar nav button span { display: none; }
+  .sidebar { width: 104px !important; }
 }
 
 /* ── 歌词视图 / 歌曲详情面板高度响应式（inline style 优先级高，覆盖需 !important） ── */

@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Song, Artist, Album, ValidationResult, FileStatEntry } from '@/types'
-import { MusicLibrary } from '@/services/MusicLibrary'
+import { MusicLibrary, generateSearchKey } from '@/services/MusicLibrary'
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { err } from '@/utils/helpers'
@@ -149,6 +149,16 @@ interface LibraryStore {
    */
   pruneStaleSongs: () => Promise<{ checked: number; removed: number }>
   /**
+   * T16：手动去重（名称 + 时长双维度），供音乐库设置面板一键调用。
+   * 删除重复条目后同步内存 Map、播放队列与当前播放，返回被删条数。
+   */
+  dedupeNow: () => Promise<{ removed: number }>
+  /**
+   * T16：对 duration 仍为 0 的歌曲重新探测时长（<audio> 优先，失败时容器头兜底），
+   * 供音乐库设置面板一键重探。返回本次参与探测的歌曲数。
+   */
+  probeMissingDurations: () => Promise<number>
+  /**
    * 处理 chokidar 文件系统变更事件（主进程 fs:changed 广播）。
    * - added：增量扫描新增音频文件（ID3 解析 + upsert + 异步探测 duration）
    * - removed：删除对应歌曲条目（IndexedDB + 内存 Map + 播放队列）
@@ -207,6 +217,12 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
   if (songs.length === 0) return
   try {
     const durations = await MusicLibrary.probeDurations(songs.map((s) => s.path))
+    // T17：对 <audio> 探测未成功（durations 无此 key）的歌曲，用容器头解析兜底补时长
+    const missingPaths = songs.filter((s) => !durations.has(s.path)).map((s) => s.path)
+    if (missingPaths.length > 0) {
+      const headerDurations = await MusicLibrary.estimateHeaderDurations(missingPaths)
+      for (const [p, d] of headerDurations) durations.set(p, d)
+    }
     if (durations.size === 0) return
     const now = Date.now()
     // M4：用 MusicLibrary.updateDurations 单事务批量写回 IndexedDB（避免 N 次独立事务）
@@ -391,21 +407,34 @@ export const useLibraryStore = create<LibraryStore>()(
         const before = beforeSongs.get(id)
         if (!before) return
         const expected = entityVersion(before)
+        // T23：编辑标题/艺术家/专辑后同步重算 searchKey（入库时一次性生成的检索键会陈旧，
+        // 播放页/歌词页搜索将漏命中新标题）；仅元数据变更时重写，其它编辑不动检索键
+        const metaChanged = updates.title !== undefined || updates.artist !== undefined || updates.album !== undefined
+        const dbUpdates: Partial<Song> = metaChanged
+          ? {
+              ...updates,
+              searchKey: generateSearchKey(
+                updates.title ?? before.title,
+                updates.artist ?? before.artist,
+                updates.album ?? before.album,
+              ),
+            }
+          : updates
         const tx = syncMonitor.begin('library', 'update', 'user')
         set((s) => {
           const newSongs = new Map(s.songs)
           newSongs.set(id, {
             ...before,
-            ...updates,
+            ...dbUpdates,
             version: expected + 1,
-            updatedAt: updates.updatedAt ?? Date.now(),
+            updatedAt: dbUpdates.updatedAt ?? Date.now(),
           })
           return { songs: newSongs }
         })
         tx.commit(1)
 
         try {
-          await library.updateSong(id, updates, expected)
+          await library.updateSong(id, dbUpdates, expected)
         } catch (error) {
           if (error instanceof VersionConflictError) {
             const canonical = await library.getSongById(id)
@@ -414,14 +443,14 @@ export const useLibraryStore = create<LibraryStore>()(
                 const newSongs = new Map(s.songs)
                 newSongs.set(id, {
                   ...canonical,
-                  ...updates,
+                  ...dbUpdates,
                   version: entityVersion(canonical) + 1,
-                  updatedAt: updates.updatedAt ?? Date.now(),
+                  updatedAt: dbUpdates.updatedAt ?? Date.now(),
                 })
                 return { songs: newSongs }
               })
               try {
-                await library.updateSong(id, updates, entityVersion(canonical))
+                await library.updateSong(id, dbUpdates, entityVersion(canonical))
               } catch {
                 // 二次冲突：保留内存中的合并结果，等待下次扫描 / 清理校准
               }
@@ -436,6 +465,22 @@ export const useLibraryStore = create<LibraryStore>()(
         // 否则 artists/albums 会残留编辑前的旧名称
         void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
         requestChangeCleanup('mutation')
+
+        // T13：跨列表同步——编辑后同步刷新「持有独立 Song 副本」的位置。
+        // 播放页/歌单/歌词/封面直接读 songs Map（已随上方 set 自动重渲染）；
+        // 但 audioStore.currentSong 与 queueStore.items 持有独立对象，须手动刷新，
+        // 否则底部播放栏/迷你窗口/切歌仍显示编辑前的旧元数据。
+        const merged = get().songs.get(id)
+        if (merged) {
+          const audio = useAudioStore.getState()
+          if (audio.currentSong?.id === id) {
+            // 仅覆盖元数据，保留 isPlaying / currentTime / volume 等运行时状态（进度不重置）
+            useAudioStore.setState({ currentSong: merged })
+          }
+          useQueueStore.setState((s) => ({
+            items: s.items.map((it) => (it.song.id === id ? { ...it, song: merged } : it)),
+          }))
+        }
       },
 
       setArtists: (artists) =>
@@ -559,6 +604,43 @@ export const useLibraryStore = create<LibraryStore>()(
           useLibraryStore.setState({ artists: new Map(), albums: new Map() })
         }
         return { checked: paths.length, removed: stale.length }
+      },
+
+      // T16：手动去重——名称 + 时长双维度匹配删重，删除后同步内存 / 队列 / 当前播放
+      dedupeNow: async () => {
+        const library = getLibrary()
+        const removed = await library.removeDuplicates()
+        if (removed.length === 0) return { removed: 0 }
+        const removedIds = new Set(removed.map((r) => r.id))
+        set((s) => {
+          const newSongs = new Map(s.songs)
+          for (const r of removed) newSongs.delete(r.id)
+          return { songs: newSongs, lastScanTime: Date.now() }
+        })
+        useQueueStore.setState((state) => {
+          const newItems = state.items.filter((item) => !removedIds.has(item.song.id))
+          return {
+            items: newItems,
+            currentIndex: Math.min(state.currentIndex, Math.max(0, newItems.length - 1)),
+          }
+        })
+        const currentSong = useAudioStore.getState().currentSong
+        if (currentSong && removedIds.has(currentSong.id)) {
+          useAudioStore.setState({ currentSong: null, isPlaying: false })
+        }
+        void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
+        // 级联清理被删歌曲的封面关联与专有副本
+        void window.electronAPI.coverCascadeRemove?.(Array.from(removedIds))?.catch(() => {})
+        return { removed: removed.length }
+      },
+
+      // T16：重探缺失时长——对 duration 仍为 0 的歌曲重新探测（<audio> 优先，失败容器头兜底）
+      probeMissingDurations: async () => {
+        const library = getLibrary()
+        const stale = Array.from(get().songs.values()).filter((s) => s.duration <= 0)
+        if (stale.length === 0) return 0
+        await enrichDurations(stale, library)
+        return stale.length
       },
 
       scanFolder: async (folderPath: string) => {

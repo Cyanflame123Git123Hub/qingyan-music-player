@@ -12,10 +12,11 @@ import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } fr
 import { useAudioStore } from '@/stores/audioStore'
 import { LyricSyncEngine } from '@/services/LyricSyncEngine'
 import { loadLyricText, onLyricUpdated } from '@/services/LyricCache'
-import { inferLyricPath } from '@/utils/inferLyricPath'
+import { lyricCandidatesFor } from '@/utils/inferLyricPath'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
 import { LyricsLibraryList } from '@/components/views/LyricsLibraryList'
+import { LyricCardModal } from '@/components/views/LyricCardModal'
 
 // ============================================================================
 // 进度条子组件：独立订阅 currentTime，避免歌词列表因每帧进度变化而重渲染
@@ -159,6 +160,8 @@ export function LyricsView() {
   const [error, setError] = useState<string | null>(null)
   /** 歌词 / 歌词库 手动切换（null = 跟随播放状态自动：有歌曲显歌词、无歌曲显歌词库） */
   const [tabOverride, setTabOverride] = useState<'lyrics' | 'library' | null>(null)
+  /** T25：歌词金句分享卡片模态开关 */
+  const [cardOpen, setCardOpen] = useState(false)
   // 手动切换优先；未手动切时跟随播放状态自动（原行为：无歌曲显歌词库、有歌曲显歌词）
   const activeTab: 'lyrics' | 'library' = tabOverride ?? (currentSong ? 'lyrics' : 'library')
   /** 列表内点播放后切回歌词 tab（完善列表管理 → 播放闭环，立即看到正在播放歌词） */
@@ -201,6 +204,35 @@ export function LyricsView() {
     }
   }, [])
 
+  // T24：多格式候选探测——按优先级（手动关联 → 已存在的同名/变体 .lrc/.txt）加载歌词文本。
+  // 返回 { text, reason }：reason='ok' 命中；'empty' 命中但空文件；'none' 无候选或全部缺失；
+  // 'error' 首个命中文件存在但读取失败。
+  const loadLyricTextSmart = useCallback(async (): Promise<{ text: string | null; reason: 'ok' | 'empty' | 'none' | 'error' }> => {
+    if (!currentSong) return { text: null, reason: 'none' }
+    const cands = lyricCandidatesFor(currentSong.lyricPath, currentSong.path)
+    if (cands.length === 0) return { text: null, reason: 'none' }
+    let sawEmpty = false
+    for (const p of cands) {
+      let exists = false
+      let empty = false
+      try {
+        const stats = await window.electronAPI.statFiles([p])
+        const entry = stats.get(p)
+        exists = entry?.exists === true
+        empty = exists && entry?.size === 0
+      } catch {
+        exists = false
+      }
+      if (exists && !empty) {
+        const text = await loadLyricText(p)
+        if (text) return { text, reason: 'ok' }
+        return { text: null, reason: 'error' } // 文件非空但读取失败
+      }
+      if (empty) sawEmpty = true
+    }
+    return { text: null, reason: sawEmpty ? 'empty' : 'none' }
+  }, [currentSong])
+
   // 初始化引擎并加载歌词
   useEffect(() => {
     let cancelled = false
@@ -215,56 +247,31 @@ export function LyricsView() {
       const engine = new LyricSyncEngine()
       engineRef.current = engine
 
-      // 优先用歌曲手动关联的 lyricPath，其次按文件同名校验
-      const path = currentSong.lyricPath ?? inferLyricPath(currentSong.path)
-      if (!path) {
-        // 无候选歌词路径（非受支持音频等）：属于「无歌词」空态，而非加载错误
-        setLines([])
-        setError(null)
-        return
-      }
-      try {
-        const text = await loadLyricText(path)
-        if (cancelled) return
-        if (!text) {
-          // 受支持音频总会推断出同名 .lrc 路径（即使文件不存在）。
-          // 区分「无歌词文件 / 空文件」与真实读取失败：前者走「暂无歌词」空态，
-          // 只有确认文件存在但有内容却读取失败、或无法判定（权限/I/O）时才显示错误。
-          let noLyricContent = false
-          try {
-            const stats = await window.electronAPI.statFiles([path])
-            const entry = stats.get(path)
-            noLyricContent =
-              entry?.missing === true || (entry?.exists === true && entry.size === 0)
-          } catch {
-            noLyricContent = false
-          }
-          if (cancelled) return
-          setLines([])
-          setError(noLyricContent ? null : '歌词加载失败')
-          return
-        }
+      // T24：多格式候选探测（手动关联 → 已存在的同名/变体 .lrc/.txt）
+      const { text, reason } = await loadLyricTextSmart()
+      if (cancelled) return
+      if (text) {
         engine.loadFromLRC(text)
         setLines(engine.getLines())
         setError(null)
-      } catch {
-        if (!cancelled) setError('歌词加载失败')
+        return
       }
+      // 无候选 / 空文件 → 空态；仅「文件存在但读取失败」才提示加载失败
+      setLines([])
+      setError(reason === 'error' ? '歌词加载失败' : null)
     }
 
     void loadLyrics()
 
-    // 外部（全库列表）编辑/保存了当前歌的歌词后，重新拉取并刷新
+    // 外部（全库列表）编辑/保存了当前歌的歌词后，重新拉取并刷新（T24：多格式候选）
     const offUpdated = onLyricUpdated(() => {
       if (cancelled) return
-      const path = currentSong?.lyricPath ?? inferLyricPath(currentSong?.path ?? '')
-      if (!path) return
-      void loadLyricText(path).then((text) => {
+      void loadLyricTextSmart().then(({ text }) => {
         if (cancelled || !text) return
         engineRef.current?.loadFromLRC(text)
         setLines(engineRef.current?.getLines() ?? [])
         setError(null)
-      })
+      }).catch(() => { /* 刷新失败保留当前歌词 */ })
     })
 
     return () => {
@@ -393,6 +400,24 @@ export function LyricsView() {
               <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
                 {duration > 0 ? formatDuration(duration) : '-:--'}
               </div>
+              {/* T25：生成歌词金句分享卡片（有歌词时可点） */}
+              {currentSong && lines.length > 0 && (
+                <button
+                  onClick={() => setCardOpen(true)}
+                  title="生成歌词金句分享卡片"
+                  aria-label="生成歌词卡片"
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0,
+                    padding: '5px 12px', borderRadius: 8, cursor: 'pointer',
+                    border: '1px solid var(--border-accent, var(--border-subtle))',
+                    background: 'var(--glass-base, transparent)',
+                    color: 'var(--accent)', fontSize: 'var(--fs-xs)', fontWeight: 500,
+                    transition: 'all var(--transition-fast)',
+                  }}
+                >
+                  <Icon name="Share2" size="xs" /> 金句卡片
+                </button>
+              )}
             </div>
           )}
 
@@ -445,6 +470,11 @@ export function LyricsView() {
           {/* 底部进度控制：独立组件订阅 currentTime，避免歌词列表每帧重渲染 */}
           {lines.length > 0 && <LyricProgress />}
         </>
+      )}
+
+      {/* T25：歌词金句分享卡片模态 */}
+      {cardOpen && currentSong && lines.length > 0 && (
+        <LyricCardModal song={currentSong} lines={lines} onClose={() => setCardOpen(false)} />
       )}
     </div>
   )

@@ -723,4 +723,95 @@ function findMagic(data: Uint8Array, magic: number[]): number {
   return -1
 }
 
+/** 读取 4CC（4 字节 ASCII）为字符串 */
+function fourCC(data: Uint8Array, offset: number): string {
+  return String.fromCharCode(data[offset], data[offset + 1], data[offset + 2], data[offset + 3])
+}
+
+/**
+ * T17：从文件头字节估算容器时长（秒），作为 <audio> 探测失败的兜底。
+ *
+ * 适用：Chromium 无法解码的格式（如 WMA），或部分格式 onloadedmetadata 返回 duration=0。
+ * - WAV/RIFF：data chunk 字节数 / byteRate（头部即可算出）
+ * - MP4/M4A（faststart，moov 前置）：mvhd 的 timescale + duration
+ * - FLAC / OGG：容器头不存时长字段，返回 null（调用方保持 0，UI 显示 --:--）
+ * 仅读取已持有的头部字节（16KB 内），零额外 I/O。
+ */
+export function estimateDurationFromHeader(data: Uint8Array): number | null {
+  if (data.length < 12) return null
+  // WAV / RIFF
+  if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) {
+    return wavDuration(data)
+  }
+  // MP4 家族（首 box 为常规 size，ftyp/moov 均 32 位 size）
+  if (data[0] === 0x00 && data[1] === 0x00 && data[2] === 0x00) {
+    return mp4Duration(data)
+  }
+  return null
+}
+
+/** WAV（RIFF/WAVE）时长：data chunk 字节数 / byteRate */
+function wavDuration(data: Uint8Array): number | null {
+  let off = 12
+  let byteRate = 0
+  let dataSize = 0
+  while (off + 8 <= data.length) {
+    const id = fourCC(data, off)
+    const size = readUint32LE(data, off + 4)
+    const payload = off + 8
+    if (id === 'fmt ') {
+      // fmt chunk payload: format(2) channels(2) sampleRate(4) byteRate(4) ...
+      byteRate = readUint32LE(data, payload + 8)
+    } else if (id === 'data') {
+      dataSize = size
+      break
+    }
+    off = payload + size
+    if (size % 2 === 1) off += 1 // chunk word-aligned
+  }
+  if (byteRate <= 0 || dataSize <= 0) return null
+  return dataSize / byteRate
+}
+
+/** MP4/M4A 时长：moov → mvhd（version 0/1 的 timescale + duration） */
+function mp4Duration(data: Uint8Array): number | null {
+  let off = 0
+  while (off + 8 <= data.length) {
+    const boxSize = readUint32BE(data, off)
+    if (boxSize < 8) break
+    if (fourCC(data, off + 4) === 'moov') {
+      let moff = off + 8
+      const mend = Math.min(off + boxSize, data.length)
+      while (moff + 8 <= mend) {
+        const isize = readUint32BE(data, moff)
+        if (isize < 8) break
+        if (fourCC(data, moff + 4) === 'mvhd') {
+          const payload = moff + 8
+          const version = data[payload]
+          let timescale: number
+          let dur: number
+          if (version === 1) {
+            if (payload + 32 > data.length) break
+            timescale = readUint32BE(data, payload + 20)
+            dur = readUint32BE(data, payload + 28) // u64 取低 32 位（正常时长高 32 位为 0）
+          } else {
+            if (payload + 20 > data.length) break
+            timescale = readUint32BE(data, payload + 12)
+            dur = readUint32BE(data, payload + 16)
+          }
+          if (timescale > 0) {
+            const secs = dur / timescale
+            if (secs > 0 && Number.isFinite(secs)) return secs
+          }
+          return null
+        }
+        moff += isize
+      }
+      break
+    }
+    off += boxSize === 1 ? 8 : boxSize
+  }
+  return null
+}
+
 export default parseAudioHeader

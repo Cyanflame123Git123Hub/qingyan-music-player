@@ -10,8 +10,8 @@ import type { Page } from '@playwright/test'
 /** 侧边栏导航项（与 Sidebar.tsx 的 aria-label 一致；日记为默认首页） */
 export const NAV_LABELS = ['日记', '播放', '歌单', '音乐库', '歌词', '设置'] as const
 export type NavLabel = (typeof NAV_LABELS)[number]
-/** 导航标签（含 NAV_LABELS 之外的入口：封面图库 / 可视化等新视图） */
-export type AnyNavLabel = NavLabel | '封面图库' | '可视化'
+/** 导航标签（含 NAV_LABELS 之外的入口：封面图库 / 可视化 / 个性主题 / 关于 等新视图） */
+export type AnyNavLabel = NavLabel | '封面图库' | '可视化' | '个性主题' | '关于'
 
 /** 点击「开始使用」从欢迎页进入应用外壳 */
 export async function enterApp(page: Page): Promise<void> {

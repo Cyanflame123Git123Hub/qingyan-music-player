@@ -58,13 +58,16 @@ export class LyricSyncEngine {
   private error: string | null = null
   /** 最后已知的当前行（用于防止闪烁） */
   private lastLineIndex: number = -1
+  /** T24：纯文本歌词（无时间戳）——同步循环不做高亮/跳转，展示层静态渲染 */
+  private plain: boolean = false
 
   /**
    * 加载已解析的歌词行
    * @param parsedLines 解析后的歌词行数组
-   * @param metadata    可选的元数据（标题/艺术家）
+   * @param options     可选配置（plain = 纯文本歌词，无时间戳，静态展示）
    */
-  loadLines(parsedLines: LyricLine[]): void {
+  loadLines(parsedLines: LyricLine[], options?: { plain?: boolean }): void {
+    this.plain = options?.plain ?? false
     if (!parsedLines || parsedLines.length === 0) {
       this.state = 'error'
       this.error = '歌词内容为空'
@@ -86,14 +89,20 @@ export class LyricSyncEngine {
    */
   loadFromLRC(lrcText: string): void {
     try {
-      const { lines } = LyricParser.parse(lrcText)
-      this.loadLines(lines)
+      const { lines, plain } = LyricParser.parse(lrcText)
+      this.loadLines(lines, { plain })
     } catch (err) {
       this.state = 'error'
       this.error = err instanceof Error ? err.message : '歌词解析失败'
       this.lines = []
+      this.plain = false
       this.lastLineIndex = -1
     }
+  }
+
+  /** T24：是否纯文本歌词（无时间戳，不随播放高亮/跳转） */
+  isPlain(): boolean {
+    return this.plain
   }
 
   /**
@@ -103,6 +112,10 @@ export class LyricSyncEngine {
    * @returns 歌词同步结果
    */
   getCurrentLine(currentTime: number): LyricSyncResult {
+    // 纯文本歌词：不随播放高亮，返回空行（展示层静态渲染全部行）
+    if (this.plain) {
+      return { line: null, offset: 0, nextLine: null, state: this.state, error: this.error }
+    }
     // idle / error 状态
     if (this.state !== 'ready' || this.lines.length === 0) {
       return {

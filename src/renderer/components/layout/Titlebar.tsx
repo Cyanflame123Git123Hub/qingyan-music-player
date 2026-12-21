@@ -18,10 +18,14 @@ export function Titlebar() {
   const [appName, setAppName] = useState('青焰音乐日记')
   useEffect(() => {
     let cancelled = false
-    void window.electronAPI?.getAppInfo?.()?.then((info) => {
-      if (!cancelled && info?.name) setAppName(info.name)
-    })?.catch(() => {})
-    return () => { cancelled = true }
+    const readName = () =>
+      window.electronAPI?.getAppInfo?.()
+        ?.then((info) => { if (!cancelled && info?.name) setAppName(info.name) })
+        .catch(() => {})
+    readName()
+    // T19 被动刷新：品牌名称变更（set/reset）后主进程广播，页面内标题栏即时跟随，无需手动重载
+    const off = window.electronAPI?.onBrandingChanged?.(() => { if (!cancelled) readName() })
+    return () => { cancelled = true; off?.() }
   }, [])
 
   return (

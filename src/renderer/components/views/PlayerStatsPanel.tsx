@@ -16,8 +16,54 @@ import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { Icon } from '@/components/Icon'
 import type { DiarySongRef, Song } from '@/types'
+import { inferLyricPath } from '@/utils/inferLyricPath'
+import { PluginManager } from '@/plugins/PluginManager'
+import { StatsPlugin } from '@/plugins/StatsPlugin'
 
 const DISPLAY_COUNT = 10
+
+/** 歌曲相关数据速览（迁移自日记页）：曲库总数 / 歌词数 / 累计播放 / 累计收听 / 今日收听 */
+export interface PlayerOverviewStats {
+  songCount: number
+  lyricCount: number | null
+  totalPlays: number
+  totalTime: number
+  mostPlayed: string | null
+  todayPlays: number
+  todaySeconds: number
+}
+
+export function readPlayerOverviewStats(): PlayerOverviewStats {
+  const songsMap = useLibraryStore.getState().songs
+  const today = useDiaryStore.getState().dailyRecords[todayKey()]
+
+  // 歌词数：统计有歌词文件的歌曲数（手动关联优先，否则同名推断）
+  const lyricCount = Array.from(songsMap.values()).filter((s) => Boolean(s.lyricPath || inferLyricPath(s.path))).length
+
+  // 累计播放统计（StatsPlugin；未启用时降级为 0）
+  let totalPlays = 0
+  let totalTime = 0
+  let mostPlayed: string | null = null
+  try {
+    const pm = PluginManager.getInstance()
+    if (pm.isEnabled('stats')) {
+      const data = pm.getPlugin<StatsPlugin>('stats')?.getStats()
+      totalPlays = data?.totalPlays ?? 0
+      totalTime = data?.totalTime ?? 0
+      mostPlayed = data?.mostPlayed ? `${data.mostPlayed.song} · ${data.mostPlayed.artist}` : null
+    }
+  } catch { /* 插件未就绪：降级为 0 */ }
+
+  return {
+    songCount: songsMap.size,
+    lyricCount,
+    totalPlays,
+    totalTime,
+    mostPlayed,
+    todayPlays: today?.playCount ?? 0,
+    todaySeconds: today?.totalListenSeconds ?? 0,
+  }
+}
 
 /** 最近 7 天的日期键（今天为第 7 天，含今日） */
 function last7DayKeys(): string[] {
@@ -104,6 +150,12 @@ export function PlayerStatsPanel() {
   const dailyRecords = useDiaryStore((s) => s.dailyRecords)
   const songsMap = useLibraryStore((s) => s.songs)
   const currentSong = useAudioStore((s) => s.currentSong)
+  // T23 同步补全：按 path 回查当前曲库，编辑歌曲信息后 7 天列表标题/艺术家即时跟随
+  // （日记记录里是播放时的快照，未同步；曲库中已删除的歌曲回退快照值仍可见）
+  const libByPath = useMemo(
+    () => new Map(Array.from(songsMap.values()).map((s) => [s.path, s])),
+    [songsMap],
+  )
   // 播放次数列表排序方向：默认降序（最热在前），可手动切换升序
   const [countDir, setCountDir] = useState<'desc' | 'asc'>('desc')
 
@@ -177,12 +229,13 @@ export function PlayerStatsPanel() {
     fontSize: 'var(--fs-sm)',
   }
 
+
   const renderRow = (item: AggSong, index: number, meta: string, isActive: boolean) => (
     <div
       key={item.path}
       role="button"
       tabIndex={0}
-      aria-label={`播放 ${item.title}`}
+      aria-label={`播放 ${libByPath.get(item.path)?.title ?? item.title}`}
       className="qy-pressable"
       style={{ ...rowStyle, background: isActive ? 'var(--accent-light)' : 'transparent' }}
       onClick={() => playByPath(item.path)}
@@ -200,10 +253,10 @@ export function PlayerStatsPanel() {
       </span>
       <span style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <span style={{ fontSize: 'var(--fs-sm)', color: isActive ? 'var(--accent)' : 'var(--text-primary)', fontWeight: isActive ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {item.title}
+          {(libByPath.get(item.path)?.title ?? item.title)}
         </span>
         <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {item.artist}
+          {(libByPath.get(item.path)?.artist ?? item.artist)}
         </span>
       </span>
       <span className="qy-metric-value" style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', flexShrink: 0 }}>
@@ -213,20 +266,18 @@ export function PlayerStatsPanel() {
   )
 
   return (
-    // 双栏网格：窄窗口自动堆叠为单列（多端布局一致）；
-    // maxHeight 上限 + minmax(0,1fr) 行高：矮窗时面板被压缩、卡片内部滚动，把空间让给歌曲列表；
-    // 高窗时也封顶，避免统计区吃掉列表可视高度（“列表看不到”根因）
+    // 纵向堆叠两卡（供播放页右栏）：flex:1 平分可用高度，卡内部滚动；
+    // 矮窗时整个右栏被压缩但内部仍可滚动，不把空间挤给左侧歌曲列表
     <div style={{
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-      gridAutoRows: 'minmax(0, 1fr)',
+      display: 'flex',
+      flexDirection: 'column',
       gap: 12,
-      flexShrink: 1,
       minHeight: 0,
-      maxHeight: 'min(42vh, 380px)',
-      overflow: 'hidden',
+      flexShrink: 1,
+      flex: 1,
+      minWidth: 0,
     }}>
-      {/* 左栏：最近 7 天播放（按最后播放时间降序） */}
+      {/* 上卡：最近 7 天播放（按最后播放时间降序） */}
       <div style={cardStyle}>
         <div style={headerStyle}>
           <span style={titleStyle}>最近 7 天播放</span>
@@ -247,7 +298,7 @@ export function PlayerStatsPanel() {
         )}
       </div>
 
-      {/* 右栏：播放次数（7 天累计，可升/降序切换） */}
+      {/* 下卡：播放次数（7 天累计，可升/降序切换） */}
       <div style={cardStyle}>
         <div style={headerStyle}>
           <span style={titleStyle}>播放次数（7 天累计）</span>

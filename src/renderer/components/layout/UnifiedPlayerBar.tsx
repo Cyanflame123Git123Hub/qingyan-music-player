@@ -27,6 +27,7 @@ import {
   CollapsedVolume,
 } from './player-bar/CollapsedParts'
 import { UpbSongInfo, UpbControls, UpbVolume } from './player-bar/ExpandedParts'
+import { EqPanel } from './EqPanel'
 
 // ============================================================================
 // 主组件：UnifiedPlayerBar
@@ -49,12 +50,14 @@ export function UnifiedPlayerBar() {
   const setQueueMode = useQueueStore((s) => s.setQueueMode)
   const playerCollapsed = useUIStore((s) => s.playerCollapsed)
   const togglePlayerCollapsed = useUIStore((s) => s.togglePlayerCollapsed)
-  // 居中收窄播放栏需避开左侧导航：侧边栏宽度随折叠态变化（240/64）
+  // 居中收窄播放栏需避开左侧导航：侧边栏宽度随折叠态变化（展开 200 / 折叠 104，
+  // 与 Sidebar 的 width 口径一致；折叠宽 104＝完整显示「迷你播放器」的最小宽）
   const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed)
-  const sidebarW = sidebarCollapsed ? 64 : 240
+  const sidebarW = sidebarCollapsed ? 104 : 200
   const audioError = useUIStore((s) => s.audioError)
   const clearAudioError = useUIStore((s) => s.clearAudioError)
 
+  const [eqOpen, setEqOpen] = useState(false)
   const COLLAPSED_H = 40
   const EXPANDED_H = 90
   const TOGGLE_SIZE = 22 // 展开/折叠按钮边长
@@ -213,12 +216,38 @@ export function UnifiedPlayerBar() {
           )
         ) : null}
 
-        {/* 右侧：音量 + 展开/折叠切换（内联在控件行末尾，双态垂直居中，不再悬浮重叠） */}
+        {/* 右侧：音量 + 均衡器 + 展开/折叠切换（内联在控件行末尾，靠右统一排列） */}
         {playerCollapsed ? (
           <CollapsedVolume volume={volume} isMuted={isMuted} onToggleMute={toggleMute} />
         ) : (
           <UpbVolume volume={volume} isMuted={isMuted} onVolumeChange={setVolume} onToggleMute={toggleMute} />
         )}
+
+        {/* T11：均衡器（EQ）按钮：点击弹出 EqPanel 调节面板（设置页已移除 EQ section）。
+            面板本身渲染在外层 zone（见下方），避免被卡片 overflow:hidden 裁剪 */}
+        <button
+          onClick={() => setEqOpen((v) => !v)}
+          title="均衡器（EQ）"
+          aria-label="均衡器"
+          aria-expanded={eqOpen}
+          style={{
+            flexShrink: 0,
+            width: TOGGLE_SIZE,
+            height: TOGGLE_SIZE,
+            background: eqOpen ? 'var(--accent-light)' : 'var(--glass-subtle)',
+            border: '1px solid ' + (eqOpen ? 'var(--border-accent)' : 'var(--border-glass)'),
+            borderRadius: 5,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: eqOpen ? 'var(--accent)' : 'var(--text-muted)',
+            transition: 'background var(--transition-fast), color var(--transition-fast)',
+            padding: 0,
+          }}
+        >
+          <Icon name="SlidersHorizontal" size="sm" />
+        </button>
 
         {/* 展开/折叠切换按钮：内联跟随音量之后，随行居中，位置恒定不错乱 */}
         <button
@@ -304,6 +333,36 @@ export function UnifiedPlayerBar() {
         </div>
       )}
     </footer>
+    {/* T11：EQ 面板渲染在外层 zone（非 footer 内）：footer 的 overflow:hidden（圆角裁剪）
+        会裁掉向上弹出的面板；zone 为 fixed 容器，面板用 fixed 定位对齐卡片右边缘 */}
+    {eqOpen && (
+      <div
+        style={{
+          position: 'fixed',
+          right: 16,
+          bottom: 10 + curH + 8,
+          zIndex: 300,
+          // 外层 zone 为 pointerEvents:none（留白穿透），面板本体必须恢复 auto 才可交互
+          pointerEvents: 'auto',
+        }}
+      >
+        <div style={{ position: 'relative' }}>
+          <EqPanel />
+          <button
+            onClick={() => setEqOpen(false)}
+            aria-label="关闭均衡器面板"
+            style={{
+              position: 'absolute', top: 10, right: 10,
+              width: 20, height: 20, borderRadius: 4,
+              background: 'transparent', border: 'none', cursor: 'pointer',
+              color: 'var(--text-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}
+          >
+            <Icon name="X" size="xs" />
+          </button>
+        </div>
+      </div>
+    )}
     </div>
   )
 }

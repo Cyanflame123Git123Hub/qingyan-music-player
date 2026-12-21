@@ -70,8 +70,37 @@ export function handleInspectResult(result: unknown): void {
   }
 }
 
+/**
+ * 构建期门控（P1-2）：正式包默认摘除周期性诊断探针。
+ *
+ * 该常量由 vite define 注入：dev / 测试包为 true（保留巡检脚手架用于排查），
+ * 正式发行包为 false（不注册 30min 定时器与 inspect:run / inspect:result 处理器），
+ * 避免调试代码进入发布产物。未定义时（如直接 node 运行）回退到按 NODE_ENV 判断，
+ * 保持 dev 默认开启。
+ */
+declare global {
+  // eslint-disable-next-line no-var
+  var __QY_ENABLE_INSPECT__: boolean | undefined
+}
+
+function inspectEnabled(): boolean {
+  if (typeof __QY_ENABLE_INSPECT__ === 'boolean') return __QY_ENABLE_INSPECT__
+  // 回退：dev / 未打包保持开启，打包且无显式开关则关闭
+  try {
+    const electronMod = require('electron') as { app: { isPackaged: boolean } }
+    if (electronMod.app?.isPackaged) return false
+  } catch {
+    /* electron 不可用时按 dev 处理 */
+  }
+  return process.env.NODE_ENV !== 'production'
+}
+
 /** 启动定时巡检（幂等）：注册结果处理器 + 30min 周期触发一次 inspect:run */
 export function startInspection(): void {
+  if (!inspectEnabled()) {
+    // 正式包：不启动巡检定时器，也不注册 inspect:result 处理器（探针被摘除）
+    return
+  }
   if (inspectTimer) return
   ipcMain.handle('inspect:result', (_event, result: unknown) => {
     handleInspectResult(result)

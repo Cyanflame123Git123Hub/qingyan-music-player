@@ -27,10 +27,14 @@ export type FxMode =
   | 'butterfly'
   | 'radar'
   | 'clock'
+  | 'bars'
+  | 'wave'
+  | 'circle'
 
 /** 运行期效果清单（单一真源：可视化页效果卡片 / 循环切换共用） */
 export const FX_MODES: FxMode[] = [
   'particles', 'waterfall', 'planet', 'fire', 'butterfly', 'radar', 'clock',
+  'bars', 'wave', 'circle',
 ]
 
 export interface FxOptions {
@@ -40,6 +44,25 @@ export interface FxOptions {
   countdownLabel?: string
   /** 瀑布列密度提示（可选） */
   barCount?: number
+  /** 中性墨色（星星/粒子高光/标题/中心文字/峰值帽等中性元素）：
+      随主题深浅由 themeInk 传入，深底近白 / 浅底近黑；缺省近白（深色默认，不回归） */
+  ink?: string
+}
+
+/** 缺省中性墨色（深色背景）：近白，保持既有观感 */
+const DEFAULT_INK = '#f3f1ff'
+
+/** 取有效中性墨色：opts.ink 优先，否则近白（深色默认） */
+function resolveInk(opts: FxOptions): string {
+  return opts.ink && opts.ink.trim() ? opts.ink : DEFAULT_INK
+}
+
+/** hex → rgba(hex, alpha)；非 hex 输入原样返回（供中性元素带透明度的描边/填充） */
+function withAlpha(hex: string, alpha: number): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex)
+  if (!m) return hex
+  const n = parseInt(m[1], 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
 }
 
 interface PParticle { xn: number; yn: number; vx: number; vy: number; r: number; ph: number; white: boolean }
@@ -70,6 +93,11 @@ export interface FxState {
   sweep: number
   // 光束爆炸
   bursts: PBurst[]
+  // ⑧ 经典频谱（bars 峰值包络 / wave 相位 / circle 旋转角）
+  barsPeak: number[]
+  barsCols: number
+  wavePhase: number
+  circleSpin: number
 }
 
 export function createFxState(): FxState {
@@ -109,6 +137,10 @@ export function createFxState(): FxState {
     })),
     sweep: 0,
     bursts: [],
+    barsPeak: [],
+    barsCols: 0,
+    wavePhase: 0,
+    circleSpin: 0,
   }
 }
 
@@ -142,9 +174,12 @@ function lowEnergy(data: Uint8Array): number {
 
 function renderParticles(
   ctx: CanvasRenderingContext2D, w: number, h: number, color: string,
-  dt: number, t: number, active: boolean, e: number, state: FxState,
+  dt: number, t: number, active: boolean, e: number, state: FxState, opts: FxOptions,
 ): void {
   const boost = active ? 0.4 + e * 2.6 : 0.5
+  // T-可见度审核：中性高光随主题墨色（深底近白 / 浅底近黑），亮色主题下不再不可见
+  const ink = resolveInk(opts)
+  const inkTrail = withAlpha(ink, 0.5)
   for (const p of state.particles) {
     p.xn += p.vx * dt * boost
     p.yn += p.vy * dt * boost
@@ -170,7 +205,7 @@ function renderParticles(
     // 拖尾（本帧位移 px = 归一化速度 × dt × w/h）：上一位置 → 当前位置
     const dxx = p.vx * dt * boost * w
     const dyy = p.vy * dt * boost * h
-    ctx.strokeStyle = p.white ? 'rgba(255,255,255,0.5)' : color
+    ctx.strokeStyle = p.white ? inkTrail : color
     ctx.globalAlpha = p.white ? 0.45 : 0.4
     ctx.lineWidth = Math.max(1, r * 0.7)
     ctx.lineCap = 'round'
@@ -178,8 +213,8 @@ function renderParticles(
     ctx.moveTo(x - dxx * 6, y - dyy * 6)
     ctx.lineTo(x, y)
     ctx.stroke()
-    // 粒子本体
-    ctx.fillStyle = p.white ? '#ffffff' : color
+    // 粒子本体（白色粒子 = 中性墨色提亮，随主题深浅）
+    ctx.fillStyle = p.white ? ink : color
     ctx.globalAlpha = p.white ? 0.9 : 0.7 + e * 0.3
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
@@ -233,18 +268,20 @@ function renderWaterfall(
 
 function renderPlanet(
   ctx: CanvasRenderingContext2D, w: number, h: number, color: string,
-  t: number, active: boolean, e: number, state: FxState,
+  t: number, active: boolean, e: number, state: FxState, opts: FxOptions,
 ): void {
   const cx = w / 2
   const cy = h / 2
   const R = Math.min(w, h) * 0.22
   // 自转：播放时转速随低频加快（每帧小增量，30fps 下条纹滑移适中）
   state.planetAngle += active ? 0.004 + e * 0.04 : 0.0015
+  // T-可见度审核：星星/陨石/轨道改中性墨色（随主题深浅），亮色主题下不再不可见
+  const ink = resolveInk(opts)
   // 星空（闪烁）
   for (const s of state.stars) {
     const a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * s.tw + s.ph))
     ctx.globalAlpha = a
-    ctx.fillStyle = '#ffffff'
+    ctx.fillStyle = ink
     ctx.beginPath()
     ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2)
     ctx.fill()
@@ -254,7 +291,7 @@ function renderPlanet(
   ctx.save()
   ctx.translate(cx, cy)
   ctx.scale(1, 0.34)
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)'
+  ctx.strokeStyle = withAlpha(ink, 0.18)
   ctx.lineWidth = 1
   ctx.beginPath()
   ctx.arc(0, 0, R * 1.9, 0, Math.PI * 2)
@@ -269,7 +306,7 @@ function renderPlanet(
     const oy = cy + Math.sin(o.a) * or_ * 0.34
     const depth = (Math.sin(o.a) + 1) / 2 // 0(远)→1(近)
     ctx.globalAlpha = 0.3 + depth * 0.7
-    ctx.fillStyle = '#cbd5e1'
+    ctx.fillStyle = ink
     ctx.beginPath()
     ctx.arc(ox, oy, 0.8 + depth * 2, 0, Math.PI * 2)
     ctx.fill()
@@ -332,7 +369,7 @@ function renderFire(
   ctx.textBaseline = 'alphabetic'
   ctx.font = titleFont
   const tw = ctx.measureText(title).width * 0.9
-  ctx.fillStyle = 'rgba(255,255,255,0.92)'
+  ctx.fillStyle = withAlpha(resolveInk(opts), 0.92)
   ctx.fillText(title, w / 2, titleY)
   ctx.restore()
 
@@ -384,7 +421,7 @@ function renderFire(
 
 function drawButterfly(
   ctx: CanvasRenderingContext2D, x: number, y: number, size: number,
-  flap: number, angle: number, color: string, ph: number,
+  flap: number, angle: number, color: string, ph: number, ink: string,
 ): void {
   const span = size * (0.35 + 0.65 * Math.abs(Math.sin(flap + ph))) // 翅幅
   ctx.save()
@@ -404,7 +441,8 @@ function drawButterfly(
   wing(1)
   wing(-1)
   ctx.globalAlpha = 1
-  ctx.fillStyle = '#1e293b'
+  // 蝴蝶身体：中性墨色（随主题深浅；深底近白 / 浅底近黑），避免深藏青身体在暗色底不可见
+  ctx.fillStyle = ink
   ctx.beginPath()
   ctx.ellipse(0, 0, size * 0.08, size * 0.5, 0, 0, Math.PI * 2)
   ctx.fill()
@@ -413,9 +451,10 @@ function drawButterfly(
 
 function renderButterfly(
   ctx: CanvasRenderingContext2D, w: number, h: number, color: string,
-  dt: number, t: number, active: boolean, e: number, state: FxState,
+  dt: number, t: number, active: boolean, e: number, state: FxState, opts: FxOptions,
 ): void {
   const flapSpeed = active ? 0.05 + e * 0.16 : 0.028
+  const ink = resolveInk(opts) // 蝴蝶身体中性墨色随主题深浅
   for (const b of state.butterflies) {
     b.heading += (Math.sin(t * 0.35 + b.seed) * 0.02) * dt * 0.06
     const speed = active ? 0.00008 * (1 + e * 1.6) : 0.00004
@@ -427,7 +466,7 @@ function renderButterfly(
     if (b.yn < 0.05) { b.heading = -b.heading; b.yn = 0.05 }
     if (b.yn > 0.95) { b.heading = -b.heading; b.yn = 0.95 }
     const flap = t * flapSpeed * 60 / b.seed * 2 + b.phase
-    drawButterfly(ctx, b.xn * w, b.yn * h, b.size, flap, b.heading + Math.PI / 2, color, b.phase)
+    drawButterfly(ctx, b.xn * w, b.yn * h, b.size, flap, b.heading + Math.PI / 2, color, b.phase, ink)
   }
 }
 
@@ -441,12 +480,15 @@ function renderRadar(
   const cy = h / 2 - 8
   const R = Math.min(w, h) * 0.42
   const squash = 0.52 // 3D 透视压扁（y 向），模拟斜视雷达盘面
+  // T-可见度审核：盘面/中心文字改主题感知——盘面从硬编码 emerald 绿改为跟随 accent（color），
+  // 中心文字改中性墨色 ink（随主题深浅），亮色主题下不再不可见
+  const ink = resolveInk(opts)
 
   // 盘面（3D 斜视椭圆 + 同心环 + 十字线）
   const disc = ctx.createRadialGradient(cx, cy, 0, cx, cy, R)
-  disc.addColorStop(0, 'rgba(16,185,129,0.16)')
-  disc.addColorStop(0.8, 'rgba(16,185,129,0.05)')
-  disc.addColorStop(1, 'rgba(16,185,129,0)')
+  disc.addColorStop(0, withAlpha(color, 0.16))
+  disc.addColorStop(0.8, withAlpha(color, 0.05))
+  disc.addColorStop(1, withAlpha(color, 0))
   ctx.fillStyle = disc
   ctx.save()
   ctx.translate(cx, cy)
@@ -454,7 +496,7 @@ function renderRadar(
   ctx.beginPath()
   ctx.arc(0, 0, R, 0, Math.PI * 2)
   ctx.fill()
-  ctx.strokeStyle = 'rgba(16,185,129,0.35)'
+  ctx.strokeStyle = withAlpha(color, 0.35)
   ctx.lineWidth = 1
   for (let i = 1; i <= 3; i++) {
     ctx.beginPath()
@@ -513,11 +555,11 @@ function renderRadar(
   ctx.save()
   ctx.textAlign = 'center'
   ctx.font = '600 12px "Segoe UI", "Microsoft YaHei", sans-serif'
-  ctx.fillStyle = 'rgba(255,255,255,0.85)'
+  ctx.fillStyle = withAlpha(ink, 0.85)
   const label = (opts.title || '').slice(0, 20)
   ctx.fillText(active ? label : '未播放', cx, cy - 4)
   ctx.font = '10px "Segoe UI", "Microsoft YaHei", sans-serif'
-  ctx.fillStyle = 'rgba(148,163,184,0.9)'
+  ctx.fillStyle = withAlpha(ink, 0.55)
   ctx.fillText(active ? '扫描中 · 点击触发光束' : '待机 · 点击触发光束', cx, cy + 12)
   ctx.restore()
 }
@@ -578,9 +620,10 @@ function renderClock(
     x += widths[i]
   }
 
-  // 辅助说明：播放中显示曲名 / 无播放显示「系统时间」
+  // 辅助说明：播放中显示曲名 / 无播放显示「系统时间」（中性墨色随主题深浅）
   ctx.shadowBlur = 0
   ctx.font = '600 13px "Microsoft YaHei", "Segoe UI", sans-serif'
+  const ink = resolveInk(opts)
   if (isCountdown) {
     const title = (opts.title || '').trim().slice(0, 24)
     if (title) {
@@ -589,17 +632,200 @@ function renderClock(
       ctx.fillText(title, w / 2, y - fontSize * 0.72)
     }
     ctx.globalAlpha = 0.55
-    ctx.fillStyle = '#cbd5e1'
+    ctx.fillStyle = ink
     ctx.fillText('剩余时间', w / 2, y + fontSize * 0.72)
   } else {
     ctx.globalAlpha = 0.55
-    ctx.fillStyle = '#cbd5e1'
+    ctx.fillStyle = ink
     ctx.fillText('系统时间', w / 2, y + fontSize * 0.72)
   }
   ctx.restore()
 }
 
-// ── ⑧ 光束爆炸（点击交互，所有效果层上方叠加） ─────────────
+// ── 经典频谱重建（T12：bars 峰值包络 / wave 镜像波形 / circle 圆环频谱） ────
+
+/** 频谱列数（随宽度自适应，有上限），供 bars/wave/circle 共用 */
+function specCols(w: number, h: number): number {
+  void h
+  return Math.max(24, Math.min(64, Math.round(w / 18)))
+}
+
+/** 从频域数据取前 n 列采样（0-1）；无数据时返回 0 数组（引擎自行走空闲律动） */
+function specBins(data: Uint8Array, n: number): number[] {
+  const out = new Array<number>(n)
+  const m = data.length
+  if (m === 0) {
+    for (let i = 0; i < n; i++) out[i] = 0
+    return out
+  }
+  const span = Math.max(1, Math.floor(m * 0.6))
+  for (let i = 0; i < n; i++) {
+    const idx = Math.min(span - 1, Math.round((i / (n - 1)) * span))
+    out[i] = data[idx] / 255
+  }
+  return out
+}
+
+/** 颜色发光（rgba，基于 hex；非 hex 输入降级） */
+function hexGlow(hex: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex)
+  if (!m) return 'rgba(124,108,240,0.10)'
+  const n = parseInt(m[1], 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, 0.10)`
+}
+
+/** 圆角矩形（上圆角，下平；柱体用） */
+function roundBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const rr = Math.min(r, w / 2, h)
+  ctx.beginPath()
+  ctx.moveTo(x + rr, y)
+  ctx.arcTo(x + w, y, x + w, y + h, rr)
+  ctx.lineTo(x + w, y + h)
+  ctx.lineTo(x, y + h)
+  ctx.arcTo(x, y, x + w, y, rr)
+  ctx.closePath()
+  ctx.fill()
+}
+
+/** bars：圆角柱频谱 + 峰值包络（向下回落） */
+function renderBars(
+  ctx: CanvasRenderingContext2D, w: number, h: number, color: string,
+  dt: number, t: number, data: Uint8Array, active: boolean, e: number, state: FxState, opts: FxOptions,
+): void {
+  const bins = opts.barCount ? Math.min(64, opts.barCount) : specCols(w, h)
+  const f = dt / 33.3
+  const ink = resolveInk(opts) // T-可见度审核：峰值帽/低频高亮改中性墨色（随主题深浅）
+  const peakFloor = 0.04
+  if (state.barsPeak.length !== bins) {
+    state.barsCols = bins
+    state.barsPeak = new Array<number>(bins).fill(peakFloor)
+  }
+  const values = specBins(data, bins)
+  const gap = Math.max(2, w / (bins * 4))
+  const barW = (w - gap * (bins + 1)) / bins
+  const base = h * 0.82
+  const idle = !active
+  for (let i = 0; i < bins; i++) {
+    const v = idle ? 0.06 + 0.05 * Math.sin(t * 1.1 + i * 0.35) : values[i]
+    const barH = Math.max(2, v * base)
+    const x = gap + i * (barW + gap)
+    const grad = ctx.createLinearGradient(0, base, 0, base - barH)
+    grad.addColorStop(0, color)
+    grad.addColorStop(1, shade(color, 55))
+    ctx.fillStyle = grad
+    ctx.globalAlpha = 0.9
+    roundBar(ctx, x, base - barH, barW, barH, Math.min(barW / 2, 5))
+    // 峰值帽：跟随上升、缓慢回落
+    let pk = state.barsPeak[i]
+    if (v >= pk) pk = v
+    else pk = Math.max(peakFloor, pk * 0.92 - 0.004 * f)
+    state.barsPeak[i] = pk
+    const pkH = Math.max(2, state.barsPeak[i] * base)
+    ctx.globalAlpha = 0.5
+    ctx.fillStyle = ink
+    ctx.fillRect(x, base - pkH - 3, barW, 2)
+    // 低频能量高亮：最左 4 根随节拍微提亮
+    if (i < 4 && active && e > 0.05) {
+      ctx.globalAlpha = e * 0.35
+      ctx.fillStyle = ink
+      roundBar(ctx, x, base - barH, barW, barH, Math.min(barW / 2, 5))
+    }
+  }
+  ctx.globalAlpha = 1
+}
+
+/** wave：镜像波形（中线对称，发光描边） */
+function renderWave(
+  ctx: CanvasRenderingContext2D, w: number, h: number, color: string,
+  dt: number, data: Uint8Array, active: boolean, state: FxState, opts: FxOptions,
+): void {
+  const bins = opts.barCount ? Math.min(64, opts.barCount) : specCols(w, h)
+  const values = specBins(data, bins)
+  const idle = !active
+  const f = dt / 33.3
+  const mid = h / 2
+  const amp = h * 0.32
+  state.wavePhase += (idle ? 0.4 : 1.6) * f * 0.02
+  const band = ctx.createLinearGradient(0, mid - amp, 0, mid + amp)
+  band.addColorStop(0, 'rgba(0,0,0,0)')
+  band.addColorStop(0.5, hexGlow(color))
+  band.addColorStop(1, 'rgba(0,0,0,0)')
+  ctx.fillStyle = band
+  ctx.fillRect(0, mid - amp, w, amp * 2)
+  const pts: Array<[number, number]> = []
+  for (let i = 0; i < bins; i++) {
+    const v = idle ? 0.12 + 0.1 * Math.sin(state.wavePhase * 2 + i * 0.4) : values[i]
+    const x = (i / (bins - 1)) * w
+    pts.push([x, v * amp])
+  }
+  const drawWave = (flip: 1 | -1) => {
+    ctx.beginPath()
+    ctx.moveTo(0, mid)
+    for (let i = 0; i < pts.length; i++) ctx.lineTo(pts[i][0], mid - flip * pts[i][1])
+    ctx.lineTo(w, mid)
+    ctx.strokeStyle = color
+    ctx.lineWidth = 2.2
+    ctx.globalAlpha = 0.85
+    ctx.stroke()
+    ctx.lineTo(w, mid)
+    ctx.lineTo(0, mid)
+    ctx.closePath()
+    ctx.globalAlpha = 0.12
+    ctx.fillStyle = color
+    ctx.fill()
+  }
+  drawWave(1)
+  drawWave(-1)
+  ctx.globalAlpha = 1
+}
+
+/** circle：圆环频谱（径向柱 + 中心辉光，随节拍旋转） */
+function renderCircle(
+  ctx: CanvasRenderingContext2D, w: number, h: number, color: string,
+  _dt: number, t: number, data: Uint8Array, active: boolean, e: number, state: FxState, opts: FxOptions,
+): void {
+  const bins = Math.max(36, Math.min(90, opts.barCount ? opts.barCount : Math.round(Math.min(w, h) / 8)))
+  const cx = w / 2
+  const cy = h / 2
+  const R0 = Math.min(w, h) * 0.2
+  const Rmax = Math.min(w, h) * 0.42
+  state.circleSpin += active ? 0.01 + e * 0.03 : 0.004
+  const values = specBins(data, bins)
+  const idle = !active
+  const pulse = active ? 0.6 + e * 0.4 : 0.6 + 0.2 * Math.sin(t * 1.2)
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, R0 * pulse)
+  core.addColorStop(0, hexGlow(color))
+  core.addColorStop(0.7, 'rgba(0,0,0,0)')
+  ctx.fillStyle = core
+  ctx.beginPath()
+  ctx.arc(cx, cy, R0 * pulse * 1.6, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(state.circleSpin)
+  for (let i = 0; i < bins; i++) {
+    const a = (i / bins) * Math.PI * 2
+    const v = idle ? 0.08 + 0.05 * Math.sin(t * 1.1 + i * 0.4) : values[i]
+    const len = R0 + v * (Rmax - R0)
+    ctx.strokeStyle = color
+    ctx.lineWidth = 2
+    ctx.globalAlpha = 0.3 + v * 0.6
+    ctx.beginPath()
+    ctx.moveTo(Math.cos(a) * R0, Math.sin(a) * R0)
+    ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len)
+    ctx.stroke()
+  }
+  ctx.globalAlpha = 0.5
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1.5
+  ctx.beginPath()
+  ctx.arc(0, 0, R0, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.restore()
+  ctx.globalAlpha = 1
+}
+
+// ── 光束爆炸（点击交互，所有效果层上方叠加） ─────────────
 
 function renderBursts(ctx: CanvasRenderingContext2D, now: number, state: FxState): void {
   for (let i = state.bursts.length - 1; i >= 0; i--) {
@@ -669,24 +895,30 @@ export function renderFx(
 
   ctx.clearRect(0, 0, w, h)
   switch (mode) {
-    case 'particles': renderParticles(ctx, w, h, color, dt, t, active, e, state); break
+    case 'particles': renderParticles(ctx, w, h, color, dt, t, active, e, state, opts); break
     case 'waterfall': renderWaterfall(ctx, w, h, color, dt, t, data, active, e, state, opts); break
-    case 'planet': renderPlanet(ctx, w, h, color, t, active, e, state); break
+    case 'planet': renderPlanet(ctx, w, h, color, t, active, e, state, opts); break
     case 'fire': renderFire(ctx, w, h, color, dt, t, active, e, state, opts); break
-    case 'butterfly': renderButterfly(ctx, w, h, color, dt, t, active, e, state); break
+    case 'butterfly': renderButterfly(ctx, w, h, color, dt, t, active, e, state, opts); break
     case 'radar': renderRadar(ctx, w, h, color, t, active, e, state, opts, data); break
     case 'clock': renderClock(ctx, w, h, color, t, active, opts); break
+    case 'bars': renderBars(ctx, w, h, color, dt, t, data, active, e, state, opts); break
+    case 'wave': renderWave(ctx, w, h, color, dt, data, active, state, opts); break
+    case 'circle': renderCircle(ctx, w, h, color, dt, t, data, active, e, state, opts); break
   }
   renderBursts(ctx, now, state)
 }
 
 /** 效果中文名（可视化页卡片 / 画布角标共用） */
-export const FX_LABELS: Record<FxMode, { label: string; desc: string; icon: string }> = {
-  particles: { label: '粒子律动', desc: '粒子随节拍迸发漂流，带拖尾光迹', icon: 'Sparkles' },
-  waterfall: { label: '瀑布流光', desc: '光流从高处坠落，速度亮度随频谱', icon: 'CloudRain' },
-  planet: { label: '3D 星球', desc: '自转星球与陨石轨道，强烈空间感', icon: 'Globe' },
-  fire: { label: '火焰标题', desc: '歌曲标题上方火焰闪烁随音乐', icon: 'Flame' },
-  butterfly: { label: '蝴蝶飞舞', desc: '蝴蝶自由振翅游走，播放时振翅加快', icon: 'Bug' },
-  radar: { label: '3D 雷达', desc: '立体雷达扫描，中心显示曲目信息', icon: 'Radar' },
-  clock: { label: '歌曲倒计时', desc: '彩色大字倒计时显示歌曲剩余时间，无播放时显示系统时间', icon: 'Clock' },
+export const FX_LABELS: Record<FxMode, { label: string; desc: string; icon: string; group: 'classic' | 'fx' }> = {
+  particles: { label: '粒子律动', desc: '粒子随节拍迸发漂流，带拖尾光迹', icon: 'Sparkles', group: 'fx' },
+  waterfall: { label: '瀑布流光', desc: '光流从高处坠落，速度亮度随频谱', icon: 'CloudRain', group: 'fx' },
+  planet: { label: '3D 星球', desc: '自转星球与陨石轨道，强烈空间感', icon: 'Globe', group: 'fx' },
+  fire: { label: '火焰标题', desc: '歌曲标题上方火焰闪烁随音乐', icon: 'Flame', group: 'fx' },
+  butterfly: { label: '蝴蝶飞舞', desc: '蝴蝶自由振翅游走，播放时振翅加快', icon: 'Bug', group: 'fx' },
+  radar: { label: '3D 雷达', desc: '立体雷达扫描，中心显示曲目信息', icon: 'Radar', group: 'fx' },
+  clock: { label: '歌曲倒计时', desc: '彩色大字倒计时显示歌曲剩余时间，无播放时显示系统时间', icon: 'Clock', group: 'fx' },
+  bars: { label: '经典频谱柱', desc: '圆角柱状频谱 + 峰值包络帽，复古经典', icon: 'BarChart3', group: 'classic' },
+  wave: { label: '镜像波形', desc: '中线对称发光波形，随音乐起伏', icon: 'Waves', group: 'classic' },
+  circle: { label: '圆环频谱', desc: '径向圆环柱随节拍旋转，中心辉光呼吸', icon: 'Disc', group: 'classic' },
 }

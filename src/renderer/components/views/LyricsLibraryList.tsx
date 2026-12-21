@@ -18,7 +18,7 @@ import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useUIStore } from '@/stores/uiStore'
-import { inferLyricPath } from '@/utils/inferLyricPath'
+import { lyricCandidatesFor } from '@/utils/inferLyricPath'
 import { formatDuration, err } from '@/utils/helpers'
 import { invalidateLyricText, loadLyricText } from '@/services/LyricCache'
 import { Icon } from '@/components/Icon'
@@ -26,9 +26,17 @@ import { Icon } from '@/components/Icon'
 /** 歌词状态：探测后每首歌归属其一 */
 type LyricStatus = 'has' | 'missing' | 'unknown'
 
-/** 计算歌曲的有效歌词路径：手动关联优先，否则同名推断 */
-function effectiveLyricPath(song: Song): string | null {
-  return song.lyricPath || inferLyricPath(song.path) || null
+/**
+ * T24：计算歌曲的有效歌词路径（展示 / 编辑目标）。
+ * 手动关联优先；否则取「已存在」的首个推断候选（.lrc 优先于 .txt）；
+ * 都没有存在时回落首选候选（同名 .lrc，供编辑器新建 / 手动关联使用）。
+ * foundPath 为该歌探测命中的歌词路径（可能为 .lrc/.txt），null = 未探测到。
+ */
+function effectiveLyricPath(song: Song, foundPath?: string | null): string | null {
+  if (song.lyricPath) return song.lyricPath
+  if (foundPath) return foundPath
+  const cands = lyricCandidatesFor(undefined, song.path)
+  return cands.length > 0 ? cands[0] : null
 }
 
 /**
@@ -42,32 +50,50 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
 
   const [query, setQuery] = useState('')
   const [onlyMissing, setOnlyMissing] = useState(false)
-  // 有效歌词路径 → 是否存在（批量 stat 探测后填充；未探测完为 unknown）
+  // T24：有效歌词路径 → 是否存在（批量 stat 探测全部候选后填充；未探测完为 unknown）
   const [statusMap, setStatusMap] = useState<Map<string, LyricStatus>>(new Map())
-  // 正在编辑歌词的歌曲
-  const [editingSong, setEditingSong] = useState<Song | null>(null)
+  /** song.id → 该歌首个「存在」的歌词候选路径（编辑目标 / 徽标 tooltip） */
+  const [foundPathMap, setFoundPathMap] = useState<Map<string, string>>(new Map())
+  // 正在编辑歌词的歌曲（含探测命中的歌词路径，供编辑器定位实际文件）
+  const [editingSong, setEditingSong] = useState<{ song: Song; foundPath: string | null } | null>(null)
 
-  // 批量探测全部歌曲有效歌词路径的存在性（歌词路径在白名单内，stat 越权返回 exists=false）
+  // T24：批量探测全部歌曲的歌词候选（.lrc/.txt 多格式、多变体）存在性。
+  // 任一候选存在 → has，并记录首个命中路径；全部缺失 → missing。
   useEffect(() => {
     let cancelled = false
-    const paths = Array.from(songs.values()).map(effectiveLyricPath).filter(Boolean) as string[]
-    const uniquePaths = Array.from(new Set(paths))
+    // 每首歌的全部候选路径（手动关联置顶），全局去重后一次批量 stat
+    const perSong: Array<[string, string[]]> = Array.from(songs.values()).map((s) => [
+      s.id,
+      lyricCandidatesFor(s.lyricPath, s.path),
+    ])
+    const uniquePaths = Array.from(new Set(perSong.flatMap(([, cands]) => cands)))
     // 统一走异步 statFiles：空数组时主进程返回空 Map，结果即空 statusMap；
     // 避免在 effect 体内同步 setStatusMap（react-hooks/set-state-in-effect 判级联渲染）
     // 浏览器模式（无 Electron 桥）降级：statFiles 不可用时跳过探测，状态徽标显示「未检测」
     void window.electronAPI?.statFiles(uniquePaths)?.then((stats) => {
       if (cancelled) return
-      const next = new Map<string, LyricStatus>()
-      for (const p of uniquePaths) {
-        next.set(p, stats.get(p)?.exists === true ? 'has' : 'missing')
+      const status = new Map<string, LyricStatus>()
+      const found = new Map<string, string>()
+      for (const [songId, cands] of perSong) {
+        const hit = cands.find((p) => stats.get(p)?.exists === true)
+        if (hit) {
+          status.set(songId, 'has')
+          found.set(songId, hit)
+        } else if (cands.length > 0) {
+          status.set(songId, 'missing')
+        } else {
+          status.set(songId, 'unknown') // 非受支持音频格式：无法推断候选
+        }
       }
-      setStatusMap(next)
+      setStatusMap(status)
+      setFoundPathMap(found)
     }).catch(() => {
       // stat 通道不可用：全部标记 unknown，UI 仍可用，仅状态徽标降级为「未检测」
       if (cancelled) return
       const next = new Map<string, LyricStatus>()
-      for (const p of uniquePaths) next.set(p, 'unknown')
+      for (const [songId] of perSong) next.set(songId, 'unknown')
       setStatusMap(next)
+      setFoundPathMap(new Map())
     })
     return () => { cancelled = true }
   }, [songs])
@@ -83,13 +109,13 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
           s.album.toLowerCase().includes(q))
       : all
     if (onlyMissing) {
-      list = list.filter((s) => statusMap.get(effectiveLyricPath(s) ?? '') !== 'has')
+      list = list.filter((s) => statusMap.get(s.id) !== 'has')
     }
     return list
   }, [songs, query, onlyMissing, statusMap])
 
   const missingCount = useMemo(
-    () => songList.filter((s) => statusMap.get(effectiveLyricPath(s) ?? '') !== 'has').length,
+    () => songList.filter((s) => statusMap.get(s.id) !== 'has').length,
     [songList, statusMap],
   )
 
@@ -116,7 +142,7 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
         const st = await window.electronAPI.statFiles([chosen])
         setStatusMap((prev) => {
           const next = new Map(prev)
-          next.set(chosen, st.get(chosen)?.exists === true ? 'has' : 'missing')
+          next.set(song.id, st.get(chosen)?.exists === true ? 'has' : 'missing')
           return next
         })
       } catch { /* 状态降级，不阻断关联本身 */ }
@@ -202,7 +228,7 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
             </thead>
             <tbody>
               {songList.map((song, idx) => {
-                const status = statusMap.get(effectiveLyricPath(song) ?? '') ?? 'unknown'
+                const status = statusMap.get(song.id) ?? 'unknown'
                 return (
                   <tr key={song.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
                     <td style={cellStyle}>
@@ -220,14 +246,14 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
                       </div>
                     </td>
                     <td style={cellStyle}>
-                      <StatusBadge status={status} path={effectiveLyricPath(song)} />
+                      <StatusBadge status={status} path={effectiveLyricPath(song, foundPathMap.get(song.id))} />
                     </td>
                     <td style={{ ...cellStyle, textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <button onClick={() => void handleAssociate(song)} style={rowBtn} title="关联歌词文件">
                         <Icon name="Link" size="xs" /> 关联
                       </button>
                       <button
-                        onClick={() => setEditingSong(song)}
+                        onClick={() => setEditingSong({ song, foundPath: foundPathMap.get(song.id) ?? null })}
                         style={{ ...rowBtn, color: 'var(--accent)' }}
                         title="编辑歌词"
                       >
@@ -245,7 +271,8 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
       {/* 歌词编辑器（模态） */}
       {editingSong && (
         <LyricEditor
-          song={editingSong}
+          song={editingSong.song}
+          foundPath={editingSong.foundPath}
           onClose={() => setEditingSong(null)}
           onSaved={(ok) => { if (ok) setEditingSong(null) }}
         />
@@ -329,17 +356,19 @@ function Th({ children, style }: { children: ReactNode; style?: CSSProperties })
 
 interface LyricEditorProps {
   song: Song
+  /** T24：探测命中的歌词路径（可能 .lrc/.txt），编辑目标优先用它 */
+  foundPath?: string | null
   onClose: () => void
   onSaved: (ok: boolean) => void
 }
 
-function LyricEditor({ song, onClose, onSaved }: LyricEditorProps) {
+function LyricEditor({ song, foundPath, onClose, onSaved }: LyricEditorProps) {
   const updateSong = useLibraryStore((s) => s.updateSong)
   const [text, setText] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
-  const target = effectiveLyricPath(song)
+  const target = effectiveLyricPath(song, foundPath ?? undefined)
 
   useEffect(() => {
     let cancelled = false

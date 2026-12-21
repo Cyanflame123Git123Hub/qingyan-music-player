@@ -20,6 +20,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { buildDibEntry, packIco } from '../../../src/main/icoFormat'
+import { enterApp } from './fixtures/appHelpers'
 
 /** 应用构建图标源 PNG（正方形 256×256，模拟用户上传的自定义图标） */
 const SRC_PNG = join(PROJECT_ROOT, 'assets', 'build', 'icon-256x256.png')
@@ -85,6 +86,26 @@ test.describe('品牌自定义图标（桌面快捷方式 + 托盘）', () => {
       .poll(async () => electronApp.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html'))?.getTitle() ?? ''))
       .toBe('青焰音乐日记')
+  })
+
+  // T19 被动刷新：品牌改名后，主进程广播 branding:changed，页面内 Titlebar 订阅后
+  // 重新读取 app:get-info 即时跟随新名（无需手动重载）——区别于上面 OS 层 setTitle 链路。
+  test('页面内标题栏即时刷新：品牌改名后 Titlebar 跟随（被动广播，无需重载）', async ({ mainPage }) => {
+    await enterApp(mainPage)
+    // Titlebar 应用名为 <span>（左侧 Logo 后的文本），与窗口控制按钮（button）区分
+    const appNameSpan = mainPage.locator('.titlebar span', { hasText: /青焰音乐日记|页面刷新验证名/ })
+
+    // 基线：页面内标题栏当前显示默认名
+    await expect(appNameSpan.first()).toHaveText(/青焰音乐日记/)
+
+    // 改名 → 主进程广播 branding:changed → Titlebar 重新 get-info 跟随（轮询新名出现，
+    // 证明「无需重载」的被动刷新链路生效）
+    await mainPage.evaluate(() => window.electronAPI.setBranding({ appName: '页面刷新验证名' }))
+    await expect(appNameSpan.first()).toHaveText(/页面刷新验证名/, { timeout: 8000 })
+
+    // 清除 → 回落默认名（验证被动刷新双向生效）
+    await mainPage.evaluate(() => window.electronAPI.setBranding({ appName: null }))
+    await expect(appNameSpan.first()).toHaveText(/青焰音乐日记/, { timeout: 8000 })
   })
 
   test('branding:set 保存 PNG 统一转码为 custom-icon.ico 且托盘即时生效', async ({ electronApp, mainPage }) => {    const tmp = mkdtempSync(join(tmpdir(), 'qy-e2e-brand-'))
