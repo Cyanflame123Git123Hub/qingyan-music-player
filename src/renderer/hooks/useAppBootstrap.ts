@@ -9,7 +9,7 @@
  */
 
 import { useEffect } from 'react'
-import { useAudioStore, getAudioService, setSongLoadedHook } from '@/stores/audioStore'
+import { useAudioStore, getAudioService, setSongLoadedHook, applyPersistedAudioSettings } from '@/stores/audioStore'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useGovernanceStore } from '@/stores/governanceStore'
@@ -31,6 +31,8 @@ export function useAppBootstrap(): void {
     // B1：注入只读能力桥（而非完整 AudioService 单例）——插件拿到冻结快照 + 订阅，
     // 无法驱动播放核心；createAudioBridge 现已被真正消费（此前是孤儿文件）。
     const svc = getAudioService()
+    // 把持久化的音量 / 静音 / EQ / 跨淡出下发到引擎（否则重启后 UI 与响度不一致）
+    applyPersistedAudioSettings()
     const pluginContext: PluginAppContext = {
       audio: createAudioBridge(svc),
       resumeFromPosition: (songPath: string, position: number) => {

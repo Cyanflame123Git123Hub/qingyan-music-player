@@ -55,6 +55,34 @@ export function getAudioService(): IAudioService {
 }
 
 /**
+ * 启动时把持久化的音频设置下发到当前引擎。
+ *
+ * 修复：音量 / 静音 / EQ / 跨淡出此前只存在于 store（localStorage），引擎侧始终是默认值
+ *（mpv 影子音量 0.8、EQ 全平），表现为「重启后音量条显示 30% 但实际以 80% 播放、
+ * 已启用的 EQ 预设失效」，直到用户再次拖动音量条 / 切换 EQ 才被纠正。
+ */
+export function applyPersistedAudioSettings(): void {
+  const s = useAudioStore.getState()
+  const svc = getAudioService()
+  // 音量：服务内部已钳制到 [0,1] 并同步静音状态
+  svc.setVolume(s.volume)
+  // 静音：服务只有 toggle 语义，与目标态不一致时切换一次
+  if (svc.isMuted !== s.isMuted) svc.toggleMute()
+  svc.setCrossfadeDuration(s.crossfadeDuration)
+  if (s.eqEnabled) {
+    // 启用时按「当前预设 + 保存的频段」重放，避免滑条显示与声音不一致
+    const gains = EQ_PRESETS[s.eqPreset]
+    svc.setPreset(s.eqPreset)
+    s.eqBands.forEach((band, i) => {
+      if (!gains || gains[i] !== band.gain) svc.setBand(i, band.gain)
+    })
+  } else {
+    // 未启用必须真正旁路：0 dB 全平（mpv 侧 af 清空为真旁路）
+    svc.setPreset('default')
+  }
+}
+
+/**
  * 将 AudioService 的事件绑定到 store actions
  * 仅在 singleton 创建时调用一次
  */

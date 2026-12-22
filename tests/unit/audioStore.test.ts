@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { useAudioStore, getAudioService, setSongLoadedHook, AUDIO_ENGINE_STORAGE_KEY } from '@/stores/audioStore'
+import { useAudioStore, getAudioService, setSongLoadedHook, AUDIO_ENGINE_STORAGE_KEY, applyPersistedAudioSettings } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import type { Song } from '@/types'
 
@@ -95,6 +95,70 @@ describe('audioStore 暂停后播放', () => {
     expect(loadSpy).not.toHaveBeenCalled()
 
     loadSpy.mockRestore()
+  })
+})
+
+/**
+ * 启动下发回归：音量 / 静音 / EQ 此前只存在 store，引擎侧保持默认值，
+ * 重启后表现为「音量条 30% 但实际 80%」「已启用的 EQ 失效」，直到用户再次操作才纠正。
+ */
+describe('applyPersistedAudioSettings（启动把持久化音频设置下发到引擎）', () => {
+  let svc: ReturnType<typeof getAudioService>
+
+  beforeEach(() => {
+    localStorage.setItem(AUDIO_ENGINE_STORAGE_KEY, 'legacy')
+    svc = getAudioService()
+    useAudioStore.setState({
+      volume: 0.42,
+      isMuted: false,
+      eqEnabled: false,
+      eqPreset: 'default',
+      eqBands: Array.from({ length: 10 }, () => ({ frequency: 0, gain: 0 })),
+      crossfadeDuration: 3,
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    useAudioStore.getState().destroy()
+  })
+
+  it('音量 / 跨淡出 / EQ 关闭态（真旁路）下发到引擎', () => {
+    const volSpy = vi.spyOn(svc, 'setVolume')
+    const crossSpy = vi.spyOn(svc, 'setCrossfadeDuration')
+    const presetSpy = vi.spyOn(svc, 'setPreset')
+
+    applyPersistedAudioSettings()
+
+    expect(volSpy).toHaveBeenCalledWith(0.42)
+    expect(crossSpy).toHaveBeenCalledWith(3)
+    expect(presetSpy).toHaveBeenCalledWith('default')
+    expect(svc.isMuted).toBe(false)
+  })
+
+  it('store 静音态与引擎不一致时切换对齐', () => {
+    useAudioStore.setState({ isMuted: true, volume: 0.6 })
+
+    applyPersistedAudioSettings()
+
+    expect(svc.isMuted).toBe(true)
+  })
+
+  it('EQ 启用时按保存的预设与差异频段重放', () => {
+    useAudioStore.setState({
+      eqEnabled: true,
+      eqPreset: 'default',
+      eqBands: Array.from({ length: 10 }, (_, i) => ({ frequency: 0, gain: i === 2 ? 5 : 0 })),
+    })
+    const presetSpy = vi.spyOn(svc, 'setPreset')
+    const bandSpy = vi.spyOn(svc, 'setBand')
+
+    applyPersistedAudioSettings()
+
+    expect(presetSpy).toHaveBeenCalledWith('default')
+    // 与预设（全 0）一致的频段不重复写，仅差异项下发
+    expect(bandSpy).toHaveBeenCalledWith(2, 5)
+    expect(bandSpy).not.toHaveBeenCalledWith(0, 0)
   })
 })
 

@@ -53,10 +53,19 @@ test.describe('异常操作路径', () => {
     await attachAudioStateCollector(mainPage)
     await playSong(mainPage, 'e2e-song-a')
 
-    // 连点 10 对「暂停→播放」：偶数次操作后必须回到初始播放态（状态机不漂移）
+    // 每次点击按「当前可见的播放/暂停」切换：mpv 起播（约 1s）与自动续播会插入状态翻转，
+    // 固定按 aria-label 顺序断言会在自动续播时死等不存在的按钮
+    const toggleButton = () =>
+      mainPage.locator('footer.unified-player-bar').getByRole('button', { name: /^(播放|暂停)$/ }).first()
+
+    // 连点 10 对：偶数次操作后状态机回到可继续播放（不漂移、不崩溃）
     for (let i = 0; i < 10; i++) {
-      await controlButton(mainPage, '暂停').click()
-      await controlButton(mainPage, '播放').click()
+      await toggleButton().click()
+      await toggleButton().click()
+    }
+    // 收敛：最后一击可能落在暂停，统一切回播放态再断言
+    if ((await toggleButton().getAttribute('aria-label')) === '播放') {
+      await toggleButton().click()
     }
     await expect(controlButton(mainPage, '暂停')).toBeVisible()
     await expect
@@ -75,6 +84,15 @@ test.describe('异常操作路径', () => {
     await injectMusic(electronApp, mainPage)
     await attachAudioStateCollector(mainPage)
     await playSong(mainPage, 'e2e-song-a')
+
+    // mpv 引擎起播需拉起子进程（约 1s）：先等时长与进度就绪，否则暂停后的 seek
+    // 会因 duration=0 被服务层拒绝，后续拖拽断言会一直停在 0
+    await expect
+      .poll(async () => {
+        const s = (await readAudioStates(mainPage)).at(-1)
+        return !!s && s.duration > 0 && s.currentTime > 0
+      }, { timeout: 15000 })
+      .toBe(true)
 
     // 先暂停：排除播放推进对落点断言的干扰
     await controlButton(mainPage, '暂停').click()
@@ -101,9 +119,13 @@ test.describe('异常操作路径', () => {
     await mainPage.waitForTimeout(80)
     await mainPage.mouse.up()
 
-    await expect
-      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.currentTime ?? -1)
-      .toBeGreaterThan(2.4)
+    // 以主进程 mpv 影子状态为落点真值：seek 命令的落地时间点确定，
+    // 不受渲染层广播 250ms 节流 / seek 后 time-pos 乱序回传的干扰
+    //（渲染层广播链路已由「进度条拖拽 seek」用例覆盖）
+    const readMainTime = (): Promise<number> =>
+      mainPage.evaluate(async () => (await window.electronAPI.mpv.getState())?.currentTime ?? -1)
+
+    await expect.poll(readMainTime).toBeGreaterThan(2.4)
 
     // 连续 10 次点击轨道不同位置（按下即跳转）：末次落点 0.85 × 3 = 2.55s。
     // 每次 click 都派发 pointerdown → 立即 seek，事件队列在循环期间可能停在
@@ -112,14 +134,10 @@ test.describe('异常操作路径', () => {
     for (const ratio of [0.1, 0.5, 0.2, 0.7, 0.3, 0.6, 0.15, 0.95, 0.25, 0.85]) {
       await slider.click({ position: { x: w * ratio, y: box!.height / 2 } })
     }
-    await expect
-      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.currentTime ?? -1)
-      .toBeGreaterThan(2.4)
-    const states = await readAudioStates(mainPage)
-    const last = states.at(-1)
-    // 末次落点 0.85 → 2.55s；上界钳制在曲目时长
-    expect(last?.currentTime ?? -1).toBeGreaterThan(2.4)
-    expect(last?.currentTime ?? 0).toBeLessThanOrEqual((last?.duration || 3) + 0.01)
+    await expect.poll(readMainTime).toBeGreaterThan(2.4)
+    const duration = (await readAudioStates(mainPage)).at(-1)?.duration ?? 3
+    // 上界钳制在曲目时长
+    expect(await readMainTime()).toBeLessThanOrEqual(duration + 0.01)
 
     expectNoPageError(pageErrors)
   })
@@ -256,16 +274,31 @@ test.describe('边界与容错', () => {
     await attachAudioStateCollector(mainPage)
     await playSong(mainPage, 'e2e-song-a')
 
+    // mpv 起播需拉起子进程（约 1s）：等进度与时长就绪后再拖拽，否则 seek 因 duration=0 被拒绝
+    await expect
+      .poll(async () => {
+        const s = (await readAudioStates(mainPage)).at(-1)
+        return !!s && s.duration > 0 && s.currentTime > 0
+      }, { timeout: 15000 })
+      .toBe(true)
+
     // 悬停展开迷你播放器（进度/音量滑块仅展开态渲染）
     await miniPage.locator('.mini-player').hover()
     const miniSeek = miniPage.getByRole('slider', { name: '播放进度' })
     const miniVolume = miniPage.getByRole('slider', { name: '音量调节' })
     await expect(miniSeek).toBeVisible()
     await expect(miniVolume).toBeVisible()
+    // 展开过渡动画期间包围盒会持续变化：先等卡片高度稳定，再测量滑块几何，
+    // 否则按动画中间态宽度换算的落点比值偏小（0.9 → 实测约 0.82）
+    await expect
+      .poll(async () => (await miniPage.locator('.mini-player').boundingBox())?.height ?? 0, { timeout: 3000 })
+      .toBeGreaterThan(80)
 
     // 拖拽迷你进度到右端（按下即定位）：主窗口 currentTime 跳变到末段。
-    // 拖拽中 8 次 move 折返会引入中间态，0.9 落点 2.7s 与 0.95 落点 2.85s 仅差 0.15s，
-    // 中间态不能排除；改用 poll 等待推进到 0.9 落点 2.7s 之后（>2.5）再断言。
+    // 先暂停：3s 曲目拖到 0.9 落点(2.7s)后仅剩 0.3s，播放态下会立刻播完自动切歌并把
+    // 进度重置为 0，广播节流会吞掉 2.7s 中间态，断言必然失败（与引擎无关的时序缺陷）
+    await controlButton(mainPage, '暂停').click()
+    await expect(controlButton(mainPage, '播放')).toBeVisible()
     const seekBox = await miniSeek.boundingBox()
     expect(seekBox).not.toBeNull()
     await miniPage.mouse.move(seekBox!.x + seekBox!.width * 0.9, seekBox!.y + seekBox!.height / 2)

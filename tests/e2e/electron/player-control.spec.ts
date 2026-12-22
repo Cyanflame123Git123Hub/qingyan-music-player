@@ -89,9 +89,14 @@ test.describe('播放控制（真实播放链路）', () => {
       })
       .toBeGreaterThan(0)
 
-    // 进度递增：两次采样 currentTime 单调不减且最终大于 0
+    // 进度递增：mpv 引擎首次起播需拉起子进程（约 1s），先等待进度真正开始推进再做采样，
+    // 否则 600ms 后的采样点仍停在 load 阶段的 0，被误判为「进度不递增」
+    await expect
+      .poll(async () => (await readAudioStates(mainPage)).at(-1)?.currentTime ?? 0, { timeout: 15000 })
+      .toBeGreaterThan(0)
+
     const t1 = (await readAudioStates(mainPage)).at(-1)
-    await mainPage.waitForTimeout(600)
+    await mainPage.waitForTimeout(400)
     const t2 = (await readAudioStates(mainPage)).at(-1)
     expect(t2?.currentTime ?? 0).toBeGreaterThanOrEqual(t1?.currentTime ?? 0)
     expect(t2?.currentTime ?? 0).toBeGreaterThan(0)
@@ -322,8 +327,13 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     await injectMusic(electronApp, mainPage)
     await playSong(mainPage, 'e2e-song-a')
 
-    // 冻结进度：迷你「下一首」必须从 a 起步（3s 曲目会播完自动续播干扰时序）；
-    // 前一断言用 states.some 匹配历史广播，暂停不影响「isPlaying 曾为 true」的判定
+    // 冻结进度：切到单曲循环，3s 曲目播完会自动重播同一首（不会推进到 b），
+    // 避免「暂停动作与自动续播竞速」导致后续「下一首 → b」的时序失去确定性
+    await ensureExpandedPlayerBar(mainPage)
+    const modeButton = controlButton(mainPage, '切换播放模式')
+    await modeButton.click()
+    await expect(modeButton).toHaveAttribute('title', /单曲循环/)
+
     await controlButton(mainPage, '暂停').click()
     await expect(controlButton(mainPage, '播放')).toBeVisible()
 

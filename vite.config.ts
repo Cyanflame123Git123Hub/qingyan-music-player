@@ -29,11 +29,15 @@ const versionDefines = {
 
 export default defineConfig({
   plugins: [
-    // 安装前 --app-name 同步到入口 HTML <title>，避免首帧文档标题仍是默认名
+    // 安装前 --app-name 同步到主入口 HTML <title>，避免首帧文档标题仍是默认名。
+    // 仅限主入口 index.html：mini.html / desktop-background.html 是独立窗口，
+    // 标题各有语义（「迷你播放器」/「桌面背景」），统一改写会让迷你窗口标题变成应用名。
     {
       name: 'build-brand-html-title',
-      transformIndexHtml: (html) =>
-        html.replace(/<title>[\s\S]*?<\/title>/, `<title>${buildAppName.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</title>`),
+      transformIndexHtml: (html, ctx) => {
+        if (!/index\.html$/i.test(ctx.filename)) return html
+        return html.replace(/<title>[\s\S]*?<\/title>/, `<title>${buildAppName.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</title>`)
+      },
     },
     react(),
     electron([
