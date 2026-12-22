@@ -65,13 +65,13 @@ if (fs.existsSync(mirrorZipPath)) {
 }
 
 if (!electronDist) {
-  console.error(`\n✗ 未找到本地 Electron ${electronVersion} ${platform} zip 文件`)
-  console.error(`  已尝试: ${mirrorZipPath}`)
-  console.error(`  请将 ${ELECTRON_DIST_NAME} 复制到 .electron-cache/mirror/${electronVersion}/`)
-  console.error('  （或移除离线约束让 electron-builder 在线下载对应平台 zip）')
-  process.exit(1)
+  // CI / 新机器没有离线 zip：不阻断构建，交给 electron-builder 走默认 Electron 下载
+  console.log(`\n⚠ 未找到本地 Electron ${electronVersion} ${platform} zip（${ELECTRON_DIST_NAME}）`)
+  console.log(`  已尝试: ${mirrorZipPath}`)
+  console.log('  本次改为在线获取 Electron（electron-builder 默认行为）')
+} else {
+  console.log(`\n📦 Electron dist: ${electronDist}`)
 }
-console.log(`\n📦 Electron dist: ${electronDist}`)
 
 // 0. 构建前版本预检：单一真源（package.json version）必须可解析，
 //    否则 vite define 会把非法版本内嵌进产物、electron-builder 也会打包异常版本。
@@ -276,7 +276,7 @@ try {
 
   // 平台旗标已并入 extraBuilderArgs（见上方 PLATFORM_FLAG），此处不能再写死 --win，
   // 否则会拼出 `--win--win` 被 electron-builder 判为未知参数（平台化改造遗留）
-  const cmd = `npx electron-builder ${extraBuilderArgs} --config.directories.output=${outputDir} --config.electronDist="${electronDist}" ${signingArgs} --publish=never`
+  const cmd = `npx electron-builder ${extraBuilderArgs} --config.directories.output=${outputDir} ${electronDist ? `--config.electronDist="${electronDist}" ` : ''}${signingArgs} --publish=never`
   console.log(`\n🔨 Building to: ${path.join(projectRoot, outputDir)}`)
   execSync(cmd, {
     cwd: projectRoot,
