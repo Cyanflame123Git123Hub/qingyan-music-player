@@ -96,6 +96,9 @@ jobs:
       # electron-builder 按目标平台调用 --win / --mac / --linux
       # 未配置签名凭据时 signExecutable=false，产物仍可生成（未签名）
       - name: 构建（${{ matrix.target }}）
+        # 三平台统一用 bash（Windows runner 的默认 shell 是 pwsh，
+        # 直接执行 bash 语法的 if/elif 会报 ParserError）
+        shell: bash
         run: |
           if [ "${{ matrix.target }}" = "win" ]; then
             npx electron-builder --win \
