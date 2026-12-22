@@ -94,7 +94,7 @@
       "uninstallerSidebar": "assets/build/uninstallerSidebar.bmp"
     },
     "mac": {
-      "icon": "assets/build/icon-1024x1024.png",
+      "icon": "assets/build/icon-512x512.png",
       "target": [
         {
           "target": "dmg",
