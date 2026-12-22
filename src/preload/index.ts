@@ -3,7 +3,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ElectronAPI } from '../renderer/types/api'
+import type { ElectronAPI, MpvApi, MpvSpectrumFrame, MpvStatePayload } from '../renderer/types/api'
 import type { Song, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
 import type { RealtimeWatcherConfig } from '../renderer/types/governance'
 import type { DataBackup } from '../renderer/types/backup'
@@ -11,6 +11,33 @@ import type { DataBackup } from '../renderer/types/backup'
 // ============================================================================
 // 暴露给渲染进程的 API
 // ============================================================================
+
+/** 订阅主进程广播并返回取消订阅函数（通道固定，不暴露任意频道监听） */
+function onMpvChannel<T>(channel: string, callback: (payload: T) => void): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, payload: T) => callback(payload)
+  ipcRenderer.on(channel, handler)
+  return () => ipcRenderer.removeListener(channel, handler)
+}
+
+const mpvApi: MpvApi = {
+  getState: () => ipcRenderer.invoke('mpv:get-state') as Promise<MpvStatePayload | null>,
+  load: (filePath) => ipcRenderer.invoke('mpv:load', filePath) as Promise<boolean>,
+  play: () => ipcRenderer.invoke('mpv:play') as Promise<boolean>,
+  pause: () => ipcRenderer.invoke('mpv:pause') as Promise<void>,
+  seek: (time) => ipcRenderer.invoke('mpv:seek', time) as Promise<number | null>,
+  setVolume: (volume) => ipcRenderer.invoke('mpv:set-volume', volume) as Promise<number | null>,
+  toggleMute: () => ipcRenderer.invoke('mpv:toggle-mute') as Promise<boolean | null>,
+  setEq: (graph) => ipcRenderer.invoke('mpv:set-eq', graph) as Promise<void>,
+  getAudioParams: () => ipcRenderer.invoke('mpv:get-audio-params') as Promise<Record<string, unknown> | null>,
+  setSpectrumEnabled: (enabled) =>
+    ipcRenderer.invoke('mpv:set-spectrum-enabled', enabled) as Promise<MpvStatePayload | null>,
+  setAudioOutput: (options) =>
+    ipcRenderer.invoke('mpv:set-audio-output', options) as Promise<MpvStatePayload | null>,
+  onState: (callback) => onMpvChannel('mpv:state', callback),
+  onEnded: (callback) => onMpvChannel('mpv:ended', callback),
+  onError: (callback) => onMpvChannel('mpv:error', callback),
+  onSpectrumFrame: (callback) => onMpvChannel<MpvSpectrumFrame>('mpv:spectrum', callback),
+}
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // ===== 窗口控制 =====
@@ -85,6 +112,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('mini:expanding', handler)
     return () => ipcRenderer.removeListener('mini:expanding', handler)
   },
+  /** E1 · mpv 播放引擎 */
+  mpv: mpvApi,
   /** 主窗口监听来自迷你窗口的播放控制 */
   onAudioControl: (callback: (action: string, value?: number) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, action: string, value?: number) => callback(action, value)

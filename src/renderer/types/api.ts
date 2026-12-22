@@ -122,6 +122,57 @@ export interface AppSettings {
 /**
  * 通过 contextBridge 暴露给渲染进程的 API
  */
+/** E1 · mpv 音频输出配置（与主进程 MpvAudioOutputOptions 结构兼容） */
+export interface MpvAudioOutputOptions {
+  ao?: string
+  exclusive?: boolean
+  device?: string
+  format?: string
+  samplerate?: number
+}
+
+/** E1 · mpv 影子状态（主进程广播，渲染侧镜像） */
+export interface MpvStatePayload {
+  engine: 'mpv'
+  path: string | null
+  isPlaying: boolean
+  currentTime: number
+  duration: number
+  volume: number
+  isMuted: boolean
+  buffering: boolean
+  connected: boolean
+  audioOutput: MpvAudioOutputOptions
+  spectrumEnabled: boolean
+}
+
+/** E1 · 128 频点 + 256 波形帧（与主进程 SpectrumBridge 契约一致） */
+export interface MpvSpectrumFrame {
+  frequency: Uint8Array
+  waveform: Uint8Array
+  time: number
+  active: boolean
+}
+
+/** E1 · 渲染侧访问主进程 mpv 引擎的唯一入口 */
+export interface MpvApi {
+  getState: () => Promise<MpvStatePayload | null>
+  load: (filePath: string) => Promise<boolean>
+  play: () => Promise<boolean>
+  pause: () => Promise<void>
+  seek: (time: number) => Promise<number | null>
+  setVolume: (volume: number) => Promise<number | null>
+  toggleMute: () => Promise<boolean | null>
+  setEq: (graph: string | null) => Promise<void>
+  getAudioParams: () => Promise<Record<string, unknown> | null>
+  setSpectrumEnabled: (enabled: boolean) => Promise<MpvStatePayload | null>
+  setAudioOutput: (options: MpvAudioOutputOptions) => Promise<MpvStatePayload | null>
+  onState: (callback: (state: MpvStatePayload) => void) => () => void
+  onEnded: (callback: (payload: { path: string | null }) => void) => () => void
+  onError: (callback: (message: string) => void) => () => void
+  onSpectrumFrame: (callback: (frame: MpvSpectrumFrame) => void) => () => void
+}
+
 export interface ElectronAPI {
   // 窗口控制
   minimizeWindow: () => void
@@ -329,6 +380,9 @@ export interface ElectronAPI {
   // 应用事件
   /** 由操作系统转交的音频文件（双击文件关联、命令行参数），统一以数组形式投递 */
   onOpenFiles: (callback: (paths: string[]) => void) => () => void
+
+  /** E1 · mpv 播放引擎（主进程托管，渲染侧仅经 IPC 控制与订阅） */
+  mpv: MpvApi
 }
 
 /** 品牌保存返回值：shortcut.ok=false 时不得向用户宣称快捷方式已全部更新 */

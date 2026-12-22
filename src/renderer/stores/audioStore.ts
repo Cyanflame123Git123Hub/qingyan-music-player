@@ -11,6 +11,8 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { PlayingState, EQBand, EQPreset, Song } from '@/types'
 import { AudioService } from '@/services/AudioService'
+import { MpvAudioService } from '@/services/MpvAudioService'
+import type { IAudioService } from '@/services/IAudioService'
 import { useQueueStore } from './queueStore'
 import { useUIStore } from './uiStore'
 import { err } from '@/utils/helpers'
@@ -20,8 +22,8 @@ let rafTimerRef: number | null = null
 // 尚未落地的进度写入：只保留最新一次，配合上面的 RAF 形成「合并到每帧一次」的节流
 let pendingTime: { currentTime: number; duration: number } | null = null
 
-// 全局 AudioService 单例（确保播放器在整个应用中共享）
-let audioServiceInstance: AudioService | null = null
+// 全局播放服务单例（确保播放器在整个应用中共享）
+let audioServiceInstance: IAudioService | null = null
 
 /**
  * F-02: 歌曲加载完成 hook，由 App.tsx 注入 ResumePlugin.resumePlayback()。
@@ -34,9 +36,18 @@ export function setSongLoadedHook(hook: SongLoadedHook | null): void {
   _onSongLoadedHook = hook
 }
 
-export function getAudioService(): AudioService {
+/** 引擎选择键：设置页可写入 'legacy' 一键回退旧 Web Audio 引擎 */
+export const AUDIO_ENGINE_STORAGE_KEY = 'qingyan.audio-engine'
+
+export function getAudioService(): IAudioService {
   if (!audioServiceInstance) {
-    audioServiceInstance = new AudioService()
+    let engine = 'mpv'
+    try {
+      engine = localStorage.getItem(AUDIO_ENGINE_STORAGE_KEY) || 'mpv'
+    } catch {
+      // 隐私模式/无 localStorage 时默认 mpv
+    }
+    audioServiceInstance = engine === 'legacy' ? new AudioService() : new MpvAudioService()
     bindAudioEvents()
   }
   return audioServiceInstance

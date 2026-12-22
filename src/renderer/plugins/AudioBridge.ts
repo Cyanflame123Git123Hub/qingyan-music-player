@@ -10,7 +10,7 @@
  */
 
 import type { Song } from '@/types'
-import type { AudioService } from '@/services/AudioService'
+import type { IAudioService } from '@/services/IAudioService'
 
 /** 契约版本号：插件据此判断兼容性（破坏性变更时 +1） */
 export const AUDIO_BRIDGE_VERSION = 1
@@ -41,7 +41,7 @@ export interface AudioBridge {
   onError(callback: (error: string) => void): () => void
 }
 
-export function createAudioBridge(service: AudioService): AudioBridge {
+export function createAudioBridge(service: IAudioService): AudioBridge {
   const bridge = {
     version: AUDIO_BRIDGE_VERSION,
     getSnapshot: (): AudioBridgeSnapshot => ({

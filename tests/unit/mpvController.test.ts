@@ -207,7 +207,10 @@ describe('MpvController（E0.1 骨架）', () => {
     expect(await h.controller.toggleMute()).toBe(true)
     expect(h.controller.getState().isMuted).toBe(true)
 
-    t.pushLine({ event: 'end-file' })
+    // 切歌 replace 产生的 end-file 不得误触发播放结束（否则 store 自动续播跳歌）
+    t.pushLine({ event: 'end-file', reason: 'replace' })
+    expect(onEnded).not.toHaveBeenCalled()
+    t.pushLine({ event: 'end-file', reason: 'eof' })
     expect(onEnded).toHaveBeenCalledWith('/allowed/a.mp3')
     expect(h.controller.getState().isPlaying).toBe(false)
     await h.controller.stop()

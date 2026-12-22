@@ -1,0 +1,352 @@
+/**
+ * MpvAudioService - 基于主进程 libmpv 的播放服务（E1）
+ *
+ * 实现 IAudioService 全部契约，保持 audioStore / AudioBridge / 插件业务逻辑零改动。
+ * 6 个同步 getter 由主进程 mpv 影子状态镜像驱动；实时频谱/波形由 SpectrumBridge
+ * 经 IPC 推送到复用缓冲，getAnalyserData / getWaveformData 的调用方无需改动。
+ */
+
+import type { EQPreset, Song } from '@/types'
+import { EQ_FREQUENCIES, EQ_PRESETS } from '@/utils/eqPresets'
+import Logger from '@/utils/logger'
+import type {
+  AudioBufferStats,
+  IAudioService,
+  VisualizerDiagnostic,
+} from './IAudioService'
+import type { MpvApi, MpvSpectrumFrame, MpvStatePayload } from '@/types/api'
+
+const logger = Logger.get('MpvAudioService')
+const EMPTY_AUDIO_DATA = new Uint8Array(0)
+/** 进度事件节流（ms）：mpv time-pos 变更事件密集，避免无谓的跨层派发 */
+const TIME_UPDATE_THROTTLE_MS = 100
+
+export class MpvAudioService implements IAudioService {
+  private mpv: MpvApi | null = null
+  private unsubscribers: Array<() => void> = []
+
+  // 同步 getter 的影子状态
+  private _isPlaying = false
+  private _currentTime = 0
+  private _duration = 0
+  private _volume = 0.8
+  private _isMuted = false
+  private _currentSong: Song | null = null
+  private _isBuffering = false
+  private _connected = false
+  private _audioSrcReady = false
+
+  // 频谱复用缓冲（由主进程帧写入，尺寸与旧 Analyser 一致：128 / 256）
+  private _freqBuffer: Uint8Array | null = null
+  private _waveBuffer: Uint8Array | null = null
+  private _spectrumActive = false
+
+  // EQ 10 段增益（dB）；全 0 时清空 af，实现真旁路
+  private eqBands: number[] = EQ_FREQUENCIES.map(() => 0)
+
+  // 事件订阅集合（与 AudioService 一致的隔离派发语义）
+  private playListeners = new Set<() => void>()
+  private pauseListeners = new Set<() => void>()
+  private endedListeners = new Set<(song: Song) => void>()
+  private timeUpdateListeners = new Set<(currentTime: number, duration: number) => void>()
+  private errorListeners = new Set<(error: string) => void>()
+  private bufferingListeners = new Set<(buffering: boolean) => void>()
+  private lastTimeEmitAt = 0
+
+  constructor() {
+    const api = typeof window !== 'undefined' ? window.electronAPI?.mpv : undefined
+    if (!api) {
+      logger.warn('electronAPI.mpv 不可用，MpvAudioService 控制调用将静默失败')
+      return
+    }
+    this.mpv = api
+    this.unsubscribers.push(
+      api.onState((state) => this.applyState(state)),
+      api.onEnded(() => this.handleEnded()),
+      api.onError((message) => this.dispatch('onError', this.errorListeners, message)),
+      api.onSpectrumFrame((frame) => this.applySpectrumFrame(frame)),
+    )
+    void api.getState().then((state) => {
+      if (state) this.applyState(state)
+    }).catch(() => {
+      // 主进程尚未就绪时忽略，后续广播会补齐
+    })
+  }
+
+  // ====================================================================
+  // 事件订阅
+  // ====================================================================
+
+  onPlay(callback: () => void): () => void {
+    this.playListeners.add(callback)
+    return () => { this.playListeners.delete(callback) }
+  }
+  onPause(callback: () => void): () => void {
+    this.pauseListeners.add(callback)
+    return () => { this.pauseListeners.delete(callback) }
+  }
+  onEnded(callback: (song: Song) => void): () => void {
+    this.endedListeners.add(callback)
+    return () => { this.endedListeners.delete(callback) }
+  }
+  onTimeUpdate(callback: (currentTime: number, duration: number) => void): () => void {
+    this.timeUpdateListeners.add(callback)
+    return () => { this.timeUpdateListeners.delete(callback) }
+  }
+  onError(callback: (error: string) => void): () => void {
+    this.errorListeners.add(callback)
+    return () => { this.errorListeners.delete(callback) }
+  }
+  onBuffering(callback: (buffering: boolean) => void): () => void {
+    this.bufferingListeners.add(callback)
+    return () => { this.bufferingListeners.delete(callback) }
+  }
+
+  private dispatch<A extends unknown[]>(
+    label: string,
+    listeners: Set<(...args: A) => void>,
+    ...args: A
+  ): void {
+    for (const cb of [...listeners]) {
+      try {
+        cb(...args)
+      } catch (error) {
+        logger.warn(`[MpvAudioService] ${label} 订阅回调异常（已隔离，不影响播放）:`, error)
+      }
+    }
+  }
+
+  private applyState(state: MpvStatePayload): void {
+    this._connected = state.connected
+    this._volume = state.volume
+    this._isMuted = state.isMuted
+    this._duration = state.duration
+    this._currentTime = state.currentTime
+    const wasPlaying = this._isPlaying
+    const wasBuffering = this._isBuffering
+    this._isPlaying = state.isPlaying
+    this._isBuffering = state.buffering
+
+    if (!wasBuffering && this._isBuffering) this.dispatch('onBuffering', this.bufferingListeners, true)
+    if (wasBuffering && !this._isBuffering) this.dispatch('onBuffering', this.bufferingListeners, false)
+
+    const now = Date.now()
+    if (now - this.lastTimeEmitAt >= TIME_UPDATE_THROTTLE_MS || !this._isPlaying) {
+      this.lastTimeEmitAt = now
+      this.dispatch('onTimeUpdate', this.timeUpdateListeners, this._currentTime, this._duration)
+    }
+
+    // 由外部（迷你窗/托盘/快捷键）驱动的状态切换也要同步播放/暂停事件，保持插件统计准确
+    if (!wasPlaying && this._isPlaying) this.dispatch('onPlay', this.playListeners)
+    if (wasPlaying && !this._isPlaying) this.dispatch('onPause', this.pauseListeners)
+  }
+
+  private handleEnded(): void {
+    this._isPlaying = false
+    this._audioSrcReady = false
+    this.dispatch('onPause', this.pauseListeners)
+    const ended = this._currentSong
+    if (ended) this.dispatch('onEnded', this.endedListeners, ended)
+  }
+
+  private applySpectrumFrame(frame: MpvSpectrumFrame): void {
+    if (!this._freqBuffer || this._freqBuffer.length !== frame.frequency.length) {
+      this._freqBuffer = new Uint8Array(frame.frequency.length)
+    }
+    if (!this._waveBuffer || this._waveBuffer.length !== frame.waveform.length) {
+      this._waveBuffer = new Uint8Array(frame.waveform.length)
+    }
+    this._freqBuffer.set(frame.frequency)
+    this._waveBuffer.set(frame.waveform)
+    this._spectrumActive = frame.active
+  }
+
+  // ====================================================================
+  // 播放控制
+  // ====================================================================
+
+  setCrossfadeDuration(duration: number): void {
+    // E2 独占模式互斥时由设置层保证：开启独占后跨淡出为 0
+    this.crossfadeDuration = Math.max(0, Math.min(duration, 10))
+  }
+  private crossfadeDuration = 0
+  /** 供 E2 独占互斥与诊断读取当前跨淡出时长 */
+  getCrossfadeDuration(): number {
+    return this.crossfadeDuration
+  }
+
+  async load(song: Song): Promise<boolean> {
+    const mpv = this.mpv
+    if (!mpv) return false
+    this._currentSong = song
+    this._audioSrcReady = true
+    this._isPlaying = false
+    try {
+      const ok = await mpv.load(song.path)
+      if (ok) {
+        this.applyEq()
+      } else {
+        this._audioSrcReady = false
+        this.dispatch('onError', this.errorListeners, `无法加载 ${song.path}`)
+      }
+      return ok
+    } catch (error) {
+      this._audioSrcReady = false
+      this.dispatch('onError', this.errorListeners, error instanceof Error ? error.message : String(error))
+      return false
+    }
+  }
+
+  async play(song?: Song): Promise<boolean> {
+    const mpv = this.mpv
+    if (!mpv) return false
+    if (song && (!this._currentSong || this._currentSong.id !== song.id || !this._audioSrcReady)) {
+      return this.load(song).then(async (loaded) => (loaded ? mpv.play() : false))
+    }
+    if (!this._audioSrcReady) return false
+    try {
+      // onPlay 由主进程影子状态 isPlaying 边沿统一派发，避免与 load 乐观置位重复计数
+      return await mpv.play()
+    } catch (error) {
+      this.dispatch('onError', this.errorListeners, error instanceof Error ? error.message : String(error))
+      return false
+    }
+  }
+
+  pause(): void {
+    this._isPlaying = false
+    this.dispatch('onPause', this.pauseListeners)
+    void this.mpv?.pause().catch((error: unknown) => {
+      logger.warn('mpv pause 失败:', error)
+    })
+  }
+
+  seek(time: number): number | null {
+    if (!this._audioSrcReady || !Number.isFinite(this._duration) || this._duration <= 0) return null
+    if (!Number.isFinite(time)) return null
+    const next = Math.max(0, Math.min(time, this._duration))
+    this._currentTime = next
+    this.dispatch('onTimeUpdate', this.timeUpdateListeners, next, this._duration)
+    void this.mpv?.seek(next)
+    return next
+  }
+
+  setVolume(volume: number): number | null {
+    if (!Number.isFinite(volume)) return null
+    const clamped = Math.max(0, Math.min(1, volume))
+    this._volume = clamped
+    this._isMuted = clamped === 0
+    void this.mpv?.setVolume(clamped)
+    return clamped
+  }
+
+  toggleMute(): boolean {
+    this._isMuted = !this._isMuted
+    void this.mpv?.toggleMute()
+    return this._isMuted
+  }
+
+  // ====================================================================
+  // EQ（10 段 lavfi equalizer；全 0 时清空 af 实现真旁路）
+  // ====================================================================
+
+  setPreset(preset: EQPreset): void {
+    const gains = EQ_PRESETS[preset]
+    if (!gains) return
+    this.eqBands = [...gains]
+    this.applyEq()
+  }
+
+  setBand(index: number, gain: number): void {
+    if (index < 0 || index >= this.eqBands.length) return
+    this.eqBands[index] = Math.max(-12, Math.min(12, gain))
+    this.applyEq()
+  }
+
+  private applyEq(): void {
+    const graph = this.eqBands.some((g) => g !== 0)
+      ? this.eqBands
+          .map((g, i) => `equalizer=f=${EQ_FREQUENCIES[i]}:width_type=o:width=1:gain=${g}`)
+          .join(',')
+      : null
+    void this.mpv?.setEq(graph).catch((error: unknown) => {
+      logger.warn('mpv EQ 设置失败:', error)
+    })
+  }
+
+  // ====================================================================
+  // 可视化数据
+  // ====================================================================
+
+  getAnalyserData(): Uint8Array {
+    return this._freqBuffer ?? EMPTY_AUDIO_DATA
+  }
+
+  getWaveformData(): Uint8Array {
+    return this._waveBuffer ?? EMPTY_AUDIO_DATA
+  }
+
+  // ====================================================================
+  // 同步只读状态
+  // ====================================================================
+
+  get isPlaying(): boolean { return this._isPlaying }
+  get currentTime(): number { return this._currentTime }
+  get duration(): number { return this._duration }
+  get volume(): number { return this._volume }
+  get isMuted(): boolean { return this._isMuted }
+  get currentSong(): Song | null { return this._currentSong }
+  get isBuffering(): boolean { return this._isBuffering }
+  get bufferedAhead(): number { return 0 }
+
+  getBufferStats(): AudioBufferStats {
+    return {
+      throughput: 0,
+      bufferTarget: 0,
+      bufferedAhead: 0,
+      isBuffering: this._isBuffering,
+      stallCount: 0,
+      stallTotalMs: 0,
+    }
+  }
+
+  resetBufferStats(): void {
+    // 本地文件播放无网络缓冲统计可重置
+  }
+
+  audioSrcReady(): boolean {
+    return this._audioSrcReady
+  }
+
+  getVisualizerDiagnostic(): VisualizerDiagnostic {
+    const data = this.getAnalyserData()
+    let hasSignal = false
+    for (let i = 0; i < data.length; i++) {
+      if (data[i] >= 2) { hasSignal = true; break }
+    }
+    return {
+      sourceType: 'mpv',
+      analyserReady: !!this.mpv,
+      contextRunning: this._connected,
+      hasSignal: hasSignal && this._spectrumActive,
+      playing: this._isPlaying,
+    }
+  }
+
+  destroy(): void {
+    for (const unsub of this.unsubscribers) unsub()
+    this.unsubscribers = []
+    this.playListeners.clear()
+    this.pauseListeners.clear()
+    this.endedListeners.clear()
+    this.timeUpdateListeners.clear()
+    this.errorListeners.clear()
+    this.bufferingListeners.clear()
+    this._freqBuffer = null
+    this._waveBuffer = null
+    this._audioSrcReady = false
+    // 不停止主进程 mpv：应用退出由 shutdownMpvManager 统一收口
+  }
+}
+
+export default MpvAudioService

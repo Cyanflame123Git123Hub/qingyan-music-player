@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { useAudioStore, getAudioService, setSongLoadedHook } from '@/stores/audioStore'
+import { useAudioStore, getAudioService, setSongLoadedHook, AUDIO_ENGINE_STORAGE_KEY } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import type { Song } from '@/types'
 
@@ -39,6 +39,8 @@ describe('audioStore 暂停后播放', () => {
   let svc: ReturnType<typeof getAudioService>
 
   beforeEach(() => {
+    // 本测试直接操作旧 AudioService 私有字段，显式锁定 legacy 引擎
+    localStorage.setItem(AUDIO_ENGINE_STORAGE_KEY, 'legacy')
     useAudioStore.setState({ currentSong: null, isPlaying: false, currentTime: 0, duration: 0 })
     useQueueStore.setState({ items: [], currentIndex: 0, history: [] })
     svc = getAudioService()

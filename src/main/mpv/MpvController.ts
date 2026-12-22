@@ -312,8 +312,12 @@ export class MpvController {
       return
     }
     if (event.event === 'end-file') {
-      const endedPath = this.state.path
+      // 仅自然播完（eof）作为「播放结束」派发；切歌 replace / stop / error 等
+      // 同样会产生 end-file，若一并派发会误触发 store.onEnded 自动续播下一首。
+      const isEof = event.reason === 'eof'
       this.patchState({ isPlaying: false, currentTime: 0 })
+      if (!isEof) return
+      const endedPath = this.state.path
       for (const listener of this.endedListeners) {
         try {
           listener(endedPath)

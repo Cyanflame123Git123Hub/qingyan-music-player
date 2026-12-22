@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { getAudioService, notifyLocalMediaFallbackIfAny } from '@/stores/audioStore'
+import { getAudioService, notifyLocalMediaFallbackIfAny, AUDIO_ENGINE_STORAGE_KEY } from '@/stores/audioStore'
 import { useUIStore } from '@/stores/uiStore'
 import type { Song } from '@/types'
 
@@ -39,6 +39,8 @@ describe('local-media 跨源回退提示（构建版可视化不可见可见化�
   let spy: ReturnType<typeof vi.spyOn>
 
   beforeEach(() => {
+    // 本测试针对旧 AudioService 的 local-media 跨源诊断，锁定 legacy 引擎
+    localStorage.setItem(AUDIO_ENGINE_STORAGE_KEY, 'legacy')
     useUIStore.setState({ audioError: null })
     spy = vi.spyOn(useUIStore.getState(), 'pushAudioError').mockImplementation((msg) => {
       useUIStore.setState({ audioError: msg })

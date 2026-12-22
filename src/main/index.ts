@@ -26,6 +26,7 @@ import { registerIPCHandlers } from './ipc'
 import { audioFilesFromCommandLine, createOpenFileQueue } from './open-files'
 import { stopFsWatcher } from './fs-watcher'
 import { stopInspection } from './inspection'
+import { shutdownMpvManager } from './mpv/MpvManager'
 
 /**
  * Windows Application User Model ID：必须与 package.json 的 build.appId 一致。
@@ -231,6 +232,7 @@ app.whenReady().then(async () => {
 
   // S-05: before-quit 兜底清理，确保 will-quit 处理失败时快捷键仍会被释放
   app.on('before-quit', () => {
+    void shutdownMpvManager().catch((e) => warn(`[Main] before-quit mpv shutdown failed: ${e}`))
     try {
       globalShortcut.unregisterAll()
     } catch (e) {

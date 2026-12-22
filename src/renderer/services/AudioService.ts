@@ -6,6 +6,7 @@
  */
 
 import type { EQPreset, Song } from '@/types'
+import type { IAudioService } from './IAudioService'
 import { EQ_PRESETS, EQ_FREQUENCIES } from '@/utils/eqPresets'
 import { toMediaUrl } from '@/utils/helpers'
 import Logger from '@/utils/logger'
@@ -20,7 +21,7 @@ const STALL_RECOVER_MS = 2500
 /** 吞吐量采样窗口（progress 事件间隔） */
 const PROGRESS_SAMPLE_MS = 250
 
-export class AudioService {
+export class AudioService implements IAudioService {
   private audio: HTMLAudioElement
   private audioContext: AudioContext | null = null
   private analyser: AnalyserNode | null = null

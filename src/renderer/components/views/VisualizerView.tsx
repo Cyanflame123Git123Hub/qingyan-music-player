@@ -22,7 +22,7 @@ import { Icon } from '@/components/Icon'
 
 /** 可视化诊断探针（AudioService.getVisualizerDiagnostic 的返回值形状） */
 interface VizDiag {
-  sourceType: 'none' | 'blob' | 'local-media' | 'remote'
+  sourceType: 'none' | 'blob' | 'local-media' | 'remote' | 'mpv'
   analyserReady: boolean
   contextRunning: boolean
   hasSignal: boolean

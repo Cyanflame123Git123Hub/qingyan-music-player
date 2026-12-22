@@ -18,6 +18,8 @@ import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
 import { getBranding, getCustomTrayIcon, setBranding, resetBranding, getEffectiveAppName } from './branding'
+import { getMpvManager } from './mpv/MpvManager'
+import type { MpvAudioOutputOptions } from './mpv/MpvController'
 import {
   emptyIndex,
   addToSong,
@@ -1094,5 +1096,58 @@ export function registerIPCHandlers(): void {
       err(`[Main] cache:clear 失败: ${String(e)}`)
       return { ok: false, error: String(e) }
     }
+  })
+
+  // ===== E1 · mpv 播放引擎通道 =====
+  // 仅主窗口主 frame 可驱动播放核心；迷你窗/桌面背景窗只读广播（mpv:state / mpv:spectrum）。
+  // 路径白名单由 MpvController.load 强制校验，与 fs:read-audio-file 同一条授权边界。
+  const mpvGuard = (event: Parameters<Parameters<typeof ipcMain.handle>[1]>[0]): boolean =>
+    isTrustedMainFrameSender(event)
+  ipcMain.handle('mpv:get-state', (event) => {
+    if (!mpvGuard(event)) return null
+    return getMpvManager().getState()
+  })
+  ipcMain.handle('mpv:load', async (event, filePath: unknown) => {
+    if (!mpvGuard(event) || typeof filePath !== 'string' || !filePath) return false
+    return getMpvManager().load(filePath)
+  })
+  ipcMain.handle('mpv:play', async (event) => {
+    if (!mpvGuard(event)) return false
+    return getMpvManager().play()
+  })
+  ipcMain.handle('mpv:pause', async (event) => {
+    if (!mpvGuard(event)) return
+    await getMpvManager().pause()
+  })
+  ipcMain.handle('mpv:seek', async (event, time: unknown) => {
+    if (!mpvGuard(event) || !Number.isFinite(time)) return null
+    return getMpvManager().seek(time as number)
+  })
+  ipcMain.handle('mpv:set-volume', async (event, volume: unknown) => {
+    if (!mpvGuard(event) || !Number.isFinite(volume)) return null
+    return getMpvManager().setVolume(volume as number)
+  })
+  ipcMain.handle('mpv:toggle-mute', async (event) => {
+    if (!mpvGuard(event)) return null
+    return getMpvManager().toggleMute()
+  })
+  ipcMain.handle('mpv:set-eq', async (event, graph: unknown) => {
+    if (!mpvGuard(event)) return
+    if (graph !== null && typeof graph !== 'string') return
+    await getMpvManager().setEq(graph)
+  })
+  ipcMain.handle('mpv:get-audio-params', async (event) => {
+    if (!mpvGuard(event)) return null
+    return getMpvManager().getAudioParams()
+  })
+  ipcMain.handle('mpv:set-spectrum-enabled', (event, enabled: unknown) => {
+    if (!mpvGuard(event)) return null
+    getMpvManager().setSpectrumEnabled(!!enabled)
+    return getMpvManager().getState()
+  })
+  ipcMain.handle('mpv:set-audio-output', async (event, options: unknown) => {
+    if (!mpvGuard(event) || !options || typeof options !== 'object') return null
+    await getMpvManager().setAudioOutput(options as MpvAudioOutputOptions)
+    return getMpvManager().getState()
   })
 }
