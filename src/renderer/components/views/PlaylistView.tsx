@@ -17,7 +17,9 @@ import { useAudioStore } from '@/stores/audioStore'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { formatDuration } from '@/utils/helpers'
-import type { Playlist } from '@/types/playlist'
+import type { Playlist, SmartRule } from '@/types/playlist'
+import { isSmartPlaylist } from '@/types/playlist'
+import { deriveSmartSongs, buildRecentOrder, toRecentOrderById } from '@/services/smartPlaylist'
 import { Icon } from '@/components/Icon'
 import { PlaylistSidebar } from './playlist/PlaylistSidebar'
 import { SongRow } from './playlist/SongRow'
@@ -45,6 +47,7 @@ export function PlaylistView() {
   const cancelEdit = usePlaylistStore((s) => s.cancelEdit)
   const finishEdit = usePlaylistStore((s) => s.finishEdit)
   const setEditingName = usePlaylistStore((s) => s.setEditingName)
+  const createSmartPlaylist = usePlaylistStore((s) => s.createSmartPlaylist)
 
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
@@ -62,11 +65,28 @@ export function PlaylistView() {
 
   useEffect(() => { loadPlaylists() }, [])
 
+  // 真「最近播放」序（StatsPlugin path→lastPlayed 翻译为 songId→时间戳）；
+  // 统计未启用 / 未就绪时 undefined，recent 排序退化为 updatedAt（确定性）。
+  // 依赖 currentSong/isPlaying：播放结束/切歌时重算，让智能歌单排序跟随真实听歌。
+  const recentOrder = useMemo(() => toRecentOrderById(buildRecentOrder(), allSongs),
+    [allSongs, currentSong, isPlaying])
+
   const activePlaylist = playlists.find((p) => p.id === activeId)
-  // 用 Map.get O(1) 查找替代数组.find O(n)，避免大歌单 × 大曲库场景下 O(m×n) 退化
+  // 手动歌单：Map.get O(1) 按 songIds 取歌；智能歌单：按 rule 实时派生（动态视图）
   const activeSongs = activePlaylist
-    ? activePlaylist.songIds.map((id) => songsMap.get(id)).filter((s): s is Song => s !== undefined)
+    ? (isSmartPlaylist(activePlaylist)
+        ? deriveSmartSongs(allSongs, activePlaylist.rule!, recentOrder)
+        : activePlaylist.songIds.map((id) => songsMap.get(id)).filter((s): s is Song => s !== undefined))
     : []
+
+  // 侧栏智能歌单派生歌曲数（供「自动 · N 首」展示；随曲库 + 最近播放变化自动更新）
+  const smartCounts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const pl of playlists) {
+      if (isSmartPlaylist(pl)) m.set(pl.id, deriveSmartSongs(allSongs, pl.rule!, recentOrder).length)
+    }
+    return m
+  }, [playlists, allSongs, recentOrder])
 
   // ===== 虚拟滚动：只渲染可视区 ± OVERSCAN 行 =====
   // 歌单内歌曲可能非常多（全曲库导入时），整表一次性挂载会阻塞主线程，
@@ -117,19 +137,26 @@ export function PlaylistView() {
   }
 
   const handlePlayAll = (pl: Playlist, _songs: Song[]) => {
-    // 播放入参歌单（侧边栏点击的歌单可能并非当前选中项），而非恒取 activeSongs
-    // 用 Map.get O(1) 查找，避免 O(m×n) 退化
-    const targetSongs = pl.songIds
-      .map((id) => songsMap.get(id))
-      .filter((s): s is Song => s !== undefined)
+    // 播放入参歌单（侧边栏点击的歌单可能并非当前选中项），而非恒取 activeSongs。
+    // 手动歌单：Map.get O(1) 取歌；智能歌单：按 rule 派生（不读恒空的 songIds）。
+    const targetSongs = isSmartPlaylist(pl)
+      ? deriveSmartSongs(allSongs, pl.rule!)
+      : pl.songIds.map((id) => songsMap.get(id)).filter((s): s is Song => s !== undefined)
     if (targetSongs.length === 0) return
     setQueue(targetSongs, 0)
     useAudioStore.getState().setSong(targetSongs[0])
     play()
   }
 
+  /** 新建智能歌单（动态视图）：规则 = 流派/艺术家（可空）+ 最近播放排序 */
+  const handleCreateSmart = (name: string, rule: SmartRule) => {
+    createSmartPlaylist(name, rule)
+  }
+
   const handleAddFromLibrary = (song: Song) => {
     if (!activeId) return
+    // 智能歌单内容派生、不可手动增删：仅手动歌单允许添加
+    if (activePlaylist && isSmartPlaylist(activePlaylist)) return
     addSong(activeId, song)
   }
 
@@ -143,12 +170,14 @@ export function PlaylistView() {
         activeId={activeId}
         isLoading={isLoading}
         sortBy={sortBy}
+        smartCounts={smartCounts}
         onPlay={handlePlayAll}
         onSelect={setActiveId}
         onStartEdit={startEdit}
         onCancelEdit={cancelEdit}
         onFinishEdit={finishEdit}
         onCreate={createPlaylist}
+        onCreateSmart={handleCreateSmart}
         onSortChange={setSortBy}
         editingId={editingId}
         editingName={editingName}
@@ -196,7 +225,8 @@ export function PlaylistView() {
               </button>
             </div>
 
-            {/* 工具栏：从音乐库添加 */}
+            {/* 工具栏：从音乐库添加（智能歌单内容派生，不显示手动添加工具） */}
+            {!isSmartPlaylist(activePlaylist) ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
               <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>从音乐库添加:</span>
               {allSongs.slice(0, 5).map((song) => (
@@ -228,12 +258,20 @@ export function PlaylistView() {
                 <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>音乐库为空，请先扫描音乐文件夹</span>
               )}
             </div>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                <Icon name="Sparkles" size="xs" style={{ color: 'var(--accent)' }} />
+                智能歌单：内容按规则从曲库实时派生，曲库变化自动更新，无需手动管理
+              </div>
+            )}
 
             {/* 歌曲列表（虚拟滚动） */}
             <div ref={scrollRef} onScroll={handleScroll} style={{ flex: 1, overflow: 'auto', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
               {activeSongs.length === 0 ? (
                 <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)', fontSize: 'var(--fs-md)' }}>
-                  此歌单为空<br /><span style={{ fontSize: 'var(--fs-xs)', marginTop: 8, display: 'block' }}>从上方添加歌曲，或在音乐库中右键添加</span>
+                  {isSmartPlaylist(activePlaylist)
+                    ? <>此智能歌单暂无匹配歌曲<span style={{ fontSize: 'var(--fs-xs)', marginTop: 8, display: 'block', opacity: 0.7 }}>规则未命中当前曲库——曲库变化后将自动更新</span></>
+                    : <>此歌单为空<span style={{ fontSize: 'var(--fs-xs)', marginTop: 8, display: 'block' }}>从上方添加歌曲，或在音乐库中右键添加</span></>}
                 </div>
               ) : (
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-md)' }}>

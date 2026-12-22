@@ -11,7 +11,7 @@
  */
 
 import Dexie, { type Table } from 'dexie'
-import type { Playlist } from '@/types/playlist'
+import type { Playlist, SmartRule } from '@/types/playlist'
 import { assertEntityVersion, entityMutex, entityVersion } from '@/services/governance/versioning'
 
 // ============================================================================
@@ -75,6 +75,25 @@ export class PlaylistService {
       createdAt: now,
       updatedAt: now,
       version: 1,
+    }
+    await this.db.playlists.add(playlist)
+    return playlist
+  }
+
+  /**
+   * 创建智能歌单（动态视图）：存 rule，songIds 恒为空（内容由派生）。
+   * 手动/智能同表存储，旧数据无 rule 字段自动归为手动歌单（零迁移）。
+   */
+  async createSmart(name: string, rule: SmartRule): Promise<Playlist> {
+    const now = Date.now()
+    const playlist: Playlist = {
+      id: 'pl_' + now + '_' + Math.random().toString(36).slice(2, 6),
+      name,
+      songIds: [],
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+      rule,
     }
     await this.db.playlists.add(playlist)
     return playlist

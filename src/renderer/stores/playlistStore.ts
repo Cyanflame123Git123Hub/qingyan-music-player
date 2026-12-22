@@ -15,13 +15,14 @@
 import { create } from 'zustand'
 import type { Song } from '@/types'
 import { getPlaylistService } from '@/services/PlaylistService'
-import type { Playlist, PlaylistSort } from '@/types/playlist'
+import type { Playlist, PlaylistSort, SmartRule } from '@/types/playlist'
 import { useQueueStore } from './queueStore'
 import { useAudioStore } from './audioStore'
 import { err } from '@/utils/helpers'
 import { syncMonitor } from '@/services/governance/realtime'
 import { entityVersion, VersionConflictError } from '@/services/governance/versioning'
 import { requestChangeCleanup } from '@/services/governance/triggers'
+import { resolvePlaylistSongs } from '@/services/smartPlaylist'
 
 interface PlaylistStore {
   // State
@@ -39,6 +40,8 @@ interface PlaylistStore {
   loadPlaylists: () => Promise<void>
   setActiveId: (id: string | null) => void
   createPlaylist: (name: string) => Promise<void>
+  /** 新建智能歌单（动态视图）：存规则、songIds 置空，内容实时派生 */
+  createSmartPlaylist: (name: string, rule: SmartRule) => Promise<void>
   renamePlaylist: (id: string, name: string) => Promise<void>
   deletePlaylist: (id: string) => Promise<void>
   addSong: (playlistId: string, song: Song) => Promise<void>
@@ -153,6 +156,19 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
       requestChangeCleanup('mutation')
     },
 
+    createSmartPlaylist: async (name, rule) => {
+      const svc = getPlaylistService()
+      const tx = syncMonitor.begin('playlist', 'add', 'user')
+      const playlist = await svc.createSmart(name.trim(), rule)
+      set((s) => ({
+        playlists: [playlist, ...s.playlists],
+        activeId: playlist.id,
+        createFormVisible: false,
+      }))
+      tx.commit(1)
+      requestChangeCleanup('mutation')
+    },
+
     renamePlaylist: async (id, name) => {
       const cur = currentById(id)
       if (!cur) return
@@ -241,12 +257,11 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
       await loadPlaylists()
 
       const playlist = get().playlists.find((p) => p.id === playlistId)
-      if (!playlist || playlist.songIds.length === 0) return
+      if (!playlist) return
 
-      const playlistSongs = playlist.songIds
-        .map((id) => allSongs.find((s) => s.id === id))
-        .filter((s): s is Song => s !== undefined)
-
+      // 手动/智能统一经 resolvePlaylistSongs：智能歌单按 rule 派生、手动歌单按 songIds。
+      // 智能歌单 songIds 恒空，故旧版「songIds.length===0 早退」已不适用（空态由 UI 判定）。
+      const playlistSongs = resolvePlaylistSongs(playlist, allSongs)
       if (playlistSongs.length === 0) return
 
       const startIndexActual = Math.min(startIndex, playlistSongs.length - 1)

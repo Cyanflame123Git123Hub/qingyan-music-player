@@ -7,20 +7,28 @@
 
 import React, { useState, useEffect, useRef } from 'react'
 import type { Song } from '@/types'
-import type { Playlist } from '@/types/playlist'
+import type { Playlist, SmartRule } from '@/types/playlist'
+import { isSmartPlaylist } from '@/types/playlist'
 import { Icon } from '@/components/Icon'
+import { SmartRuleEditor } from './SmartRuleEditor'
+import { useLibraryStore } from '@/stores/libraryStore'
+import { buildRecentOrder, toRecentOrderById } from '@/services/smartPlaylist'
 
 interface PlaylistSidebarProps {
   playlists: Playlist[]
   activeId: string | null
   isLoading: boolean
   sortBy: 'name' | 'createdAt' | 'songCount'
+  /** 智能歌单派生后的歌曲数（songId → 数量），用于侧栏展示；缺省时智能歌单显示「自动」 */
+  smartCounts?: Map<string, number>
   onPlay: (pl: Playlist, songs: Song[]) => void
   onSelect: (id: string) => void
   onStartEdit: (id: string, name: string) => void
   onCancelEdit: () => void
   onFinishEdit: (id: string) => void
   onCreate: (name: string) => void
+  /** 新建智能歌单（动态视图）；缺省时隐藏智能入口（保持纯手动现状） */
+  onCreateSmart?: (name: string, rule: SmartRule) => void
   onSortChange: (sort: 'name' | 'createdAt' | 'songCount') => void
   editingId: string | null
   editingName: string
@@ -28,15 +36,21 @@ interface PlaylistSidebarProps {
 }
 
 export function PlaylistSidebar({
-  playlists, activeId, isLoading, sortBy,
+  playlists, activeId, isLoading, sortBy, smartCounts,
   onPlay, onSelect,
   onStartEdit, onCancelEdit, onFinishEdit,
-  onCreate, onSortChange,
+  onCreate, onCreateSmart, onSortChange,
   editingId, editingName, setEditingName,
 }: PlaylistSidebarProps) {
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
+  const [showSmartCreate, setShowSmartCreate] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  // 全 8 维智能规则编辑器弹窗数据源：当前曲库 + 真「最近播放」序（StatsPlugin）
+  const songsMap = useLibraryStore((s) => s.songs)
+  const allSongs = React.useMemo(() => [...songsMap.values()], [songsMap])
+  const recentOrder = React.useMemo(() => toRecentOrderById(buildRecentOrder(), allSongs), [allSongs])
 
   useEffect(() => {
     if (showCreate && inputRef.current) inputRef.current.focus()
@@ -47,6 +61,15 @@ export function PlaylistSidebar({
     onCreate(newName.trim())
     setNewName('')
     setShowCreate(false)
+  }
+
+  /** 侧栏展示的歌曲数：手动取 songIds、智能取派生数（缺省「自动」） */
+  const countLabel = (pl: Playlist): string => {
+    if (isSmartPlaylist(pl)) {
+      const n = smartCounts?.get(pl.id)
+      return n !== undefined ? `自动 · ${n} 首` : '自动'
+    }
+    return `${pl.songIds.length} 首`
   }
 
   // 排序按钮
@@ -177,9 +200,14 @@ export function PlaylistSidebar({
                   {pl.name}
                 </div>
               )}
-              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span>{pl.songIds.length} 首</span>
-                {pl.songIds.length > 0 && (
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                  {isSmartPlaylist(pl) && (
+                    <span title="智能歌单：内容按规则实时派生" style={{ color: 'var(--accent)', display: 'inline-flex' }}><Icon name="Sparkles" size="xs" /></span>
+                  )}
+                  <span>{countLabel(pl)}</span>
+                </span>
+                {(isSmartPlaylist(pl) || pl.songIds.length > 0) && (
                   <button
                     onClick={(e) => { e.stopPropagation(); onPlay(pl, []) }}
                     title="播放全部"
@@ -193,6 +221,7 @@ export function PlaylistSidebar({
                       padding: '1px 5px',
                       fontSize: 'var(--fs-xs)',
                       lineHeight: 1.4,
+                      flexShrink: 0,
                     }}
                   ><Icon name="Play" size="xs" /></button>
                 )}
@@ -202,8 +231,8 @@ export function PlaylistSidebar({
         )}
       </div>
 
-      {/* 创建按钮 */}
-      <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
+      {/* 创建按钮：手动 / 智能 */}
+      <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 6 }}>
         {showCreate ? (
           <div style={{ display: 'flex', gap: 4 }}>
             <input
@@ -226,25 +255,40 @@ export function PlaylistSidebar({
             <button onClick={handleCreate} style={smallBtn(true)}><Icon name="Check" size="xs" /></button>
             <button onClick={() => { setShowCreate(false); setNewName('') }} style={smallBtn(false)}><Icon name="X" size="xs" /></button>
           </div>
+        ) : showSmartCreate && onCreateSmart ? (
+          <SmartRuleEditor
+            allSongs={allSongs}
+            recentOrder={recentOrder}
+            onClose={() => setShowSmartCreate(false)}
+            onCreate={onCreateSmart}
+          />
         ) : (
-          <button
-            onClick={() => setShowCreate(true)}
-            style={{
-              width: '100%',
-              padding: '7px 0',
-              borderRadius: 8,
-              border: '1px dashed var(--border-glass)',
-              background: 'transparent',
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-              fontSize: 'var(--fs-sm)',
-              transition: 'all var(--transition-fast)',
-            }}
-            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-accent)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)' }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-glass)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)' }}
-          >
-            + 新建歌单
-          </button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              onClick={() => setShowCreate(true)}
+              style={{
+                flex: 1, padding: '7px 0', borderRadius: 8, border: '1px dashed var(--border-glass)',
+                background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 'var(--fs-sm)', transition: 'all var(--transition-fast)',
+              }}
+              onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-accent)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)' }}
+              onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-glass)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)' }}
+            >
+              + 新建歌单
+            </button>
+            {onCreateSmart && (
+              <button
+                onClick={() => setShowSmartCreate(true)}
+                title="新建智能歌单：内容按规则从曲库实时派生"
+                style={{
+                  flex: 1, padding: '7px 0', borderRadius: 8, border: '1px dashed var(--border-accent)',
+                  background: 'var(--accent-light)', color: 'var(--accent)', cursor: 'pointer', fontSize: 'var(--fs-sm)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, transition: 'all var(--transition-fast)',
+                }}
+              >
+                <Icon name="Sparkles" size="xs" /> + 智能歌单
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>
