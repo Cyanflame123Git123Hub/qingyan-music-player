@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.0',
+    date: '2026-12',
+    added: [
+      '版本基线 2.5.0：按更新后的改进计划推进 libmpv 播放引擎升级与发布可信门禁',
+    ],
+    improved: [],
+    fixed: [],
+  },
+  {
     version: '2.4.0',
     date: '2026-12',
     added: [
