@@ -4,6 +4,7 @@
 > 持久化：`userData/branding.json`（`branding:get/set/reset` IPC 唯一读写入口）
 > 图标资产：`userData/branding-icons/custom-icon.ico`（统一多尺寸 ICO）+ `custom-icon-tray.png`（托盘 24×24 副本）
 > 本次触发：用户反馈「显示已保存：应用名与桌面/开始菜单快捷方式已更新，实际只变更了部分」
+> 当前基线：2.4.0（2026-12-23）；下文结论记录于 2.3.0 审核时点，2.4.0 的品牌 / 弹窗增量见 `CHANGELOG.md`。
 
 ## 一、生效范围总表（优化后现状）
 

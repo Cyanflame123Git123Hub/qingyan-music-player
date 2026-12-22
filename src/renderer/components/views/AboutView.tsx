@@ -24,10 +24,12 @@ interface AppInfo {
 
 const FEATURES = [
   { icon: 'Music', label: '本地音乐库管理（多目录扫描 / 实时同步 / 去重与失效清理）' },
-  { icon: 'Palette', label: '个性主题与强调色系统' },
+  { icon: 'FileSearch', label: '歌曲详情与全量标签分析（支持标签回填）' },
+  { icon: 'ListMusic', label: '智能歌单（8 维规则实时派生）' },
+  { icon: 'Palette', label: '个性主题与品牌自定义（应用名 / 图标 / 强调色）' },
   { icon: 'FileText', label: '歌词库管理（lrc/txt 多格式探测 / 手动关联 / 编辑）' },
-  { icon: 'Sparkles', label: '歌词金句卡片（金句分析 + 生成记录）' },
-  { icon: 'BookOpen', label: '听歌日记与音乐日历' },
+  { icon: 'Sparkles', label: '歌词金句卡片（分析与记录 + 动图 GIF 导出）' },
+  { icon: 'BookOpen', label: '听歌日记（编辑 / 详情 / 心情）与音乐日历' },
   { icon: 'Images', label: '封面图库与懒加载' },
   { icon: 'Activity', label: '可视化频谱（10 种效果：7 种特效 + 3 种经典）' },
   { icon: 'Plug', label: '插件扩展系统（播放统计 / 断点续播 / 频谱背景）' },
@@ -76,7 +78,7 @@ export function AboutView() {
         </h3>
         <p style={{ fontSize: 'var(--fs-md)', color: 'var(--text-secondary)', lineHeight: 1.7, margin: 0 }}>
           一个本地优先的私人音乐空间：管理你的音乐库、歌词与封面，记录每天的听歌日记，
-          并用可视化频谱与插件扩展让聆听更有仪式感。
+          把喜欢的歌词做成分享卡片，并用可视化频谱与插件扩展让聆听更有仪式感。
         </p>
         <ul style={{ listStyle: 'none', padding: 0, margin: '10px 0 0', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
           {FEATURES.map((f) => (

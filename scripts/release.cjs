@@ -161,14 +161,17 @@ function main() {
       const changelog = path.join(projectRoot, 'CHANGELOG.md')
       if (fs.existsSync(changelog)) {
         const stamp = new Date().toISOString().slice(0, 10)
-        const entry = `\n## ${version} - ${stamp}\n\n- 版本发布（${part}）\n`
+        // 与文件内既有条目 / 模板保持同一格式：`## [X.Y.Z] - YYYY-MM-DD`
+        const entry = `\n## [${version}] - ${stamp}\n\n- 版本发布（${part}）\n`
         if (dryRun) {
           console.log('   --dry-run：将在 CHANGELOG.md 追加条目')
         } else {
           const current = fs.readFileSync(changelog, 'utf8')
-          // 插到首个 "## " 版本条目之前（保留 [Unreleased] 区）
-          const anchor = current.search(/\n## \[/)
-          fs.writeFileSync(changelog, anchor > 0 ? current.slice(0, anchor) + entry + current.slice(anchor) : entry + current)
+          // 插到首个「正式版本」条目之前：跳过 [Unreleased]（它也是 `## [..]` 形式，
+          // 旧实现会命中它，把发版条目插到 Unreleased 之上）。无正式版本段时追加到末尾。
+          const anchor = current.search(/\n## \[(?!Unreleased)/)
+          const next = anchor >= 0 ? current.slice(0, anchor) + entry + current.slice(anchor) : `${current}\n${entry}`
+          fs.writeFileSync(changelog, next)
           console.log('   ✓ 已在 CHANGELOG.md 追加条目')
           sh('git add CHANGELOG.md package.json')
           sh(`git commit -m "chore(release): ${version}"`)
