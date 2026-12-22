@@ -112,6 +112,13 @@ try {
   console.log('⚠ Installer sidebar generation skipped (canvas unavailable; NSIS falls back to default sidebar)')
 }
 
+// 2.5 全新检出（CI / 首次构建）没有 dist/：先构建一次，
+//     否则后续 ESM→CJS 转换与出包前 dist 验收无输入可用（本地有 dist 时跳过）
+if (!fs.existsSync(path.join(projectRoot, 'dist', 'electron'))) {
+  console.log('\n🏗️ 未发现 dist/electron 产物，先执行 vite build...')
+  execSync('pnpm exec vite build', { cwd: projectRoot, stdio: 'inherit', timeout: 300000 })
+}
+
 // 3. ESM → CJS 转换（Electron 主进程/preload 在 asar 内以 CJS 加载，
 //    vite build 输出的产物却是 ESM 语法，必须先转换；实现见 scripts/lib/esm-to-cjs.cjs）
 console.log('\n🔄 Converting ESM → CJS...')
