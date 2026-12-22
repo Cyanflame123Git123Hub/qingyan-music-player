@@ -152,11 +152,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
+          name: 青焰音乐日记 ${{ github.ref_name }}
           body_path: release-notes.md
           generate_release_notes: false
           draft: false
-          prerelease: true # alpha/beta 作为预发布；正式版去前缀 v 即可（如 v2.0.0）
+          # 含 -alpha/-beta/-rc 的标签按预发布；正式版（如 v2.5.1）为 Latest
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          # 允许更新已存在的 Release：手工预发布 / 重跑工作流时不因 already_exists 失败
+          allowUpdates: true
           files: |
             artifacts/**/*.exe
             artifacts/**/*-setup.exe
