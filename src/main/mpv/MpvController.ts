@@ -15,18 +15,32 @@ import { join } from 'path'
 import { isPathInAllowedRoot } from '../path-auth'
 import { createIpcEndpoint, MpvIpcClient, type IpcTransport, type MpvIpcEvent } from './MpvIpcClient'
 
-/** 解析 mpv 可执行文件：显式配置 > MPV_BINARY > 项目便携版/随包资源 > PATH */
-export function resolveMpvBinary(explicit?: string): string {
+/** 二进制路径解析的外部依赖（单测注入用；缺省读真实进程环境） */
+export interface ResolveBinaryDeps {
+  platform?: string
+  cwd?: string
+  resourcesPath?: string
+  exists?: (filePath: string) => boolean
+  env?: NodeJS.ProcessEnv
+}
+
+/**
+ * 解析 mpv 可执行文件：显式配置 > MPV_BINARY > 项目便携版/随包资源 > PATH。
+ * 三平台同名规则：Windows 为 mpv.exe，macOS / Linux 为 mpv。
+ */
+export function resolveMpvBinary(explicit?: string, deps: ResolveBinaryDeps = {}): string {
   if (explicit) return explicit
-  if (process.env.MPV_BINARY) return process.env.MPV_BINARY
-  if (process.platform === 'win32') {
-    const candidates = [
-      join(process.cwd(), 'tools', 'mpv', 'mpv.exe'),
-      join(process.resourcesPath ?? '', 'mpv', 'mpv.exe'),
-    ]
-    for (const candidate of candidates) {
-      if (candidate && existsSync(candidate)) return candidate
-    }
+  const env = deps.env ?? process.env
+  if (env.MPV_BINARY) return env.MPV_BINARY
+  const platform = deps.platform ?? process.platform
+  const exists = deps.exists ?? existsSync
+  const name = platform === 'win32' ? 'mpv.exe' : 'mpv'
+  const candidates = [
+    join(deps.cwd ?? process.cwd(), 'tools', 'mpv', name),
+    join(deps.resourcesPath ?? process.resourcesPath ?? '', 'mpv', name),
+  ]
+  for (const candidate of candidates) {
+    if (candidate && exists(candidate)) return candidate
   }
   return 'mpv'
 }

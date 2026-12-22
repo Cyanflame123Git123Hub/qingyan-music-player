@@ -216,6 +216,25 @@ if (outputForm !== 'nsis') {
   console.log(`\n🎯 Build target: ${buildPlatform}/${outputForm}（portable/dir 仅 Windows；mac=dmg / linux=AppImage）`)
 }
 
+// 4.5 E3：运行时二进制暂存（mpv 播放进程 + ffmpeg 频谱支路）
+//     electron-builder 的 extraResources 把 runtime/mpv、runtime/ffmpeg 复制到安装包 resources/，
+//     与 MpvController.resolveMpvBinary / SpectrumBridge.resolveFfmpegBinary 的随包路径对齐。
+const { stageRuntimeBinaries } = require('./lib/runtime-binaries.cjs')
+console.log('\n🎵 准备运行时二进制 (mpv / ffmpeg)...')
+let stagedRuntime
+try {
+  stagedRuntime = stageRuntimeBinaries(projectRoot, { platform: buildPlatform })
+  console.log(`  ✓ mpv: ${stagedRuntime.mpv.join(', ')}`)
+  console.log(`  ✓ ffmpeg: ${stagedRuntime.ffmpeg.join(', ')}`)
+  console.log(
+    `  暂存目录：${path.relative(projectRoot, stagedRuntime.runtimeDir)}` +
+    `（合计 ${(stagedRuntime.totalBytes / 1024 / 1024).toFixed(1)} MB，随包增量）`
+  )
+} catch (e) {
+  console.error(`\n✗ 运行时二进制准备失败：${e.message}`)
+  process.exit(1)
+}
+
 // 5. electron-builder 打包（离线：electronDist 指向本地 zip，绕过网络下载）
 //
 // 签名策略：
@@ -299,6 +318,16 @@ try {
     console.log('✓ 最终 app.asar 可视化渲染链路验收通过')
   } catch (e) {
     console.error('\n✗ 生产 unpacked/asar 可视化验收失败：请检查构建产物或重新打包')
+    process.exit(1)
+  }
+
+  // E3：随包二进制验收（resources/mpv、resources/ffmpeg、licenses 必须真实落盘）
+  try {
+    console.log('\n🔎 随包运行时二进制验收...')
+    execSync(`node scripts/verify-runtime.cjs ${outputDir}`, { cwd: projectRoot, stdio: 'inherit' })
+    console.log('✓ mpv / ffmpeg / 许可文件随包验收通过')
+  } catch (e) {
+    console.error('\n✗ 随包运行时二进制验收失败：请确认 extraResources 与 runtime/ 暂存步骤')
     process.exit(1)
   }
 } catch (error) {

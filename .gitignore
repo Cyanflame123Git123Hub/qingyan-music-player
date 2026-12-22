@@ -124,3 +124,6 @@ index.html
 
 # 本地便携版 mpv 二进制（E0.2 实测用；打包分发由 E3 extraResources 处理）
 /tools/mpv/
+
+# E3 运行时二进制暂存（mpv / ffmpeg，由构建脚本复制，不入库）
+/runtime/

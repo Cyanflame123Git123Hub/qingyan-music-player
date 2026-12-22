@@ -14,6 +14,50 @@
  */
 
 import { spawn as nodeSpawn, type ChildProcess } from 'child_process'
+import { existsSync } from 'fs'
+import { createRequire } from 'module'
+import { join } from 'path'
+
+/** 二进制路径解析的外部依赖（单测注入用；缺省读真实进程环境） */
+export interface FfmpegResolveDeps {
+  platform?: string
+  cwd?: string
+  resourcesPath?: string
+  exists?: (filePath: string) => boolean
+  env?: NodeJS.ProcessEnv
+}
+
+/**
+ * 解析 ffmpeg 可执行文件：显式配置 > FFMPEG_BINARY > 项目 tools/ffmpeg / 随包 resources/ffmpeg > PATH。
+ * 打包版由脚本把 @ffmpeg-installer 平台二进制复制到 resources/ffmpeg，避免依赖目标机预装。
+ */
+export function resolveFfmpegBinary(explicit?: string, deps: FfmpegResolveDeps = {}): string {
+  if (explicit) return explicit
+  const env = deps.env ?? process.env
+  if (env.FFMPEG_BINARY) return env.FFMPEG_BINARY
+  const platform = deps.platform ?? process.platform
+  const exists = deps.exists ?? existsSync
+  const name = platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+  const candidates = [
+    join(deps.cwd ?? process.cwd(), 'tools', 'ffmpeg', name),
+    join(deps.resourcesPath ?? process.resourcesPath ?? '', 'ffmpeg', name),
+  ]
+  for (const candidate of candidates) {
+    if (candidate && exists(candidate)) return candidate
+  }
+  // 开发态（未打包）：项目 node_modules 已装 @ffmpeg-installer/ffmpeg 时直接取平台二进制，
+  // 不依赖系统 PATH 上的 ffmpeg。仅在真实环境探测（未注入 exists）时尝试。
+  if (!deps.exists) {
+    try {
+      const requireFromApp = createRequire(join(process.cwd(), 'package.json'))
+      const installed = requireFromApp('@ffmpeg-installer/ffmpeg') as { path?: unknown }
+      if (typeof installed?.path === 'string' && existsSync(installed.path)) return installed.path
+    } catch {
+      // 未安装或打包环境无 node_modules：回落到 PATH
+    }
+  }
+  return 'ffmpeg'
+}
 
 export interface SpectrumFrame {
   readonly frequency: Uint8Array
@@ -161,7 +205,7 @@ export class SpectrumBridge {
   private readonly maxBufferBytes: number
 
   constructor(options: SpectrumBridgeOptions = {}) {
-    this.ffmpegPath = options.ffmpegPath ?? process.env.FFMPEG_BINARY ?? 'ffmpeg'
+    this.ffmpegPath = resolveFfmpegBinary(options.ffmpegPath)
     this.sampleRate = options.sampleRate ?? DEFAULT_SAMPLE_RATE
     this.fps = options.fps ?? DEFAULT_FPS
     this.fftSize = options.fftSize ?? DEFAULT_FFT_SIZE

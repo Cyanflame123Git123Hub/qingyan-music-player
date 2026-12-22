@@ -22,6 +22,9 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12',
     added: [
       '版本基线 2.5.0：按更新后的改进计划推进 libmpv 播放引擎升级与发布可信门禁',
+      'mpv 播放层：独立 mpv 进程承接解码与输出，EQ 关闭真旁路，WASAPI 独占失败自动回退共享，旧 Web Audio 保留回退开关',
+      '实时频谱：独立 ffmpeg PCM 解码支路 + 128 频点帧，可视化与桌面背景消费真实频谱',
+      '随包运行时：mpv / ffmpeg 与 GPL/LGPL 许可随安装包分发，三平台路径解析与构建期验收',
     ],
     improved: [],
     fixed: [],

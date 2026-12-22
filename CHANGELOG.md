@@ -18,6 +18,9 @@
 
 ### Added
 - 版本基线 2.5.0：按更新后的改进计划推进 libmpv 播放引擎升级（P0）与发布可信门禁
+- **mpv 播放层**：独立 mpv 进程（JSON IPC）承接解码与输出，EQ 关闭真旁路，WASAPI 独占失败自动回退共享；`IAudioService` 双引擎契约并保留旧 Web Audio 回退开关
+- **实时频谱**：独立 ffmpeg PCM 解码支路 + 主进程 128 频点帧，可视化与桌面背景消费真实频谱，关闭时零开销
+- **随包运行时与合规**：mpv / ffmpeg 二进制与 GPL/LGPL 许可随安装包分发（`extraResources` + 构建期验收），三平台路径解析与暂存脚本
 
 ---
 

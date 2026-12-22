@@ -17,10 +17,10 @@
     "build:dir": "tsc && node scripts/build-electron.cjs --target=dir",
     "build:watch": "vite build --watch",
     "electron:dev": "vite --mode development",
-    "electron:build": "vite build && electron-builder",
-    "electron:build:win": "vite build && electron-builder --win",
-    "electron:build:mac": "vite build && electron-builder --mac",
-    "electron:build:linux": "vite build && electron-builder --linux",
+    "electron:build": "node scripts/prepare-runtime.cjs && vite build && electron-builder",
+    "electron:build:win": "node scripts/prepare-runtime.cjs && vite build && electron-builder --win",
+    "electron:build:mac": "node scripts/prepare-runtime.cjs && vite build && electron-builder --mac",
+    "electron:build:linux": "node scripts/prepare-runtime.cjs && vite build && electron-builder --linux",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
@@ -38,6 +38,7 @@
     "release": "node scripts/release.cjs"
   },
   "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "chokidar": "^5.0.0",
     "dexie": "^4.0.0",
     "lucide-react": "^1.37.0",
@@ -46,7 +47,6 @@
   "devDependencies": {
     "@electron/updater": "npm:electron-updater@^6.8.3",
     "@eslint/js": "^10.0.1",
-    "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@playwright/test": "^1.47.0",
     "@types/node": "^24.0.0",
     "@types/react": "^18.3.1",
@@ -180,6 +180,20 @@
       "**/*.{node,dll}",
       "assets/build/icon.ico",
       "assets/tray/**/*.png"
+    ],
+    "extraResources": [
+      {
+        "from": "runtime/mpv",
+        "to": "mpv"
+      },
+      {
+        "from": "runtime/ffmpeg",
+        "to": "ffmpeg"
+      },
+      {
+        "from": "licenses",
+        "to": "licenses"
+      }
     ]
   }
 }
