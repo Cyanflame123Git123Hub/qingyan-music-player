@@ -294,7 +294,12 @@ async function main() {
 
   const passBypass = baseline.bypassClean && baseline.eqApplies
   const passSwitch = baseline.loadIpcRttMs.p95 < 100
-  console.log(`\n结论：真旁路=${passBypass ? 'PASS' : 'FAIL'} · 切歌 IPC P95<100ms=${passSwitch ? 'PASS' : 'FAIL'} · WASAPI 独占=${wasapi.exclusive.ok ? 'PASS' : '环境不可用'}`)
+  const wasapiStatus = wasapi.exclusive.ok
+    ? 'PASS'
+    : wasapi.shared.ok
+      ? '设备不支持独占（共享可用）'
+      : '无可用 WASAPI 设备'
+  console.log(`\n结论：真旁路=${passBypass ? 'PASS' : 'FAIL'} · 切歌 IPC P95<100ms=${passSwitch ? 'PASS' : 'FAIL'} · WASAPI 独占=${wasapiStatus}`)
 }
 
 main().catch((err) => {
