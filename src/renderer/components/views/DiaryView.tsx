@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useDiaryStore, todayKey } from '@/stores/diaryStore'
+import { useAudioStore } from '@/stores/audioStore'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
@@ -60,7 +61,13 @@ function CardShell({ children, accent = false }: CardShellProps) {
 /** 每日听歌记录卡 */
 function DailyCard({ entry }: { entry: DailyDiaryEntry }) {
   const isToday = entry.date === todayKey()
-  const topSongs = entry.songs.slice(0, 3)
+  // 实时听歌态：播放中才显示「正在听」，暂停/停止后不残留该状态
+  const isPlaying = useAudioStore((s) => s.isPlaying)
+  const playingPath = useAudioStore((s) => s.currentSong?.path ?? null)
+  const topSongs = [...entry.songs]
+    .sort((a, b) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0) || (b.playCount ?? 1) - (a.playCount ?? 1))
+    .slice(0, 3)
+  const listening = isToday && isPlaying
   return (
     <CardShell accent={isToday}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -68,9 +75,10 @@ function DailyCard({ entry }: { entry: DailyDiaryEntry }) {
         <span style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>
           {isToday ? '今天' : entry.date}
         </span>
-        {isToday && (
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', background: 'var(--glass-base)', borderRadius: 4, padding: '1px 6px' }}>
-            进行中
+        {listening && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--fs-xs)', color: 'var(--accent)', background: 'var(--accent-light)', border: '1px solid var(--border-accent)', borderRadius: 4, padding: '1px 6px' }}>
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block' }} />
+            正在听
           </span>
         )}
       </div>
@@ -82,12 +90,16 @@ function DailyCard({ entry }: { entry: DailyDiaryEntry }) {
 
       {topSongs.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>今日在听</span>
-          {topSongs.map((s) => (
-            <div key={s.path} style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {s.title} · {s.artist}
-            </div>
-          ))}
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{listening ? '正在听' : '今日在听'}</span>
+          {topSongs.map((s) => {
+            const active = listening && s.path === playingPath
+            return (
+              <div key={s.path} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 'var(--fs-xs)', color: active ? 'var(--accent)' : 'var(--text-secondary)', fontWeight: active ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {active && <Icon name="AudioLines" size="xs" style={{ flexShrink: 0 }} />}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.title} · {s.artist}</span>
+              </div>
+            )
+          })}
           {entry.songs.length > 3 && (
             <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>… 及另外 {entry.songs.length - 3} 首</div>
           )}

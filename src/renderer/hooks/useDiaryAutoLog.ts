@@ -1,24 +1,22 @@
 /**
  * useDiaryAutoLog - 自动累积每日听歌记录
  *
- * 监听 audioStore 的 isPlaying 翻转与 currentSong 变化：
- * - 播放中每 1s 调一次 diaryStore.addListenSeconds(1)，实时累积当日真实收听秒数
- * - 歌曲切换（currentSong 变化）或暂停/结束时，按本段播放起点结算真实收听时长，
- *   未听完的部分不计入 totalListenSeconds（与 StatsPlugin 口径一致：只统计真实收听）
- * - 新歌曲播放时登记去重快照（recordPlayEnd 的 songs 合并语义由 addListenSeconds 不触发，
- *   这里用 recordPlayEnd(song, 0) 仅作去重登记 + playCount +1，0 秒不影响收听统计）
+ * 监听 audioStore 的播放态与当前曲目变化，全局只保留一个 1s 计时器：
+ * - 播放中按「毫秒余额」结算：累计满 1 秒才写入 totalListenSeconds，残余毫秒留到下一秒。
+ * - 订阅回调只在 isPlaying 或曲目 id 变化时动作；进度更新不会触发结算，避免重复计秒。
+ * - 暂停 / 停止 / 卸载时结算整秒（未满 1 秒不计入）。
+ * - 新曲目出现时登记去重快照并 playCount +1（0 秒登记，不影响收听时长）。
  *
- * 该 hook 在 App 顶层调用一次（与 useAppBootstrap / useAppEventListeners 同层），
- * 全局只建一个 1s 计时器，暂停/停止时销毁。
+ * 该 hook 在 App 顶层调用一次。
  */
 
 import { useEffect } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
 import { useDiaryStore } from '@/stores/diaryStore'
-import type { Song } from '@/types'
+import type { DiarySongRef, Song } from '@/types'
 
 /** 把 Song 收敛为日记去重快照 */
-function toDiaryRef(song: Song) {
+function toDiaryRef(song: Song): DiarySongRef {
   return {
     path: song.path,
     title: song.title,
@@ -28,70 +26,107 @@ function toDiaryRef(song: Song) {
   }
 }
 
+export interface DiaryAutoLogController {
+  /** 响应 audioStore 状态变化；仅播放态翻转或曲目切换时动作 */
+  onAudioState: (state: { isPlaying: boolean; currentSong: Song | null }) => void
+  /** 1s 计时回调：结算已满整秒的收听时长 */
+  tick: (at?: number) => void
+  /** 卸载 / 停止时结算残余整秒并停止计时 */
+  dispose: (at?: number) => void
+}
+
+export interface DiaryAutoLogDeps {
+  /** 登记一次播放（0 秒，用于 playCount 与去重快照） */
+  recordPlay: (song: DiarySongRef) => void
+  /** 累加真实收听秒数 */
+  addListenSeconds: (seconds: number) => void
+  /** 播放开始时启动 1s 计时器（幂等） */
+  startTimer: () => void
+  /** 暂停 / 停止时销毁计时器（幂等） */
+  stopTimer: () => void
+  /** 时钟源（测试可注入） */
+  now?: () => number
+}
+
+/**
+ * 纯逻辑控制器：毫秒余额结算，保证同一播放段只按真实流逝时间计秒，
+ * 不因高频状态更新重复累加。
+ */
+export function createDiaryAutoLog(deps: DiaryAutoLogDeps): DiaryAutoLogController {
+  const now = deps.now ?? Date.now
+  let segmentStart: number | null = null
+  let carryMs = 0
+  let lastSongId: string | null = null
+  let lastPlaying = false
+
+  const settle = (at: number) => {
+    if (segmentStart === null) return
+    carryMs += Math.max(0, at - segmentStart)
+    const whole = Math.floor(carryMs / 1000)
+    if (whole > 0) {
+      deps.addListenSeconds(whole)
+      carryMs -= whole * 1000
+    }
+    segmentStart = at
+  }
+
+  return {
+    onAudioState({ isPlaying, currentSong }) {
+      const songId = currentSong?.id ?? null
+      if (songId !== lastSongId) {
+        lastSongId = songId
+        if (currentSong) deps.recordPlay(toDiaryRef(currentSong))
+      }
+      if (isPlaying === lastPlaying) return
+      lastPlaying = isPlaying
+      if (isPlaying) {
+        segmentStart = now()
+        carryMs = 0
+        deps.startTimer()
+      } else {
+        settle(now())
+        segmentStart = null
+        carryMs = 0
+        deps.stopTimer()
+      }
+    },
+    tick(at = now()) {
+      if (lastPlaying) settle(at)
+    },
+    dispose(at = now()) {
+      settle(at)
+      segmentStart = null
+      carryMs = 0
+      lastPlaying = false
+      deps.stopTimer()
+    },
+  }
+}
+
 export function useDiaryAutoLog(): void {
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null
-    // 当前播放段起点时间戳（用于结算本段真实收听秒数）
-    let segmentStart: number | null = null
-    // 上一首歌曲 id（用于检测切换）
-    let lastSongId: string | null = null
-
     const stopTimer = () => {
       if (timer !== null) {
         clearInterval(timer)
         timer = null
       }
     }
-
-    const flushSegment = () => {
-      // 结算本段真实收听时长（秒），仅计入真实播放区间
-      if (segmentStart !== null) {
-        const listened = Math.round((Date.now() - segmentStart) / 1000)
-        if (listened > 0) useDiaryStore.getState().addListenSeconds(listened)
-        segmentStart = null
-      }
-    }
-
-    const startTimer = () => {
-      if (timer !== null) return
-      timer = setInterval(() => {
-        // 1s 粒度累积（与结算互不干扰：结算段会先 flushSegment 再重置）
-        useDiaryStore.getState().addListenSeconds(1)
-      }, 1000)
-    }
-
-    // 订阅 audioStore：isPlaying 翻转驱动计时器启停
-    const unsub = useAudioStore.subscribe((state) => {
-      const { isPlaying, currentSong } = state
-      const store = useDiaryStore.getState()
-
-      // 歌曲切换检测：新歌曲登记去重快照 + playCount
-      const songId = currentSong?.id ?? null
-      if (songId !== lastSongId) {
-        lastSongId = songId
-        if (currentSong) {
-          // 0 秒登记：触发 recordPlayEnd 的 songs 去重合并与 playCount +1（不计收听时长）
-          store.recordPlayEnd(toDiaryRef(currentSong), 0)
-        }
-      }
-
-      if (isPlaying) {
-        // 进入播放：结算上一段（若有），开启新计时段
-        flushSegment()
-        segmentStart = Date.now()
-        startTimer()
-      } else {
-        // 暂停 / 停止：结算本段并停止计时
-        flushSegment()
-        stopTimer()
-      }
+    const controller = createDiaryAutoLog({
+      recordPlay: (song) => useDiaryStore.getState().recordPlayEnd(song, 0),
+      addListenSeconds: (sec) => useDiaryStore.getState().addListenSeconds(sec),
+      startTimer: () => {
+        if (timer !== null) return
+        timer = setInterval(() => controller.tick(), 1000)
+      },
+      stopTimer,
     })
-
+    const unsub = useAudioStore.subscribe((state) => {
+      controller.onAudioState({ isPlaying: state.isPlaying, currentSong: state.currentSong })
+    })
     return () => {
-      // 组件卸载前结算未完成的播放段，避免丢失最后一段收听时长
-      flushSegment()
-      stopTimer()
       unsub()
+      controller.dispose()
     }
   }, [])
 }

@@ -16,6 +16,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { CalendarEvent, DailyDiaryEntry, DiaryPost, DiarySongRef } from '@/types'
 import { generateId } from '@/utils/helpers'
+import { createStoreStorage } from '@/utils/storeStorage'
 import { validateDiaryEntry, type DiaryEntryInput } from '@/utils/diaryEntry'
 
 /** 每日记录保留天数上限（超出裁剪最旧，控制 localStorage 体积） */
@@ -235,6 +236,7 @@ export const useDiaryStore = create<DiaryStore>()(
     }),
     {
       name: 'qingyan-diary',
+      storage: createStoreStorage(),
       partialize: (s) => ({
         dailyRecords: s.dailyRecords,
         posts: s.posts,
