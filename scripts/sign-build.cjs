@@ -27,7 +27,14 @@ if (!fs.existsSync(winUnpacked)) {
 }
 
 const pfx = path.join(projectRoot, '.secrets', 'qingyan-selfsigned.pfx')
-const pfxPassword = 'qingyan-2026'
+// 证书口令不写入源码（历史上曾硬编码并因此进入公开历史，见安全审核）：
+// 从环境变量读取；本地可放在 .secrets/wincodesign.env（已被 .gitignore 忽略）。
+const pfxPassword = process.env.CSC_KEY_PASSWORD || process.env.WIN_CSC_KEY_PASSWORD
+if (!pfxPassword) {
+  console.error('✗ 未设置证书口令：请先设置 CSC_KEY_PASSWORD（或 WIN_CSC_KEY_PASSWORD）环境变量')
+  console.error('  口令不应写入源码；本地可从 .secrets/wincodesign.env 读取后注入环境变量')
+  process.exit(1)
+}
 
 if (!fs.existsSync(pfx)) {
   console.error(`✗ 证书文件不存在: ${pfx}`)

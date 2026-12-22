@@ -1,7 +1,7 @@
 # Dependencies
 node_modules/
-# 本项目使用 pnpm，锁文件必须入库以保证构建可复现
-# （pnpm-lock.yaml 不在此忽略；另两个是其他包管理器的锁文件，故忽略）
+# æœ¬é¡¹ç›®ä½¿ç”¨ pnpmï¼Œé”æ–‡ä»¶å¿…é¡»å…¥åº“ä»¥ä¿è¯æž„å»ºå¯å¤çŽ°
+# ï¼ˆpnpm-lock.yaml ä¸åœ¨æ­¤å¿½ç•¥ï¼›å¦ä¸¤ä¸ªæ˜¯å…¶ä»–åŒ…ç®¡ç†å™¨çš„é”æ–‡ä»¶ï¼Œæ•…å¿½ç•¥ï¼‰
 package-lock.json
 yarn.lock
 
@@ -9,9 +9,9 @@ yarn.lock
 dist/
 release/
 .out/
-# electron-builder 默认输出目录（根目录，assets/build 为图标源文件不可忽略）
+# electron-builder é»˜è®¤è¾“å‡ºç›®å½•ï¼ˆæ ¹ç›®å½•ï¼Œassets/build ä¸ºå›¾æ ‡æºæ–‡ä»¶ä¸å¯å¿½ç•¥ï¼‰
 /build/
-# scripts/build-electron.cjs 生成的时间戳构建目录
+# scripts/build-electron.cjs ç”Ÿæˆçš„æ—¶é—´æˆ³æž„å»ºç›®å½•
 /build-*/
 
 # Electron build cache
@@ -21,10 +21,10 @@ release/
 .electron-builder-cache/
 .build-cache/
 
-# 本地代码签名证书（CSC_LINK 源，绝不入库）
+# æœ¬åœ°ä»£ç ç­¾åè¯ä¹¦ï¼ˆCSC_LINK æºï¼Œç»ä¸å…¥åº“ï¼‰
 .secrets/
 
-# 历史调试残留
+# åŽ†å²è°ƒè¯•æ®‹ç•™
 run-debug*.cjs
 test-app.ps1
 app-log.txt
@@ -57,17 +57,17 @@ yarn-error.log*
 # Test coverage
 coverage/
 .nyc_output/
-# test:baseline 生成的 Vitest JSON（运行时产物，不入库）
+# test:baseline ç”Ÿæˆçš„ Vitest JSONï¼ˆè¿è¡Œæ—¶äº§ç‰©ï¼Œä¸å…¥åº“ï¼‰
 vitest-results.json
 
-# Playwright（E2E 运行产物：报告与快照）
+# Playwrightï¼ˆE2E è¿è¡Œäº§ç‰©ï¼šæŠ¥å‘Šä¸Žå¿«ç…§ï¼‰
 test-results/
 playwright-report/
 blob-report/
 .playwright/
-# E2E 专用 Electron 用户数据目录（与真实用户配置隔离，见 tests/e2e/electron/fixtures）
+# E2E ä¸“ç”¨ Electron ç”¨æˆ·æ•°æ®ç›®å½•ï¼ˆä¸ŽçœŸå®žç”¨æˆ·é…ç½®éš”ç¦»ï¼Œè§ tests/e2e/electron/fixturesï¼‰
 .e2e-userdata/
-# E2E 程序化生成的音频夹具（prepareMusicFiles 每次重建）
+# E2E ç¨‹åºåŒ–ç”Ÿæˆçš„éŸ³é¢‘å¤¹å…·ï¼ˆprepareMusicFiles æ¯æ¬¡é‡å»ºï¼‰
 .e2e-music/
 .e2e-music-short/
 
@@ -91,20 +91,21 @@ mock-music/
 .cache/
 .eslintcache
 
-# 源码事故恢复工作目录（_audit/ 下的 git index 解析与 blob 恢复脚本及报告，
-# 仅用于 2026-10-19 事故现场取证；如需留档可移除本行）
+# æºç äº‹æ•…æ¢å¤å·¥ä½œç›®å½•ï¼ˆ_audit/ ä¸‹çš„ git index è§£æžä¸Ž blob æ¢å¤è„šæœ¬åŠæŠ¥å‘Šï¼Œ
+# ä»…ç”¨äºŽ 2026-10-19 äº‹æ•…çŽ°åœºå–è¯ï¼›å¦‚éœ€ç•™æ¡£å¯ç§»é™¤æœ¬è¡Œï¼‰
 _audit/
 
-# pnpm 内容寻址存储（本地依赖缓存，不可入库；体积巨大且跨机不可复用）
+# pnpm å†…å®¹å¯»å€å­˜å‚¨ï¼ˆæœ¬åœ°ä¾èµ–ç¼“å­˜ï¼Œä¸å¯å…¥åº“ï¼›ä½“ç§¯å·¨å¤§ä¸”è·¨æœºä¸å¯å¤ç”¨ï¼‰
 .pnpm-store/
 
-# 事故诊断残留（_diag/ 下为 2026-10 事故期诊断产物，非源码）
+# äº‹æ•…è¯Šæ–­æ®‹ç•™ï¼ˆ_diag/ ä¸‹ä¸º 2026-10 äº‹æ•…æœŸè¯Šæ–­äº§ç‰©ï¼Œéžæºç ï¼‰
 _diag/
 
-# AI 辅助工具生成的临时补丁脚本目录（自动化锚点替换脚本，用完即弃）
+# AI è¾…åŠ©å·¥å…·ç”Ÿæˆçš„ä¸´æ—¶è¡¥ä¸è„šæœ¬ç›®å½•ï¼ˆè‡ªåŠ¨åŒ–é”šç‚¹æ›¿æ¢è„šæœ¬ï¼Œç”¨å®Œå³å¼ƒï¼‰
 .agnes-tmp/
+.trae/
 
-# Vite dev 产物与 vite-plugin-electron 生成的 mock 入口（非源码）
+# Vite dev äº§ç‰©ä¸Ž vite-plugin-electron ç”Ÿæˆçš„ mock å…¥å£ï¼ˆéžæºç ï¼‰
 /mock-index.html
 _electron-helper.ts
 
@@ -118,5 +119,5 @@ _electron-helper.ts
 *.deb
 *.rpm
 
-# �����ű� vite-plugin-electron ���ɵ� mock ��ڣ�No entry found ʱ�Զ�д������Դ�룩
+# 构建脚本 vite-plugin-electron 生成的 mock 入口（No entry found 时自动写出，非源码）
 index.html
