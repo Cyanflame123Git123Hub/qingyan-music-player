@@ -8,7 +8,7 @@
  * 「+ 添加文件夹」→ openDirectory / authorizeDirectory / scanFolder 完整执行
  * （扫描、指纹、探针、IndexedDB 入库、artists/albums 派生均为生产逻辑）。
  */
-import { mkdirSync, writeFileSync, rmSync } from 'fs'
+import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { expect } from './electronApp'
 import { clickNav } from './appHelpers'
@@ -63,7 +63,8 @@ let prepared = false
 /** 生成测试音频 / 歌词 / 损坏文件（幂等：进程内只生成一次） */
 export function prepareMusicFiles(): void {
   if (prepared) return
-  rmSync(MUSIC_DIR, { recursive: true, force: true })
+  // 目录与文件每次覆盖写入即可（无删除操作）：既保证内容幂等，
+  // 也避免部分受限执行环境对递归删除目录的批量删除守卫拦截
   mkdirSync(MUSIC_DIR, { recursive: true })
   const freqs = [440, 523, 659]
   SONG_TITLES.forEach((name, i) => {
@@ -75,7 +76,6 @@ export function prepareMusicFiles(): void {
   for (let i = 0; i < broken.length; i++) broken[i] = (i * 31 + 7) & 0xff
   writeFileSync(join(MUSIC_DIR, `${BROKEN_TITLE}.wav`), broken)
 
-  rmSync(SHORT_MUSIC_DIR, { recursive: true, force: true })
   mkdirSync(SHORT_MUSIC_DIR, { recursive: true })
   SHORT_TITLES.forEach((name, i) => {
     writeFileSync(join(SHORT_MUSIC_DIR, `${name}.wav`), makeWav(0.5, 700 + i * 100))

@@ -37,6 +37,10 @@ class FakeTransport implements IpcTransport {
         request_id: msg.request_id,
         data: msg.command[0] === 'get_property' ? value : null,
       })
+      // 真实 mpv 在 loadfile 成功后先回命令应答，再异步发 file-loaded 事件
+      if (msg.command[0] === 'loadfile') {
+        this.pushLine({ event: 'file-loaded' })
+      }
     })
   }
 
