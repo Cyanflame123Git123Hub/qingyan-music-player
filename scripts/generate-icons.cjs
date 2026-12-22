@@ -150,7 +150,8 @@ async function generateAll() {
   await emit(DIRS.renderer, 'icon-512x512.png', SVG.logo, 512, 'PWA icon')
 
   // 4. 应用图标（assets/build）：≤48 小尺寸版，>48 完整版
-  for (const size of [16, 22, 24, 32, 48, 64, 128, 256, 512]) {
+  // 1024 供 mac 打包（electron-builder 的 mac.icon 推荐 1024×1024 png）
+  for (const size of [16, 22, 24, 32, 48, 64, 128, 256, 512, 1024]) {
     await emit(DIRS.build, `icon-${size}x${size}.png`, sourceForSize(size), size, 'App icon')
   }
 
