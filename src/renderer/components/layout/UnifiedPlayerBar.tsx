@@ -355,21 +355,8 @@ export function UnifiedPlayerBar() {
           pointerEvents: 'auto',
         }}
       >
-        <div style={{ position: 'relative' }}>
-          <EqPanel />
-          <button
-            onClick={() => setEqOpen(false)}
-            aria-label="关闭均衡器面板"
-            style={{
-              position: 'absolute', top: 10, right: 10,
-              width: 20, height: 20, borderRadius: 4,
-              background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'var(--text-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-          >
-            <Icon name="X" size="xs" />
-          </button>
-        </div>
+        {/* 关闭按钮已内置到 EqPanel 标题行（原绝对定位会盖住「启用」开关） */}
+        <EqPanel onClose={() => setEqOpen(false)} />
       </div>
     )}
     </div>
