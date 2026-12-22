@@ -96,6 +96,43 @@ describe('audioStore 暂停后播放', () => {
 
     loadSpy.mockRestore()
   })
+
+  it('seek 被引擎拒绝（未就绪）时仍通知订阅者，供主窗口广播纠正迷你窗口的乐观进度', () => {
+    useAudioStore.setState({ currentTime: 12 })
+    const seekSpy = vi.spyOn(svc, 'seek').mockReturnValue(null)
+    const listener = vi.fn()
+    const unsub = useAudioStore.subscribe(listener)
+
+    useAudioStore.getState().seek(30)
+
+    expect(seekSpy).toHaveBeenCalledWith(30)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(useAudioStore.getState().currentTime).toBe(12)
+    unsub()
+    seekSpy.mockRestore()
+  })
+
+  it('持久化 currentSong.path 为空时按队列快照补回路径并加载', async () => {
+    const song = makeSong('heal')
+    useAudioStore.setState({ currentSong: { ...song, path: '' } })
+    useQueueStore.setState({ items: [{ song }], currentIndex: 0, history: [] })
+
+    const loaded: Array<{ path: string }> = []
+    const loadSpy = vi.spyOn(svc, 'load').mockImplementation(async (s) => {
+      loaded.push(s)
+      return true
+    })
+    const playSpy = vi.spyOn(svc, 'play').mockResolvedValue(true)
+
+    await useAudioStore.getState().play()
+
+    expect(loaded).toHaveLength(1)
+    expect(loaded[0].path).toBe('/music/heal.mp3')
+    expect(useAudioStore.getState().currentSong?.path).toBe('/music/heal.mp3')
+
+    loadSpy.mockRestore()
+    playSpy.mockRestore()
+  })
 })
 
 /**

@@ -6,6 +6,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { LibraryFilter } from '@/utils/libraryFilter'
 import { EMPTY_FILTER } from '@/utils/libraryFilter'
+import { createStoreStorage } from '@/utils/storeStorage'
 
 export type ViewKey = 'center' | 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics' | 'covers' | 'visualizer' | 'about' | 'theme'
 /**
@@ -140,6 +141,7 @@ export const useUIStore = create<UIStore>()(
     }),
     {
       name: 'qingyan-ui',
+      storage: createStoreStorage(),
       partialize: (s) => ({
         spectrumMode: s.spectrumMode,
         spectrumHintDismissed: s.spectrumHintDismissed,

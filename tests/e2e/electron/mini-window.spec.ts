@@ -4,6 +4,8 @@
  * 迷你窗口由主进程按 mini-window:toggle 创建，本文件覆盖其窗口级行为。
  */
 import { expect, test } from './fixtures/electronApp'
+import { attachErrorCollectors, controlButton, enterApp, expectNoPageError, playSong } from './fixtures/appHelpers'
+import { SONG_TITLES, injectMusic } from './fixtures/testMusic'
 import {
   MINI_PAGE_MARKER,
   MINI_WIN_HEIGHT_COLLAPSED,
@@ -113,5 +115,79 @@ test.describe('迷你窗口', () => {
     const { x, y } = info!.bounds
     expect(Math.abs(x - (workArea.x + (workArea.width - MINI_WIN_WIDTH) / 2))).toBeLessThanOrEqual(2)
     expect(Math.abs(y - (workArea.y + (workArea.height - MINI_WIN_HEIGHT_COLLAPSED) / 2))).toBeLessThanOrEqual(2)
+  })
+
+  test('镜像窗口不写回共享持久化：迷你窗口零 localStorage 写入且 currentSong.path 保留', async ({
+    electronApp,
+    mainPage,
+    miniPage,
+  }) => {
+    // 拦截迷你窗口的 localStorage 写入计数：修复前每次广播镜像都会 persist 回共享键，
+    // 把 currentSong.path 覆盖为空，导致重启后底部播放栏点播放无声、按钮无效。
+    await miniPage.evaluate(() => {
+      const proto = Storage.prototype
+      const original = proto.setItem
+      ;(window as unknown as { __miniWrites: number }).__miniWrites = 0
+      proto.setItem = function (this: Storage, ...args: Parameters<Storage['setItem']>) {
+        ;(window as unknown as { __miniWrites: number }).__miniWrites++
+        return original.apply(this, args)
+      }
+    })
+
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+
+    // 通过迷你窗口切歌/暂停触发其镜像 store 更新
+    await miniPage.evaluate(() => window.electronAPI.sendAudioControl('play-pause'))
+    await expect(controlButton(mainPage, '播放')).toBeVisible()
+    await mainPage.waitForTimeout(800)
+
+    expect(await miniPage.evaluate(() => (window as unknown as { __miniWrites: number }).__miniWrites)).toBe(0)
+    const persistedPath = await mainPage.evaluate(() => {
+      const raw = localStorage.getItem('qingyan-audio')
+      if (!raw) return ''
+      return (JSON.parse(raw) as { state?: { currentSong?: { path?: string } } }).state?.currentSong?.path ?? ''
+    })
+    expect(persistedPath).toContain('e2e-song-a.wav')
+    expectNoPageError(pageErrors)
+  })
+
+  test('主窗口清空当前歌曲后迷你窗口同步清空，不残留幽灵曲目与播放态', async ({
+    electronApp,
+    mainPage,
+    miniPage,
+  }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+
+    // 主窗口广播同步到迷你窗口：标题变为当前曲目，按钮变为暂停
+    await expect(miniPage.locator('.mini-player')).toContainText(SONG_TITLES[0])
+    await expect(miniPage.locator('.mini-player button[aria-label="暂停"]')).toBeVisible()
+
+    // 模拟主窗口清空当前歌曲（删库/清空队列）：广播 song=null
+    await mainPage.evaluate(() => {
+      window.electronAPI.sendToMiniWindow('audio-state:update', {
+        currentTime: 0,
+        duration: 0,
+        isPlaying: false,
+        volume: 0.8,
+        isMuted: false,
+        song: null,
+      })
+    })
+
+    // 修复前：仅在 song 非空时同步，迷你窗口残留旧曲目与「暂停」图标；
+    // 此时点击播放会把镜像 isPlaying 乐观翻成 true，而主窗口无歌可播不会广播纠正 → 幽灵播放态
+    await expect(miniPage.locator('.mini-player')).toContainText('未播放')
+    await expect(miniPage.locator('.mini-player button[aria-label="播放"]')).toBeVisible()
+
+    await miniPage.evaluate(() => window.electronAPI.sendAudioControl('play-pause'))
+    await miniPage.waitForTimeout(400)
+    await expect(miniPage.locator('.mini-player button[aria-label="播放"]')).toBeVisible()
+    expectNoPageError(pageErrors)
   })
 })

@@ -55,6 +55,13 @@ export interface MpvStateSnapshot {
   readonly isMuted: boolean
   readonly buffering: boolean
   readonly connected: boolean
+  /**
+   * mpv 进程内是否真正加载了可播放的媒体：
+   * file-loaded 后为 true，end-file / stop / 进程异常退出后为 false。
+   * 播放控制据此判断「是否可以直接 play / seek」，避免空闲 mpv 被 set_property pause=false
+   * 误报为播放中（UI 播放态翻转但实际无声、按钮全部失效）。
+   */
+  readonly mediaLoaded: boolean
 }
 
 /** 音频输出配置（E0.2 实测：EQ 关闭即 af 清空真旁路；独占与跨淡出互斥） */
@@ -133,6 +140,7 @@ const DEFAULT_STATE: MpvStateSnapshot = Object.freeze({
   isMuted: false,
   buffering: false,
   connected: false,
+  mediaLoaded: false,
 })
 
 /** 退出后强制 kill 的等待上限 */
@@ -163,9 +171,15 @@ export class MpvController {
   private quitTimer: ReturnType<typeof setTimeout> | null = null
   private lastPath: string | null = null
   private lastTime = 0
-  private starting = false
   private stderrTail = ''
   private exclusiveFallbackPending = false
+  /** 进行中的启动 Promise：并发 load/play 共用同一次 start，避免在 IPC 未连接时抢跑命令 */
+  private startPromise: Promise<void> | null = null
+  /** observe_property 初次回放/观察同步窗口：忽略初始属性事件，防止 mpv 默认值覆盖影子状态 */
+  private syncingProps = false
+  /** 期望音量/静音（与 mpv 实际属性解耦）：未连接时的设置不丢，首次 start / 崩溃重启后按期望值重放 */
+  private desiredVolume = DEFAULT_STATE.volume
+  private desiredMuted = DEFAULT_STATE.isMuted
   /**
    * 期望暂停态：mpv 进程尚未连接（启动中）时用户点暂停不会丢——
    * 先记录意图，file-loaded 之后补发 pause=true，并抑制乐观的 isPlaying=true。
@@ -306,11 +320,21 @@ export class MpvController {
     return args
   }
 
-  /** 启动 mpv 进程并建立 IPC 连接；重复调用安全 */
+  /** 启动 mpv 进程并建立 IPC 连接；重复/并发调用安全（共用同一次启动） */
   async start(): Promise<void> {
-    if (this.child || this.starting) return
+    if (this.child) return
+    if (this.startPromise) return this.startPromise
+    const task = this.doStart()
+    this.startPromise = task
+    try {
+      await task
+    } finally {
+      if (this.startPromise === task) this.startPromise = null
+    }
+  }
+
+  private async doStart(): Promise<void> {
     this.intentionalStop = false
-    this.starting = true
     try {
       this.endpoint = createIpcEndpoint()
       const args = [
@@ -341,51 +365,59 @@ export class MpvController {
       })
 
       await this.ipc.connect(this.endpoint)
-      this.patchState({ connected: true })
+      this.patchState({ connected: true, mediaLoaded: false })
       this.restartCount = 0
       await this.observeProperties()
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       this.emitError(message)
-      this.patchState({ connected: false })
+      this.patchState({ connected: false, mediaLoaded: false })
       this.handleUnexpectedExit(message)
       throw err
-    } finally {
-      this.starting = false
     }
   }
 
   private async observeProperties(): Promise<void> {
-    for (const name of Object.keys(OBSERVED_PROPERTIES)) {
-      try {
-        await this.ipc.command(['observe_property', 1, name])
-      } catch {
-        // 单个属性不支持时不阻断其余订阅（不同 mpv 版本属性集略有差异）
-      }
-    }
-    // 拉一次当前值，补齐连接前的状态
-    const [pause, timePos, duration, path] = await Promise.all([
-      this.getProperty('pause', false),
-      this.getProperty('time-pos', 0),
-      this.getProperty('duration', 0),
-      this.getProperty('path', null),
-    ])
-    const hasMedia = typeof path === 'string' && path.length > 0
-    // 空闲态（无文件）不得视为播放中；暂停意图在 file-loaded 前也要生效
-    const playing = hasMedia && !pause && !this.desiredPaused
-    this.patchState({
-      path: hasMedia ? (path as string) : null,
-      isPlaying: playing,
-      currentTime: Number(timePos) || 0,
-      duration: Number(duration) || 0,
-      buffering: false,
-    })
-    // 把影子状态里的音量/静音下发给 mpv：首次播放与崩溃重启都不能回落到 mpv 默认 100%
+    // 订阅瞬间 mpv 会回放当前属性（默认 volume=100 / mute=false / pause=false）；
+    // 同步期间忽略这些初始事件，防止它们覆盖持久化的期望音量/静音与暂停意图。
+    this.syncingProps = true
     try {
-      await this.ipc.command(['set_property', 'volume', Math.round(this.state.volume * 100)])
-      if (this.state.isMuted) await this.ipc.command(['set_property', 'mute', true])
-    } catch {
-      // 音量同步失败不阻断启动（后续 setVolume / 属性变更仍会纠正）
+      for (const name of Object.keys(OBSERVED_PROPERTIES)) {
+        try {
+          await this.ipc.command(['observe_property', 1, name])
+        } catch {
+          // 单个属性不支持时不阻断其余订阅（不同 mpv 版本属性集略有差异）
+        }
+      }
+      // 拉一次当前值，补齐连接前的状态
+      const [pause, timePos, duration, path] = await Promise.all([
+        this.getProperty('pause', false),
+        this.getProperty('time-pos', 0),
+        this.getProperty('duration', 0),
+        this.getProperty('path', null),
+      ])
+      const hasMedia = typeof path === 'string' && path.length > 0
+      // 空闲态（无文件）不得视为播放中；暂停意图在 file-loaded 前也要生效
+      const playing = hasMedia && !pause && !this.desiredPaused
+      this.patchState({
+        path: hasMedia ? (path as string) : null,
+        mediaLoaded: hasMedia,
+        isPlaying: playing,
+        currentTime: Number(timePos) || 0,
+        duration: Number(duration) || 0,
+        buffering: false,
+        volume: this.desiredVolume,
+        isMuted: this.desiredMuted,
+      })
+      // 以期望值重放音量/静音：首次播放与崩溃重启都不能回落到 mpv 默认 100% / 未静音
+      try {
+        await this.ipc.command(['set_property', 'volume', Math.round(this.desiredVolume * 100)])
+        await this.ipc.command(['set_property', 'mute', this.desiredMuted])
+      } catch {
+        // 音量同步失败不阻断启动（后续 setVolume / 属性变更仍会纠正）
+      }
+    } finally {
+      this.syncingProps = false
     }
   }
 
@@ -429,13 +461,15 @@ export class MpvController {
 
   private handleEvent(event: MpvIpcEvent): void {
     if (event.event === 'property-change' && event.name) {
+      // 启动同步窗口内 mpv 回放的初始属性不代表用户意图（见 observeProperties）
+      if (this.syncingProps) return
       const field = OBSERVED_PROPERTIES[event.name]
       if (!field) return
       switch (event.name) {
         case 'pause': {
           const paused = Boolean(event.data)
           this.desiredPaused = paused
-          this.patchState({ isPlaying: !paused })
+          this.patchState({ isPlaying: this.state.mediaLoaded && !paused })
           break
         }
         case 'volume':
@@ -463,7 +497,7 @@ export class MpvController {
     if (event.event === 'file-loaded') {
       // 加载前（启动窗口内）已点暂停：补发 pause=true，且不闪回 isPlaying=true
       const paused = this.desiredPaused
-      this.patchState({ buffering: false, isPlaying: !paused })
+      this.patchState({ buffering: false, mediaLoaded: true, isPlaying: !paused })
       if (paused) {
         void this.ipc.command(['set_property', 'pause', true]).catch(() => {
           // 补发失败时以随后属性变更事件为准
@@ -481,17 +515,17 @@ export class MpvController {
       // 同样会产生 end-file，若一并派发会误触发 store.onEnded 自动续播下一首。
       const isEof = event.reason === 'eof'
       const isError = event.reason === 'error'
-      this.patchState({ isPlaying: false, currentTime: 0 })
+      const endedPath = this.state.path
+      this.patchState({ isPlaying: false, currentTime: 0, mediaLoaded: false })
       if (isError) {
         // 损坏/无法解码文件：上报错误并结束当前加载等待，避免静默停播与幽灵播放态
-        const target = this.loadWaiter?.filePath ?? this.state.path ?? '音频文件'
+        const target = this.loadWaiter?.filePath ?? endedPath ?? '音频文件'
         const detail = typeof event.error === 'string' && event.error ? `（${event.error}）` : ''
         this.emitError(`无法加载 ${target}${detail}`)
         this.settleLoadWaiter(false)
         return
       }
       if (!isEof) return
-      const endedPath = this.state.path
       // 失败/过期等待由错误分支与顶替逻辑收口；eof 不结算正在等待的新 load
       for (const listener of this.endedListeners) {
         try {
@@ -506,16 +540,23 @@ export class MpvController {
   /**
    * 加载本地文件：path-auth 白名单校验 → loadfile → 等待 file-loaded / 失败事件。
    * 返回 true 表示 mpv 已真正加载该文件；解码失败 / 超时 / 被后续加载顶替均返回 false。
+   * preservePaused：崩溃自愈/回退恢复时保留原暂停意图；普通切歌加载默认清空暂停态（新曲应播放）。
    */
-  async load(filePath: string): Promise<boolean> {
+  async load(filePath: string, options: { preservePaused?: boolean } = {}): Promise<boolean> {
     if (!this.isPathAllowed(filePath)) {
       this.emitError(`拒绝加载未授权路径: ${filePath}`)
       return false
     }
+    if (!options.preservePaused) this.desiredPaused = false
     if (!this.state.connected) await this.start()
     // 新请求顶替旧请求：旧 load() 立即以 false 收尾（调用方据此忽略过期结果）
     this.settleLoadWaiter(false)
     const waiter = this.armLoadWaiter(filePath)
+    // 先写入加载中状态再发命令：file-loaded 事件可能先于命令 await 续体到达，
+    // 不能在 await 之后再回写 mediaLoaded=false 把成功状态覆盖掉。
+    this.lastPath = filePath
+    this.lastTime = 0
+    this.patchState({ path: filePath, currentTime: 0, mediaLoaded: false })
     try {
       await this.ipc.command(['loadfile', filePath, 'replace'])
     } catch (err) {
@@ -523,15 +564,22 @@ export class MpvController {
       this.emitError(err instanceof Error ? err.message : String(err))
       return false
     }
-    this.lastPath = filePath
-    this.lastTime = 0
-    this.patchState({ path: filePath, currentTime: 0 })
     return waiter.promise
   }
 
   async play(): Promise<void> {
     this.desiredPaused = false
     if (!this.state.connected) await this.start()
+    if (!this.state.mediaLoaded) {
+      // 空闲/停止/异常退出后的 mpv 没有已加载媒体：直接 set pause=false 只会产生
+      // 「UI 显示播放中但实际无声」的幽灵态；这里自动按上次曲目重载后再播放。
+      const resumePath = this.lastPath ?? this.state.path
+      if (!resumePath || !this.isPathAllowed(resumePath)) {
+        throw new Error('当前没有已加载的音频，无法播放')
+      }
+      const ok = await this.load(resumePath, { preservePaused: true })
+      if (!ok) throw new Error(`无法恢复播放：${resumePath}`)
+    }
     const prev = this.state.isPlaying
     this.patchState({ isPlaying: true })
     try {
@@ -560,7 +608,7 @@ export class MpvController {
 
   /** 绝对定位（秒），返回夹紧后的目标时间 */
   async seek(time: number): Promise<number> {
-    if (!this.state.connected) return 0
+    if (!this.state.connected || !this.state.mediaLoaded) return 0
     const target = Math.max(0, Math.min(this.state.duration > 0 ? this.state.duration : time, time))
     await this.ipc.command(['seek', target, 'absolute+exact'])
     this.patchState({ currentTime: target })
@@ -575,15 +623,21 @@ export class MpvController {
     const clamped = Math.max(0, Math.min(1, volume))
     const prevVolume = this.state.volume
     const prevMuted = this.state.isMuted
+    const prevDesiredVolume = this.desiredVolume
+    const prevDesiredMuted = this.desiredMuted
     const nextMuted = clamped === 0
+    this.desiredVolume = clamped
+    this.desiredMuted = nextMuted
     this.patchState({ volume: clamped, isMuted: nextMuted })
     if (this.state.connected) {
       try {
         await this.ipc.command(['set_property', 'volume', clamped * 100])
-        if (nextMuted !== prevMuted) {
+        if (nextMuted !== prevDesiredMuted) {
           await this.ipc.command(['set_property', 'mute', nextMuted])
         }
       } catch (err) {
+        this.desiredVolume = prevDesiredVolume
+        this.desiredMuted = prevDesiredMuted
         this.patchState({ volume: prevVolume, isMuted: prevMuted })
         throw err
       }
@@ -592,14 +646,17 @@ export class MpvController {
   }
 
   async toggleMute(): Promise<boolean> {
-    const muted = !this.state.isMuted
-    const prev = this.state.isMuted
+    const muted = !this.desiredMuted
+    const prev = this.desiredMuted
+    const prevState = this.state.isMuted
+    this.desiredMuted = muted
     this.patchState({ isMuted: muted })
     if (this.state.connected) {
       try {
         await this.ipc.command(['set_property', 'mute', muted])
       } catch (err) {
-        this.patchState({ isMuted: prev })
+        this.desiredMuted = prev
+        this.patchState({ isMuted: prevState })
         throw err
       }
     }
@@ -636,7 +693,8 @@ export class MpvController {
       // 进程已退出，忽略
     }
     this.child = null
-    this.patchState({ connected: false, isPlaying: false })
+    this.patchState({ connected: false, isPlaying: false, mediaLoaded: false, path: null })
+    this.settleLoadWaiter(false)
     if (this.restartCount >= this.maxRestarts) {
       this.emitError(`mpv 重启已达上限（${this.maxRestarts}）: ${reason}`)
       return
@@ -649,8 +707,10 @@ export class MpvController {
       void this.start()
         .then(async () => {
           if (this.lastPath && this.isPathAllowed(this.lastPath)) {
-            await this.load(this.lastPath)
-            if (this.lastTime > 0) await this.seek(this.lastTime)
+            // 恢复曲目与进度：load 会把 lastTime 归零，先捕获再 seek；保留崩溃前的暂停意图
+            const resumeTime = this.lastTime
+            await this.load(this.lastPath, { preservePaused: true })
+            if (resumeTime > 0) await this.seek(resumeTime)
           }
         })
         .catch(() => {
@@ -672,7 +732,8 @@ export class MpvController {
     }
     const child = this.child
     this.child = null
-    this.patchState({ connected: false, isPlaying: false })
+    this.settleLoadWaiter(false)
+    this.patchState({ connected: false, isPlaying: false, mediaLoaded: false, path: null })
     if (!child) return
     if (child.exitCode !== null || child.killed) {
       this.ipc.close()

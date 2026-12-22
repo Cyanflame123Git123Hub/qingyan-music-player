@@ -156,6 +156,8 @@ export interface MpvStatePayload {
   isMuted: boolean
   buffering: boolean
   connected: boolean
+  /** mpv 进程是否真正加载了可播放媒体（file-loaded 后 true，end-file/stop/崩溃后 false） */
+  mediaLoaded: boolean
   audioOutput: MpvAudioOutputOptions
   spectrumEnabled: boolean
 }

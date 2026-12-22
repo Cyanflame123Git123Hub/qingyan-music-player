@@ -35,6 +35,11 @@ export class MpvAudioService implements IAudioService {
   private _isBuffering = false
   private _connected = false
   private _audioSrcReady = false
+  /** 本地已下发动作计数：初始 getState 快照只在期间没有任何新状态/动作时才采用，防旧快照回写 */
+  private localRevision = 0
+  /** 加载请求序号：新 load 顶替旧请求，过期请求不得改写新请求的就绪态/派发错误 */
+  private loadSeq = 0
+  private stateSeq = 0
 
   // 频谱复用缓冲（由主进程帧写入，尺寸与旧 Analyser 一致：128 / 256）
   private _freqBuffer: Uint8Array | null = null
@@ -61,13 +66,22 @@ export class MpvAudioService implements IAudioService {
     }
     this.mpv = api
     this.unsubscribers.push(
-      api.onState((state) => this.applyState(state)),
+      api.onState((state) => {
+        this.stateSeq++
+        this.applyState(state)
+      }),
       api.onEnded(() => this.handleEnded()),
       api.onError((message) => this.dispatch('onError', this.errorListeners, message)),
       api.onSpectrumFrame((frame) => this.applySpectrumFrame(frame)),
     )
+    const requestSeq = this.stateSeq
+    const requestRevision = this.localRevision
     void api.getState().then((state) => {
-      if (state) this.applyState(state)
+      // 仅当问询发出后没有新广播、也没有本地动作时才采用初始快照：
+      // 否则陈旧快照会把刚下发的音量/静音/就绪态覆盖回去（导致 UI 与主进程状态漂移）
+      if (state && this.stateSeq === requestSeq && this.localRevision === requestRevision) {
+        this.applyState(state)
+      }
     }).catch(() => {
       // 主进程尚未就绪时忽略，后续广播会补齐
     })
@@ -122,6 +136,9 @@ export class MpvAudioService implements IAudioService {
     this._isMuted = state.isMuted
     this._duration = state.duration
     this._currentTime = state.currentTime
+    // 就绪态以主进程真实媒体状态为准：stop / 崩溃 / end-file 后立即失效，
+    // 下次点击播放会重新走 load（而不是对空闲 mpv 发 play 产生幽灵播放态）
+    this._audioSrcReady = state.connected && state.mediaLoaded === true
     const wasPlaying = this._isPlaying
     const wasBuffering = this._isBuffering
     this._isPlaying = state.isPlaying
@@ -178,19 +195,26 @@ export class MpvAudioService implements IAudioService {
   async load(song: Song): Promise<boolean> {
     const mpv = this.mpv
     if (!mpv) return false
+    this.localRevision++
+    const requestId = ++this.loadSeq
     this._currentSong = song
-    this._audioSrcReady = true
+    // 加载完成（file-loaded）之前不置就绪：防止并发点击 / 切歌在空闲 mpv 上抢跑 play
+    this._audioSrcReady = false
     this._isPlaying = false
     try {
       const ok = await mpv.load(song.path)
+      // 已被后续加载顶替：静默作废，不能改写新请求的就绪态，也不误报错误
+      if (requestId !== this.loadSeq) return false
       if (ok) {
+        this._audioSrcReady = true
         this.applyEq()
       } else {
+        // 主进程 fail 已通过 mpv:error 广播上报；这里不重复派发错误避免双 Toast
         this._audioSrcReady = false
-        this.dispatch('onError', this.errorListeners, `无法加载 ${song.path}`)
       }
       return ok
     } catch (error) {
+      if (requestId !== this.loadSeq) return false
       this._audioSrcReady = false
       this.dispatch('onError', this.errorListeners, error instanceof Error ? error.message : String(error))
       return false
@@ -200,8 +224,16 @@ export class MpvAudioService implements IAudioService {
   async play(song?: Song): Promise<boolean> {
     const mpv = this.mpv
     if (!mpv) return false
-    if (song && (!this._currentSong || this._currentSong.id !== song.id || !this._audioSrcReady)) {
-      return this.load(song).then(async (loaded) => (loaded ? mpv.play() : false))
+    this.localRevision++
+    if (song && (this._currentSong?.id !== song.id || !this._audioSrcReady)) {
+      const loaded = await this.load(song)
+      if (!loaded) return false
+      try {
+        return await mpv.play()
+      } catch (error) {
+        this.dispatch('onError', this.errorListeners, error instanceof Error ? error.message : String(error))
+        return false
+      }
     }
     if (!this._audioSrcReady) return false
     try {
@@ -214,6 +246,7 @@ export class MpvAudioService implements IAudioService {
   }
 
   pause(): void {
+    this.localRevision++
     this._isPlaying = false
     this.dispatch('onPause', this.pauseListeners)
     void this.mpv?.pause().catch((error: unknown) => {
@@ -234,6 +267,7 @@ export class MpvAudioService implements IAudioService {
   setVolume(volume: number): number | null {
     if (!Number.isFinite(volume)) return null
     const clamped = Math.max(0, Math.min(1, volume))
+    this.localRevision++
     this._volume = clamped
     this._isMuted = clamped === 0
     void this.mpv?.setVolume(clamped)
@@ -241,6 +275,7 @@ export class MpvAudioService implements IAudioService {
   }
 
   toggleMute(): boolean {
+    this.localRevision++
     this._isMuted = !this._isMuted
     void this.mpv?.toggleMute()
     return this._isMuted

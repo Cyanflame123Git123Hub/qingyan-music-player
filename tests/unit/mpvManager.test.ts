@@ -12,7 +12,7 @@ import type { SpectrumBridge, SpectrumFrame } from '@main/mpv/SpectrumBridge'
 function makeHarness() {
   const state: MpvStateSnapshot = {
     path: null, isPlaying: false, currentTime: 0, duration: 0,
-    volume: 0.8, isMuted: false, buffering: false, connected: false,
+    volume: 0.8, isMuted: false, buffering: false, connected: false, mediaLoaded: false,
   }
   const stateListeners = new Set<(s: MpvStateSnapshot) => void>()
   const endedListeners = new Set<(p: string | null) => void>()

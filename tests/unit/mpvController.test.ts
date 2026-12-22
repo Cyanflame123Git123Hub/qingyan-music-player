@@ -27,11 +27,19 @@ class FakeTransport implements IpcTransport {
   write(chunk: string): void {
     this.written.push(chunk)
     if (!this.autoReply) return
-    const msg = JSON.parse(chunk) as { command: string[]; request_id: number }
-    const prop = msg.command[1]
+    const msg = JSON.parse(chunk) as { command: unknown[]; request_id: number }
+    const prop = String(msg.command[1] ?? '')
     const value = prop === 'pause' ? true : prop === 'volume' ? 80 : prop === 'mute' ? false : 0
     queueMicrotask(() => {
       if (this.closed) return
+      // 真实 mpv：observe_property 订阅后会立即回放一次当前属性值（默认 volume=100 / mute=false）
+      if (msg.command[0] === 'observe_property') {
+        const name = String(msg.command[2])
+        const initial: Record<string, unknown> = {
+          'time-pos': 0, duration: 0, pause: false, volume: 100, mute: false, path: '', 'core-idle': true,
+        }
+        if (name in initial) this.pushLine({ event: 'property-change', name, data: initial[name] })
+      }
       this.pushLine({
         error: 'success',
         request_id: msg.request_id,
@@ -171,14 +179,19 @@ describe('MpvController（E0.1 骨架）', () => {
     ]), expect.any(Object))
     expect(h.controller.getState().connected).toBe(true)
     expect(h.controller.getState().isPlaying).toBe(false)
+    expect(h.controller.getState().mediaLoaded).toBe(false)
     expect(h.controller.getState().volume).toBeCloseTo(0.8)
 
     t.pushLine({ event: 'property-change', name: 'time-pos', data: 42 })
     t.pushLine({ event: 'property-change', name: 'pause', data: false })
     t.pushLine({ event: 'property-change', name: 'duration', data: 180 })
     expect(h.controller.getState().currentTime).toBe(42)
-    expect(h.controller.getState().isPlaying).toBe(true)
+    // 空闲态（未 file-loaded）即使 pause=false 也不能视为播放中
+    expect(h.controller.getState().isPlaying).toBe(false)
     expect(h.controller.getState().duration).toBe(180)
+    t.pushLine({ event: 'file-loaded' })
+    expect(h.controller.getState().mediaLoaded).toBe(true)
+    expect(h.controller.getState().isPlaying).toBe(true)
     await h.controller.stop()
   })
 
@@ -244,6 +257,75 @@ describe('MpvController（E0.1 骨架）', () => {
     const spawnCount = h.spawn.mock.calls.length
     await new Promise((r) => setTimeout(r, 30))
     expect(h.spawn).toHaveBeenCalledTimes(spawnCount)
+  })
+
+  it('未连接时设置的音量/静音在启动后按期望值重放，不被 mpv 初始属性（volume=100）覆盖', async () => {
+    const h = createHarness()
+    await h.controller.setVolume(0.35)
+    await h.controller.toggleMute()
+    await h.controller.start()
+    const s = h.controller.getState()
+    expect(s.volume).toBeCloseTo(0.35)
+    expect(s.isMuted).toBe(true)
+    const commands = h.transports[0].written.map((w) => (JSON.parse(w) as { command: unknown[] }).command)
+    const volumeSet = commands.filter((c) => c[0] === 'set_property' && c[1] === 'volume')
+    const muteSet = commands.filter((c) => c[0] === 'set_property' && c[1] === 'mute')
+    expect(volumeSet.some((c) => c[2] === 35)).toBe(true)
+    expect(muteSet.some((c) => c[2] === true)).toBe(true)
+    await h.controller.stop()
+  })
+
+  it('stop 后引擎空闲：play 自动按上次曲目重载再播放，不产生幽灵播放态', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    expect(await h.controller.load('/allowed/a.mp3')).toBe(true)
+    expect(h.controller.getState().mediaLoaded).toBe(true)
+
+    const stopPromise = h.controller.stop()
+    setTimeout(() => h.children[0].emit('exit', 0, null), 10)
+    await stopPromise
+    expect(h.controller.getState()).toMatchObject({
+      connected: false, mediaLoaded: false, isPlaying: false, path: null,
+    })
+
+    await h.controller.play()
+    expect(h.spawn).toHaveBeenCalledTimes(2)
+    const s = h.controller.getState()
+    expect(s.connected).toBe(true)
+    expect(s.mediaLoaded).toBe(true)
+    expect(s.isPlaying).toBe(true)
+    expect(s.path).toBe('/allowed/a.mp3')
+    const t2 = h.transports[1]
+    expect(t2.written.some((w) => w.includes('a.mp3'))).toBe(true)
+    await h.controller.stop()
+  })
+
+  it('从未加载过媒体时 play 抛出明确错误，不置幽灵播放态', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    await expect(h.controller.play()).rejects.toThrow('没有已加载的音频')
+    expect(h.controller.getState().isPlaying).toBe(false)
+    const stopPromise = h.controller.stop()
+    setTimeout(() => h.children[0].emit('exit', 0, null), 10)
+    await stopPromise
+  })
+
+  it('崩溃自愈重载曲目后把进度 seek 回原位置', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    await h.controller.load('/allowed/resume.mp3')
+    const t1 = h.transports[0]
+    t1.pushLine({ event: 'property-change', name: 'time-pos', data: 17 })
+    h.children[0].emit('exit', 1, 'SIGKILL')
+    await vi.waitFor(() => expect(h.spawn).toHaveBeenCalledTimes(2))
+    const t2 = h.transports[1]
+    await vi.waitFor(() => {
+      const commands = t2.written.map((w) => (JSON.parse(w) as { command: unknown[] }).command)
+      expect(commands.some((c) => c[0] === 'seek' && c[1] === 17)).toBe(true)
+    })
+    const stopPromise = h.controller.stop()
+    setTimeout(() => h.children[1]?.emit('exit', 0, null), 10)
+    await stopPromise
   })
 })
 

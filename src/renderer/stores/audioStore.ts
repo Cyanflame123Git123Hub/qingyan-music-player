@@ -17,6 +17,7 @@ import { useQueueStore } from './queueStore'
 import { useUIStore } from './uiStore'
 import { EQ_PRESETS } from '@/utils/eqPresets'
 import { err } from '@/utils/helpers'
+import { createStoreStorage } from '@/utils/storeStorage'
 
 // RAF 节流引用（模块级，避免在组件内创建）
 let rafTimerRef: number | null = null
@@ -187,8 +188,20 @@ export const useAudioStore = create<AudioStore>()(
 
       play: async () => {
         const svc = getAudioService()
-        const { currentSong } = get()
+        let { currentSong } = get()
         if (!currentSong) return
+        // 历史缺陷修复：迷你窗口曾把空 path 的镜像 currentSong 写回共享持久化，
+        // 重启后音源路径缺失 → load 必然失败（表现为点播放静音、按钮无反应）。
+        // 队列里保存着完整快照，按 id 补回路径；补不到再走正常加载报错提示。
+        if (!currentSong.path) {
+          const queued = useQueueStore.getState().items.find(
+            (item) => item.song.id === currentSong?.id && item.song.path,
+          )
+          if (queued) {
+            currentSong = queued.song
+            set({ currentSong })
+          }
+        }
 
         try {
           // 同一首歌暂停后恢复播放时跳过 load()：load 会重设 src 使进度归零，
@@ -234,7 +247,10 @@ export const useAudioStore = create<AudioStore>()(
         // 以服务实际落地的位置为准：入参非法或音频未就绪时服务会忽略本次 seek（返回 null），
         // 原实现无条件写入调用方传入的原始值，会让进度条停在音频从未到达的位置
         const applied = getAudioService().seek(time)
+        // 服务未就绪/非法入参拒绝时也通知订阅者：主窗口据此重新广播真实进度，
+        // 纠正迷你窗口先前乐观写入的拖动位置（否则暂停态进度条会一直停在错误位置）
         if (applied !== null) set({ currentTime: applied })
+        else set({})
       },
 
       setVolume: (volume) => {
@@ -243,6 +259,7 @@ export const useAudioStore = create<AudioStore>()(
         // 原实现写入调用方传入的原始值，越界或 NaN 会让音量条画出界
         const applied = svc.setVolume(volume)
         if (applied !== null) set({ volume: applied, isMuted: applied === 0 })
+        else set({})
       },
 
       toggleMute: () => {
@@ -397,6 +414,7 @@ export const useAudioStore = create<AudioStore>()(
     }),
     {
       name: 'qingyan-audio',
+      storage: createStoreStorage(),
       // P2（播放模式审核）：恢复上次播放歌曲为"选中"状态（不自动播放，isPlaying 恒 false），
       // 用户点播放键即可从该曲续听；播放进度不恢复（seek 断点续播由既有 resume 机制承担）
       partialize: (s) => ({

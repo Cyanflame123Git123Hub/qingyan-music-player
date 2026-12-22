@@ -41,28 +41,39 @@ export function useMiniAudioSync(isPlaying: boolean, duration: number): void {
       lastIPCUpdateRef.current = now
       const { currentTime: curTime, duration: curDur, isPlaying: curPlay, volume: curVol, isMuted: curMuted, song } = data
       const store = useAudioStore.getState()
+      // 音量/静音以主窗口为准（无论是否有曲目都先对齐）
+      if (curVol !== store.volume || curMuted !== store.isMuted) {
+        useAudioStore.setState({ volume: curVol, isMuted: curMuted })
+      }
+      // 主窗口清空当前歌曲（删库/清空队列等）时必须同步清空镜像：
+      // 旧实现只在 song 非空时同步，迷你窗口会残留已移除的曲目；此时点击播放/拖动进度
+      // 会在镜像 store 上乐观翻转出「正在播放」幽灵态，而主窗口无歌可播不会广播纠正。
+      if (!song) {
+        if (store.currentSong) store.setSong(null)
+        useAudioStore.setState({ isPlaying: false, currentTime: 0, duration: 0 })
+        anchorRef.current = { time: 0, at: now }
+        return
+      }
       // 歌曲切换时同步完整元数据
-      if (song && song.id !== store.currentSong?.id) {
+      if (song.id !== store.currentSong?.id) {
         // 迷你窗口只做镜像展示，不持有可播放路径：置空 path 后 AudioService 无法加载，
         // 避免 store.play() 在迷你窗口内重复播放同一首歌（与主窗口形成双重声音）
         store.setSong({ ...song, path: '' })
         store.onTimeUpdate(0, 0)
-      } else if (song && store.currentSong && (song.updatedAt ?? 0) !== (store.currentSong.updatedAt ?? 0)) {
+      } else if (store.currentSong && (song.updatedAt ?? 0) !== (store.currentSong.updatedAt ?? 0)) {
         // T23：同歌被编辑元数据（改标题/艺术家等，主窗口 currentSong 已刷新）——
         // id 相同不会触发上面的切歌分支，须按 updatedAt 变化单独刷新，否则迷你窗口残留旧标题。
         // 仅刷新元数据，进度/播放态保持不变（不调 onTimeUpdate，避免进度回跳）。
         store.setSong({ ...store.currentSong, ...song, path: '' })
       }
-      // 音量/静音同样以主窗口为准
-      if (curVol !== store.volume || curMuted !== store.isMuted) {
-        useAudioStore.setState({ volume: curVol, isMuted: curMuted })
-      }
-      // 同步进度；播放状态直接写 store，不经过 AudioService（迷你窗口不应驱动本地播放）
-      if (store.currentSong?.id === song?.id || !store.currentSong) {
-        store.onTimeUpdate(curTime, curDur)
+      // 同步进度/播放态（取最新快照：上面 setSong 后旧快照的 currentSong 仍是切歌前的值，
+      // 旧写法在切歌那次广播里会跳过进度与播放态同步，要等下一次广播才纠正）
+      const latest = useAudioStore.getState()
+      if (latest.currentSong?.id === song.id) {
+        latest.onTimeUpdate(curTime, curDur)
         // 记录锚点：主窗口掉线后轮播据此按墙钟外推
         anchorRef.current = { time: curTime, at: now }
-        if (curPlay !== store.isPlaying) {
+        if (curPlay !== latest.isPlaying) {
           useAudioStore.setState({ isPlaying: curPlay })
         }
       }
