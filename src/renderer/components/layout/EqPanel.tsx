@@ -29,8 +29,11 @@ export function EqPanel({ onClose }: EqPanelProps) {
   const setEQEnabled = useAudioStore((s) => s.setEQEnabled)
   const setEQPreset = useAudioStore((s) => s.setEQPreset)
   const setEQBand = useAudioStore((s) => s.setEQBand)
-  // E2：直通档 / WASAPI 独占下 EQ 进入旁路，避免浮点 DSP 破坏直通
-  const directLocked = useSettingsStore((s) => s.mpvDirectMode || Boolean(s.mpvAudioOutput.exclusive))
+  // E2：mpv 引擎的直通档 / WASAPI 独占下 EQ 进入旁路，避免浮点 DSP 破坏直通；
+  // 切到旧 Web Audio 引擎后不再受 mpv 输出策略约束（否则回退引擎会被误锁）。
+  const audioEngine = useSettingsStore((s) => s.audioEngine)
+  const mpvBypass = useSettingsStore((s) => s.mpvDirectMode || Boolean(s.mpvAudioOutput.exclusive))
+  const directLocked = audioEngine === 'mpv' && mpvBypass
 
   const handlePreset = (preset: string) => {
     // setEQPreset 内部已批量写 10 个滤波器（AudioService.setPreset），
@@ -83,8 +86,9 @@ export function EqPanel({ onClose }: EqPanelProps) {
           <button
             key={preset}
             onClick={() => handlePreset(preset)}
+            disabled={directLocked}
             className={eqPreset === preset ? 'glass-btn glass-btn--sm glass-btn--accent' : 'glass-btn glass-btn--sm'}
-            style={{ flex: '1 1 auto' }}
+            style={{ flex: '1 1 auto', opacity: directLocked ? 0.5 : 1, cursor: directLocked ? 'not-allowed' : undefined }}
           >
             {EQ_PRESET_NAMES[preset] || preset}
           </button>
@@ -102,7 +106,7 @@ export function EqPanel({ onClose }: EqPanelProps) {
               step={0.5}
               value={eqBands[i]?.gain ?? 0}
               onChange={(e) => handleBand(i, parseFloat(e.target.value))}
-              disabled={!eqEnabled}
+              disabled={!eqEnabled || directLocked}
               aria-label={`均衡器 ${freq}Hz`}
               style={{ writingMode: 'vertical-lr', direction: 'rtl', height: 76, accentColor: 'var(--accent)' }}
               title={`${freq}Hz: ${eqBands[i]?.gain ?? 0}dB`}
@@ -116,11 +120,13 @@ export function EqPanel({ onClose }: EqPanelProps) {
 
       {directLocked ? (
         <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>
-          直通档 / WASAPI 独占下 EQ 已旁路，关闭独占后可重新启用（避免浮点 DSP 破坏直通）
+          直通档 / WASAPI 独占下 EQ 已旁路，关闭直通档与独占后可重新启用（避免浮点 DSP 破坏直通）
         </div>
       ) : !eqEnabled && (
         <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-          启用后方可调节频段；关闭 EQ 时 mpv 音频滤镜链完全清空，真旁路基带直通
+          {audioEngine === 'mpv'
+            ? '启用后方可调节频段；关闭 EQ 时 mpv 音频滤镜链完全清空，真旁路基带直通'
+            : '启用后方可调节频段'}
         </div>
       )}
     </div>

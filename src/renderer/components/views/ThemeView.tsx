@@ -366,7 +366,7 @@ export function ThemeView() {
             }}
             style={{ width: 16, height: 16, accentColor: 'var(--accent)' }} />
           <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
-            桌面背景插件（独立透明窗口，把实时频谱作为系统级桌面背景）
+            桌面背景插件（独立透明窗口，把实时频谱作为系统级桌面背景；需在「音质与输出」开启实时频谱分析）
           </span>
         </label>
 

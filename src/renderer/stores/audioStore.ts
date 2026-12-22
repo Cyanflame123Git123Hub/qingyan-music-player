@@ -15,6 +15,7 @@ import { MpvAudioService } from '@/services/MpvAudioService'
 import type { IAudioService } from '@/services/IAudioService'
 import { useQueueStore } from './queueStore'
 import { useUIStore } from './uiStore'
+import { EQ_PRESETS } from '@/utils/eqPresets'
 import { err } from '@/utils/helpers'
 
 // RAF 节流引用（模块级，避免在组件内创建）
@@ -282,16 +283,30 @@ export const useAudioStore = create<AudioStore>()(
 
       setEQEnabled: (eqEnabled) => {
         set({ eqEnabled })
-        if (eqEnabled && getAudioService()) {
-          getAudioService().setPreset(get().eqPreset)
+        const svc = getAudioService()
+        if (!svc) return
+        if (eqEnabled) {
+          // 启用时按「当前预设 + 面板保存的频段」重放，避免滑条显示与声音不一致
+          const { eqPreset, eqBands } = get()
+          const presetGains = EQ_PRESETS[eqPreset]
+          svc.setPreset(eqPreset)
+          eqBands.forEach((band, i) => {
+            if (!presetGains || presetGains[i] !== band.gain) svc.setBand(i, band.gain)
+          })
+        } else {
+          // 关闭必须真正旁路：0 dB 全平（mpv 侧 af 清空为真旁路），不能只改 UI 开关
+          svc.setPreset('default')
         }
       },
 
       setEQPreset: (eqPreset) => {
-        set({ eqPreset })
-        if (get().eqEnabled && getAudioService()) {
-          getAudioService().setPreset(eqPreset)
-        }
+        const gains = EQ_PRESETS[eqPreset]
+        // 选择预设时同步刷新 eqBands，让面板滑条与音频实际增益保持一致
+        const eqBands = gains
+          ? get().eqBands.map((band, i) => ({ ...band, gain: gains[i] ?? 0 }))
+          : get().eqBands
+        set({ eqPreset, eqBands })
+        if (get().eqEnabled && gains) getAudioService().setPreset(eqPreset)
       },
 
       setEQBand: (index, gain) => {

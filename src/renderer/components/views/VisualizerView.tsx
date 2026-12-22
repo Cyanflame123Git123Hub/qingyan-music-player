@@ -121,7 +121,7 @@ function useCanvasLayerDiagnostic(hostSelector: string): CanvasLayerDiag | null 
 }
 
 /** 诊断面板文案：按引擎（mpv / 旧 Web Audio）区分无信号原因 */
-function diagnosticMessage(diag: VizDiag): { level: 'warn' | 'info'; text: string } {
+export function diagnosticMessage(diag: VizDiag, mpvSpectrumEnabled = true): { level: 'warn' | 'info'; text: string } {
   if (diag.sourceType === 'mpv') {
     if (!diag.contextRunning) {
       return { level: 'warn', text: 'mpv 播放进程尚未连接，点击播放后会自动拉起独立播放进程。' }
@@ -129,9 +129,15 @@ function diagnosticMessage(diag: VizDiag): { level: 'warn' | 'info'; text: strin
     if (!diag.analyserReady) {
       return { level: 'warn', text: 'mpv IPC 通道不可用，请在桌面应用中运行（完整功能需要 Electron 主进程）。' }
     }
+    if (!mpvSpectrumEnabled) {
+      return {
+        level: 'warn',
+        text: '已在「设置 → 音质与输出」关闭「实时频谱分析」支路，可视化按设计进入装饰态（非假律动）。开启后立即恢复真实频谱，且关闭时主进程零开销。',
+      }
+    }
     return {
       level: 'warn',
-      text: 'mpv 实时频谱分析支路未就绪或当前音频瞬时静默。可在「设置 → 音质与输出」勾选「实时频谱分析」；关闭时可视化进入装饰态而非假律动。',
+      text: 'mpv 实时频谱分析支路未就绪或当前音频瞬时静默。可在「设置 → 音质与输出」确认已勾选「实时频谱分析」；关闭时可视化进入装饰态而非假律动。',
     }
   }
   if (diag.sourceType === 'local-media') {
@@ -196,6 +202,8 @@ export function VisualizerView() {
   const currentSong = useAudioStore((s) => s.currentSong)
   const accentColor = useSettingsStore((s) => s.accentColor)
   const spectrumBg = useSettingsStore((s) => s.spectrumBackgroundEnabled)
+  const mpvSpectrumEnabled = useSettingsStore((s) => s.mpvSpectrumEnabled)
+  const audioEngine = useSettingsStore((s) => s.audioEngine)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
   const immersiveEnabled = useUIStore((s) => s.spectrumImmersiveEnabled)
   const setImmersiveEnabled = useUIStore((s) => s.setSpectrumImmersiveEnabled)
@@ -303,12 +311,25 @@ export function VisualizerView() {
           color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)', flexShrink: 0, lineHeight: 1.7,
         }}>
           <Icon name="AlertTriangle" size="sm" />
-          <span>
+          <span style={{ flex: 1 }}>
             <strong style={{ color: 'var(--danger, var(--accent))' }}>
-              {diag.sourceType === 'local-media' ? '检测到跨源音频源（local-media://），Web Audio 无法读取频谱' : '播放中，但暂无频谱信号'}
+              {diag.sourceType === 'local-media'
+                ? '检测到跨源音频源（local-media://），Web Audio 无法读取频谱'
+                : diag.sourceType === 'mpv' && audioEngine === 'mpv' && !mpvSpectrumEnabled
+                  ? '实时频谱分析已关闭'
+                  : '播放中，但暂无频谱信号'}
             </strong>
-            {diagnosticMessage(diag).text}
+            {diagnosticMessage(diag, mpvSpectrumEnabled).text}
           </span>
+          {diag.sourceType === 'mpv' && audioEngine === 'mpv' && !mpvSpectrumEnabled && (
+            <button
+              onClick={() => updateSetting('mpvSpectrumEnabled', true)}
+              className="glass-btn glass-btn--sm glass-btn--accent"
+              style={{ flexShrink: 0 }}
+            >
+              开启实时频谱分析
+            </button>
+          )}
         </div>
       )}
 

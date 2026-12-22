@@ -25,6 +25,37 @@ export function useMpvAudioOutputSync(): void {
   const lastSpectrumRef = useRef<boolean | null>(null)
 
   useEffect(() => {
+    const api = window.electronAPI?.mpv
+    if (!api) return
+    // 主进程独占被设备拒绝时会自动回退共享并广播错误：同步回设置项（否则界面仍勾选「独占」，
+    // 与真实输出不符），同时预写 lastOutputRef，避免 store 变化后再次下发 exclusive=true
+    // 把刚恢复播放的 mpv 进程又一次停掉。
+    return api.onError((message) => {
+      if (!message.includes('自动回退共享')) return
+      const settings = useSettingsStore.getState()
+      if (!settings.mpvAudioOutput.exclusive && !settings.mpvDirectMode) return
+      const audio = useAudioStore.getState()
+      const nextOutput = { ...settings.mpvAudioOutput, exclusive: false }
+      const nextPolicy = resolveAudioOutputPolicy({
+        directMode: false,
+        exclusive: false,
+        eqEnabled: audio.eqEnabled,
+        crossfadeDuration: audio.crossfadeDuration,
+        ao: nextOutput.ao,
+        device: nextOutput.device,
+        format: nextOutput.format,
+        samplerate: nextOutput.samplerate,
+      })
+      lastOutputRef.current = JSON.stringify(nextPolicy.output)
+      // 原子更新：独占与直通档同时回退，避免中间态触发一次多余的 setAudioOutput
+      useSettingsStore.setState({
+        mpvAudioOutput: nextOutput,
+        ...(settings.mpvDirectMode ? { mpvDirectMode: false } : {}),
+      })
+    })
+  }, [])
+
+  useEffect(() => {
     try {
       if (localStorage.getItem(AUDIO_ENGINE_STORAGE_KEY) !== audioEngine) {
         localStorage.setItem(AUDIO_ENGINE_STORAGE_KEY, audioEngine)

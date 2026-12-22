@@ -23,8 +23,10 @@ import { FX_LABELS } from '@/components/views/visualizerFx'
 export function DesktopBackgroundApp() {
   const spectrumMode: SpectrumMode = useUIStore((s) => s.spectrumMode)
   const accentColor = useSettingsStore((s) => s.accentColor)
+  const audioEngine = useSettingsStore((s) => s.audioEngine)
   const [currentTitle, setCurrentTitle] = useState<string | undefined>(undefined)
   const [spectrumActive, setSpectrumActive] = useState(false)
+  const [spectrumEnabled, setSpectrumEnabled] = useState(true)
 
   // 订阅主窗口广播的音频状态（经 main:broadcast 通道）
   useEffect(() => {
@@ -40,6 +42,20 @@ export function DesktopBackgroundApp() {
       setSpectrumActive((prev) => (prev === frame.active ? prev : frame.active))
     })
     return () => { if (unsub) unsub() }
+  }, [])
+
+  // 频谱开关同步：关闭后主进程停止推帧，不能沿用最后一帧的 active=true 永远不标装饰模式
+  useEffect(() => {
+    const api = window.electronAPI?.mpv
+    if (!api) return
+    const apply = (state: { spectrumEnabled?: boolean } | null) => {
+      if (!state) return
+      const enabled = state.spectrumEnabled !== false
+      setSpectrumEnabled(enabled)
+      if (!enabled) setSpectrumActive(false)
+    }
+    void api.getState().then(apply).catch(() => { /* 主进程尚未就绪时忽略 */ })
+    return api.onState(apply)
   }, [])
 
   // 主题同步：与 mini 窗口同口径（localStorage qingyan-settings）
@@ -108,7 +124,13 @@ export function DesktopBackgroundApp() {
           </span>
           <span style={{ color: 'var(--text-muted, rgba(255,255,255,0.35))', fontSize: 'var(--fs-xs, 11px)' }}>
             {FX_LABELS[spectrumMode]?.label ?? spectrumMode}
-            {!spectrumActive ? ' · 装饰模式（暂无真实频谱）' : ''}
+            {audioEngine !== 'mpv'
+              ? ' · 装饰模式（旧引擎不支持桌面频谱）'
+              : !spectrumEnabled
+                ? ' · 装饰模式（实时频谱分析已关闭）'
+                : !spectrumActive
+                  ? ' · 装饰模式（暂无真实频谱）'
+                  : ''}
           </span>
         </div>
       )}

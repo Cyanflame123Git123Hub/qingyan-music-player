@@ -116,13 +116,11 @@ export function AudioQualitySection() {
           onChange={(e) => updateSetting('audioEngine', e.target.value === 'legacy' ? 'legacy' : 'mpv')}
           style={selectStyle}
         >
-          <option value="mpv">libmpv（推荐 · 真旁路 / 独占上限）</option>
+          <option value="mpv">mpv 独立播放进程（推荐 · 真旁路 / WASAPI 独占）</option>
           <option value="legacy">旧 Web Audio（兼容回退）</option>
         </select>
       </label>
-      {audioEngine !== 'mpv' && (
-        <div style={hintStyle}>切换回 libmpv 后重启应用生效；旧引擎保留用于兼容回退。</div>
-      )}
+      <div style={hintStyle}>切换播放引擎需重启应用后生效；旧 Web Audio 引擎仅保留用于兼容回退。</div>
 
       {isMpv && (
         <>
