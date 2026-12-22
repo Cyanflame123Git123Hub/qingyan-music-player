@@ -388,11 +388,12 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     await expect(mainPage.getByText('最近 7 天播放').first()).toBeVisible()
     await expect(mainPage.getByRole('button', { name: '播放 e2e-song-a' }).first()).toBeVisible()
 
-    // ② 编辑歌曲信息：音乐库 → 该行「编辑元数据」→ 改标题 → 保存（等「保存成功」，不落在自动关闭窗口内断言）
+    // ② 编辑歌曲信息：音乐库 → 该行「查看歌曲详情」→ 详情内「编辑歌曲」→ 改标题 → 保存
     await clickNav(mainPage, '音乐库')
     const rowA = mainPage.locator('tr').filter({ hasText: 'e2e-song-a' })
     await expect(rowA.first()).toBeVisible({ timeout: 10000 })
-    await rowA.first().getByRole('button', { name: '编辑元数据' }).click()
+    await rowA.first().getByRole('button', { name: '查看歌曲详情' }).click()
+    await mainPage.getByRole('button', { name: '编辑歌曲' }).first().click()
     await mainPage.getByPlaceholder('歌曲标题').fill('E2E-已改名')
     await mainPage.getByRole('button', { name: '保存', exact: true }).click()
     await expect(mainPage.getByText('保存成功')).toBeVisible()

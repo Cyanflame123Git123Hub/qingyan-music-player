@@ -23,9 +23,26 @@ const { isVersionString } = require('./lib/version.cjs')
 const electronPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'node_modules/electron/package.json'), 'utf8'))
 const electronVersion = electronPkg.version
 
+// A3（AUD-018）：构建平台（win/mac/linux）由 --platform 指定，缺省 win。
+// 此前脚本把 --win 写死，build:mac / build:linux 实际仍产出 Windows 包；
+// 现按平台映射 electron 缓存 zip 名 + builder 平台旗标，非法目标立即失败。
+const PLATFORMS = ['win', 'mac', 'linux']
+const platformArg = (process.argv.slice(2).find((a) => a.startsWith('--platform=')) || '').split('=')[1] || 'win'
+if (!PLATFORMS.includes(platformArg)) {
+  console.error(`\n✗ 非法构建平台：${platformArg}（期望 win|mac|linux）`)
+  process.exit(1)
+}
+const platform = platformArg
+// electron 缓存 zip 文件名按平台映射（离线 electronDist 与 builder 平台旗标同源口径）
+const ELECTRON_DIST_NAME = {
+  win: `electron-v${electronVersion}-win32-x64.zip`,
+  mac: `electron-v${electronVersion}-darwin-x64.zip`,
+  linux: `electron-v${electronVersion}-linux-x64.zip`,
+}[platform]
+
 // 定位本地 electron zip（用于 --config.electronDist 离线构建）
-// 优先从 .electron-cache/mirror/{version}/ 取，其次从 AppData 缓存目录
-const mirrorZipPath = path.join(projectRoot, '.electron-cache', 'mirror', electronVersion, `electron-v${electronVersion}-win32-x64.zip`)
+// 优先从 .electron-cache/mirror/{version}/ 取，其次从 AppData 缓存目录（仅 Windows 本机有）
+const mirrorZipPath = path.join(projectRoot, '.electron-cache', 'mirror', electronVersion, ELECTRON_DIST_NAME)
 let electronDist = null
 if (fs.existsSync(mirrorZipPath)) {
   electronDist = mirrorZipPath
@@ -37,7 +54,7 @@ if (fs.existsSync(mirrorZipPath)) {
     for (const hashDir of fs.readdirSync(appdataCache)) {
       const hashPath = path.join(appdataCache, hashDir)
       if (fs.statSync(hashPath).isDirectory()) {
-        const zipInHash = path.join(hashPath, `electron-v${electronVersion}-win32-x64.zip`)
+        const zipInHash = path.join(hashPath, ELECTRON_DIST_NAME)
         if (fs.existsSync(zipInHash)) {
           electronDist = zipInHash
           break
@@ -48,9 +65,10 @@ if (fs.existsSync(mirrorZipPath)) {
 }
 
 if (!electronDist) {
-  console.error(`\n✗ 未找到本地 Electron ${electronVersion} zip 文件`)
+  console.error(`\n✗ 未找到本地 Electron ${electronVersion} ${platform} zip 文件`)
   console.error(`  已尝试: ${mirrorZipPath}`)
-  console.error(`  请将 electron-v${electronVersion}-win32-x64.zip 复制到上述路径`)
+  console.error(`  请将 ${ELECTRON_DIST_NAME} 复制到 .electron-cache/mirror/${electronVersion}/`)
+  console.error('  （或移除离线约束让 electron-builder 在线下载对应平台 zip）')
   process.exit(1)
 }
 console.log(`\n📦 Electron dist: ${electronDist}`)
@@ -135,16 +153,34 @@ for (const icon of requiredIcons) {
   }
 }
 
-// 构建目标：--target=portable（单文件便携版）/ --target=dir（win-unpacked 便携目录）/ 默认 nsis（安装程序）
-// - portable/dir 输出目录固定命名（build-portable / build-latest），便于 release 同步与 E2E/分发口径稳定；
-// - nsis 走时间戳目录（历史默认行为不变）。
+// 构建目标解析（A3）：
+// - --target=win|mac|linux → 平台选择器（package.json build:mac/build:linux 即此用法），
+//   切 electron 平台旗标与缓存 zip 名；
+// - --target=portable|dir|nsis → Windows 输出形态（nsis 默认 / portable 单文件 / dir win-unpacked）；
+// - 显式 --platform 优先于 --target 的平台语义；mac 默认 dmg、linux 默认 AppImage。
 const targetArg = process.argv.slice(2).find((a) => a.startsWith('--target='))
-const buildTarget = targetArg ? targetArg.split('=')[1] : 'nsis'
-let extraBuilderArgs = ''
-if (buildTarget === 'portable') {
-  extraBuilderArgs = ' --config.win.target=portable'
-} else if (buildTarget === 'dir') {
-  extraBuilderArgs = ' --dir'
+const rawTarget = targetArg ? targetArg.split('=')[1] : 'nsis'
+let buildTarget = PLATFORMS.includes(rawTarget) ? 'nsis' : rawTarget
+// 平台：--platform 优先；否则若 --target 是平台名则沿用，缺省 win
+const buildPlatform = PLATFORMS.includes(platformArg) ? platformArg : (PLATFORMS.includes(rawTarget) ? rawTarget : 'win')
+// 平台默认输出形态：win=nsis / mac=dmg / linux=AppImage（未显式指定 portable/dir 时）
+const PLATFORM_DEFAULT_TARGET = { win: 'nsis', mac: 'dmg', linux: 'AppImage' }
+const outputForm = ['nsis', 'portable', 'dir'].includes(buildTarget) ? buildTarget : PLATFORM_DEFAULT_TARGET[buildPlatform]
+// builder 平台旗标（不再写死 --win）与平台专属 target 形态
+const PLATFORM_FLAG = { win: '--win', mac: '--mac', linux: '--linux' }
+if (['portable', 'dir'].includes(outputForm) && buildPlatform !== 'win') {
+  console.error(`\n✗ 输出形态 ${outputForm} 仅支持 Windows，与平台 ${buildPlatform} 不匹配`)
+  process.exit(1)
+}
+let extraBuilderArgs = PLATFORM_FLAG[buildPlatform]
+if (buildPlatform === 'win' && outputForm === 'portable') {
+  extraBuilderArgs += ' --config.win.target=portable'
+} else if (buildPlatform === 'win' && outputForm === 'dir') {
+  extraBuilderArgs += ' --dir'
+} else if (buildPlatform === 'mac') {
+  extraBuilderArgs += ' --config.mac.target=dmg'
+} else if (buildPlatform === 'linux') {
+  extraBuilderArgs += ' --config.linux.target=AppImage'
 }
 
 // 安装前可选自定义：--app-name="自定义名称" --app-icon=path\to\icon.ico
@@ -173,11 +209,11 @@ if (appIconArg) {
 }
 const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
 const outputDir =
-  buildTarget === 'portable' ? 'build-portable'
-  : buildTarget === 'dir' ? 'build-latest'
+  outputForm === 'portable' ? 'build-portable'
+  : outputForm === 'dir' ? 'build-latest'
   : `build-${timestamp}`
-if (buildTarget !== 'nsis') {
-  console.log(`\n🎯 Build target: ${buildTarget}（portable 目标跳过损坏的 NSIS 卸载器提取步，产出可分发单文件/便携目录）`)
+if (outputForm !== 'nsis') {
+  console.log(`\n🎯 Build target: ${buildPlatform}/${outputForm}（portable/dir 仅 Windows；mac=dmg / linux=AppImage）`)
 }
 
 // 5. electron-builder 打包（离线：electronDist 指向本地 zip，绕过网络下载）

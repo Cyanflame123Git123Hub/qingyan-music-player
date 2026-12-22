@@ -110,7 +110,7 @@ function DayDetailModal({ dateKey, events, onClose }: {
         onClick={requestClose}
         style={{
           position: 'fixed', inset: 0, zIndex: 1500,
-          background: 'var(--scrim)',
+          background: 'var(--modal-scrim)',
           backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)',
           opacity: closing ? 0 : 1,
           transition: 'opacity 160ms ease',
@@ -126,7 +126,7 @@ function DayDetailModal({ dateKey, events, onClose }: {
           position: 'fixed', top: '50%', left: '50%', zIndex: 1501,
           width: 'min(440px, 92vw)', maxHeight: '70vh',
           transform: 'translate(-50%, -50%)',
-          background: 'var(--glass-panel)',
+          background: 'var(--modal-surface)',
           backdropFilter: 'blur(var(--blur-lg))', WebkitBackdropFilter: 'blur(var(--blur-lg))',
           border: '1px solid var(--border-glass)',
           borderRadius: 14,

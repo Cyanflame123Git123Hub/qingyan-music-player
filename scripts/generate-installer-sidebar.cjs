@@ -117,17 +117,22 @@ function drawSidebar(ctx, { uninst = false } = {}) {
   ctx.stroke()
   ctx.restore()
 
-  // 竖排应用名（卸载态改「卸载」提示）
+  // 竖排应用名（卸载态改「卸载」提示；安装态跟随安装前 --app-name）
   ctx.fillStyle = uninst ? `rgba(${BRAND.accent.join(',')},0.9)` : `rgba(${BRAND.inkDim.join(',')},0.95)`
-  ctx.font = '600 15px "Microsoft YaHei","PingFang SC",sans-serif'
+  const label = uninst ? '卸载' : (process.env.QY_APP_NAME || '').trim() || '青焰音乐日记'
+  const chars = [...label]
+  const fontPx = chars.length > 8 ? 12 : 15
+  ctx.font = `600 ${fontPx}px "Microsoft YaHei","PingFang SC",sans-serif`
   ctx.textAlign = 'center'
-  const label = uninst ? '卸载' : '青焰音乐日记'
-  // 逐字竖排（侧栏窄，横排会溢出）
+  // 逐字竖排（侧栏窄，横排会溢出；长名称动态收紧行距避免超出底部标语）
   const startX = W / 2
-  let ly = 150
-  for (const ch of label) {
+  const top = 140
+  const bottom = H - 48
+  const step = chars.length > 1 ? Math.min(20, (bottom - top) / (chars.length - 1)) : 0
+  let ly = top
+  for (const ch of chars) {
     ctx.fillText(ch, startX, ly)
-    ly += 20
+    ly += step
   }
 
   // 底部版本/标语

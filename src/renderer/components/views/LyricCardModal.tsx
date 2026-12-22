@@ -16,8 +16,16 @@ import type { LyricLine } from '@/parsers/LyricParser'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
-import { lyricCardColors, renderLyricCard } from '@/utils/lyricCard'
+import {
+  LYRIC_CARD_SIZE_IDS,
+  LYRIC_CARD_SIZES,
+  getLyricCardDimensions,
+  lyricCardColors,
+  renderLyricCard,
+  type LyricCardSizeId,
+} from '@/utils/lyricCard'
 import { analyzeQuoteLines } from '@/utils/lyricQuoteAnalysis'
+import { buildLyricCardGif } from '@/utils/lyricCardGif'
 import { resolveTheme } from '@/theme/themeInk'
 import { getLyricCardService } from '@/services/LyricCardService'
 import { err } from '@/utils/helpers'
@@ -40,6 +48,11 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
   /** T12：卡片背景是否用可视化效果渲染（默认跟随当前播放模式） */
   const [fxEnabled, setFxEnabled] = useState(true)
   const [fxMode, setFxMode] = useState<FxMode>(spectrumMode)
+  /** 卡片比例（9:16 / 3:4 / 4:3 / 16:9 / 1:1） */
+  const [size, setSize] = useState<LyricCardSizeId>('1:1')
+  /** 卡片类型：静态 PNG / 动图卡（GIF，复用可视化效果逐帧） */
+  const [cardKind, setCardKind] = useState<'static' | 'animated'>('static')
+  const [animFrame, setAnimFrame] = useState(0)
 
   // 金句分析：按情感浓度 / 意象打分挑句；分析不出任何句子时随机抽样（不固定开头几行）
   const analysis = useMemo(() => analyzeQuoteLines(lines, 4), [lines])
@@ -48,11 +61,10 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
     [analysis, lines],
   )
 
-  // canvas 渲染卡片（歌词/歌曲信息/背景效果变化时重算）
-  const dataUrl = useMemo(() => {
-    if (quoteLines.length === 0) return ''
+  // 卡片绘制参数（歌词/歌曲信息/背景效果/尺寸变化时重算）
+  const cardOpts = useMemo(() => {
     const c = lyricCardColors(theme)
-    return renderLyricCard({
+    return {
       quoteLines,
       title: song.title,
       artist: song.artist,
@@ -63,18 +75,40 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       textPrimary: c.textPrimary,
       textSecondary: c.textSecondary,
       backgroundFx: fxEnabled ? fxMode : undefined,
-    })
-  }, [quoteLines, song.title, song.artist, song.album, accentColor, theme, fxEnabled, fxMode])
+      size,
+    }
+  }, [quoteLines, song.title, song.artist, song.album, accentColor, theme, fxEnabled, fxMode, size])
 
-  /** 本次打开是否已落记录：StrictMode 双调用只记一条；关掉再打开（含删后重生成）会重新记录 */
-  const recordedRef = useRef(false)
+  // 静态 PNG 预览（动图卡预览另走逐帧渲染）
+  const dataUrl = useMemo(
+    () => (quoteLines.length === 0 ? '' : renderLyricCard(cardOpts)),
+    [cardOpts, quoteLines.length],
+  )
 
-  // 生成即入库（「歌词卡」记录页的数据来源）：只存元数据
+  // 动图卡实时预览：100ms 推进一帧可视化相位
   useEffect(() => {
-    if (!dataUrl || quoteLines.length === 0 || recordedRef.current) return
-    recordedRef.current = true
+    if (cardKind !== 'animated' || quoteLines.length === 0) return
+    const timer = window.setInterval(() => setAnimFrame((f) => (f + 1) % 20), 100)
+    return () => window.clearInterval(timer)
+  }, [cardKind, quoteLines.length])
+
+  const previewUrl = useMemo(
+    () => (cardKind === 'animated'
+      ? renderLyricCard({ ...cardOpts, backgroundFx: fxEnabled ? fxMode : spectrumMode, animatedFrame: animFrame })
+      : dataUrl),
+    [cardKind, cardOpts, fxEnabled, fxMode, spectrumMode, animFrame, dataUrl],
+  )
+
+  /** 本次打开对应的记录 id：StrictMode 双调用与切换尺寸/效果都复用同一条，避免记录堆积 */
+  const recordIdRef = useRef<string | null>(null)
+
+  // 生成即入库（「歌词卡」记录页的数据来源）：只存元数据，尺寸/效果变化覆盖同一条
+  useEffect(() => {
+    if (!dataUrl || quoteLines.length === 0) return
+    const id = recordIdRef.current ?? ('lc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7))
+    recordIdRef.current = id
     const record: LyricCardRecord = {
-      id: 'lc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      id,
       songId: song.id,
       title: song.title,
       artist: song.artist,
@@ -83,12 +117,14 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       analysis: analysis.summary,
       random: analysis.random,
       fxMode: fxEnabled ? fxMode : undefined,
+      size,
+      animated: cardKind === 'animated',
       accent: accentColor,
       theme: resolveTheme(theme),
       createdAt: Date.now(),
     }
     void getLyricCardService().add(record).catch((e) => err('[LyricCard] record failed:', e))
-  }, [dataUrl, quoteLines, analysis, song.id, song.title, song.artist, song.album, fxEnabled, fxMode, accentColor, theme])
+  }, [dataUrl, quoteLines, analysis, song.id, song.title, song.artist, song.album, fxEnabled, fxMode, size, cardKind, accentColor, theme])
 
   // 生成失败 / 空卡片 → 不渲染模态主体（让调用方隐藏按钮逻辑判断）
   const handleSave = useCallback(async () => {
@@ -100,12 +136,23 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
         setSavedMsg('保存不可用（非桌面环境）')
         return
       }
-      const path = await window.electronAPI.saveLyricCard(dataUrl)
+      let url = dataUrl
+      if (cardKind === 'animated') {
+        const fx = fxEnabled ? fxMode : spectrumMode
+        url = await buildLyricCardGif(
+          (frame) => renderLyricCard({ ...cardOpts, backgroundFx: fx, animatedFrame: frame }),
+        )
+        if (!url) {
+          setSavedMsg('动图卡生成失败')
+          return
+        }
+      }
+      const path = await window.electronAPI.saveLyricCard(url, { label: size })
       setSavedMsg(path ? `已保存：${path}` : '已取消保存')
     } finally {
       setSaving(false)
     }
-  }, [dataUrl, saving])
+  }, [dataUrl, saving, cardKind, cardOpts, fxEnabled, fxMode, spectrumMode, size])
 
   // Escape 关闭（复用全局 useEscapeClose；onClose 经 ref 始终取最新，无需依赖数组）
   useEscapeClose(onClose)
@@ -114,6 +161,8 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
     // 没有可用歌词时不显示卡片（调用方应据此隐藏入口）
     return null
   }
+
+  const dims = getLyricCardDimensions(size)
 
   const closeBtn = {
     position: 'absolute', top: 12, right: 12,
@@ -130,7 +179,8 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       aria-label="歌词金句分享卡片"
       style={{
         position: 'fixed', inset: 0, zIndex: 2000,
-        background: 'var(--scrim, rgba(0,0,0,0.6))',
+        background: 'var(--modal-scrim)',
+        backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         padding: 20,
       }}
@@ -138,11 +188,11 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
     >
       <div
         style={{
-          width: 'min(480px, 92vw)',
-          background: 'var(--glass-panel)',
-          border: '1px solid var(--border)',
+          width: 'min(520px, 92vw)',
+          background: 'var(--modal-surface)',
+          border: '1px solid var(--border-glass)',
           borderRadius: 14,
-          boxShadow: '0 24px 64px var(--shadow-deep)',
+          boxShadow: 'var(--shadow-glass-lg)',
           overflow: 'hidden',
           position: 'relative',
           display: 'flex', flexDirection: 'column',
@@ -160,18 +210,78 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
           </button>
         </div>
 
-        {/* 卡片预览（等比缩放展示 1080 方图） */}
-        <div style={{ padding: 16, display: 'flex', justifyContent: 'center' }}>
+        {/* 卡片预览（按所选比例等比缩放，竖图限高、横图限宽） */}
+        <div style={{ padding: 14, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
           <img
-            src={dataUrl}
+            src={previewUrl}
             alt={`${song.title} 歌词卡片`}
             style={{
-              width: '100%', maxWidth: 380, aspectRatio: '1 / 1',
-              objectFit: 'cover', borderRadius: 10,
+              ...(dims.height >= dims.width
+                ? { height: 330, width: 'auto' }
+                : { width: '100%', maxWidth: 380, height: 'auto' }),
+              maxWidth: '100%', objectFit: 'contain', borderRadius: 10,
               border: '1px solid var(--border-subtle)',
               boxShadow: '0 8px 24px var(--shadow-deep)',
             }}
           />
+        </div>
+
+        {/* 常见分享比例切换 */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
+          padding: '0 16px 10px',
+        }}>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>尺寸</span>
+          {LYRIC_CARD_SIZE_IDS.map((id) => (
+            <button
+              key={id}
+              onClick={() => setSize(id)}
+              aria-pressed={size === id}
+              title={LYRIC_CARD_SIZES[id].label}
+              style={{
+                padding: '4px 9px', borderRadius: 6, cursor: 'pointer',
+                fontSize: 'var(--fs-xs)',
+                background: size === id ? 'var(--accent)' : 'var(--glass-subtle)',
+                color: size === id ? 'var(--text-on-accent, #fff)' : 'var(--text-secondary)',
+                border: `1px solid ${size === id ? 'var(--accent)' : 'var(--border-subtle)'}`,
+                fontWeight: size === id ? 600 : 400,
+              }}
+            >{id}</button>
+          ))}
+          <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+            {dims.width}×{dims.height}
+          </span>
+        </div>
+
+        {/* 静态图片 / 动图卡（GIF）切换：动图卡复用可视化效果逐帧渲染 */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
+          padding: '0 16px 10px',
+        }}>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>类型</span>
+          {([
+            { id: 'static', label: '静态卡片（PNG）' },
+            { id: 'animated', label: '动图卡（GIF）' },
+          ] as const).map((k) => (
+            <button
+              key={k.id}
+              onClick={() => setCardKind(k.id)}
+              aria-pressed={cardKind === k.id}
+              style={{
+                padding: '4px 10px', borderRadius: 6, cursor: 'pointer',
+                fontSize: 'var(--fs-xs)',
+                background: cardKind === k.id ? 'var(--accent)' : 'var(--glass-subtle)',
+                color: cardKind === k.id ? 'var(--text-on-accent, #fff)' : 'var(--text-secondary)',
+                border: `1px solid ${cardKind === k.id ? 'var(--accent)' : 'var(--border-subtle)'}`,
+                fontWeight: cardKind === k.id ? 600 : 400,
+              }}
+            >{k.label}</button>
+          ))}
+          {cardKind === 'animated' && (
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              复用可视化律动帧，导出 2 秒循环 GIF
+            </span>
+          )}
         </div>
 
         {/* 金句分析结论：展示挑选依据（无分析结果时为随机兜底） */}
@@ -241,7 +351,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
             opacity: saving ? 0.6 : 1, fontSize: 'var(--fs-sm)', fontWeight: 500,
           }}>
             <Icon name={saving ? 'Loader' : 'Download'} size="xs" style={saving ? { animation: 'spin 1s linear infinite' } : undefined} />
-            {saving ? '保存中…' : '保存为图片'}
+            {saving ? (cardKind === 'animated' ? '生成 GIF 中…' : '保存中…') : cardKind === 'animated' ? '保存为动图 GIF' : '保存为图片'}
           </button>
         </div>
       </div>

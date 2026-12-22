@@ -563,15 +563,19 @@ export function VisualizerView() {
           aria-label="可视化帮助"
           style={{
             position: 'fixed', inset: 0, zIndex: 1000,
-            background: 'var(--scrim, rgba(0,0,0,0.6))',
+            // 可视化页有全屏动态画布与多层文字，必须加深遮罩并使用不透明面板，
+            // 避免底层文字穿透到帮助文案上造成「重贴」错觉。
+            background: 'var(--modal-scrim)',
+            backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
             display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
           }}
           onClick={(e) => { if (e.target === e.currentTarget) setHelpOpen(false) }}
         >
           <div style={{
             width: 'min(520px, 92vw)', maxHeight: '82vh', overflowY: 'auto',
-            background: 'var(--glass-panel)', border: '1px solid var(--border)',
-            borderRadius: 14, boxShadow: '0 24px 64px var(--shadow-deep)',
+            background: 'var(--modal-surface)', border: '1px solid var(--border-glass)',
+            borderRadius: 14, boxShadow: 'var(--shadow-glass-lg)',
+            backdropFilter: 'blur(var(--blur-lg))', WebkitBackdropFilter: 'blur(var(--blur-lg))',
             padding: '18px 20px', position: 'relative',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>

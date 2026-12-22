@@ -15,6 +15,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
 import { FONT_BASE, FONT_MIN, FONT_MAX, FONT_STEP, clampFontSize } from '@/theme/fontScale'
 import { sanitizeImportedTheme } from '@/theme/themeImport'
+import { PRESET_BRAND_ICONS, renderPresetIconDataUrl, type PresetBrandIcon } from '@/utils/presetBrandIcons'
 import { Icon } from '@/components/Icon'
 
 /** P6：浏览器模式（无 Electron 桥）下桌面专属功能守卫，点击给出就地提示而非报错 */
@@ -50,7 +51,7 @@ export function ThemeView() {
   const updateSetting = useSettingsStore((s) => s.updateSetting)
 
   // ===== 品牌自定义（安装后）：应用名 / 图标 / 快捷方式 =====
-  const [branding, setBrandingState] = useState<{ appName?: string; iconPath?: string } | null>(null)
+  const [branding, setBrandingState] = useState<{ appName?: string; iconPath?: string; presetId?: string } | null>(null)
   const [brandNameDraft, setBrandNameDraft] = useState('')
   const [brandMsg, setBrandMsg] = useState<string | null>(null)
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
@@ -82,7 +83,7 @@ export function ThemeView() {
     if (!sc || sc.ok) return okMsg
     const detail = sc.failed.map((f) => `${f.label}(${f.reason})`).join('、')
     return sc.updated.length === 0
-      ? `已保存，但快捷方式未能更新：${detail}；应用名/图标已在标题栏与托盘生效`
+      ? `已保存，但快捷方式未能更新：${detail}；应用名/图标已在标题栏、托盘与任务栏图标生效`
       : `已保存，但 ${sc.failed.length} 处快捷方式未能更新：${detail}；其余已生效`
   }
 
@@ -91,8 +92,21 @@ export function ThemeView() {
     setBrandMsg(null)
     const res = await window.electronAPI.setBranding({ appName: brandNameDraft.trim() || null })
     setBrandingState(res)
-    setBrandMsg(formatBrandResult(res, '已保存：应用名与桌面/开始菜单快捷方式已更新'))
+    setBrandMsg(formatBrandResult(res, '已保存：桌面/开始菜单快捷方式已更新；任务栏已取消旧固定项并固定新快捷方式'))
     refreshAppInfo()
+  }
+
+  const handlePickPresetIcon = async (preset: PresetBrandIcon) => {
+    if (!desktopOnly(setBrandMsg)) return
+    setBrandMsg(null)
+    const dataUrl = renderPresetIconDataUrl(preset)
+    if (!dataUrl) {
+      setBrandMsg('预设图标渲染失败')
+      return
+    }
+    const res = await window.electronAPI.setBranding({ iconDataUrl: dataUrl, presetId: preset.id })
+    setBrandingState(res)
+    setBrandMsg(formatBrandResult(res, `已应用「${preset.label}」图标：通知栏、任务栏与快捷方式已同步`))
   }
 
   const handlePickBrandIcon = async () => {
@@ -102,7 +116,7 @@ export function ThemeView() {
     if (paths.length === 0) return
     const res = await window.electronAPI.setBranding({ iconPath: paths[0] })
     setBrandingState(res)
-    setBrandMsg(formatBrandResult(res, '图标已更新：托盘与任务栏即时生效；桌面/开始菜单快捷方式图标已同步'))
+    setBrandMsg(formatBrandResult(res, '图标已更新：通知栏与主窗口任务栏即时生效；桌面/开始菜单/任务栏固定项图标已同步'))
   }
 
   const handleResetBranding = async () => {
@@ -444,20 +458,44 @@ export function ThemeView() {
             </button>
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button onClick={() => void handlePickBrandIcon()} className="glass-btn">
-              选择自定义图标（.ico / .png）
-            </button>
-            <button onClick={() => void handleResetBranding()} className="glass-btn">
-              恢复默认
-            </button>
-          </div>
-
-          {branding?.iconPath && (
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-              当前自定义图标已生效（托盘 / 任务栏即时应用）
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>系统推荐图标（点击即应用）</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {PRESET_BRAND_ICONS.map((p) => {
+                const active = branding?.presetId === p.id
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => void handlePickPresetIcon(p)}
+                    title={`应用${p.label}图标`}
+                    aria-label={`应用${p.label}图标`}
+                    aria-pressed={active}
+                    style={{
+                      width: 38, height: 38, borderRadius: 9, cursor: 'pointer',
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 'var(--fs-xl)', lineHeight: 1, color: '#fff',
+                      background: `linear-gradient(135deg, ${p.bgFrom}, ${p.bgTo})`,
+                      border: active ? '2px solid var(--accent)' : '1px solid var(--border-subtle)',
+                      boxShadow: active ? '0 0 0 2px var(--accent-light)' : 'none',
+                    }}
+                  >{p.emoji}</button>
+                )
+              })}
             </div>
-          )}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button onClick={() => void handlePickBrandIcon()} className="glass-btn">
+                上传自定义图标（.ico / .png）
+              </button>
+              <button onClick={() => void handleResetBranding()} className="glass-btn">
+                一键恢复默认
+              </button>
+              {branding?.iconPath && (
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                  {branding.presetId ? '当前：系统推荐图标' : '当前：上传的自定义图标'}
+                </span>
+              )}
+            </div>
+          </div>
 
           {brandMsg && (
             <div style={{ fontSize: 'var(--fs-xs)', color: /失败|未能更新|仅支持|过长|不能包含|保留名|点号结尾/.test(brandMsg) ? 'var(--danger)' : 'var(--accent)' }}>
@@ -466,11 +504,12 @@ export function ThemeView() {
           )}
 
           <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6 }}>
-            · 名称生效范围：标题栏、主窗口 OS 标题、托盘提示、桌面与开始菜单快捷方式（含安装器子目录，旧名入口同步清理）<br />
-            · 图标生效范围：托盘、主窗口任务栏、桌面与开始菜单快捷方式图标（PNG 自动转多尺寸 ICO）<br />
+            · 名称生效范围：标题栏、主窗口 OS 标题、通知栏（托盘）提示、桌面与开始菜单快捷方式（含安装器子目录，旧名入口同步清理）<br />
+            · 图标生效范围：通知栏（24×24 PNG）、主窗口任务栏、桌面/开始菜单/任务栏固定项快捷方式（PNG 自动转多尺寸 ICO）<br />
+            · 任务栏固定项：先取消旧固定项，再固定新快捷方式，避免旧项残留；若 Explorer 缓存未刷新，可右键桌面「刷新」或注销重登<br />
             · 当前应用名：{(appInfo?.name || '青焰音乐日记')} {appInfo ? `v${appInfo.version}` : ''}<br />
-            · 安装前自定义：构建时传 --app-name="名称" --app-icon=图标.ico（详见构建脚本）<br />
-            · 恢复默认后快捷方式同步还原为「青焰音乐日记」；EXE 名/安装器/文件关联图标属构建期固定项，运行时不可变
+            · 安装前自定义：构建时传 --app-name="名称" --app-icon=图标.ico 或 .png（同步 EXE 版本资源/进程名、安装器与卸载器图标、运行时默认图标）<br />
+            · 进程名与系统通知来源名由构建期 productName / appId 决定；一键恢复默认会清空名称、图标与快捷方式残留，回落「{appInfo?.name || '青焰音乐日记'}」
           </div>
         </div>
       </section>

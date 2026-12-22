@@ -6,6 +6,7 @@
 
 import { PluginStatus, type PluginManifest, SystemEvent } from './interfaces'
 import { createSandbox, type Sandbox } from './sandbox'
+import type { AudioBridge } from './AudioBridge'
 
 /** 插件事件总线最小接口（避免与 PluginManager 产生循环依赖） */
 export interface PluginEventBus {
@@ -16,7 +17,8 @@ export interface PluginEventBus {
 
 /** 插件可访问的应用上下文 */
 export interface PluginAppContext {
-  audioService: import('@/services/AudioService').AudioService
+  /** 播放核心只读桥（B1 能力化注入：版本化 + 按权限裁剪，无控制方法） */
+  audio: AudioBridge
   resumeFromPosition: (songPath: string, position: number) => boolean
   /** 插件管理器事件总线（由宿主注入） */
   $pluginManager?: PluginEventBus

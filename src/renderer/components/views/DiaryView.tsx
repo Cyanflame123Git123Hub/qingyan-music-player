@@ -14,17 +14,22 @@
  * - 统计：DiaryStatsPanel 独立订阅
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useDiaryStore, todayKey } from '@/stores/diaryStore'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { DiaryStatsPanel } from './DiaryStatsPanel'
+import { DiaryEntryEditor } from './DiaryEntryEditor'
+import { DiaryDetailModal } from './DiaryDetailModal'
+import { resolveCoverUrl } from '@/utils/coverUrl'
+import { playDiarySong } from '@/utils/diaryPlay'
+import { DIARY_MOODS } from '@/utils/diaryEntry'
 import type { DiaryPost, DailyDiaryEntry } from '@/types'
 
 /** 心情预设（可选标签，非必填） */
-const MOODS = ['开心', '平静', '怀旧', '感动', '专注', '疲惫'] as const
+const MOODS = DIARY_MOODS
 
 interface CardShellProps {
   children: ReactNode
@@ -92,37 +97,113 @@ function DailyCard({ entry }: { entry: DailyDiaryEntry }) {
   )
 }
 
-/** 手动日记灵感卡 */
-function PostCard({ post, onDelete }: { post: DiaryPost; onDelete: (id: string) => void }) {
+/** 手动听歌日记卡（含旧版纯文字灵感） */
+function PostCard({ post, onDelete, onOpen, onEdit }: {
+  post: DiaryPost
+  onDelete: (id: string) => void
+  onOpen: (post: DiaryPost) => void
+  onEdit: (post: DiaryPost) => void
+}) {
   const [confirming, setConfirming] = useState(false)
+  const images = post.images ?? []
+  const songs = post.songs ?? []
+  const title = post.title || '灵感'
+  const cardAction: React.CSSProperties = {
+    fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer', padding: 0,
+  }
+
   return (
     <CardShell>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <Icon name="PenLine" size="sm" style={{ color: 'var(--accent)' }} />
-        <span style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>灵感</span>
-        <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{post.date}</span>
+        <button
+          onClick={() => onOpen(post)}
+          style={{
+            fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)',
+            background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+            textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          }}
+          title="查看日记详情"
+        >
+          {title}
+        </button>
+        <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', flexShrink: 0 }}>{post.date}</span>
         {post.mood && (
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 4, padding: '0 6px' }}>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 4, padding: '0 6px', flexShrink: 0 }}>
             {post.mood}
           </span>
         )}
       </div>
-      <p style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', margin: 0, lineHeight: 1.6 }}>
+      <p style={{
+        fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', margin: 0, lineHeight: 1.6,
+        display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+      }}>
         {post.content}
       </p>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+
+      {/* 图片缩略图预览 */}
+      {images.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {images.slice(0, 3).map((src, idx) => (
+            <img
+              key={`${idx}-${src.slice(-12)}`}
+              src={src}
+              alt={`${title} 图片 ${idx + 1}`}
+              onClick={() => onOpen(post)}
+              style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border-subtle)', cursor: 'pointer' }}
+            />
+          ))}
+          {images.length > 3 && (
+            <span style={{ alignSelf: 'flex-end', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>+{images.length - 3}</span>
+          )}
+        </div>
+      )}
+
+      {/* 嵌入歌曲信息 + 播放入口 */}
+      {songs.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>嵌入歌曲（{songs.length}）</span>
+          {songs.slice(0, 3).map((s) => {
+            const cover = resolveCoverUrl(s.cover)
+            return (
+              <div key={s.path} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                {cover ? (
+                  <img src={cover} alt="" style={{ width: 22, height: 22, borderRadius: 3, objectFit: 'cover', flexShrink: 0 }} />
+                ) : (
+                  <Icon name="Music" size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                )}
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                  {s.title} · {s.artist}
+                </span>
+                <button
+                  onClick={() => playDiarySong(s)}
+                  aria-label={`播放 ${s.title}`}
+                  title="播放"
+                  style={{ ...cardAction, color: 'var(--accent)', display: 'flex', alignItems: 'center' }}
+                >
+                  <Icon name="Play" size="xs" />
+                </button>
+              </div>
+            )
+          })}
+          {songs.length > 3 && (
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>… 及另外 {songs.length - 3} 首</span>
+          )}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
+        <button onClick={() => onOpen(post)} style={cardAction}>详情</button>
+        <button onClick={() => onEdit(post)} style={cardAction} aria-label={`编辑${title}`}>编辑</button>
         {confirming ? (
-          <button
-            onClick={() => onDelete(post.id)}
-            style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)', background: 'none', border: 'none', cursor: 'pointer' }}
-          >
+          <button onClick={() => onDelete(post.id)} style={{ ...cardAction, color: 'var(--danger)' }}>
             确认删除？
           </button>
         ) : (
           <button
             onClick={() => setConfirming(true)}
             onBlur={() => setConfirming(false)}
-            style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}
+            style={cardAction}
             aria-label="删除这条灵感"
           >
             删除
@@ -167,7 +248,7 @@ function PublishConfirmModal({ content, mood, publishing, onConfirm, onClose }: 
         onClick={requestClose}
         style={{
           position: 'fixed', inset: 0, zIndex: 1500,
-          background: 'var(--scrim)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)',
+          background: 'var(--modal-scrim)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(4px)',
           opacity: closing ? 0 : 1,
           transition: 'opacity 160ms ease',
           animation: 'pv-overlay-in 180ms ease',
@@ -182,7 +263,7 @@ function PublishConfirmModal({ content, mood, publishing, onConfirm, onClose }: 
           position: 'fixed', top: '50%', left: '50%', zIndex: 1501,
           width: 'min(520px, 92vw)', maxHeight: '80vh', overflowY: 'auto',
           transform: 'translate(-50%, -50%)',
-          background: 'var(--glass-panel)', backdropFilter: 'blur(var(--blur-lg))', WebkitBackdropFilter: 'blur(var(--blur-lg))',
+          background: 'var(--modal-surface)', backdropFilter: 'blur(var(--blur-lg))', WebkitBackdropFilter: 'blur(var(--blur-lg))',
           border: '1px solid var(--border-glass)', borderRadius: 14,
           boxShadow: 'var(--shadow-glass-lg)',
           padding: 18,
@@ -443,7 +524,25 @@ export function DiaryView() {
   const posts = useDiaryStore((s) => s.posts)
   const deletePost = useDiaryStore((s) => s.deletePost)
 
-  // 瀑布流数据源：每日记录 + 手动灵感，统一按日期/时间倒序混排
+  /** 编辑器开关：null 关闭；{ initial: null } 新建；{ initial: post } 编辑 */
+  const [editorInitial, setEditorInitial] = useState<DiaryPost | null | undefined>(undefined)
+  /** 详情展示中的日记 */
+  const [detailPost, setDetailPost] = useState<DiaryPost | null>(null)
+  /** 保存成功提示 */
+  const [savedNotice, setSavedNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!savedNotice) return
+    const id = setTimeout(() => setSavedNotice(null), 2200)
+    return () => clearTimeout(id)
+  }, [savedNotice])
+
+  const openEditor = useCallback((post: DiaryPost | null = null) => {
+    setDetailPost(null)
+    setEditorInitial(post)
+  }, [])
+
+  // 瀑布流数据源：每日记录 + 手动日记，统一按日期/时间倒序混排
   const cards = useMemo(() => {
     const dailyCards = Object.values(dailyRecords).map((entry) => ({
       key: `day-${entry.date}`,
@@ -453,11 +552,18 @@ export function DiaryView() {
     const postCards = posts.map((post) => ({
       key: `post-${post.id}`,
       sortKey: post.date,
-      sortTs: post.createdAt,
-      node: <PostCard post={post} onDelete={deletePost} />,
+      sortTs: post.updatedAt ?? post.createdAt,
+      node: (
+        <PostCard
+          post={post}
+          onDelete={deletePost}
+          onOpen={setDetailPost}
+          onEdit={(p) => openEditor(p)}
+        />
+      ),
     }))
     const all = [...dailyCards, ...postCards]
-    // 按日期倒序；同日按 createdAt（灵感在后），每日卡无 createdAt 视为 0
+    // 按日期倒序；同日按 createdAt/updatedAt（日记在后），每日卡无时间戳视为 0
     all.sort((a, b) => {
       if (a.sortKey !== b.sortKey) return a.sortKey < b.sortKey ? 1 : -1
       const at = (a as { sortTs?: number }).sortTs ?? 0
@@ -465,7 +571,7 @@ export function DiaryView() {
       return bt - at
     })
     return all
-  }, [dailyRecords, posts, deletePost])
+  }, [dailyRecords, posts, deletePost, openEditor])
 
   return (
     <div
@@ -480,11 +586,32 @@ export function DiaryView() {
     >
       {/* 左侧：发布灵感 + 瀑布流 */}
       <div style={{ overflow: 'auto', minHeight: 0, paddingRight: 4 }}>
-        <h2 style={{ fontSize: 'var(--fs-xl)', fontWeight: 700, color: 'var(--text-primary)', margin: '0 0 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
+        <h2 style={{ fontSize: 'var(--fs-xl)', fontWeight: 700, color: 'var(--text-primary)', margin: '0 0 14px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <Icon name="NotebookPen" size="md" style={{ color: 'var(--accent)' }} />
           听歌日记
           <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', fontWeight: 400 }}>每日记录 · 灵感随写</span>
+          <button
+            onClick={() => openEditor(null)}
+            style={{
+              marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6,
+              padding: '6px 14px', borderRadius: 8, border: 'none',
+              background: 'var(--accent)', color: 'var(--text-on-accent)',
+              fontSize: 'var(--fs-sm)', fontWeight: 600, cursor: 'pointer',
+            }}
+          >
+            <Icon name="Plus" size="xs" /> 写听歌日记
+          </button>
         </h2>
+
+        {savedNotice && (
+          <div role="status" style={{
+            display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', borderRadius: 8,
+            marginBottom: 10, fontSize: 'var(--fs-xs)', color: 'var(--accent)',
+            background: 'var(--accent-light)', border: '1px solid var(--border-accent)',
+          }}>
+            <Icon name="CheckCircle2" size="xs" /> {savedNotice}
+          </div>
+        )}
 
         <PostComposer />
 
@@ -494,6 +621,13 @@ export function DiaryView() {
             <Icon name="Music" size="xl" style={{ opacity: 0.4 }} />
             <p style={{ marginTop: 12 }}>今天还没有听歌记录</p>
             <p style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>播放音乐后会自动记录，也可以写下一条灵感</p>
+            <button
+              onClick={() => openEditor(null)}
+              className="glass-btn glass-btn--sm"
+              style={{ marginTop: 14 }}
+            >
+              <Icon name="Plus" size="xs" /> 写第一篇听歌日记
+            </button>
           </div>
         ) : (
           <div className="diary-masonry" style={{ columnCount: 2, columnGap: 14 }}>
@@ -508,6 +642,25 @@ export function DiaryView() {
       <div style={{ overflow: 'auto', minHeight: 0, borderLeft: '1px solid var(--border-subtle)', paddingLeft: 14 }}>
         <DiaryStatsPanel />
       </div>
+
+      {/* 新建 / 编辑模态 */}
+      {editorInitial !== undefined && (
+        <DiaryEntryEditor
+          initial={editorInitial}
+          onClose={() => setEditorInitial(undefined)}
+          onSaved={(post) => setSavedNotice(post.updatedAt ? '日记已更新' : '日记已保存到列表')}
+        />
+      )}
+
+      {/* 详情模态 */}
+      {detailPost && (
+        <DiaryDetailModal
+          post={detailPost}
+          onClose={() => setDetailPost(null)}
+          onEdit={(p) => openEditor(p)}
+          onDelete={deletePost}
+        />
+      )}
     </div>
   )
 }

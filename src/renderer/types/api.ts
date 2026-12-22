@@ -68,7 +68,7 @@ export interface AddCoversResult {
 export interface BrandingInfo {
   appName?: string
   iconPath?: string
-  prevAppName?: string
+  presetId?: string
 }
 
 /**
@@ -164,13 +164,20 @@ export interface ElectronAPI {
   /** 批量检查音频文件是否存在，返回 Map<原路径, { 是否存在, mtimeMs, size }>（A3 变更检测 / 清理残留用） */
   statFiles: (paths: string[]) => Promise<Map<string, FileStatEntry>>
   readAudioHeader: (filePath: string, bytes?: number) => Promise<ArrayBuffer | null>
+  /** 歌曲详情全量标签分析：头 2MB + 尾 128KB + 文件 stat；越权/失败返回 null */
+  readAudioTagRegions: (filePath: string) => Promise<{
+    head: ArrayBuffer
+    tail: ArrayBuffer
+    size: number
+    mtimeMs: number
+  } | null>
   /** 读取音频文件全部字节（ArrayBuffer），供构造 Blob objectURL 同源播放；越权/失败返回 null */
   readAudioFile: (filePath: string) => Promise<ArrayBuffer | null>
   readLyricFile: (filePath: string) => Promise<string | null>
   /** 写入歌词文件（编辑保存 / 手动关联后落盘）。越权 / 超大载荷 / 写失败均返回 false */
   writeLyricFile: (filePath: string, text: string) => Promise<boolean>
-  /** 保存渲染层生成的 PNG 歌词分享卡片（dataURL）到用户选定路径；取消/主进程拒绝返回 null（T25） */
-  saveLyricCard: (pngDataUrl: string) => Promise<string | null>
+  /** 保存渲染层生成的 PNG/GIF/WebM 歌词分享卡片（dataURL）到用户选定路径；取消/主进程拒绝返回 null（T25） */
+  saveLyricCard: (dataUrl: string, meta?: { label?: string }) => Promise<string | null>
   /**
    * 监听文件系统变更（chokidar 主进程监控广播）。
    * 载荷为去抖聚合后的事件：added=新增音频文件、removed=删除的文件/目录、changed=内容变更。
@@ -241,10 +248,15 @@ export interface ElectronAPI {
   coverCascadeRemove: (songIds: string[]) => Promise<{ orphanedFiles: string[] }>
 
   // ===== 品牌自定义（安装后）=====
-  /** 读取当前品牌（appName / iconPath；空字段 = 未自定义） */
-  getBranding: () => Promise<{ appName?: string; iconPath?: string; prevAppName?: string }>
-  /** 设置品牌；iconPath 传源文件路径（主进程复制保管）；返回生效结果或携带 error 原因 */
-  setBranding: (patch: { appName?: string | null; iconPath?: string | null }) => Promise<BrandingMutationResult>
+  /** 读取当前品牌（appName / iconPath / presetId；空字段 = 未自定义） */
+  getBranding: () => Promise<BrandingInfo>
+  /** 设置品牌：iconPath 传源文件路径，iconDataUrl 传系统预设 PNG dataURL；返回生效结果或携带 error 原因 */
+  setBranding: (patch: {
+    appName?: string | null
+    iconPath?: string | null
+    iconDataUrl?: string | null
+    presetId?: string | null
+  }) => Promise<BrandingMutationResult>
   /** 清除全部自定义，名称/图标/快捷方式回落默认 */
   resetBranding: () => Promise<BrandingMutationResult>
   /**

@@ -16,6 +16,7 @@ import { useGovernanceStore } from '@/stores/governanceStore'
 import { PluginManager } from '@/plugins/PluginManager'
 import { registerBuiltinPlugins } from '@/plugins/registry'
 import type { BasePlugin, PluginAppContext } from '@/plugins/PluginBase'
+import { createAudioBridge } from '@/plugins/AudioBridge'
 import type { ResumePlugin } from '@/plugins/ResumePlugin'
 import { shouldRunAutoBackup, runAutoBackup } from '@/services/DataBackup'
 import { err, log } from '@/utils/helpers'
@@ -27,10 +28,11 @@ export function useAppBootstrap(): void {
     const pm = PluginManager.getInstance()
     registerBuiltinPlugins(pm)
 
-    // 获取 AudioService 单例并注入到插件
+    // B1：注入只读能力桥（而非完整 AudioService 单例）——插件拿到冻结快照 + 订阅，
+    // 无法驱动播放核心；createAudioBridge 现已被真正消费（此前是孤儿文件）。
     const svc = getAudioService()
     const pluginContext: PluginAppContext = {
-      audioService: svc,
+      audio: createAudioBridge(svc),
       resumeFromPosition: (songPath: string, position: number) => {
         const store = useAudioStore.getState()
         const song = store.currentSong

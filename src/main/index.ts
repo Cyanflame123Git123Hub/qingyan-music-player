@@ -27,6 +27,14 @@ import { audioFilesFromCommandLine, createOpenFileQueue } from './open-files'
 import { stopFsWatcher } from './fs-watcher'
 import { stopInspection } from './inspection'
 
+/**
+ * Windows Application User Model ID：必须与 package.json 的 build.appId 一致。
+ * electron-builder NSIS 安装器会通过 WinShell::SetLnkAUMI 把该值写入桌面/开始菜单
+ * 快捷方式；运行时设置相同值才能让任务栏分组、跳转列表与系统通知来源名对齐。
+ * 设为其它值（如自定义应用名）反而会导致固定项与运行窗口分组分裂。
+ */
+const APP_USER_MODEL_ID = 'com.qingyan.musicplayer'
+
 // ============================================================================
 // 主进程全局异常兜底
 //
@@ -126,6 +134,14 @@ if (!isFirstInstance) {
 }
 
 app.whenReady().then(async () => {
+  // 尽早设置 AUMID（在创建窗口/显示通知之前），开发模式与打包后均生效
+  if (process.platform === 'win32') {
+    try {
+      app.setAppUserModelId(APP_USER_MODEL_ID)
+    } catch (e) {
+      warn('[Main] setAppUserModelId failed:', (e as Error).message)
+    }
+  }
   log('[Main] App ready, isPackaged:', app.isPackaged)
   log('[Main] resourcesPath:', process.resourcesPath)
   log('[Main] appPath:', app.getAppPath())

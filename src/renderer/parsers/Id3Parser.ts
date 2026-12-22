@@ -2,32 +2,167 @@
  * 音频文件元数据轻量解析器（零依赖，纯 Uint8Array 解析）
  *
  * 支持格式：
- * - MP3 / AAC：ID3v2.3/v2.4 文本标签（TIT2/TPE1/TALB/TCON/TYER/TDRC/TSO2/TCOP）
- * - FLAC：原生 Vorbis Comment（TITLE/ARTIST/ALBUM/GENRE/DATE/COPYRIGHT）
+ * - MP3 / AAC：ID3v2.3/v2.4 文本标签（全量 T* 帧 + COMM/TXXX）、ID3v1 尾部标签
+ * - FLAC：原生 Vorbis Comment（全部键值对，含自定义字段）
  * - M4A / MP4（iTunes）：moov → udta → meta → ilst 标签 atom
  * - OGG Vorbis / Opus：Vorbis Comment 键值对
  *
  * 设计原则：
  * - 不引入任何第三方依赖
- * - 只读取文件头部（前 16KB），避免全文件扫描
+ * - 常规扫描只读文件头部（前 16KB）；歌曲详情的「全量分析」读取头 2MB + 尾 128KB
  * - 解析失败 / 无标签时返回空对象，调用方退化为文件名推断
  */
 
-/** ID3 文本标签映射：标签 ID → Song 字段名 */
+/** 单条解析出来的标签（供歌曲详情页展示「自动分析出的全部数据」） */
+export interface AudioTagEntry {
+  /** 原始标签名（TIT2 / TITLE / ©nam / ID3v1:TIT2 等） */
+  raw: string
+  /** 规范字段名（title / artist / ...，未知字段为 user:<name>） */
+  field: string
+  /** 中文展示名 */
+  label: string
+  /** 解析值 */
+  value: string | number
+  /** 来源格式 */
+  source: 'ID3v2' | 'Vorbis' | 'MP4' | 'ID3v1' | 'APEv2'
+}
+
+/** 细粒度解析结果：字段字典 + 全部标签明细 + 识别到的容器格式 */
+export interface AudioTagParseResult {
+  fields: Record<string, string | number>
+  entries: AudioTagEntry[]
+  format: string
+}
+
+/** 规范字段的中文标签（未知字段回退为「自定义标签 <key>」） */
+export const AUDIO_FIELD_LABELS: Record<string, string> = {
+  title: '标题',
+  artist: '艺术家',
+  album: '专辑',
+  albumArtist: '专辑艺术家',
+  genre: '流派',
+  year: '年份',
+  releaseDate: '发行日期',
+  date: '录制日期',
+  track: '曲目号',
+  disc: '光盘号',
+  composer: '作曲',
+  lyricist: '作词',
+  conductor: '指挥',
+  comment: '注释',
+  copyright: '版权',
+  publisher: '出版方',
+  bpm: 'BPM',
+  key: '调式',
+  encodedBy: '编码者',
+  encoder: '编码工具',
+  language: '语言',
+  isrc: 'ISRC',
+  sortKey: '排序键',
+  sortTitle: '排序标题',
+  sortArtist: '排序艺术家',
+  sortAlbum: '排序专辑',
+  subtitle: '副标题',
+  vendor: '厂商',
+}
+
+export function audioFieldLabel(field: string): string {
+  if (field.startsWith('user:')) return `自定义标签 ${field.slice(5)}`
+  return AUDIO_FIELD_LABELS[field] ?? field
+}
+
+/** ID3 文本标签映射：标签 ID → Song 字段名（含全部常见 T* 帧） */
 const TEXT_TAG_MAP: Record<string, string> = {
   TIT2: 'title',
   TPE1: 'artist',
+  TPE2: 'albumArtist',
   TALB: 'album',
   TCON: 'genre',
   TYER: 'year',
   TDRC: 'year', // B6：v2.4 录制日期帧（完整 ISO 时间戳，取年份部分）
-  TSO2: 'sortKey',
+  TDAT: 'date',
+  TRCK: 'track',
+  TPOS: 'disc',
+  TCOM: 'composer',
+  TEXT: 'lyricist',
+  TOLY: 'lyricist',
+  TPE3: 'conductor',
   TCOP: 'copyright', // C1：版权来源标签
+  TPUB: 'publisher',
+  TBPM: 'bpm',
+  TKEY: 'key',
+  TENC: 'encodedBy',
+  TSSE: 'encoder',
+  TLAN: 'language',
+  TSRC: 'isrc',
+  TSO2: 'sortKey',
+  TSOT: 'sortTitle',
+  TSOA: 'sortAlbum',
+  TSOP: 'sortArtist',
+  TIT3: 'subtitle',
+}
+
+/** ID3v1 数字流派表（标准 148 项中的常见项；TCON 形如 "(17)" 也复用） */
+const ID3_GENRES: string[] = [
+  'Blues', 'Classic Rock', 'Country', 'Dance', 'Disco', 'Funk', 'Grunge', 'Hip-Hop',
+  'Jazz', 'Metal', 'New Age', 'Oldies', 'Other', 'Pop', 'R&B', 'Rap', 'Reggae', 'Rock',
+  'Techno', 'Industrial', 'Alternative', 'Ska', 'Death Metal', 'Pranks', 'Soundtrack',
+  'Euro-Techno', 'Ambient', 'Trip-Hop', 'Vocal', 'Jazz+Funk', 'Fusion', 'Trance',
+  'Classical', 'Instrumental', 'Acoustic', 'Humor', 'Speech', 'Sound Clip', 'Gospel',
+  'Noise', 'AlternRock', 'Bass', 'Soul', 'Punk', 'Space', 'Meditative', 'Instrumental Pop',
+  'Instrumental Rock', 'Ethnic', 'Gothic', 'Darkwave', 'Techno-Industrial', 'Electronic',
+  'Pop-Folk', 'Eurodance', 'Dream', 'Southern Rock', 'Comedy', 'Cult', 'Gangsta',
+  'Top 40', 'Christian Rap', 'Pop/Funk', 'Jungle', 'Native American', 'Cabaret', 'New Wave',
+  'Psychadelic', 'Rave', 'Showtunes', 'Trailer', 'Lo-Fi', 'Tribal', 'Acid Punk', 'Acid Jazz',
+  'Polka', 'Retro', 'Musical', 'Rock & Roll', 'Hard Rock', 'Folk', 'Folk-Rock',
+  'National Folk', 'Swing', 'Fast Fusion', 'Bebob', 'Latin', 'Revival', 'Celtic', 'Bluegrass',
+  'Avantgarde', 'Gothic Rock', 'Progressive Rock', 'Psychedelic Rock', 'Symphonic Rock',
+  'Slow Rock', 'Big Band', 'Chorus', 'Easy Listening', 'Acoustic', 'Humour', 'Speech',
+  'Chanson', 'Opera', 'Chamber Music', 'Sonata', 'Symphony', 'Booty Bass', 'Primus',
+  'Porn Groove', 'Satire', 'Slow Jam', 'Club', 'Tango', 'Samba', 'Folklore', 'Ballad',
+  'Power Ballad', 'Rhythmic Soul', 'Freestyle', 'Duet', 'Punk Rock', 'Drum Solo', 'Acapella',
+  'Euro-House', 'Dance Hall',
+]
+
+/** 将 ID3 数字流派字符串（如 "(17)"、"17"）转为流派名；非数字原样返回 */
+export function decodeId3Genre(value: string): string {
+  const m = value.trim().match(/^\((\d+)\)/)
+  const n = m ? parseInt(m[1], 10) : /^\d+$/.test(value.trim()) ? parseInt(value, 10) : -1
+  return n >= 0 && n < ID3_GENRES.length ? ID3_GENRES[n] : value.trim()
+}
+
+/** 从头部字节与扩展名推断容器格式 */
+function detectFormat(data: Uint8Array, filePath: string): string {
+  const ext = (filePath.toLowerCase().split('.').pop() ?? '').toUpperCase()
+  if (data.length >= 4) {
+    if (data[0] === 0x49 && data[1] === 0x44 && data[2] === 0x33) return 'MP3 (ID3v2)'
+    if (data[0] === 0x66 && data[1] === 0x4c && data[2] === 0x61 && data[3] === 0x43) return 'FLAC'
+    if (data[0] === 0x4f && data[1] === 0x67 && data[2] === 0x47 && data[3] === 0x53) return 'OGG'
+    if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) return 'WAV'
+    if (data[0] === 0 && data[1] === 0 && data[2] === 0 && data[4] === 0x66 &&
+      data[5] === 0x74 && data[6] === 0x79 && data[7] === 0x70) return 'M4A / MP4'
+  }
+  return ext || '未知格式'
+}
+
+type EntrySink = AudioTagEntry[] | undefined
+
+function pushEntry(
+  sink: EntrySink,
+  fields: Record<string, string | number>,
+  source: AudioTagEntry['source'],
+  raw: string,
+  field: string,
+  value: string | number,
+): void {
+  if (value === '' || value === null || value === undefined) return
+  fields[field] = value
+  if (sink) sink.push({ raw, field, label: audioFieldLabel(field), value, source })
 }
 
 /**
- * 从音频文件头部字节解析元数据（ID3v2 或 FLAC Vorbis Comment）。
- * @param data 文件头部字节（建议前 4KB）
+ * 从音频文件头部字节解析元数据（ID3v2 / FLAC / MP4 / OGG）。
+ * @param data 文件头部字节（常规扫描前 16KB；全量分析可传头 2MB）
  * @param filePath 文件路径（用于按扩展名分发解析器）
  * @returns 解析到的元数据字段，无标签时返回空对象
  */
@@ -35,54 +170,151 @@ export function parseAudioHeader(
   data: Uint8Array,
   filePath: string,
 ): Record<string, string | number> {
+  return parseAudioHeaderDetailed(data, filePath).fields
+}
+
+/**
+ * 细粒度解析文件头部：同时返回字段字典与全部标签明细（含自定义标签）。
+ * 与 parseAudioHeader 共用同一套解析路径，避免「详情展示」与「曲库入库」口径不一致。
+ */
+export function parseAudioHeaderDetailed(
+  data: Uint8Array,
+  filePath: string,
+): AudioTagParseResult {
   const ext = filePath.toLowerCase().split('.').pop() ?? ''
+  const entries: AudioTagEntry[] = []
+  const fields: Record<string, string | number> = {}
+  const result: AudioTagParseResult = { fields, entries, format: detectFormat(data, filePath) }
 
   // 魔数嗅探优先：根据文件头前 4 字节判断真实容器格式
   if (data.length >= 4) {
-    // ID3 魔数：0x49 0x44 0x33 = "ID3" → MP3 / AAC
     if (data[0] === 0x49 && data[1] === 0x44 && data[2] === 0x33) {
-      return parseId3v2(data)
+      parseId3v2(data, fields, entries); return result
     }
-    // fLaC 魔数 → FLAC
     if (data[0] === 0x66 && data[1] === 0x4c && data[2] === 0x61 && data[3] === 0x43) {
-      return parseFlacVorbis(data)
+      parseFlacVorbis(data, fields, entries); return result
     }
-    // ftyp 魔数（MP4 家族：M4A/MP4/M4B/M4P）
-    if (data[0] === 0x00 && data[1] === 0x00 && data[2] === 0x00) {
-      // 前 4 字节可能是 size（大端 32 位），第 5-8 字节是 4CC "ftyp"
-      if (data[4] === 0x66 && data[5] === 0x74 && data[6] === 0x79 && data[7] === 0x70) {
-        return parseMp4Atom(data)
-      }
+    if (data[0] === 0x00 && data[1] === 0x00 && data[2] === 0x00 &&
+      data[4] === 0x66 && data[5] === 0x74 && data[6] === 0x79 && data[7] === 0x70) {
+      parseMp4Atom(data, fields, entries); return result
     }
-    // OggS 魔数 → OGG Vorbis / Opus
     if (data[0] === 0x4f && data[1] === 0x67 && data[2] === 0x47 && data[3] === 0x53) {
-      return parseOggComment(data)
+      parseOggComment(data, fields, entries); return result
     }
-    // RIFF 魔数（WAV 伪装 .mp3）→ 无标签
-    if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) {
-      return {}
-    }
+    if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) return result
   }
 
-  // 降级：按扩展名匹配（文件头不足 4 字节或魔数不匹配时使用）
+  // 降级：按扩展名匹配
   switch (ext) {
     case 'mp3':
     case 'aac':
-      return parseId3v2(data)
+      parseId3v2(data, fields, entries); break
     case 'flac':
-      return parseFlacVorbis(data)
+      parseFlacVorbis(data, fields, entries); break
     case 'm4a':
     case 'm4b':
     case 'mp4':
     case 'm4p':
-      return parseMp4Atom(data)
+      parseMp4Atom(data, fields, entries); break
     case 'ogg':
     case 'oga':
     case 'opus':
-      return parseOggComment(data)
+      parseOggComment(data, fields, entries); break
     default:
-      return {}
+      break
   }
+  return result
+}
+
+/**
+ * 解析文件尾部标签（ID3v1 128 字节 / APEv2 尾部），补齐头部扫描遗漏的数据。
+ * tail 应为文件末尾 128–1024 字节；无尾部标签时返回空 entries。
+ */
+export function parseAudioTailDetailed(tail: Uint8Array): AudioTagParseResult {
+  const entries: AudioTagEntry[] = []
+  const fields: Record<string, string | number> = {}
+  const result: AudioTagParseResult = { fields, entries, format: '' }
+
+  // ID3v1：末尾 128 字节以 "TAG" 开头
+  const tagStart = tail.length >= 128 && tail[tail.length - 128] === 0x54 &&
+    tail[tail.length - 127] === 0x41 && tail[tail.length - 126] === 0x47
+    ? tail.length - 128 : -1
+  if (tagStart >= 0) {
+    const block = tail.subarray(tagStart, tagStart + 128)
+    const dec = (start: number, len: number) => decodeLatin1(block.subarray(start, start + len)).replace(/\0.*$/, '').trim()
+    const id3v1Pairs: Array<[string, string, string]> = [
+      ['TIT2', 'title', dec(3, 30)],
+      ['TPE1', 'artist', dec(33, 30)],
+      ['TALB', 'album', dec(63, 30)],
+      ['TYER', 'year', dec(93, 4)],
+    ]
+    for (const [raw, field, value] of id3v1Pairs) {
+      if (!value) continue
+      if (field === 'year') {
+        const y = parseYear(value)
+        if (y !== null) pushEntry(entries, fields, 'ID3v1', raw, field, y)
+      } else {
+        pushEntry(entries, fields, 'ID3v1', raw, field, value)
+      }
+    }
+    // ID3v1 注释 30 字节；若第 29 字节为 0 且第 30 字节非 0，则第 30 字节是曲目号
+    const commentRaw = block.subarray(97, 127)
+    const hasTrack = commentRaw[28] === 0 && commentRaw[29] !== 0
+    const comment = decodeLatin1(commentRaw.subarray(0, hasTrack ? 28 : 30)).replace(/\0.*$/, '').trim()
+    if (comment) pushEntry(entries, fields, 'ID3v1', 'COMM', 'comment', comment)
+    if (hasTrack) pushEntry(entries, fields, 'ID3v1', 'TRCK', 'track', commentRaw[29])
+    const genre = block[127]
+    if (genre < ID3_GENRES.length) pushEntry(entries, fields, 'ID3v1', 'TCON', 'genre', ID3_GENRES[genre])
+  }
+
+  // APEv2 尾部：末尾 32 字节魔数 "APETAGEX"，前 32 字节为版本/大小/项数
+  if (tail.length >= 64) {
+    const end = tail.length
+    if (fourCC(tail, end - 32) === 'APETAGEX') {
+      const tagSize = readUint32LE(tail, end - 24)
+      const itemCount = readUint32LE(tail, end - 16)
+      const start = end - 32 - tagSize
+      if (start >= 0 && itemCount > 0 && itemCount < 512) {
+        let off = start
+        for (let i = 0; i < itemCount; i++) {
+          if (off + 8 > end - 32) break
+          const valSize = readUint32LE(tail, off)
+          const flags = readUint32LE(tail, off + 4)
+          off += 8
+          const keyEnd = tail.indexOf(0, off)
+          if (keyEnd < 0 || keyEnd > off + 64) break
+          const key = new TextDecoder('utf-8').decode(tail.subarray(off, keyEnd))
+          off = keyEnd + 1
+          if (off + valSize > end) break
+          const value = new TextDecoder('utf-8').decode(tail.subarray(off, off + valSize))
+          off += valSize
+          // bit 1 表示 UTF-16（含 BOM 结尾），这里只展示 UTF-8/ASCII 文本
+          if ((flags & 0x2) !== 0 || !value || !key) continue
+          const norm = key.toUpperCase()
+          const APE_MAP: Record<string, string> = {
+            TITLE: 'title', ARTIST: 'artist', ALBUM: 'album', GENRE: 'genre',
+            YEAR: 'year', DATE: 'date', TRACK: 'track', COMPOSER: 'composer',
+            COMMENT: 'comment', COPYRIGHT: 'copyright', ALBUMARTIST: 'albumArtist',
+          }
+          const field = APE_MAP[norm] ?? `user:${key}`
+          if (field === 'year') {
+            const y = parseYear(value)
+            if (y !== null) pushEntry(entries, fields, 'APEv2', `APEv2:${key}`, field, y)
+          } else {
+            pushEntry(entries, fields, 'APEv2', `APEv2:${key}`, field, value)
+          }
+        }
+      }
+    }
+  }
+  return result
+}
+
+/** 解析年份字段（取开头 4 位数字） */
+function parseYear(value: string): number | null {
+  const m = value.match(/^(\d{4})/)
+  const y = m ? parseInt(m[1], 10) : parseInt(value, 10)
+  return Number.isFinite(y) && y > 0 ? y : null
 }
 
 // ============================================================================
@@ -96,19 +328,22 @@ export function parseAudioHeader(
  *   紧随其后的是各帧：ID(4) + 大小(4) + 标志(2) + 数据
  * v2.4 帧大小使用同步安全整数（每字节最高位清零）；v2.3 使用普通无符号大端。
  */
-function parseId3v2(data: Uint8Array): Record<string, string | number> {
-  const result: Record<string, string | number> = {}
-  if (data.length < 10) return result
+function parseId3v2(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  if (data.length < 10) return
 
   // 魔数检查：0x49 0x44 0x33 = "ID3"
-  if (data[0] !== 0x49 || data[1] !== 0x44 || data[2] !== 0x33) return result
+  if (data[0] !== 0x49 || data[1] !== 0x44 || data[2] !== 0x33) return
 
   const majorVersion = data[3]
-  if (majorVersion < 2 || majorVersion > 4) return result
+  if (majorVersion < 2 || majorVersion > 4) return
 
   // 标签大小（syncsafe 编码）
   const tagSize = syncSafeUint32(data, 6)
-  if (tagSize === 0 || 10 + tagSize > data.length) return result
+  if (tagSize === 0 || 10 + tagSize > data.length) return
 
   const isV24 = majorVersion >= 4
   let offset = 10
@@ -137,26 +372,35 @@ function parseId3v2(data: Uint8Array): Record<string, string | number> {
 
     const frameData = data.subarray(offset + 10, offset + 10 + frameSize)
 
-    // 解析文本帧（T 开头）
-    if (frameId[0] === 'T' && TEXT_TAG_MAP[frameId]) {
+    // 解析文本帧（T 开头）：命中的写规范字段，未命中的 T* 帧也作为自定义标签收集
+    if (frameId[0] === 'T' && frameId !== 'TXXX') {
       const value = parseTextFrame(frameData)
       if (value !== '') {
-        const field = TEXT_TAG_MAP[frameId]
-        if (field === 'year') {
-          // B6：TDRC 可能为完整 ISO 时间戳（如 2023-05-20T12:30:00Z），取前 4 位年份；TYER 为纯 4 位年份
-          const yearMatch = value.match(/^(\d{4})/)
-          const y = yearMatch ? parseInt(yearMatch[1], 10) : parseInt(value, 10)
-          if (Number.isFinite(y) && y > 0) result[field] = y
+        const field = TEXT_TAG_MAP[frameId] ?? `user:${frameId}`
+        if (field === 'year' || field === 'bpm' || field === 'track' || field === 'disc') {
+          const y = parseYear(value)
+          if (y !== null) pushEntry(entries, result, 'ID3v2', frameId, field, y)
+        } else if (field === 'genre') {
+          pushEntry(entries, result, 'ID3v2', frameId, field, decodeId3Genre(value))
         } else {
-          result[field] = value
+          pushEntry(entries, result, 'ID3v2', frameId, field, value)
         }
+      }
+    } else if (frameId === 'TXXX') {
+      // 用户自定义文本帧：encoding(1) + description(以 0 结尾) + value
+      const parsed = parseDescriptionValueFrame(frameData)
+      if (parsed) pushEntry(entries, result, 'ID3v2', `TXXX:${parsed.key}`, `user:${parsed.key}`, parsed.value)
+    } else if (frameId === 'COMM') {
+      // 注释帧：encoding(1) + language(3) + short description(以 0 结尾) + comment
+      if (frameData.length >= 5) {
+        const sub = frameData.subarray(4)
+        const parsed = parseDescriptionValueFrame(sub, frameData[0])
+        if (parsed) pushEntry(entries, result, 'ID3v2', `COMM:${parsed.key}`, 'comment', parsed.value)
       }
     }
 
     offset += 10 + frameSize
   }
-
-  return result
 }
 
 /** 同步安全无符号 32 位整数（v2.4）：每字节最高位清零 */
@@ -212,6 +456,35 @@ function parseTextFrame(frameData: Uint8Array): string {
   const nulIdx = text.indexOf('\0')
   if (nulIdx >= 0) text = text.slice(0, nulIdx)
   return text.trim()
+}
+
+/** 解析「描述 + 值」型帧（TXXX / COMM），按编码定位终止空字符 */
+function parseDescriptionValueFrame(
+  frameData: Uint8Array,
+  encoding?: number,
+): { key: string; value: string } | null {
+  if (frameData.length < 2) return null
+  const enc = encoding ?? frameData[0]
+  const body = encoding === undefined ? frameData.subarray(1) : frameData
+  const unit = enc === 1 || enc === 2 ? 2 : 1
+  let sep = -1
+  for (let i = 0; i + unit <= body.length; i += unit) {
+    const isZero = unit === 1
+      ? body[i] === 0
+      : body[i] === 0 && body[i + 1] === 0
+    if (isZero) { sep = i; break }
+  }
+  if (sep < 0) return null
+  const decode = (bytes: Uint8Array): string => {
+    if (enc === 1) return decodeUtf16(bytes)
+    if (enc === 2) return decodeUtf16BE(bytes)
+    if (enc === 3) return new TextDecoder('utf-8').decode(bytes)
+    return decodeLatin1(bytes)
+  }
+  const key = decode(body.subarray(0, sep)).trim()
+  const value = decode(body.subarray(sep + unit)).replace(/\0+$/, '').trim()
+  if (!key || !value) return null
+  return { key, value }
 }
 
 /** 解码 Latin-1（ISO-8859-1）字节：0x00-0xFF 与 Unicode 一一对应 */
@@ -275,12 +548,15 @@ function decodeUtf16BE(bytes: Uint8Array): string {
  * 键值对格式（Vorbis Comment）：
  *   长度(uint32 LE) + 键值数据（键=值，键为大写 ASCII）
  */
-function parseFlacVorbis(data: Uint8Array): Record<string, string | number> {
-  const result: Record<string, string | number> = {}
-  if (data.length < 4) return result
+function parseFlacVorbis(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  if (data.length < 4) return
 
   // 魔数检查："fLaC"
-  if (data[0] !== 0x66 || data[1] !== 0x4c || data[2] !== 0x61 || data[3] !== 0x43) return result
+  if (data[0] !== 0x66 || data[1] !== 0x4c || data[2] !== 0x61 || data[3] !== 0x43) return
 
   let offset = 4
   // FLAC 可有多块：找 Vorbis Comment 块（类型 0x04）
@@ -293,15 +569,44 @@ function parseFlacVorbis(data: Uint8Array): Record<string, string | number> {
     if (blockType === 0x04) {
       // Vorbis Comment 块
       const blockData = data.subarray(offset + 4, offset + 4 + blockLength)
-      parseVorbisComment(blockData, result)
+      parseVorbisComment(blockData, result, entries, 'Vorbis')
       break
     }
 
     offset += 4 + blockLength
     if (isLastBlock) break
   }
+}
 
-  return result
+/** Vorbis Comment 键值映射（覆盖全部常见字段，含自定义键兜底） */
+const VORBIS_MAP: Record<string, string> = {
+  TITLE: 'title',
+  ARTIST: 'artist',
+  ALBUM: 'album',
+  ALBUMARTIST: 'albumArtist',
+  GENRE: 'genre',
+  DATE: 'year',
+  YEAR: 'year',
+  TRACKNUMBER: 'track',
+  DISCNUMBER: 'disc',
+  COMPOSER: 'composer',
+  LYRICIST: 'lyricist',
+  CONDUCTOR: 'conductor',
+  COMMENT: 'comment',
+  DESCRIPTION: 'comment',
+  COPYRIGHT: 'copyright',
+  PUBLISHER: 'publisher',
+  LABEL: 'publisher',
+  BPM: 'bpm',
+  KEY: 'key',
+  ENCODED_BY: 'encodedBy',
+  ENCODER: 'encoder',
+  LANGUAGE: 'language',
+  ISRC: 'isrc',
+  TITLESORT: 'sortTitle',
+  ARTISTSORT: 'sortArtist',
+  ALBUMSORT: 'sortAlbum',
+  SUBTITLE: 'subtitle',
 }
 
 /**
@@ -312,7 +617,12 @@ function parseFlacVorbis(data: Uint8Array): Record<string, string | number> {
  *
  * 每条 comment：length(uint32 LE) + key=value（UTF-8）
  */
-function parseVorbisComment(data: Uint8Array, result: Record<string, string | number>): void {
+function parseVorbisComment(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+  source: AudioTagEntry['source'] = 'Vorbis',
+): void {
   if (data.length < 8) return
 
   // vendor_len 从偏移 0 开始（不是 4！原 bug 导致读错位置）
@@ -323,16 +633,6 @@ function parseVorbisComment(data: Uint8Array, result: Record<string, string | nu
   // num_comments 紧跟 vendor string 之后
   const numComments = readUint32LE(data, vendorEnd)
   let offset = vendorEnd + 4
-
-  // Vorbis Comment 键值映射：键名 → Song 字段
-  const VORBIS_MAP: Record<string, string> = {
-    TITLE: 'title',
-    ARTIST: 'artist',
-    ALBUM: 'album',
-    GENRE: 'genre',
-    DATE: 'year',
-    COPYRIGHT: 'copyright', // C1：版权来源标签
-  }
 
   for (let i = 0; i < numComments; i++) {
     if (offset + 4 > data.length) break
@@ -350,14 +650,12 @@ function parseVorbisComment(data: Uint8Array, result: Record<string, string | nu
     const value = entry.slice(eqIdx + 1).trim()
     if (!value) continue
 
-    const field = VORBIS_MAP[key]
-    if (!field) continue
-
-    if (field === 'year') {
-      const y = parseInt(value, 10)
-      if (Number.isFinite(y) && y > 0) result[field] = y
+    const field = VORBIS_MAP[key] ?? `user:${key}`
+    if (field === 'year' || field === 'bpm' || field === 'track' || field === 'disc') {
+      const y = parseYear(value)
+      if (y !== null) pushEntry(entries, result, source, key, field, y)
     } else {
-      result[field] = value
+      pushEntry(entries, result, source, key, field, value)
     }
   }
 }
@@ -380,10 +678,26 @@ function readUint32LE(data: Uint8Array, offset: number): number {
 const MP4_TAG_MAP: Record<string, string> = {
   '\xa9nam': 'title',
   '\xa9ART': 'artist',
+  'aART': 'albumArtist',
   '\xa9alb': 'album',
   '\xa9gen': 'genre',
   '\xa9day': 'year',
+  '\xa9wrt': 'composer',
+  '\xa9lyr': 'lyricist',
+  '\xa9cmt': 'comment',
   'cprt': 'copyright',
+  '\xa9pub': 'publisher',
+  'tmpo': 'bpm',
+  'trkn': 'track',
+  'disk': 'disc',
+  'rtng': 'user:contentRating',
+  'cpil': 'user:compilation',
+  'soal': 'sortAlbum',
+  'soaa': 'sortAlbum',
+  'soar': 'sortArtist',
+  'sonm': 'sortTitle',
+  'desc': 'subtitle',
+  '\xa9too': 'encoder',
 }
 
 /**
@@ -396,9 +710,11 @@ const MP4_TAG_MAP: Record<string, string> = {
  * 仅读取前 16KB（主进程 readAudioHeader 上限），大封面/长标签可能截断，
  * 截断时 ilst 解析到边界即止，不影响已解析的标签。
  */
-function parseMp4Atom(data: Uint8Array): Record<string, string | number> {
-  const result: Record<string, string | number> = {}
-
+function parseMp4Atom(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
   // 顶层 atom 遍历：找 moov
   let offset = 0
   while (offset + 8 <= data.length) {
@@ -410,7 +726,7 @@ function parseMp4Atom(data: Uint8Array): Record<string, string | number> {
 
     if (atomTypeName === 'moov') {
       // 在 moov 内部找 udta → meta → ilst
-      parseMp4Ilst(data, offset + 8, Math.min(offset + atomSize, data.length), result)
+      parseMp4Ilst(data, offset + 8, Math.min(offset + atomSize, data.length), result, entries)
       break
     }
 
@@ -418,8 +734,6 @@ function parseMp4Atom(data: Uint8Array): Record<string, string | number> {
     offset += atomSize === 1 ? 8 : atomSize // size=1 表示 64 位（不支持）
     if (atomSize < 8) break
   }
-
-  return result
 }
 
 /**
@@ -434,6 +748,7 @@ function parseMp4Ilst(
   startOffset: number,
   endOffset: number,
   result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
 ): void {
   // 遍历 moov 内部 atom 找 udta
   let offset = startOffset
@@ -448,7 +763,7 @@ function parseMp4Ilst(
       // 在 udta 内部找 meta
       const udtaStart = offset + 8
       const udtaEnd = Math.min(offset + atomSize, endOffset)
-      parseMp4Meta(data, udtaStart, udtaEnd, result)
+      parseMp4Meta(data, udtaStart, udtaEnd, result, entries)
       break
     }
 
@@ -466,6 +781,7 @@ function parseMp4Meta(
   startOffset: number,
   endOffset: number,
   result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
 ): void {
   // 遍历找 meta atom
   let offset = startOffset
@@ -480,7 +796,7 @@ function parseMp4Meta(
       // meta 内部：version/flags(4, BE) + 子 atom 序列（找 ilst）
       const metaInnerStart = offset + 8 + 4 // 跳过 version/flags
       const metaInnerEnd = Math.min(offset + atomSize, endOffset)
-      parseMp4IlstInner(data, metaInnerStart, metaInnerEnd, result)
+      parseMp4IlstInner(data, metaInnerStart, metaInnerEnd, result, entries)
       break
     }
 
@@ -496,6 +812,7 @@ function parseMp4IlstInner(
   startOffset: number,
   endOffset: number,
   result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
 ): void {
   let offset = startOffset
   while (offset + 8 <= endOffset && offset + 8 <= data.length) {
@@ -509,7 +826,7 @@ function parseMp4IlstInner(
       // ilst 内部：子 atom 序列（每个标签）
       const ilstInnerStart = offset + 8
       const ilstInnerEnd = Math.min(offset + atomSize, endOffset)
-      parseMp4IlstTags(data, ilstInnerStart, ilstInnerEnd, result)
+      parseMp4IlstTags(data, ilstInnerStart, ilstInnerEnd, result, entries)
       break
     }
 
@@ -527,6 +844,7 @@ function parseMp4IlstTags(
   startOffset: number,
   endOffset: number,
   result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
 ): void {
   let offset = startOffset
   while (offset + 16 <= endOffset && offset + 16 <= data.length) {
@@ -536,7 +854,7 @@ function parseMp4IlstTags(
 
     if (atomSize === 0 || atomSize < 16) break
 
-    const field = MP4_TAG_MAP[atomTypeName]
+    const field = MP4_TAG_MAP[atomTypeName] ?? (entries ? `user:${atomTypeName}` : undefined)
     if (!field) {
       offset += atomSize
       continue
@@ -577,12 +895,11 @@ function parseMp4IlstTags(
 
     const value = decodeMp4String(valueBytes)
     if (value !== '') {
-      if (field === 'year') {
-        const yearMatch = value.match(/^(\d{4})/)
-        const y = yearMatch ? parseInt(yearMatch[1], 10) : parseInt(value, 10)
-        if (Number.isFinite(y) && y > 0) result[field] = y
+      if (field === 'year' || field === 'bpm' || field === 'track' || field === 'disc') {
+        const y = parseYear(value)
+        if (y !== null) pushEntry(entries, result, 'MP4', atomTypeName, field, y)
       } else {
-        result[field] = value
+        pushEntry(entries, result, 'MP4', atomTypeName, field, value)
       }
     }
 
@@ -617,16 +934,6 @@ function decodeMp4String(bytes: Uint8Array): string {
 // OGG Vorbis / Opus Comment 解析
 // ============================================================================
 
-/** OGG Vorbis/Opus Comment 键值映射：Vorbis Comment 键名 → Song 字段名 */
-const OGG_VORBIS_MAP: Record<string, string> = {
-  TITLE: 'title',
-  ARTIST: 'artist',
-  ALBUM: 'album',
-  GENRE: 'genre',
-  DATE: 'year',
-  COPYRIGHT: 'copyright',
-}
-
 /**
  * 解析 OGG Vorbis / Opus 文件的元数据。
  *
@@ -641,12 +948,14 @@ const OGG_VORBIS_MAP: Record<string, string> = {
  * Vorbis：魔数 "vorbis" 后 4 字节是 vendor_len(uint32 LE)，再后是 num_comments(uint32 LE)。
  * Opus："OpusTags" 后 4 字节是 vendor_len(uint32 LE)，再后是 num_comments(uint32 LE)。
  */
-function parseOggComment(data: Uint8Array): Record<string, string | number> {
-  const result: Record<string, string | number> = {}
-
+function parseOggComment(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
   // 检查 OggS 魔数
   if (data.length < 4 || data[0] !== 0x4f || data[1] !== 0x67 || data[2] !== 0x47 || data[3] !== 0x53) {
-    return result
+    return
   }
 
   // 扫描 Vorbis/Opus 评论头魔数
@@ -658,53 +967,16 @@ function parseOggComment(data: Uint8Array): Record<string, string | number> {
 
   let vendorLenOffset: number
   if (foundVorbis >= 0) {
-    // Vorbis："vorbis" 魔数后紧跟 vendor_len(uint32 LE)
     vendorLenOffset = foundVorbis + vorbisMagic.length
   } else if (foundOpus >= 0) {
-    // Opus："OpusTags" 魔数后紧跟 vendor_len(uint32 LE)
     vendorLenOffset = foundOpus + opusMagic.length
   } else {
-    return result
+    return
   }
 
-  if (vendorLenOffset + 4 > data.length) return result
-
-  const vendorLen = readUint32LE(data, vendorLenOffset)
-  const vendorEnd = vendorLenOffset + 4 + vendorLen
-  if (vendorEnd + 4 > data.length) return result
-
-  const numComments = readUint32LE(data, vendorEnd)
-  let offset = vendorEnd + 4
-
-  for (let i = 0; i < numComments; i++) {
-    if (offset + 4 > data.length) break
-    const entryLen = readUint32LE(data, offset)
-    offset += 4
-    if (offset + entryLen > data.length) break
-
-    const entryBytes = data.subarray(offset, offset + entryLen)
-    const entry = new TextDecoder('utf-8').decode(entryBytes)
-    offset += entryLen
-
-    const eqIdx = entry.indexOf('=')
-    if (eqIdx < 0) continue
-    const key = entry.slice(0, eqIdx).toUpperCase()
-    const value = entry.slice(eqIdx + 1).trim()
-    if (!value) continue
-
-    const field = OGG_VORBIS_MAP[key]
-    if (!field) continue
-
-    if (field === 'year') {
-      const yearMatch = value.match(/^(\d{4})/)
-      const y = yearMatch ? parseInt(yearMatch[1], 10) : parseInt(value, 10)
-      if (Number.isFinite(y) && y > 0) result[field] = y
-    } else {
-      result[field] = value
-    }
-  }
-
-  return result
+  if (vendorLenOffset + 4 > data.length) return
+  // 评论块从 vendor_len 起，与 FLAC Vorbis Comment 布局完全一致
+  parseVorbisComment(data.subarray(vendorLenOffset), result, entries, 'Vorbis')
 }
 
 /** 在字节流中查找魔数，返回首次匹配偏移，未找到返回 -1 */

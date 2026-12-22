@@ -68,9 +68,10 @@ export class StatsPlugin extends BasePlugin {
   }
 
   async onEnable(): Promise<void> {
-    if (this._app?.audioService) {
-      this._unsubscribes.push(this._app.audioService.onPlay(() => this._onSongPlay()))
-      this._unsubscribes.push(this._app.audioService.onEnded((endedSong) => this._onSongEnded(endedSong)))
+    if (this._app?.audio) {
+      const audio = this._app.audio
+      this._unsubscribes.push(audio.onPlay(() => this._onSongPlay()))
+      this._unsubscribes.push(audio.onEnded((endedSong) => this._onSongEnded(endedSong)))
     }
   }
 
@@ -87,7 +88,7 @@ export class StatsPlugin extends BasePlugin {
   }
 
   private _onSongPlay(): void {
-    const song = this._app?.audioService?.currentSong as Song | null
+    const song = this._app?.audio.getSnapshot().song ?? null
     if (!song) return
     this.stats.lastPlayed = { song: song.title, artist: song.artist, timestamp: Date.now() }
     this._save()
@@ -95,12 +96,12 @@ export class StatsPlugin extends BasePlugin {
 
   /**
    * 歌曲播放结束回调。
-   * @param endedSong 「刚结束」的歌曲（由 AudioService 携带参数传入）。
-   *   不使用 this._app.audioService.currentSong：store.onEnded 分发后会同步切到下一首，
-   *   再读 currentSong 会拿到下一首导致统计错位（S1）。
+   * @param endedSong 「刚结束」的歌曲（由 AudioBridge 携带冻结副本传入）。
+   *   不使用 getSnapshot().song：onEnded 分发后 store 会同步切到下一首，
+   *   再读快照会拿到下一首导致统计错位（S1）。
    */
-  private _onSongEnded(endedSong: Song): void {
-    const song = endedSong
+  private _onSongEnded(endedSong: Readonly<Song> | Song): void {
+    const song = endedSong as Song
     if (!song) return
 
     // M7：duration=0 表示 probe 未完成，跳过 totalPlays/totalTime 累加，

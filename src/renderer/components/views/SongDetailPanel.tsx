@@ -1,11 +1,15 @@
 /**
  * SongDetailPanel - 歌曲元数据编辑面板
  *
+ * 入口收敛在「歌曲详情」视图内；原流派自动分析已升级为全量标签分析，
+ * 支持回填识别出的元数据字段，全部标签明细在歌曲详情页展示。
+ *
  * 功能：
  * - 封面图片上传/预览/更换（JPG/PNG）
  * - 元数据编辑（标题、艺术家、专辑、年份、流派）
+ * - 全量文件标签自动分析 + 一键回填可识别字段
  * - 表单验证 + 保存反馈
- * - 键盘快捷键（Enter 保存，Escape 取消）
+ * - 键盘快捷键（Ctrl+Enter 保存，Escape 取消）
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react'
@@ -14,7 +18,7 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import { Icon, type IconName } from '@/components/Icon'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { resolveCoverUrl } from '@/utils/coverUrl'
-import { parseAudioHeader } from '@/parsers/Id3Parser'
+import { analyzeSongAudio, type SongAudioAnalysis } from '@/utils/audioAnalysis'
 import { PluginManager } from '@/plugins/PluginManager'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 
@@ -451,37 +455,51 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
   const [album, setAlbum] = useState(song.album)
   const [year, setYear] = useState<number | undefined>(song.year)
   const [genre, setGenre] = useState<string | undefined>(song.genre)
-  // T22：流派自动分析（读取文件头 ID3 TCON / FLAC GENRE 标签回填）
+  // 全量标签自动分析（原「流派自动分析」升级）：读取头 2MB + 尾 128KB 全部标签
   const [genreAnalyzing, setGenreAnalyzing] = useState(false)
   const [genreMsg, setGenreMsg] = useState<string | null>(null)
+  const [analysis, setAnalysis] = useState<SongAudioAnalysis | null>(null)
   const handleAnalyzeGenre = useCallback(async () => {
     setGenreAnalyzing(true)
     setGenreMsg(null)
     try {
-      // 与 MusicLibrary.enrichSong 同口径：读前 16KB 头部解析标签
-      const header = await window.electronAPI?.readAudioHeader(song.path, 16384)
-      if (!header) {
-        setGenreMsg('无法读取文件头（文件不可读或格式不支持）')
+      const result = await analyzeSongAudio(song)
+      setAnalysis(result)
+      if (result.error) {
+        setGenreMsg(result.error)
         return
       }
-      const meta = parseAudioHeader(new Uint8Array(header), song.path)
-      const g = typeof meta.genre === 'string' ? meta.genre.trim() : ''
-      if (g) {
-        setGenre(g)
-        setGenreMsg(`已从标签读取：${g}`)
-      } else {
-        setGenreMsg('标签中未找到流派（TCON/GENRE）')
-      }
+      const g = typeof result.fields.genre === 'string' ? result.fields.genre.trim() : ''
+      if (g) setGenre(g)
+      setGenreMsg(
+        result.tags.length > 0
+          ? `已分析 ${result.tags.length} 项标签${g ? `（流派：${g}）` : ''}`
+          : '文件中未发现可用标签（详情可看技术信息）',
+      )
     } catch {
-      setGenreMsg('流派分析失败')
+      setGenreMsg('文件标签分析失败')
     } finally {
       setGenreAnalyzing(false)
     }
-  }, [song.path])
+  }, [song])
+
+  /** 把分析出的可识别字段回填到编辑表单（不自动保存，用户确认后点保存） */
+  const handleApplyAnalysis = () => {
+    if (!analysis) return
+    const f = analysis.fields
+    if (typeof f.title === 'string' && f.title.trim()) setTitle(f.title.trim())
+    if (typeof f.artist === 'string' && f.artist.trim()) setArtist(f.artist.trim())
+    if (typeof f.album === 'string' && f.album.trim()) setAlbum(f.album.trim())
+    if (typeof f.year === 'number') setYear(f.year)
+    if (typeof f.genre === 'string' && f.genre.trim()) setGenre(f.genre.trim())
+    if (typeof f.copyright === 'string' && f.copyright.trim()) setCopyright(f.copyright.trim())
+    setGenreMsg('已回填识别出的字段，确认后点击保存')
+  }
   const [cover, setCover] = useState<string | undefined>(song.cover)
   // 发行信息（多平台 + 链接 + 发行公司）
   const [releaseDate, setReleaseDate] = useState<number | undefined>(song.releaseDate)
   const [releaseCompany, setReleaseCompany] = useState<string | undefined>(song.releaseCompany)
+  const [copyright, setCopyright] = useState<string | undefined>(song.copyright)
   const [platforms, setPlatforms] = useState<ReleasePlatform[]>(
     (song.releasePlatforms ?? []).map((p) => ({ ...p })),
   )
@@ -516,6 +534,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         cover: cover ?? undefined,
         releaseDate: releaseDate ?? undefined,
         releaseCompany: releaseCompany?.trim() || undefined,
+        copyright: copyright?.trim() || undefined,
         releasePlatforms: platforms
           .filter((p) => p.name.trim())
           .map((p) => ({ name: p.name.trim(), url: p.url?.trim() ? p.url.trim() : undefined })),
@@ -575,9 +594,9 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         style={{
           position: 'fixed',
           inset: 0,
-          background: 'var(--scrim)',
-          backdropFilter: 'blur(4px)',
-          WebkitBackdropFilter: 'blur(4px)',
+          background: 'var(--modal-scrim)',
+          backdropFilter: 'blur(8px)',
+          WebkitBackdropFilter: 'blur(8px)',
           zIndex: 200,
           animation: 'fadeOverlay 0.18s ease',
         }}
@@ -595,7 +614,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
           // 540px 让封面 + 字段两列更舒展（旧 480px 把字段列挤到 ~244px，平台双输入行/年份流派双列触发内部横向滚动）
           width: 'min(540px, 94vw)',
           maxHeight: '85vh',
-          background: 'var(--glass-panel)',
+          background: 'var(--modal-surface)',
           backdropFilter: 'blur(var(--blur-lg))',
           WebkitBackdropFilter: 'blur(var(--blur-lg))',
           border: '1px solid var(--border-glass)',
@@ -619,7 +638,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
             flexShrink: 0,
           }}
         >
-          <span style={{ fontSize: 'var(--fs-body)', fontWeight: 600, color: 'var(--text-primary)' }}>歌曲详情</span>
+          <span style={{ fontSize: 'var(--fs-body)', fontWeight: 600, color: 'var(--text-primary)' }}>编辑歌曲信息</span>
           <button
             onClick={onClose}
             title="关闭"
@@ -662,13 +681,13 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
               </div>
               <div style={{ flex: '1 1 160px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <Field label="流派" value={genre} onChange={setGenre} error={errors.genre} maxLength={MAX_FIELD_LEN.genre} placeholder="如：流行" />
-                {/* T22：自动分析流派（读 ID3 TCON / FLAC GENRE 标签回填） */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {/* 全量文件标签自动分析（原流派分析升级）：头 2MB + 尾 128KB */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <button
                     onClick={() => void handleAnalyzeGenre()}
                     disabled={genreAnalyzing}
-                    aria-label="自动分析流派"
-                    title="从文件标签读取流派（ID3 TCON / FLAC GENRE）"
+                    aria-label="自动分析全部歌曲数据"
+                    title="分析文件内全部标签（ID3v2 / ID3v1 / Vorbis / MP4 / APEv2）"
                     style={{
                       display: 'inline-flex', alignItems: 'center', gap: 4,
                       padding: '3px 10px', borderRadius: 6,
@@ -683,8 +702,14 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                     onMouseLeave={(e) => { if (!genreAnalyzing) { e.currentTarget.style.color = 'var(--text-secondary)'; e.currentTarget.style.background = 'var(--glass-subtle)' } }}
                   >
                     <Icon name={genreAnalyzing ? 'Loader' : 'Wand2'} size="xs" />
-                    {genreAnalyzing ? '分析中…' : '自动分析'}
+                    {genreAnalyzing ? '分析中…' : '自动分析全部数据'}
                   </button>
+                  {analysis && analysis.tags.length > 0 && (
+                    <button onClick={handleApplyAnalysis} style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)', padding: '3px 8px' }}
+                      title="将文件标签中的标题/艺术家/专辑/年份/流派/版权回填到表单">
+                      回填字段
+                    </button>
+                  )}
                   {genreMsg && (
                     <span style={{
                       fontSize: 'var(--fs-xs)',
@@ -695,6 +720,15 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                     </span>
                   )}
                 </div>
+                {analysis && analysis.tags.length > 0 && (
+                  <div style={{
+                    padding: '7px 9px', borderRadius: 8, background: 'var(--glass-subtle)',
+                    border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+                    lineHeight: 1.6,
+                  }}>
+                    标签来源：{Array.from(new Set(analysis.tags.map((t) => t.source))).join(' + ')} · 共 {analysis.tags.length} 项（完整明细见「歌曲详情」）
+                  </div>
+                )}
               </div>
             </div>
 
@@ -717,6 +751,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                   <Field label="发行公司" value={releaseCompany ?? ''} onChange={(v) => setReleaseCompany(v || undefined)} placeholder="如：环球唱片" />
                 </div>
               </div>
+              <Field label="版权来源" value={copyright ?? ''} onChange={(v) => setCopyright(v || undefined)} placeholder="如：© 2024 Universal Music" />
 
               {/* 发行平台（多平台，名称 + 链接，点击链接经 openExternal 跳转） */}
               <div>

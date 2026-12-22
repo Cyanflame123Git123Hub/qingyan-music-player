@@ -16,13 +16,25 @@ const enableInspect =
   inspectEnv === '1' ? true
   : inspectEnv === '0' ? false
   : true // 默认保留，确保 dev / E2E 不受影响
+// 安装前品牌通道：build-electron.cjs 将 --app-name 经 QY_APP_NAME 传入，
+// 注入运行时默认名，使窗口标题/托盘提示/页面标题栏与构建期 productName 一致。
+// 注意：不通过 extraMetadata 改写 package.json productName，以免 app.getName()
+// 变化导致 userData 路径迁移（老用户曲库/设置丢失）。
+const buildAppName = (process.env.QY_APP_NAME || '').trim() || '青焰音乐日记'
 const versionDefines = {
   __APP_VERSION__: JSON.stringify(pkgVersion),
   __QY_ENABLE_INSPECT__: JSON.stringify(enableInspect),
+  __BUILD_APP_NAME__: JSON.stringify(buildAppName),
 }
 
 export default defineConfig({
   plugins: [
+    // 安装前 --app-name 同步到入口 HTML <title>，避免首帧文档标题仍是默认名
+    {
+      name: 'build-brand-html-title',
+      transformIndexHtml: (html) =>
+        html.replace(/<title>[\s\S]*?<\/title>/, `<title>${buildAppName.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</title>`),
+    },
     react(),
     electron([
       {

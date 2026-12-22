@@ -107,6 +107,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('fs:stat-files', paths),
   readAudioHeader: (filePath: string, bytes?: number) =>
     ipcRenderer.invoke('fs:read-audio-header', filePath, bytes),
+  /** 歌曲详情全量标签分析：读取头部 2MB + 尾部 128KB + 文件 stat */
+  readAudioTagRegions: (filePath: string) =>
+    ipcRenderer.invoke('fs:read-audio-tag-regions', filePath),
   /** 读取音频文件全部字节（ArrayBuffer，供渲染侧构造 Blob objectURL 同源播放，修复 Web Audio tainted） */
   readAudioFile: (filePath: string) =>
     ipcRenderer.invoke('fs:read-audio-file', filePath),
@@ -259,8 +262,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // ===== 品牌自定义（安装后）=====
   getBranding: () => ipcRenderer.invoke('branding:get'),
-  setBranding: (patch: { appName?: string | null; iconPath?: string | null }) =>
-    ipcRenderer.invoke('branding:set', patch),
+  setBranding: (patch: {
+    appName?: string | null
+    iconPath?: string | null
+    iconDataUrl?: string | null
+    presetId?: string | null
+  }) => ipcRenderer.invoke('branding:set', patch),
   resetBranding: () => ipcRenderer.invoke('branding:reset'),
 
   /**
@@ -308,9 +315,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('lyric:write', filePath, text) as Promise<boolean>,
 
   // ===== 歌词金句分享卡片导出（T25）=====
-  /** 保存渲染层生成的 PNG 卡片（dataURL）到用户选定路径；取消/失败返回 null */
-  saveLyricCard: (pngDataUrl: string) =>
-    ipcRenderer.invoke('card:save', pngDataUrl) as Promise<string | null>,
+  /** 保存渲染层生成的 PNG/GIF/WebM 卡片（dataURL）到用户选定路径；取消/失败返回 null */
+  saveLyricCard: (dataUrl: string, meta?: { label?: string }) =>
+    ipcRenderer.invoke('card:save', dataUrl, meta) as Promise<string | null>,
 })
 
 // ============================================================================

@@ -48,11 +48,11 @@ export class SpectrumBackgroundPlugin extends BasePlugin {
   }
 
   async onEnable(): Promise<void> {
-    const svc = this._app?.audioService
-    if (!svc) return
+    const audio = this._app?.audio
+    if (!audio) return
     // 多订阅者安全：记录退订函数，onDisable 时逐个解除（与 StatsPlugin 同范式）
-    this._unsubscribes.push(svc.onPlay(() => this.emit(SystemEvent.AUDIO_PLAY)))
-    this._unsubscribes.push(svc.onPause(() => this.emit(SystemEvent.AUDIO_PAUSE)))
+    this._unsubscribes.push(audio.onPlay(() => this.emit(SystemEvent.AUDIO_PLAY)))
+    this._unsubscribes.push(audio.onPause(() => this.emit(SystemEvent.AUDIO_PAUSE)))
   }
 
   async onDisable(): Promise<void> {
@@ -96,7 +96,7 @@ export class SpectrumBackgroundPlugin extends BasePlugin {
 
   /** 背景是否激活：有音频在播放即驱动背景律动（开关由 settings.spectrumBackgroundEnabled 独立控制） */
   isBackgroundActive(): boolean {
-    return !!this._app?.audioService?.isPlaying
+    return !!this._app?.audio.getSnapshot().isPlaying
   }
 
   /** 背景模式：委托 uiStore.spectrumMode（单一真源），供调用方通过插件统一入口读取 */

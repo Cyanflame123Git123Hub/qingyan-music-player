@@ -38,9 +38,9 @@ export interface ModalProps {
   closeOnScrimClick?: boolean
 }
 
-/** 面板默认样式：玻璃质感，居中，宽度自适应（调用方按需覆盖） */
+/** 面板默认样式：不透明模态表面（防底层文字穿透），居中，宽度自适应 */
 const PANEL_BASE: CSSProperties = {
-  background: 'var(--glass-panel)',
+  background: 'var(--modal-surface)',
   backdropFilter: 'blur(var(--blur-lg))',
   WebkitBackdropFilter: 'blur(var(--blur-lg))',
   border: '1px solid var(--border-glass)',
@@ -84,7 +84,7 @@ export function Modal({
           style={{
             position: 'absolute',
             inset: 0,
-            background: 'var(--scrim)',
+            background: 'var(--modal-scrim)',
             ...scrimStyle,
           }}
         />

@@ -22,6 +22,10 @@ import { lyricCandidatesFor } from '@/utils/inferLyricPath'
 import { matchSongQuery } from '@/utils/libraryFilter'
 import { formatDuration, err } from '@/utils/helpers'
 import { invalidateLyricText, loadLyricText } from '@/services/LyricCache'
+import { LyricSyncEngine } from '@/services/LyricSyncEngine'
+import { analyzeQuoteLines } from '@/utils/lyricQuoteAnalysis'
+import { LyricCardModal } from '@/components/views/LyricCardModal'
+import type { LyricLine } from '@/parsers/LyricParser'
 import { Icon } from '@/components/Icon'
 
 /** 歌词状态：探测后每首歌归属其一 */
@@ -57,6 +61,8 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
   const [foundPathMap, setFoundPathMap] = useState<Map<string, string>>(new Map())
   // 正在编辑歌词的歌曲（含探测命中的歌词路径，供编辑器定位实际文件）
   const [editingSong, setEditingSong] = useState<{ song: Song; foundPath: string | null } | null>(null)
+  /** 歌词库行内「金句卡片」入口：加载该歌歌词后打开卡片生成器 */
+  const [cardTarget, setCardTarget] = useState<{ song: Song; lines: LyricLine[] } | null>(null)
 
   // T24：批量探测全部歌曲的歌词候选（.lrc/.txt 多格式、多变体）存在性。
   // 任一候选存在 → has，并记录首个命中路径；全部缺失 → missing。
@@ -150,6 +156,28 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
     }
   }
 
+  /** 歌词库直达金句卡片：按有效歌词路径加载并解析，无有效金句时给出提示 */
+  const handleOpenCard = async (song: Song) => {
+    const path = effectiveLyricPath(song, foundPathMap.get(song.id))
+    if (!path || statusMap.get(song.id) !== 'has') {
+      useUIStore.getState().pushAudioError?.(`《${song.title}》暂无可用歌词，无法生成金句卡片`)
+      return
+    }
+    try {
+      const text = await loadLyricText(path)
+      const engine = new LyricSyncEngine()
+      if (text) engine.loadFromLRC(text)
+      const lines = engine.getLines()
+      if (analyzeQuoteLines(lines, 4).indexes.length === 0) {
+        useUIStore.getState().pushAudioError?.(`《${song.title}》未分析出可用金句`)
+        return
+      }
+      setCardTarget({ song, lines })
+    } catch (e) {
+      err('[LyricsLibrary] open card failed:', e)
+    }
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* 工具栏：搜索 + 筛选 + 计数 */}
@@ -210,7 +238,7 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
               <tr style={{ position: 'sticky', top: 0, background: 'var(--glass-panel)' }}>
                 <Th>歌曲</Th>
                 <Th>歌词</Th>
-                <Th style={{ width: 180, textAlign: 'right' }}>操作</Th>
+                <Th style={{ width: 250, textAlign: 'right' }}>操作</Th>
               </tr>
             </thead>
             <tbody>
@@ -246,6 +274,14 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
                       >
                         <Icon name="Pencil" size="xs" /> 编辑
                       </button>
+                      <button
+                        onClick={() => void handleOpenCard(song)}
+                        disabled={status !== 'has'}
+                        style={{ ...rowBtn, opacity: status === 'has' ? 1 : 0.45 }}
+                        title={status === 'has' ? '用此歌歌词生成金句卡片（支持尺寸与动图卡）' : '先关联歌词后即可生成金句卡片'}
+                      >
+                        <Icon name="Share2" size="xs" /> 金句卡片
+                      </button>
                     </td>
                   </tr>
                 )
@@ -262,6 +298,15 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
           foundPath={editingSong.foundPath}
           onClose={() => setEditingSong(null)}
           onSaved={(ok) => { if (ok) setEditingSong(null) }}
+        />
+      )}
+
+      {/* 歌词库直达金句卡片（与播放页生成的卡片共用同一模态与记录库） */}
+      {cardTarget && (
+        <LyricCardModal
+          song={cardTarget.song}
+          lines={cardTarget.lines}
+          onClose={() => setCardTarget(null)}
         />
       )}
     </div>
@@ -397,7 +442,7 @@ function LyricEditor({ song, foundPath, onClose, onSaved }: LyricEditorProps) {
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'var(--scrim)',
+        background: 'var(--modal-scrim)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -411,8 +456,8 @@ function LyricEditor({ song, foundPath, onClose, onSaved }: LyricEditorProps) {
         style={{
           width: 'min(720px, 94vw)',
           height: 'min(560px, 82vh)',
-          background: 'var(--glass-panel)',
-          border: '1px solid var(--border)',
+          background: 'var(--modal-surface)',
+          border: '1px solid var(--border-glass)',
           borderRadius: 14,
           display: 'flex',
           flexDirection: 'column',

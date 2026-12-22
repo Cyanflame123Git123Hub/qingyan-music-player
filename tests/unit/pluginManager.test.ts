@@ -83,6 +83,39 @@ describe('PluginManager', () => {
     expect(result.ok).toBe(false)
   })
 
+  // ============ B2（P1）：循环依赖加载前拒绝，不挂起 ============
+
+  it('load() rejects a circular dependency instead of deadlocking (B2)', async () => {
+    // 两个插件互相依赖：a→b→a。旧版 _resolveDependencyOrder 只 visited 不检环，
+    // 递归 load 会相互 await 挂起；接入 manifest.resolveDependencies 后应记错误态并拒绝。
+    const makeDep = (id: string, depId: string) =>
+      new (class extends BasePlugin {
+        constructor() {
+          super({
+            id, name: id, version: '1.0.0', description: 'dep-test', author: 'test',
+            dependencies: { [depId]: '*' },
+          })
+        }
+        async onLoad() {}
+        async onEnable() {}
+      })()
+    const a = makeDep('cyc-a', 'cyc-b')
+    const b = makeDep('cyc-b', 'cyc-a')
+    pm.register(a)
+    pm.register(b)
+
+    // 设短超时保护：若回归为死锁，此等待会先于 Promise 结算超时报错
+    const result = await Promise.race([
+      pm.load('cyc-a'),
+      new Promise<{ ok: boolean; error?: string }>((resolve) =>
+        setTimeout(() => resolve({ ok: false, error: 'DEADLOCK_TIMEOUT' }), 2000)),
+    ])
+    expect(result.error, `load 不应死锁，应拒绝: ${JSON.stringify(result)}`).not.toContain('DEADLOCK_TIMEOUT')
+    // 循环依赖被记为错误态而非挂起：load 返回 ok:false 且错误信息为循环依赖
+    expect(result.ok).toBe(false)
+    expect(result.error ?? '').toMatch(/circular/i)
+  })
+
   it('should provide health report', () => {
     pm.register(new MockPlugin('healthy'))
     const health = pm.getHealth()

@@ -156,7 +156,7 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
           width: 'min(440px, 92vw)',
           maxHeight: '80vh',
           overflowY: 'auto',
-          background: 'var(--glass-panel)',
+          background: 'var(--modal-surface)',
           backdropFilter: 'blur(var(--blur-md))',
           border: '1px solid var(--border-glass)',
           borderRadius: 14,

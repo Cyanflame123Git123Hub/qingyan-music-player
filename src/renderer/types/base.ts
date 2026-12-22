@@ -142,6 +142,10 @@ export interface LyricCardRecord {
   random: boolean
   /** 卡片背景可视化效果（FxMode）；缺省 = 纯渐变背景 */
   fxMode?: string
+  /** 卡片比例（1:1 / 9:16 / 3:4 / 4:3 / 16:9；缺省 = 1:1） */
+  size?: string
+  /** 是否为动图卡记录 */
+  animated?: boolean
   /** 生成时的强调色（十六进制） */
   accent: string
   /** 生成时解析后的主题（dark / light），保证重绘与生成时一致 */
@@ -221,6 +225,8 @@ export interface DiarySongRef {
   artist: string
   album: string
   duration: number
+  /** 封面路径（嵌入日记时从曲库快照，供卡片展示） */
+  cover?: string
   /** 当日该歌曲播放次数（旧数据无此字段，按 1 兜底） */
   playCount?: number
   /** 该歌曲当日最后一次播放时间戳（旧数据无此字段，回退日记录的 lastPlayedAt） */
@@ -241,15 +247,23 @@ export interface DailyDiaryEntry {
   lastPlayedAt: number
 }
 
-/** 手动发布的日记灵感 */
+/** 手动创建/编辑的听歌日记（含旧版纯文字灵感帖） */
 export interface DiaryPost {
   id: string
   /** 本地日期键 YYYY-MM-DD */
   date: string
+  /** 日记标题（旧灵感帖无标题，展示时回落为「灵感」） */
+  title?: string
   content: string
   /** 可选心情标签 */
   mood?: string
+  /** 插入的图片（压缩后的 image/jpeg dataURL） */
+  images?: string[]
+  /** 从曲库搜索并嵌入的歌曲快照（按 path 去重） */
+  songs?: DiarySongRef[]
   createdAt: number
+  /** 最近一次编辑时间（仅编辑后写入） */
+  updatedAt?: number
 }
 
 // ============================================================================

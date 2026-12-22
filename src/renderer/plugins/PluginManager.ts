@@ -12,7 +12,7 @@
 import { Logger } from '@/utils/logger'
 import { PluginStatus, SystemEvent, type PluginManifest } from './interfaces'
 import { BasePlugin } from './PluginBase'
-import { validateManifest } from './manifest'
+import { validateManifest, resolveDependencies, checkCompatibility } from './manifest'
 
 const logger = Logger.get('PluginManager')
 
@@ -108,8 +108,17 @@ export class PluginManager {
       return { ok: true }
     }
 
-    // 确保依赖已加载
-    const deps = await this._resolveDependencyOrder(pluginId)
+    // B2（P1）：加载前版本/依赖兼容性门禁（缺依赖 / 版本不符 → 记错误态并拒绝，不静默）
+    this._checkCompatibility()
+
+    // 确保依赖已加载（B2：_resolveDependencyOrder 带检环 + 缺失校验，循环依赖会记错误态并拒绝，
+    // 而非旧版递归 await 相互挂起）
+    let deps: string[]
+    try {
+      deps = await this._resolveDependencyOrder(pluginId)
+    } catch (e) {
+      return { ok: false, error: (e as Error).message }
+    }
     for (const depId of deps) {
       if (depId !== pluginId) {
         await this.load(depId)
@@ -347,47 +356,62 @@ export class PluginManager {
   }
 
   private async _resolveDependencyOrder(pluginId: string): Promise<string[]> {
-    const record = this.plugins.get(pluginId)
-    if (!record?.manifest.dependencies) return [pluginId]
-
-    const order: string[] = []
-    const visited = new Set<string>()
-
-    const visit = (id: string) => {
-      if (visited.has(id)) return
-      visited.add(id)
-      const rec = this.plugins.get(id)
-      if (rec?.manifest.dependencies) {
-        for (const depId of Object.keys(rec.manifest.dependencies)) {
-          if (this.plugins.has(depId)) visit(depId)
-        }
+    // B2（P1）：复用 manifest.resolveDependencies（带 visiting 检环 + 依赖缺失校验），
+    // 取代旧版只 visited 的遍历（循环依赖会静默返回不完整顺序）。构建 manifest 映射：
+    const pluginMap = new Map<string, PluginManifest>()
+    for (const [id, rec] of this.plugins) pluginMap.set(id, rec.manifest)
+    const res = resolveDependencies(pluginMap, pluginId)
+    if (!res.ok) {
+      // 循环依赖 / 缺失依赖：记录错误态并拒绝加载，而非相互挂起（旧递归 await 会死锁）
+      const record = this.plugins.get(pluginId)
+      if (record) {
+        record.error = res.error ?? 'dependency resolution failed'
+        record.status = PluginStatus.ERROR
       }
-      order.push(id)
+      logger.error(`[PluginManager] ${pluginId} 依赖解析失败: ${res.error}`)
+      throw new Error(res.error ?? `dependency resolution failed for ${pluginId}`)
     }
-
-    visit(pluginId)
-    return order
+    return res.order
   }
 
   private async _getTopologicalOrder(): Promise<string[]> {
-    const allIds = Array.from(this.plugins.keys())
+    // B2（P1）：全量拓扑排序。逐个插件走 resolveDependencies（检环 + 缺失校验），
+    // 汇总去重；任一插件存在循环/缺失依赖即记错误态并抛出，避免 load 递归挂起。
+    const pluginMap = new Map<string, PluginManifest>()
+    for (const [id, rec] of this.plugins) pluginMap.set(id, rec.manifest)
     const order: string[] = []
-    const visited = new Set<string>()
+    const seen = new Set<string>()
+    for (const id of this.plugins.keys()) {
+      const res = resolveDependencies(pluginMap, id)
+      if (!res.ok) {
+        const record = this.plugins.get(id)
+        if (record) {
+          record.error = res.error ?? 'dependency resolution failed'
+          record.status = PluginStatus.ERROR
+        }
+        logger.error(`[PluginManager] ${id} 依赖解析失败: ${res.error}`)
+        throw new Error(res.error ?? `dependency resolution failed for ${id}`)
+      }
+      for (const depId of res.order) if (!seen.has(depId)) { seen.add(depId); order.push(depId) }
+    }
+    return order
+  }
 
-    const visit = (id: string) => {
-      if (visited.has(id)) return
-      visited.add(id)
-      const record = this.plugins.get(id)
-      if (record?.manifest.dependencies) {
-        for (const depId of Object.keys(record.manifest.dependencies)) {
-          if (this.plugins.has(depId)) visit(depId)
+  /** B2：加载前版本兼容性门禁（缺依赖 / 版本不符 → 拒绝，不静默） */
+  private _checkCompatibility(): void {
+    const pluginMap = new Map<string, PluginManifest>()
+    for (const [id, rec] of this.plugins) pluginMap.set(id, rec.manifest)
+    const res = checkCompatibility(pluginMap)
+    if (!res.ok) {
+      for (const { pluginId, issue } of res.issues) {
+        const record = this.plugins.get(pluginId)
+        if (record) {
+          record.error = issue
+          record.status = PluginStatus.ERROR
+          logger.error(`[PluginManager] ${pluginId} 兼容性校验失败: ${issue}`)
         }
       }
-      order.push(id)
     }
-
-    for (const id of allIds) visit(id)
-    return order
   }
 
   private _saveState(): void {

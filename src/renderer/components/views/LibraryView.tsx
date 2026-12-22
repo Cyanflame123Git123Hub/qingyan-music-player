@@ -15,6 +15,7 @@ import { ROW_HEIGHT, OVERSCAN, computeVirtualWindow } from '@/utils/virtualScrol
 // 保留导出：兼容既有测试与外部引用
 export { ROW_HEIGHT, OVERSCAN, computeVirtualWindow }
 import type { Song } from '@/types'
+import { SongDetailView } from './SongDetailView'
 import { SongDetailPanel } from './SongDetailPanel'
 import { LibrarySettingsPanel } from './LibrarySettingsPanel'
 import { Icon } from '@/components/Icon'
@@ -56,6 +57,7 @@ export function LibraryView() {
     : () => void useAudioStore.getState().play()
   // 行引用映射：songId → DOM 节点（用于定位滚动）
   const rowRefs = useRef(new Map<string, HTMLElement | null>())
+  const [detailSong, setDetailSong] = useState<Song | null>(null)
   const [editingSong, setEditingSong] = useState<Song | null>(null)
   // T16：音乐库专属设置面板开关（重扫/清理失效/去重/重探时长/重置筛选）
   const [showSettings, setShowSettings] = useState(false)
@@ -93,8 +95,20 @@ export function LibraryView() {
   // 全量重载会先置 isLoading=true 使整表卸载为「加载中...」占位再回来 → 抖动根因。
   const closeEditor = () => { setEditingSong(null) }
 
+  // 详情视图 → 编辑面板：先关详情再打开编辑，避免两层模态叠放造成文字重影
+  const openEditorFromDetail = (song: Song) => {
+    setDetailSong(null)
+    setEditingSong(song)
+  }
+
+  // 详情视图播放：以当前筛选列表为队列上下文，保证「下一首」顺序一致
+  const playSongFromDetail = (song: Song) => {
+    const idx = visibleList.findIndex((s) => s.path === song.path)
+    playFromLibrary(idx >= 0 ? visibleList : [song], idx >= 0 ? idx : 0)
+  }
+
   // 重扫后重载（全量重扫需要数据一致性校准，可容忍短暂占位）
-  const rescanAndRefresh = () => { setEditingSong(null); void loadLibrary() }
+  const rescanAndRefresh = () => { setDetailSong(null); setEditingSong(null); void loadLibrary() }
 
   const songList = useMemo(
     () => Array.from(songs.values()).sort(compareSongsByTitle),
@@ -675,9 +689,9 @@ export function LibraryView() {
                   </td>
                   <td style={{ ...tdStyle, textAlign: 'center', width: 100 }}>
                     <button
-                      onClick={() => setEditingSong(song)}
-                      title="编辑元数据"
-                      aria-label="编辑元数据"
+                      onClick={() => setDetailSong(song)}
+                      title="查看歌曲详情"
+                      aria-label="查看歌曲详情"
                       style={{
                         background: 'none',
                         border: '1px solid var(--border-subtle)',
@@ -701,7 +715,7 @@ export function LibraryView() {
                         el.style.borderColor = 'var(--border-subtle)'
                       }}
                     >
-                      编辑
+                      详情
                     </button>
                   </td>
                 </tr>
@@ -718,6 +732,14 @@ export function LibraryView() {
       </div>
       </div>
 
+      {detailSong && (
+        <SongDetailView
+          song={detailSong}
+          onClose={() => setDetailSong(null)}
+          onEdit={openEditorFromDetail}
+          onPlay={playSongFromDetail}
+        />
+      )}
       {editingSong && <SongDetailPanel song={editingSong} onClose={closeEditor} />}
       {showSettings && <LibrarySettingsPanel onClose={() => setShowSettings(false)} />}
     </>

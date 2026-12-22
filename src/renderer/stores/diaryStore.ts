@@ -4,16 +4,19 @@
  * 两类数据：
  * 1. dailyRecords：每日自动听歌记录（按本地日期聚合，由 useDiaryAutoLog 在
  *    歌曲播放结束时累积写入，纯自动、用户无感）。
- * 2. posts：手动发布的日记灵感（文字 + 可选心情标签），用户主动创作。
+ * 2. posts：手动创建/编辑的听歌日记（标题 + 听歌感想 + 可选心情/图片/曲库嵌入歌曲），
+ *    兼容旧版纯文字灵感帖。
  *
  * 持久化：zustand persist（localStorage），重启保留。dailyRecords 按日期键
- * 去重聚合，长期累积的日期上限做裁剪（保留最近 90 天），避免无限膨胀。
+ * 去重聚合，长期累积的日期上限做裁剪（保留最近 90 天），避免无限膨胀；
+ * posts 永不被日期裁剪，用户创作内容长期保留。
  */
 
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { CalendarEvent, DailyDiaryEntry, DiaryPost, DiarySongRef } from '@/types'
 import { generateId } from '@/utils/helpers'
+import { validateDiaryEntry, type DiaryEntryInput } from '@/utils/diaryEntry'
 
 /** 每日记录保留天数上限（超出裁剪最旧，控制 localStorage 体积） */
 const DAILY_RETENTION_DAYS = 90
@@ -47,12 +50,40 @@ interface DiaryStore {
   recordPlayEnd: (song: DiarySongRef, listenSeconds: number) => void
   /** 仅累加当日真实收听秒数（由 1s 计时器驱动；不触碰 playCount / songs / 日历） */
   addListenSeconds: (seconds: number) => void
-  /** 手动发布一条日记灵感（同时自动记录一条日记发布事件到日历） */
+  /** 手动发布一条日记灵感（兼容旧调用，仅文字 + 心情；同时写日历事件） */
   publishPost: (content: string, mood?: string) => void
-  /** 删除一条日记灵感 */
+  /** 创建一条完整听歌日记（校验不通过返回 null；写入日历事件） */
+  saveDiaryEntry: (input: DiaryEntryInput) => DiaryPost | null
+  /** 编辑已有听歌日记（校验不通过或 id 不存在返回 null；刷新 updatedAt 与日历事件） */
+  updateDiaryPost: (id: string, input: DiaryEntryInput) => DiaryPost | null
+  /** 删除一条日记灵感/记录 */
   deletePost: (id: string) => void
   /** 记录一条音乐日历事件（设置修改 / 其他手动事件；听歌与发布由对应 action 内部自动写入） */
   recordCalendarEvent: (kind: CalendarEvent['kind'], label: string) => void
+}
+
+/** 归一化日记输入：首尾去空格、图片与歌曲按值去重 */
+function normalizeDiaryInput(input: DiaryEntryInput): DiaryEntryInput {
+  const songs = input.songs ?? []
+  const uniqueSongs: DiarySongRef[] = []
+  const seen = new Set<string>()
+  for (const s of songs) {
+    if (!s.path || seen.has(s.path)) continue
+    seen.add(s.path)
+    uniqueSongs.push(s)
+  }
+  return {
+    title: (input.title ?? '').trim(),
+    content: (input.content ?? '').trim(),
+    mood: input.mood?.trim() || undefined,
+    images: Array.from(new Set(input.images ?? [])),
+    songs: uniqueSongs,
+  }
+}
+
+/** 日历事件标签截断（与 recordCalendarEvent 的 60 字上限对齐） */
+function clipLabel(title: string): string {
+  return title.length > 40 ? `${title.slice(0, 40)}…` : title
 }
 
 export const useDiaryStore = create<DiaryStore>()(
@@ -134,6 +165,43 @@ export const useDiaryStore = create<DiaryStore>()(
         // 自动记录一条日记发布事件到日历（截断内容作展示用 label）
         const label = trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed
         get().recordCalendarEvent('diary_publish', `发布灵感「${label}」${mood ? `· ${mood}` : ''}`)
+      },
+
+      saveDiaryEntry: (input) => {
+        const normalized = normalizeDiaryInput(input)
+        if (Object.keys(validateDiaryEntry(normalized)).length > 0) return null
+        const post: DiaryPost = {
+          id: generateId(),
+          date: todayKey(),
+          title: normalized.title,
+          content: normalized.content,
+          mood: normalized.mood,
+          images: normalized.images && normalized.images.length > 0 ? normalized.images : undefined,
+          songs: normalized.songs && normalized.songs.length > 0 ? normalized.songs : undefined,
+          createdAt: Date.now(),
+        }
+        set((s) => ({ posts: [post, ...s.posts] }))
+        get().recordCalendarEvent('diary_publish', `发布日记「${clipLabel(post.title!)}」`)
+        return post
+      },
+
+      updateDiaryPost: (id, input) => {
+        const normalized = normalizeDiaryInput(input)
+        if (Object.keys(validateDiaryEntry(normalized)).length > 0) return null
+        const existing = get().posts.find((p) => p.id === id)
+        if (!existing) return null
+        const updated: DiaryPost = {
+          ...existing,
+          title: normalized.title,
+          content: normalized.content,
+          mood: normalized.mood,
+          images: normalized.images && normalized.images.length > 0 ? normalized.images : undefined,
+          songs: normalized.songs && normalized.songs.length > 0 ? normalized.songs : undefined,
+          updatedAt: Date.now(),
+        }
+        set((s) => ({ posts: s.posts.map((p) => (p.id === id ? updated : p)) }))
+        get().recordCalendarEvent('diary_publish', `编辑日记「${clipLabel(updated.title ?? '')}」`)
+        return updated
       },
 
       deletePost: (id) => {

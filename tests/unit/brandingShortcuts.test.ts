@@ -1,31 +1,60 @@
 /**
  * 品牌自定义快捷方式同步单测（P0 回归防线）
  *
- * 覆盖「显示已保存但只变更了部分」的根因：
- * 1. 开始菜单安装器子目录（Programs\<productName>\）未被改写
- * 2. 旧名 .lnk 清理依赖 prevAppName，首次改名/连续改名残留旧入口
- * 3. writeShortcutLink 失败被吞，UI 虚假提示已更新
- * 4. 非法名称可导致 .lnk 写入失败或路径穿越
- * 5. 清除图标时主窗口任务栏图标未回落
+ * 覆盖「显示已保存但只变更了部分 / 通知栏变了但桌面与任务栏没变」的根因：
+ * 1. icon 未配 iconIndex → Electron 忽略 .lnk 图标字段
+ * 2. 开始菜单安装器子目录（Programs\<productName>\）未被改写
+ * 3. 任务栏固定项（User Pinned\TaskBar）是独立 .lnk，与桌面互不联动
+ * 4. 重写 .lnk 丢弃 AUMID / args → 任务栏分组与跳转列表失效
+ * 5. 写入后未通知 Explorer 刷新图标缓存
+ * 6. 旧名 .lnk 清理依赖 prevAppName 且未 await → 残留 / 虚假反馈
+ * 7. 写入失败被吞，UI 虚假提示已更新
+ * 8. 非法名称可导致 .lnk 写入失败或路径穿越
+ * 9. 清除图标时主窗口任务栏图标未回落
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
 const m = vi.hoisted(() => ({
-  paths: { userData: '', desktop: '', appData: '', fallbackIcon: '' },
-  links: new Map<string, string>(),
+  paths: { userData: '', desktop: '', appData: '', fallbackIcon: '', public: '', programData: '' },
+  links: new Map<string, Record<string, unknown>>(),
   writeFailPaths: new Set<string>(),
+  trashFailPaths: new Set<string>(),
+  taskbarVerbFail: new Set<string>(),
   setIcon: vi.fn(),
   setTitle: vi.fn(),
   setToolTip: vi.fn(),
   setImage: vi.fn(),
+  execFile: vi.fn((
+    _cmd: string,
+    args: string[],
+    _opts: unknown,
+    cb: (e: Error | null) => void,
+  ) => {
+    const script = args[3] ?? ''
+    const verb = script.includes("InvokeVerb('TaskbarUnpin')") ? 'TaskbarUnpin'
+      : script.includes("InvokeVerb('TaskbarPin')") ? 'TaskbarPin'
+      : 'ShellNotify'
+    if (m.taskbarVerbFail.has(verb)) cb(new Error(`${verb} blocked`))
+    else cb(null)
+  }),
 }))
 
 /** 生产代码以 process.execPath 判定快捷方式归属，测试夹具须与其一致 */
 const OWN_EXE = process.execPath
 const FOREIGN_EXE = `${process.execPath}.other`
+
+vi.mock('child_process', () => {
+  const execFile = (
+    cmd: string,
+    args: string[],
+    opts: unknown,
+    cb: (e: Error | null) => void,
+  ) => m.execFile(cmd, args, opts, cb)
+  return { execFile, default: { execFile } }
+})
 
 vi.mock('electron', () => ({
   app: {
@@ -40,16 +69,20 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] },
   shell: {
     readShortcutLink: vi.fn((p: string) => {
-      const target = m.links.get(p)
-      if (!target) throw new Error('invalid lnk')
-      return { target }
+      const details = m.links.get(p)
+      if (!details) throw new Error('invalid lnk')
+      return details
     }),
-    writeShortcutLink: vi.fn((p: string, _op: string, data: { target: string }) => {
+    writeShortcutLink: vi.fn((p: string, _op: string, data: Record<string, unknown>) => {
       if (m.writeFailPaths.has(p) || m.writeFailPaths.has('*')) throw new Error('COM access denied')
-      m.links.set(p, data.target)
+      m.links.set(p, { ...data })
       writeFileSync(p, '')
+      return true
     }),
     trashItem: vi.fn((p: string) => {
+      if (m.trashFailPaths.has(p) || m.trashFailPaths.has('*')) {
+        return Promise.reject(new Error('Recycle Bin unavailable'))
+      }
       m.links.delete(p)
       if (existsSync(p)) rmSync(p)
       return Promise.resolve()
@@ -75,12 +108,17 @@ vi.mock('@main/state', () => ({
   },
 }))
 
+vi.mock('@main/iconPacker', () => ({
+  buildIcoFromPng: vi.fn(async (_src: string, dest: string) => { writeFileSync(dest, 'ICO') }),
+  buildTrayPngFromImage: vi.fn(async (_src: string, dest: string) => { writeFileSync(dest, 'PNG') }),
+}))
+
 import { setBranding, resetBranding, validateAppName } from '@main/branding'
 
-function addShortcut(filePath: string, target = OWN_EXE): void {
+function addShortcut(filePath: string, target = OWN_EXE, extra: Record<string, unknown> = {}): void {
   mkdirSync(join(filePath, '..'), { recursive: true })
   writeFileSync(filePath, '')
-  m.links.set(filePath, target)
+  m.links.set(filePath, { target, ...extra })
 }
 
 function lnkNamesIn(dir: string): string[] {
@@ -92,24 +130,39 @@ function lnkNamesIn(dir: string): string[] {
 
 let root = ''
 let programs = ''
+let pinnedDir = ''
+let savedEnv: { PUBLIC?: string; ProgramData?: string } = {}
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'qy-brand-'))
   m.paths.userData = join(root, 'userdata')
   m.paths.desktop = join(root, 'desktop')
   m.paths.appData = join(root, 'appdata')
+  m.paths.public = join(root, 'public')
+  m.paths.programData = join(root, 'programdata')
   programs = join(m.paths.appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs')
+  pinnedDir = join(m.paths.appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar')
   m.paths.fallbackIcon = join(root, 'build-icon.ico')
   mkdirSync(m.paths.userData, { recursive: true })
   mkdirSync(m.paths.desktop, { recursive: true })
   mkdirSync(programs, { recursive: true })
+  mkdirSync(pinnedDir, { recursive: true })
   writeFileSync(m.paths.fallbackIcon, '')
   m.links.clear()
   m.writeFailPaths.clear()
+  m.trashFailPaths.clear()
+  m.taskbarVerbFail.clear()
+  savedEnv = { PUBLIC: process.env.PUBLIC, ProgramData: process.env.ProgramData }
+  process.env.PUBLIC = m.paths.public
+  process.env.ProgramData = m.paths.programData
   vi.clearAllMocks()
 })
 
 afterEach(() => {
+  if (savedEnv.PUBLIC === undefined) delete process.env.PUBLIC
+  else process.env.PUBLIC = savedEnv.PUBLIC
+  if (savedEnv.ProgramData === undefined) delete process.env.ProgramData
+  else process.env.ProgramData = savedEnv.ProgramData
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -123,6 +176,7 @@ describe('validateAppName', () => {
   it('拒绝过长、非法字符、保留名与尾随点', () => {
     expect(validateAppName('a'.repeat(61))).toContain('过长')
     expect(validateAppName('My:Music')).toContain('不能包含')
+    expect(validateAppName('music\u0001')).toContain('不能包含')
     expect(validateAppName('..\\escape')).toContain('不能包含')
     expect(validateAppName('CON')).toContain('保留名')
     expect(validateAppName('music.')).toContain('点号结尾')
@@ -150,7 +204,7 @@ describe('updateShortcuts 全量发现与清理', () => {
     expect(lnkNamesIn(m.paths.desktop)).toEqual(['其他软件.lnk', '星河音乐.lnk'])
     // 开始菜单保留安装器子目录层级，原地改名，不产生根目录重复入口
     expect(lnkNamesIn(programs)).toEqual(['青焰音乐日记/星河音乐.lnk'])
-    expect(m.links.get(join(installerDir, '星河音乐.lnk'))).toBe(OWN_EXE)
+    expect(m.links.get(join(installerDir, '星河音乐.lnk'))?.target).toBe(OWN_EXE)
   })
 
   it('连续改名 A→B→C 不依赖 prevAppName，全部旧入口被清理', async () => {
@@ -177,6 +231,112 @@ describe('updateShortcuts 全量发现与清理', () => {
     expect(res.shortcut?.failed.length).toBeGreaterThan(0)
     expect(res.shortcut?.failed[0].reason).toBe('COM access denied')
   })
+
+  it('旧快捷方式移入回收站失败时如实反馈，不谎报已更新', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    m.trashFailPaths.add('*')
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(false)
+    expect(res.shortcut?.removed).toEqual([])
+    expect(res.shortcut?.failed.some((f) => f.reason.includes('旧快捷方式清理失败'))).toBe(true)
+  })
+})
+
+describe('桌面/任务栏图标生效链路', () => {
+  it('自定义图标写入 .lnk 时同时设置 icon 与 iconIndex（Electron 契约）', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    // 直接构造一个已落盘的 .ico 副本路径，避免依赖真实 PNG 转码
+    const ico = join(m.paths.userData, 'branding-icons', 'custom-icon.ico')
+    mkdirSync(join(ico, '..'), { recursive: true })
+    writeFileSync(ico, '')
+    // 通过 branding.json 注入既有 iconPath，触发仅图标变更的快捷方式重写
+    writeFileSync(join(m.paths.userData, 'branding.json'), JSON.stringify({ iconPath: ico }), 'utf-8')
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(true)
+    const written = m.links.get(join(m.paths.desktop, '星河音乐.lnk'))
+    expect(written?.icon).toBe(ico)
+    expect(written?.iconIndex).toBe(0)
+  })
+
+  it('任务栏固定项先取消旧固定，再固定新名快捷方式并继承 AUMID/图标', async () => {
+    const oldPinned = join(pinnedDir, '青焰音乐日记.lnk')
+    addShortcut(oldPinned, OWN_EXE, {
+      appUserModelId: 'com.qingyan.musicplayer',
+      args: '--pinned-arg',
+      iconIndex: 0,
+    })
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(true)
+    // 旧固定项与新桌面项均被清理，任务栏固定目录只剩新名快捷方式
+    expect(res.shortcut?.removed).toContain(oldPinned)
+    expect(lnkNamesIn(pinnedDir)).toEqual(['星河音乐.lnk'])
+    const pinned = m.links.get(join(pinnedDir, '星河音乐.lnk'))
+    expect(pinned?.target).toBe(OWN_EXE)
+    expect(pinned?.description).toBe('星河音乐')
+    expect(pinned?.appUserModelId).toBe('com.qingyan.musicplayer')
+    expect(pinned?.args).toBe('--pinned-arg')
+    // 顺序断言：先 TaskbarUnpin，后 TaskbarPin
+    const scripts = m.execFile.mock.calls.map((c) => c[1][3] as string)
+    const unpinIdx = scripts.findIndex((s) => s.includes("InvokeVerb('TaskbarUnpin')"))
+    const pinIdx = scripts.findIndex((s) => s.includes("InvokeVerb('TaskbarPin')"))
+    expect(unpinIdx).toBeGreaterThanOrEqual(0)
+    expect(pinIdx).toBeGreaterThan(unpinIdx)
+  })
+
+  it('任务栏取消固定或重新固定失败时如实反馈，不谎报成功', async () => {
+    addShortcut(join(pinnedDir, '青焰音乐日记.lnk'))
+    m.taskbarVerbFail.add('TaskbarPin')
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(false)
+    expect(res.shortcut?.failed.some((f) => f.reason.includes('固定失败'))).toBe(true)
+    expect(lnkNamesIn(pinnedDir)).toEqual(['星河音乐.lnk'])
+  })
+
+  it('用户未固定任务栏时不主动创建固定项', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(true)
+    expect(lnkNamesIn(pinnedDir)).toEqual([])
+    expect(m.execFile.mock.calls.some((c) => (c[1][3] as string).includes('InvokeVerb'))).toBe(false)
+  })
+
+  it('重写已有 .lnk 时继承 AUMID / args / toastActivatorClsid', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'), OWN_EXE, {
+      appUserModelId: 'com.qingyan.musicplayer',
+      args: '--open-arg',
+      toastActivatorClsid: '{00000000-0000-0000-0000-000000000001}',
+    })
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(true)
+    const written = m.links.get(join(m.paths.desktop, '星河音乐.lnk'))
+    expect(written?.appUserModelId).toBe('com.qingyan.musicplayer')
+    expect(written?.args).toBe('--open-arg')
+    expect(written?.toastActivatorClsid).toBe('{00000000-0000-0000-0000-000000000001}')
+  })
+
+  it('写入后通知 Explorer 刷新图标缓存', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    await setBranding({ appName: '星河音乐' })
+    expect(m.execFile).toHaveBeenCalled()
+    const command = m.execFile.mock.calls[0][1][3] as string
+    expect(command).toContain('SHChangeNotify')
+    expect(command).toContain('0x2000')
+  })
+
+  it('公共桌面有本应用入口时同步，无入口时跳过不报错', async () => {
+    const res1 = await setBranding({ appName: '星河音乐' })
+    expect(res1.shortcut?.ok).toBe(true)
+    expect(m.writeFailPaths.has('*')).toBe(false)
+
+    const pubLnk = join(m.paths.public, 'Desktop', '青焰音乐日记.lnk')
+    addShortcut(pubLnk)
+    m.writeFailPaths.add('*')
+    const res2 = await setBranding({ appName: '银河音乐' })
+    expect(res2.shortcut?.ok).toBe(false)
+    expect(res2.shortcut?.failed.some((f) => f.label === '公共桌面')).toBe(true)
+  })
 })
 
 describe('图标回落', () => {
@@ -186,5 +346,53 @@ describe('图标回落', () => {
     const res = await resetBranding()
     expect(res.shortcut?.ok).toBe(true)
     expect(m.setIcon).toHaveBeenCalledWith(m.paths.fallbackIcon)
+  })
+})
+
+/** 最小 1×1 PNG，用于内置预设图标 dataURL 通道测试 */
+const PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+describe('内置推荐图标与一键恢复', () => {
+  it('预设 PNG dataURL 走与上传一致的 ICO/托盘转码，临时源文件不残留', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    const res = await setBranding({ iconDataUrl: PNG_DATA_URL, presetId: 'note' })
+    expect(res.error).toBeUndefined()
+    expect(res.presetId).toBe('note')
+    const iconDir = join(m.paths.userData, 'branding-icons')
+    expect(existsSync(join(iconDir, 'custom-icon.ico'))).toBe(true)
+    expect(existsSync(join(iconDir, 'custom-icon-tray.png'))).toBe(true)
+    expect(existsSync(join(iconDir, 'preset-source.png'))).toBe(false)
+    const written = JSON.parse(readFileSync(join(m.paths.userData, 'branding.json'), 'utf-8'))
+    expect(written.presetId).toBe('note')
+    expect(written.prevAppName).toBeUndefined()
+    const lnk = m.links.get(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    expect(lnk?.icon).toBe(join(iconDir, 'custom-icon.ico'))
+    expect(lnk?.iconIndex).toBe(0)
+  })
+
+  it('非法 dataURL 被拒绝且不改动已有配置', async () => {
+    await setBranding({ appName: '星河音乐', iconDataUrl: PNG_DATA_URL, presetId: 'note' })
+    const bad = await setBranding({ iconDataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' })
+    expect(bad.error).toContain('PNG')
+    expect(bad.appName).toBe('星河音乐')
+    expect(bad.presetId).toBe('note')
+  })
+
+  it('一键恢复默认清空配置、图标副本与快捷方式自定义图标字段', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    await setBranding({ appName: '星河音乐', iconDataUrl: PNG_DATA_URL, presetId: 'heart' })
+    const res = await resetBranding()
+    expect(res.shortcut?.ok).toBe(true)
+    expect(res.appName).toBeUndefined()
+    expect(res.iconPath).toBeUndefined()
+    expect(res.presetId).toBeUndefined()
+    const iconDir = join(m.paths.userData, 'branding-icons')
+    expect(existsSync(join(iconDir, 'custom-icon.ico'))).toBe(false)
+    expect(existsSync(join(iconDir, 'custom-icon-tray.png'))).toBe(false)
+    expect(JSON.parse(readFileSync(join(m.paths.userData, 'branding.json'), 'utf-8'))).toEqual({})
+    const lnk = m.links.get(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    expect(lnk?.icon).toBeUndefined()
+    expect(lnk?.iconIndex).toBeUndefined()
   })
 })

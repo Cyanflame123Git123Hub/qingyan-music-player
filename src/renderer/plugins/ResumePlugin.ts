@@ -78,8 +78,9 @@ export class ResumePlugin extends BasePlugin {
   }
 
   private _savePosition(): void {
-    const song = this._app?.audioService?.currentSong
-    const currentTime = this._app?.audioService?.currentTime
+    const snap = this._app?.audio.getSnapshot()
+    const song = snap?.song ?? null
+    const currentTime = snap?.currentTime
     if (!song?.path || currentTime === undefined) return
     this.data = { songPath: song.path, position: currentTime, savedAt: Date.now() }
     // P2-6：仅在 position 与上次存档差值超过 SAVE_INTERVAL_SEC 时写盘，

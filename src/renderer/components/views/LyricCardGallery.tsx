@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { LyricCardRecord } from '@/types'
-import { lyricCardColors, renderLyricCard } from '@/utils/lyricCard'
+import { getLyricCardDimensions, lyricCardColors, renderLyricCard } from '@/utils/lyricCard'
 import { getLyricCardService } from '@/services/LyricCardService'
 import { FX_LABELS, type FxMode } from '@/components/views/visualizerFx'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
@@ -218,8 +218,11 @@ function CardPreview({ record, onClose, onDelete }: CardPreviewProps) {
       textPrimary: c.textPrimary,
       textSecondary: c.textSecondary,
       backgroundFx: record.fxMode as FxMode | undefined,
+      size: (record.size ?? '1:1') as import('@/utils/lyricCard').LyricCardSizeId,
     })
   }, [record])
+
+  const dims = getLyricCardDimensions(record.size)
 
   const handleSave = useCallback(async () => {
     if (!dataUrl || saving) return
@@ -245,7 +248,8 @@ function CardPreview({ record, onClose, onDelete }: CardPreviewProps) {
       aria-label="歌词卡记录预览"
       style={{
         position: 'fixed', inset: 0, zIndex: 2000,
-        background: 'var(--scrim, rgba(0,0,0,0.6))',
+        background: 'var(--modal-scrim)',
+        backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         padding: 20,
       }}
@@ -253,10 +257,10 @@ function CardPreview({ record, onClose, onDelete }: CardPreviewProps) {
     >
       <div style={{
         width: 'min(480px, 92vw)',
-        background: 'var(--glass-panel)',
-        border: '1px solid var(--border)',
+        background: 'var(--modal-surface)',
+        border: '1px solid var(--border-glass)',
         borderRadius: 14,
-        boxShadow: '0 24px 64px var(--shadow-deep)',
+        boxShadow: 'var(--shadow-glass-lg)',
         overflow: 'hidden',
         display: 'flex', flexDirection: 'column',
       }}>
@@ -284,8 +288,10 @@ function CardPreview({ record, onClose, onDelete }: CardPreviewProps) {
               src={dataUrl}
               alt={`${record.title} 歌词卡片`}
               style={{
-                width: '100%', maxWidth: 380, aspectRatio: '1 / 1',
-                objectFit: 'cover', borderRadius: 10,
+                ...(dims.height >= dims.width
+                  ? { height: 330, width: 'auto' }
+                  : { width: '100%', maxWidth: 380, height: 'auto' }),
+                maxWidth: '100%', objectFit: 'contain', borderRadius: 10,
                 border: '1px solid var(--border-subtle)',
                 boxShadow: '0 8px 24px var(--shadow-deep)',
               }}
@@ -305,7 +311,7 @@ function CardPreview({ record, onClose, onDelete }: CardPreviewProps) {
             {record.analysis}
           </span>
           <span style={{ flexShrink: 0, color: 'var(--text-muted)' }}>
-            {record.fxMode ? FX_LABELS[record.fxMode as FxMode]?.label ?? record.fxMode : '纯渐变'}
+            {record.animated ? '动图卡 · ' : ''}{record.size ?? '1:1'} · {record.fxMode ? FX_LABELS[record.fxMode as FxMode]?.label ?? record.fxMode : '纯渐变'}
           </span>
         </div>
 

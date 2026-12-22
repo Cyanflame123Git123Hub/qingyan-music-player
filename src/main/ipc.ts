@@ -100,8 +100,12 @@ export function registerIPCHandlers(): void {
 
   // ===== 品牌自定义（安装后）：名称 / 图标 / 快捷方式 =====
   ipcMain.handle('branding:get', () => getBranding())
-  ipcMain.handle('branding:set', (_event, patch: { appName?: string | null; iconPath?: string | null }) =>
-    setBranding(patch ?? {}))
+  ipcMain.handle('branding:set', (_event, patch: {
+    appName?: string | null
+    iconPath?: string | null
+    iconDataUrl?: string | null
+    presetId?: string | null
+  }) => setBranding(patch ?? {}))
   ipcMain.handle('branding:reset', () => resetBranding())
 
   // ===== 外链跳转（发行平台链接等）：仅放行 http/https，经 shell.openExternal 用系统浏览器打开 =====
@@ -392,6 +396,37 @@ export function registerIPCHandlers(): void {
       return null
     } finally {
       // 无论成功失败都要关闭文件描述符，避免句柄泄漏
+      if (fd) await fd.close()
+    }
+  })
+
+  // 歌曲详情「全量标签分析」：分段读取头部 2MB + 尾部 128KB（非整文件加载），
+  // 覆盖大 ID3v2 标签、尾部 ID3v1 / APEv2 与 moov 后置的 M4A，同时附带文件 stat。
+  // 路径白名单校验与 read-audio-header 同口径。
+  const AUDIO_TAG_HEAD_MAX = 2 * 1024 * 1024
+  const AUDIO_TAG_TAIL_MAX = 128 * 1024
+  ipcMain.handle('fs:read-audio-tag-regions', async (_event, filePath: string) => {
+    if (!filePath || typeof filePath !== 'string') return null
+    if (!isPathInAllowedRoot(filePath)) return null
+    let fd: import('fs').promises.FileHandle | null = null
+    try {
+      const st = await fsPromises.stat(filePath)
+      fd = await fsPromises.open(filePath, 'r')
+      const headSize = Math.min(st.size, AUDIO_TAG_HEAD_MAX)
+      const headBuf = Buffer.alloc(headSize)
+      if (headSize > 0) await fd.read(headBuf, 0, headSize, 0)
+      const tailSize = Math.min(Math.max(st.size - headSize, 0), AUDIO_TAG_TAIL_MAX)
+      const tailBuf = Buffer.alloc(tailSize)
+      if (tailSize > 0) await fd.read(tailBuf, 0, tailSize, st.size - tailSize)
+      return {
+        head: headBuf.buffer.slice(headBuf.byteOffset, headBuf.byteOffset + headBuf.byteLength),
+        tail: tailBuf.buffer.slice(tailBuf.byteOffset, tailBuf.byteOffset + tailBuf.byteLength),
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+      }
+    } catch {
+      return null
+    } finally {
       if (fd) await fd.close()
     }
   })
@@ -841,16 +876,23 @@ export function registerIPCHandlers(): void {
   // 渲染层把金句卡片画到离屏 canvas 后转成 PNG dataURL，主进程弹保存对话框落盘。
   // dataURL 格式校验（必须 image/png，防把任意 base64 写盘）；大小上限 20MB（卡片实际远小于此）。
   const CARD_MAX_BYTES = 20 * 1024 * 1024
-  ipcMain.handle('card:save', async (_event, pngDataUrl: unknown) => {
-    if (typeof pngDataUrl !== 'string' || !pngDataUrl.startsWith('data:image/png;base64,')) return null
-    const b64 = pngDataUrl.slice('data:image/png;base64,'.length)
+  ipcMain.handle('card:save', async (_event, dataUrl: unknown, meta?: { label?: string }) => {
+    const formats = [
+      { prefix: 'data:image/png;base64,', ext: 'png', name: 'PNG 图片' },
+      { prefix: 'data:image/gif;base64,', ext: 'gif', name: 'GIF 动图' },
+      { prefix: 'data:image/webm;base64,', ext: 'webm', name: 'WebM 动图' },
+    ]
+    const matched = typeof dataUrl === 'string' ? formats.find((f) => dataUrl.startsWith(f.prefix)) : undefined
+    if (!matched || typeof dataUrl !== 'string') return null
+    const b64 = dataUrl.slice(matched.prefix.length)
     if (b64.length > CARD_MAX_BYTES) return null
     const buf = Buffer.from(b64, 'base64')
     const today = new Date().toISOString().slice(0, 10)
+    const sizeTag = meta?.label ? `-${meta.label.replace(/:/g, 'x').replace(/[^\w-]/g, '')}` : ''
     const result = await dialog.showSaveDialog(state.mainWindow!, {
       title: '保存歌词分享卡片',
-      defaultPath: `lyric-card-${today}.png`,
-      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+      defaultPath: `lyric-card-${today}${sizeTag}.${matched.ext}`,
+      filters: [{ name: matched.name, extensions: [matched.ext] }],
     })
     if (result.canceled || !result.filePath) return null
     try {

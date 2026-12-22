@@ -3,16 +3,18 @@
  *
  * 功能：用户可在设置中自定义「应用名称」与「应用图标」，主进程持久化到
  * userData/branding.json，并即时应用到：
- *  - 托盘 tooltip 与托盘图标（自定义图标优先；播放态图标保持默认）
- *  - 主窗口任务栏图标（win.setIcon）
+ *  - 托盘 tooltip 与托盘图标（自定义图标优先；播放/暂停恒定）
+ *  - 主窗口 OS 标题与任务栏图标（setTitle / setIcon）
  *  - 桌面 + 开始菜单快捷方式（shell.writeShortcutLink，名称/图标随品牌更新；
- *    改名时清理旧名称快捷方式，避免重复入口）
+ *    改名时清理旧名称快捷方式，避免重复入口；继承 AUMID/args 并通知 Explorer 刷新缓存）
+ *  - 任务栏固定项（先 TaskbarUnpin 取消旧固定项，再固定新快捷方式）与公共用户入口
  *
  * 图标文件复制进 userData/branding-icons/ 目录保存，避免用户移动原文件后失效。
- * 名称为空即视为清除自定义，回落默认（青焰音乐日记 / 构建图标）。
+ * 名称为空即视为清除自定义，回落构建期品牌（--app-name，否则「青焰音乐日记」）。
  */
 
 import { app, shell, BrowserWindow } from 'electron'
+import { execFile } from 'child_process'
 import { existsSync, promises as fsPromises, readFileSync, readdirSync } from 'fs'
 import { join, extname, dirname, basename } from 'path'
 import { getTrayIconPath, getTaskbarIconPath, log, warn, err, safeSend } from './runtime'
@@ -20,15 +22,26 @@ import { buildIcoFromPng, buildTrayPngFromImage } from './iconPacker'
 import { state } from './state'
 
 export interface Branding {
-  /** 自定义应用名称；空 = 使用默认「青焰音乐日记」 */
+  /** 自定义应用名称；空 = 回落构建期品牌名（默认「青焰音乐日记」） */
   appName?: string
   /** 自定义图标绝对路径（userData/branding-icons/ 内的副本）；空 = 使用构建图标 */
   iconPath?: string
-  /** 上一次使用的自定义名称（用于改名后清理旧快捷方式） */
-  prevAppName?: string
+  /** 当前图标来自哪个内置预设（仅用于 UI 高亮；用户上传时清除） */
+  presetId?: string
 }
 
-const DEFAULT_APP_NAME = '青焰音乐日记'
+/** 内置默认应用名（dev / 单测 / 未注入构建期品牌时回落） */
+const FALLBACK_APP_NAME = '青焰音乐日记'
+declare global {
+  var __BUILD_APP_NAME__: string | undefined
+}
+
+/** 构建期默认应用名：安装前通道 --app-name 经 QY_APP_NAME → __BUILD_APP_NAME__ 注入 */
+export function getDefaultAppName(): string {
+  const injected = typeof __BUILD_APP_NAME__ === 'string' ? __BUILD_APP_NAME__.trim() : ''
+  return injected || FALLBACK_APP_NAME
+}
+
 const BRANDING_FILE = 'branding.json'
 const ICON_DIR_NAME = 'branding-icons'
 const ALLOWED_ICON_EXTS = ['.ico', '.png']
@@ -38,19 +51,33 @@ const CUSTOM_ICON_NAME = 'custom-icon.ico'
 /** 托盘专用 24×24 PNG 副本（Chromium 对 ICO 按 256px 解码，托盘需精确尺寸避免模糊） */
 const CUSTOM_TRAY_ICON_NAME = 'custom-icon-tray.png'
 
-/** Windows 文件名非法字符（含控制字符）；名称将直接用作 .lnk 文件名，必须前置拦截 */
-const INVALID_WIN_NAME_CHARS = /[<>:"/\\|?*\x00-\x1F]/
+/** Windows 文件名非法标点（控制字符另用码点检查，避免 no-control-regex）；名称将直接用作 .lnk 文件名，必须前置拦截 */
+const INVALID_WIN_NAME_PUNCT = /[<>:"/\\|?*]/
 /** Windows 保留设备名（不允许作为文件名主体） */
 const RESERVED_WIN_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i
 /** 只扫描开始菜单的一级子目录：覆盖 NSIS 安装器生成的 Programs\<productName>\ 结构 */
 const SHORTCUT_SCAN_DEPTH = 1
+
+interface ShortcutRoot {
+  dir: string
+  label: string
+  /** 公共用户目录：普通权限无写入权，仅当目录内已存在本应用入口时才同步 */
+  optional?: boolean
+  /** 任务栏固定项：先取消旧固定项，再固定新快捷方式，避免旧项残留 */
+  pinned?: boolean
+}
+
+interface ShortcutEntry {
+  path: string
+  details: Electron.ShortcutDetails
+}
 
 export interface ShortcutSyncResult {
   /** 全部目标是否成功（无失败项） */
   ok: boolean
   /** 已写入/重写的 .lnk 文件路径 */
   updated: string[]
-  /** 已发起回收站清理的旧名 .lnk 路径 */
+  /** 已成功移入回收站的旧名 .lnk 路径 */
   removed: string[]
   /** 失败明细，用于向用户如实反馈而非虚假"已更新" */
   failed: Array<{ label: string; path: string; reason: string }>
@@ -61,7 +88,9 @@ export function validateAppName(raw: string): string | null {
   const trimmed = raw.trim()
   if (trimmed.length === 0) return null
   if (trimmed.length > 60) return '应用名称过长（最多 60 字符）'
-  if (INVALID_WIN_NAME_CHARS.test(trimmed)) return '应用名称不能包含 < > : " / \\ | ? * 等字符'
+  if (INVALID_WIN_NAME_PUNCT.test(trimmed) || [...trimmed].some((ch) => ch.charCodeAt(0) < 0x20)) {
+    return '应用名称不能包含 < > : " / \\ | ? * 等字符'
+  }
   if (RESERVED_WIN_NAMES.test(trimmed)) return '应用名称不能使用系统保留名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）'
   if (trimmed.endsWith('.')) return '应用名称不能以点号结尾'
   return null
@@ -77,6 +106,41 @@ function customIconPath(): string {
 
 function customTrayIconPath(): string {
   return join(app.getPath('userData'), ICON_DIR_NAME, CUSTOM_TRAY_ICON_NAME)
+}
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+/** 清理自定义图标副本（含旧版迁移遗留 PNG / 预设临时源），保证恢复默认后目录无残留 */
+async function cleanupCustomIconFiles(): Promise<void> {
+  const dir = join(app.getPath('userData'), ICON_DIR_NAME)
+  for (const name of [CUSTOM_ICON_NAME, CUSTOM_TRAY_ICON_NAME, 'preset-source.png', 'custom-icon.png']) {
+    await fsPromises.unlink(join(dir, name)).catch(() => {})
+  }
+}
+
+/**
+ * 内置预设图标通道：把渲染层 canvas 生成的 PNG dataURL 走与用户上传完全一致的
+ * ICO + 托盘 PNG 转码链路；临时源文件在 finally 中删除，不留下额外文件。
+ */
+async function saveIconFromPngDataUrl(dataUrl: string): Promise<void> {
+  const prefix = 'data:image/png;base64,'
+  if (!dataUrl.startsWith(prefix)) throw new Error('仅支持 PNG dataURL')
+  const b64 = dataUrl.slice(prefix.length)
+  if (b64.length > Math.ceil(ICON_MAX_BYTES * 1.4)) throw new Error('图标数据过大')
+  const buf = Buffer.from(b64, 'base64')
+  if (buf.length === 0 || buf.length > ICON_MAX_BYTES || !buf.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    throw new Error('图标数据无效（不是有效 PNG）')
+  }
+  const dir = join(app.getPath('userData'), ICON_DIR_NAME)
+  await fsPromises.mkdir(dir, { recursive: true })
+  const tmpSource = join(dir, 'preset-source.png')
+  try {
+    await fsPromises.writeFile(tmpSource, buf)
+    await buildIcoFromPng(tmpSource, customIconPath())
+    await buildTrayPngFromImage(tmpSource, customTrayIconPath())
+  } finally {
+    await fsPromises.unlink(tmpSource).catch(() => {})
+  }
 }
 
 /**
@@ -97,31 +161,51 @@ export function getBranding(): Branding {
     return {
       appName: typeof data.appName === 'string' ? data.appName : undefined,
       iconPath: typeof data.iconPath === 'string' ? data.iconPath : undefined,
-      prevAppName: typeof data.prevAppName === 'string' ? data.prevAppName : undefined,
+      presetId: typeof data.presetId === 'string' ? data.presetId : undefined,
     }
   } catch {
     return {}
   }
 }
 
-/** 当前生效的应用名称（自定义优先，回落默认） */
+/** 当前生效的应用名称（自定义优先，回落构建期品牌名） */
 export function getEffectiveAppName(): string {
   const custom = getBranding().appName?.trim()
-  return custom && custom.length > 0 ? custom : DEFAULT_APP_NAME
+  return custom && custom.length > 0 ? custom : getDefaultAppName()
 }
 
 async function writeBranding(data: Branding): Promise<void> {
   await fsPromises.writeFile(brandingFilePath(), JSON.stringify(data, null, 2), 'utf-8')
 }
 
-function listShortcutRoots(): Array<{ dir: string; label: string }> {
-  const roots: Array<{ dir: string; label: string }> = []
+function listShortcutRoots(): ShortcutRoot[] {
+  const roots: ShortcutRoot[] = []
   try {
     roots.push({ dir: app.getPath('desktop'), label: '桌面' })
     roots.push({
       dir: join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
       label: '开始菜单',
     })
+    if (process.platform === 'win32') {
+      const appData = app.getPath('appData')
+      // Windows「固定到任务栏」的快捷方式是独立 .lnk 副本，与桌面/开始菜单互不联动
+      roots.push({
+        dir: join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar'),
+        label: '任务栏固定',
+        pinned: true,
+      })
+      // 管理员/所有用户安装场景：公共桌面与公共开始菜单；仅在已存在本应用入口时尝试同步
+      if (process.env.PUBLIC) {
+        roots.push({ dir: join(process.env.PUBLIC, 'Desktop'), label: '公共桌面', optional: true })
+      }
+      if (process.env.ProgramData) {
+        roots.push({
+          dir: join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+          label: '公共开始菜单',
+          optional: true,
+        })
+      }
+    }
   } catch (e) {
     warn('[Branding] resolve shortcut dirs failed:', (e as Error).message)
   }
@@ -129,12 +213,12 @@ function listShortcutRoots(): Array<{ dir: string; label: string }> {
 }
 
 /**
- * 枚举 root 下（含一级子目录）target 指向本应用 exe 的 .lnk。
+ * 枚举 root 下（含一级子目录）target 指向本应用 exe 的 .lnk，并保留原快捷方式详情。
  * 覆盖 NSIS 安装器生成的 Programs\<productName>\<productName>.lnk 层级，
- * 避免只在 Programs 根目录写新入口而旧开始菜单项原封不动。
+ * 以及任务栏固定项；返回详情用于继承 AUMID / args / iconIndex，避免重写后破坏系统关联。
  */
-function collectAppShortcuts(dir: string, depth = 0): string[] {
-  const found: string[] = []
+function collectAppShortcuts(dir: string, depth = 0): ShortcutEntry[] {
+  const found: ShortcutEntry[] = []
   if (depth > SHORTCUT_SCAN_DEPTH) return found
   let entries: import('fs').Dirent[]
   try {
@@ -148,9 +232,9 @@ function collectAppShortcuts(dir: string, depth = 0): string[] {
       found.push(...collectAppShortcuts(full, depth + 1))
     } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.lnk')) {
       try {
-        const link = shell.readShortcutLink(full)
-        if (link.target && link.target.toLowerCase() === process.execPath.toLowerCase()) {
-          found.push(full)
+        const details = shell.readShortcutLink(full)
+        if (details.target && details.target.toLowerCase() === process.execPath.toLowerCase()) {
+          found.push({ path: full, details })
         }
       } catch {
         // 非本应用创建的 .lnk 或读取失败 → 不动它
@@ -161,60 +245,184 @@ function collectAppShortcuts(dir: string, depth = 0): string[] {
 }
 
 /**
- * 更新快捷方式（桌面 + 开始菜单）：枚举所有指向本应用的 .lnk，原地改名并重写图标/描述，
- * 清理旧名入口；无入口时按默认位置补写。返回逐项结果，供 UI 如实反馈失败，
- * 消除"写入全部失败仍提示已更新"的虚假成功。
+ * 写完后通知 Windows Explorer 刷新 .lnk 图标缓存。
+ * writeShortcutLink 只改磁盘文件，不触发 SHChangeNotify；Explorer 会继续显示旧图标，
+ * 而托盘走 Shell_NotifyIcon 立即生效——这正是「通知栏变了、桌面/任务栏没变」的成因。
  */
-function updateShortcuts(appName: string, iconPath: string | undefined): ShortcutSyncResult {
+function notifyExplorerShortcutUpdate(paths: string[]): void {
+  if (process.platform !== 'win32' || paths.length === 0) return
+  const quote = (p: string) => `'${p.replace(/'/g, "''")}'`
+  const calls = paths.map((p) => `[QyShell]::SHChangeNotify(0x2000, 0x5, ${quote(p)}, [IntPtr]::Zero)`).join('; ')
+  const script =
+    `Add-Type -Namespace Win32 -Name QyShell -MemberDefinition ` +
+    `'[DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);' ` +
+    `-ErrorAction SilentlyContinue; ${calls}`
+  execFile(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', script],
+    { timeout: 5000, windowsHide: true },
+    (e) => {
+      if (e) warn('[Branding] shell icon refresh failed:', e.message)
+    },
+  )
+}
+
+/**
+ * 通过 Windows Shell.Application COM 的 TaskbarUnpin / TaskbarPin 动词操作任务栏固定项。
+ * 不能只删 .lnk：Explorer 在 HKCU\...\Explorer\Taskband 的 Favorites 二进制项里也维护
+ * 固定列表，直接删文件会留下幽灵固定项，必须走 Shell 动词保持注册表与文件同步。
+ */
+function runTaskbarVerb(verb: 'TaskbarUnpin' | 'TaskbarPin', lnkPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (process.platform !== 'win32') return resolve()
+    const q = (s: string) => `'${s.replace(/'/g, "''")}'`
+    const fallbackPattern = verb === 'TaskbarUnpin' ? '取消固定|Unpin' : '固定到任务栏|Pin to taskbar'
+    const script =
+      `$shell = New-Object -ComObject Shell.Application; ` +
+      `$folder = $shell.NameSpace(${q(dirname(lnkPath))}); ` +
+      `if (-not $folder) { exit 1 }; ` +
+      `$item = $folder.ParseName(${q(basename(lnkPath))}); ` +
+      `if (-not $item) { exit 1 }; ` +
+      `try { $item.InvokeVerb('${verb}') } catch { ` +
+      `$match = $item.Verbs() | Where-Object { $_.Name -match '${fallbackPattern}' } | Select-Object -First 1; ` +
+      `if ($match) { $match.DoIt() } else { exit 1 } }`
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: 10000, windowsHide: true },
+      (e) => {
+        if (e) {
+          warn(`[Branding] taskbar ${verb} failed:`, lnkPath, e.message)
+          reject(e)
+        } else resolve()
+      },
+    )
+  })
+}
+
+/**
+ * 更新快捷方式（桌面 + 开始菜单 + 任务栏固定 + 公共入口）：
+ * - 普通入口：枚举所有指向本应用的 .lnk，原地改名并重写图标/描述，旧名入口 await 清理后补写新名
+ * - 任务栏固定项：先 Shell 动词 TaskbarUnpin 取消所有旧固定项并清理残留 .lnk，
+ *   再写入新名 .lnk 并 TaskbarPin 固定新快捷方式（仅当用户原本有固定项时执行）
+ * - 继承原 .lnk 的 AUMID / args / iconIndex / toastActivatorClsid，避免破坏任务栏分组与跳转列表
+ * 返回逐项结果，供 UI 如实反馈失败，消除"写入全部失败仍提示已更新"的虚假成功。
+ */
+async function updateShortcuts(appName: string, iconPath: string | undefined): Promise<ShortcutSyncResult> {
   const result: ShortcutSyncResult = { ok: true, updated: [], removed: [], failed: [] }
-  const shortcut = {
+  const expected = `${appName}.lnk`
+  const base = {
     target: process.execPath,
     cwd: app.getAppPath(),
-    // iconPath 已统一为 .ico（PNG 源在保存时转码），可直接作为快捷方式图标；
-    // 未自定义时不传，保持安装器写入的默认图标
-    ...(iconPath && extname(iconPath).toLowerCase() === '.ico' ? { icon: iconPath } : {}),
+    // Electron 要求 icon 与 iconIndex 同时设置，否则 .lnk 图标字段被忽略；
+    // iconPath 已统一为 .ico（PNG 源在保存时转码），未自定义时不传，保持安装器默认图标
+    ...(iconPath && extname(iconPath).toLowerCase() === '.ico' ? { icon: iconPath, iconIndex: 0 } : {}),
     description: appName,
   }
 
-  for (const { dir: root, label } of listShortcutRoots()) {
-    const existing = collectAppShortcuts(root)
-    const handledDirs = new Set<string>()
+  /** 基于原快捷方式详情合成新详情：覆盖品牌字段，继承系统关联字段 */
+  const mergeDetails = (old?: Electron.ShortcutDetails): Electron.ShortcutDetails => ({
+    ...base,
+    ...(old?.cwd ? { cwd: old.cwd } : {}),
+    ...(old?.args ? { args: old.args } : {}),
+    ...(old?.appUserModelId ? { appUserModelId: old.appUserModelId } : {}),
+    ...(old?.toastActivatorClsid ? { toastActivatorClsid: old.toastActivatorClsid } : {}),
+    // 未自定义图标时不继承旧 iconIndex：replace 会新建默认图标快捷方式，保持字段干净
+  })
 
-    for (const lnk of existing) {
-      const expected = `${appName}.lnk`
-      if (basename(lnk).toLowerCase() === expected.toLowerCase()) {
+  for (const root of listShortcutRoots()) {
+    const existing = collectAppShortcuts(root.dir)
+    // 公共目录仅在本应用确有入口时同步，避免普通权限用户每次改品牌都看到权限失败
+    if (existing.length === 0 && root.optional) continue
+
+    if (root.pinned) {
+      // 未固定过本应用时不主动往用户任务栏塞图标
+      if (existing.length === 0) continue
+      const inherited = existing[0].details
+      // 1) 先取消全部旧固定项（Shell 动词同步 Taskband 注册表），再清理可能残留的 .lnk
+      for (const entry of existing) {
         try {
-          shell.writeShortcutLink(lnk, 'replace', shortcut)
-          result.updated.push(lnk)
-          handledDirs.add(dirname(lnk))
+          await runTaskbarVerb('TaskbarUnpin', entry.path)
         } catch (e) {
           result.ok = false
-          result.failed.push({ label, path: lnk, reason: (e as Error).message })
+          result.failed.push({ label: root.label, path: entry.path, reason: `取消旧固定项失败：${(e as Error).message}` })
+        }
+        if (existsSync(entry.path)) {
+          try {
+            await shell.trashItem(entry.path)
+            result.removed.push(entry.path)
+          } catch (e) {
+            result.ok = false
+            result.failed.push({ label: root.label, path: entry.path, reason: `旧固定项清理失败：${(e as Error).message}` })
+          }
+        }
+      }
+      // 2) 生成新名快捷方式（新名称/新图标，继承 AUMID/args 等系统关联字段）
+      const target = join(root.dir, expected)
+      try {
+        shell.writeShortcutLink(target, 'replace', mergeDetails(inherited))
+        result.updated.push(target)
+      } catch (e) {
+        result.ok = false
+        result.failed.push({ label: root.label, path: target, reason: (e as Error).message })
+        continue
+      }
+      // 3) 固定新快捷方式；Win11 若禁止程序化固定，如实反馈并提示手动固定
+      try {
+        await runTaskbarVerb('TaskbarPin', target)
+      } catch (e) {
+        result.ok = false
+        result.failed.push({
+          label: root.label,
+          path: target,
+          reason: `新快捷方式已生成，但固定失败（可手动拖拽到任务栏）：${(e as Error).message}`,
+        })
+      }
+      continue
+    }
+
+    const handledDirs = new Set<string>()
+    /** 改名重建时从被清理的旧入口继承 AUMID / args 等系统关联字段 */
+    const inherited = new Map<string, Electron.ShortcutDetails>()
+    for (const entry of existing) {
+      if (basename(entry.path).toLowerCase() === expected.toLowerCase()) {
+        try {
+          shell.writeShortcutLink(entry.path, 'replace', mergeDetails(entry.details))
+          result.updated.push(entry.path)
+          handledDirs.add(dirname(entry.path))
+        } catch (e) {
+          result.ok = false
+          result.failed.push({ label: root.label, path: entry.path, reason: (e as Error).message })
         }
       } else {
-        // 旧名 .lnk 移入回收站而非直接删除，用户误操作可恢复
-        void shell.trashItem(lnk).catch((e) => {
-          warn('[Branding] trash old shortcut failed:', lnk, (e as Error).message)
-        })
-        result.removed.push(lnk)
-        handledDirs.add(dirname(lnk))
+        // 旧名 .lnk 移入回收站而非直接删除，必须等待完成才补写；失败如实上报
+        try {
+          await shell.trashItem(entry.path)
+          result.removed.push(entry.path)
+          handledDirs.add(dirname(entry.path))
+          if (!inherited.has(dirname(entry.path))) inherited.set(dirname(entry.path), entry.details)
+        } catch (e) {
+          result.ok = false
+          result.failed.push({ label: root.label, path: entry.path, reason: `旧快捷方式清理失败：${(e as Error).message}` })
+        }
       }
     }
 
     // 有旧入口被清理 → 在原目录补写新名（保留开始菜单子目录层级）；否则写根目录
-    for (const d of handledDirs.size > 0 ? [...handledDirs] : [root]) {
-      const target = join(d, `${appName}.lnk`)
+    for (const d of handledDirs.size > 0 ? [...handledDirs] : [root.dir]) {
+      const target = join(d, expected)
       if (result.updated.some((p) => p.toLowerCase() === target.toLowerCase())) continue
       try {
-        shell.writeShortcutLink(target, 'create', shortcut)
+        shell.writeShortcutLink(target, 'replace', mergeDetails(inherited.get(d)))
         result.updated.push(target)
       } catch (e) {
         result.ok = false
-        result.failed.push({ label, path: target, reason: (e as Error).message })
+        result.failed.push({ label: root.label, path: target, reason: (e as Error).message })
       }
     }
   }
 
+  notifyExplorerShortcutUpdate([...result.updated, ...result.removed])
   if (!result.ok) {
     for (const f of result.failed) err(`[Branding] shortcut failed (${f.label}): ${f.path} - ${f.reason}`)
   }
@@ -293,13 +501,16 @@ function applyBranding(branding: Branding): void {
 }
 
 /**
- * 设置品牌（appName / iconPath 传 null 表示清除对应项）。
- * iconPath 传源文件路径时复制进 userData/branding-icons/ 统一保管。
+ * 设置品牌（appName / iconPath / iconDataUrl 传 null 表示清除对应项）。
+ * - iconPath：用户上传的本地 .ico / .png 源文件路径，复制进 userData/branding-icons/
+ * - iconDataUrl：系统内置预设图标的 PNG dataURL，与上传通道走同一 ICO/托盘转码链路
  * 返回更新后的完整品牌信息；非法图标（格式/大小/不存在）返回 { error } 原因。
  */
 export async function setBranding(patch: {
   appName?: string | null
   iconPath?: string | null
+  iconDataUrl?: string | null
+  presetId?: string | null
 }): Promise<Branding & { error?: string; shortcut?: ShortcutSyncResult }> {
   const current = getBranding()
   const next: Branding = { ...current }
@@ -308,19 +519,28 @@ export async function setBranding(patch: {
     const trimmed = patch.appName?.trim() ?? ''
     const nameError = validateAppName(trimmed)
     if (nameError) return { ...next, error: nameError }
-    if (trimmed.length === 0) {
-      // 清除自定义名称
-      if (next.appName) next.prevAppName = next.appName
-      next.appName = undefined
-    } else {
-      next.prevAppName = next.appName
-      next.appName = trimmed
-    }
+    next.appName = trimmed.length > 0 ? trimmed : undefined
   }
 
-  if (patch.iconPath !== undefined) {
+  if (patch.iconDataUrl !== undefined) {
+    // 内置预设通道：与上传通道互斥，优先处理并清除 presetId 标记
+    if (patch.iconDataUrl === null || patch.iconDataUrl === '') {
+      next.iconPath = undefined
+      next.presetId = undefined
+    } else {
+      try {
+        await saveIconFromPngDataUrl(patch.iconDataUrl)
+        next.iconPath = customIconPath()
+        next.presetId = typeof patch.presetId === 'string' ? patch.presetId : undefined
+      } catch (e) {
+        warn('[Branding] preset icon failed:', (e as Error).message)
+        return { ...next, error: '预设图标无效（不是有效 PNG）' }
+      }
+    }
+  } else if (patch.iconPath !== undefined) {
     if (patch.iconPath === null || patch.iconPath === '') {
       next.iconPath = undefined
+      next.presetId = undefined
     } else {
       const src = patch.iconPath
       const ext = extname(src).toLowerCase()
@@ -346,6 +566,7 @@ export async function setBranding(patch: {
         // 托盘用精确尺寸副本保证清晰；源为 .ico 时同样能解码出最大档后缩放
         await buildTrayPngFromImage(src, customTrayIconPath())
         next.iconPath = dest
+        next.presetId = undefined
       } catch (e) {
         warn('[Branding] copy icon failed:', (e as Error).message)
         return { ...next, error: '图标文件读取失败（可能不是有效图片）' }
@@ -353,21 +574,22 @@ export async function setBranding(patch: {
     }
   }
 
+  // 清除自定义图标后删除磁盘副本，保证「干净无残留」
+  if (current.iconPath && !next.iconPath) {
+    await cleanupCustomIconFiles()
+  }
+
   await writeBranding(next)
   applyBranding(next)
 
   // 快捷方式同步触发条件：名称变更或图标变更任一发生即重写。
-  // - 设置名称：写入自定义名 .lnk，清理旧名 .lnk
-  // - 清除名称：next.appName 为 undefined，此时 effectiveName 回落默认名、
-  //   prevAppName 已记录旧自定义名 → updateShortcuts 恢复默认 .lnk 并清理旧 .lnk
-  //   （否则快捷方式残留旧自定义名，与 resetBranding 的恢复行为不一致）
-  // - 仅改图标（含首次设置/更换/清除）：同样重写快捷方式——图标是 .lnk 的
-  //   一部分，「只改图标不改名」的用户此前永远看不到快捷方式更新
+  // - 设置/清除名称：effectiveName 回落构建期品牌名，updateShortcuts 全量枚举并清理旧名入口
+  // - 仅改图标（含首次设置/更换/清除/切换预设）：图标是 .lnk 的一部分，必须重写
   const effectiveName = getEffectiveAppName()
   const iconChanged = next.iconPath !== current.iconPath
   let shortcut: ShortcutSyncResult | undefined
   if (patch.appName !== undefined || iconChanged) {
-    shortcut = updateShortcuts(effectiveName, next.iconPath)
+    shortcut = await updateShortcuts(effectiveName, next.iconPath)
   }
 
   return { ...next, ...(shortcut ? { shortcut } : {}) }
@@ -399,16 +621,17 @@ async function migrateLegacyPngIcon(branding: Branding): Promise<void> {
   const next = { ...branding, iconPath: dest }
   await writeBranding(next)
   // 迁移即「图标变更」：补写快捷方式，让此前从未生效的自定义图标落地
-  updateShortcuts(getEffectiveAppName(), next.iconPath)
+  await updateShortcuts(getEffectiveAppName(), next.iconPath)
   log('[Branding] legacy PNG icon migrated to unified .ico')
 }
 
 /** 清除全部自定义（名称与图标回落默认），并恢复默认快捷方式名称与图标 */
 export async function resetBranding(): Promise<Branding & { shortcut?: ShortcutSyncResult }> {
   const next: Branding = {}
+  await cleanupCustomIconFiles()
   await writeBranding(next)
   applyBranding(next)
   // 无条件同步：即使只自定义过图标未改名，也要把快捷方式图标恢复为安装器默认
-  const shortcut = updateShortcuts(DEFAULT_APP_NAME, undefined)
+  const shortcut = await updateShortcuts(getDefaultAppName(), undefined)
   return { ...next, shortcut }
 }
