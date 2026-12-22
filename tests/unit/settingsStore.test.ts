@@ -125,7 +125,7 @@ describe('useSettingsStore', () => {
   })
 
   describe('persist partialize', () => {
-    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'spectrumBackgroundEnabled', 'desktopBackgroundEnabled', 'autoBackupEnabled', 'autoBackupIntervalDays', 'baseFontSize', 'reduceMotion', 'showWelcome']
+    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'spectrumBackgroundEnabled', 'desktopBackgroundEnabled', 'autoBackupEnabled', 'autoBackupIntervalDays', 'baseFontSize', 'reduceMotion', 'showWelcome', 'audioEngine', 'mpvAudioOutput', 'mpvDirectMode', 'mpvSpectrumEnabled']
 
     it('localStorage 仅持久化 partialize 中列出的字段', () => {
       useSettingsStore.getState().setTheme('light')

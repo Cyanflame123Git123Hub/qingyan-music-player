@@ -1,0 +1,252 @@
+/**
+ * AudioQualitySection - 音质与输出设置（E2）
+ *
+ * 通过 settingsStore + useMpvAudioOutputSync 统一驱动主进程 mpv：
+ * - 播放引擎切换（mpv / legacy 回退）；
+ * - 直通档、WASAPI 独占、输出设备、采样格式/采样率；
+ * - 独占 ↔ 跨淡出 ↔ EQ 互斥（由 resolveAudioOutputPolicy 单一真源裁决）；
+ * - 实时频谱分析支路开关（关闭时主进程零开销）；
+ * - 当前输出参数诊断与独占失败自动回退提示。
+ */
+
+import React from 'react'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useAudioStore } from '@/stores/audioStore'
+import { resolveAudioOutputPolicy } from '@/utils/audioOutputSettings'
+import type { MpvAudioDevice } from '@/types/api'
+
+const selectStyle: React.CSSProperties = {
+  padding: '4px 8px', borderRadius: 6, fontSize: 'var(--fs-sm)',
+  background: 'var(--glass-base)', color: 'var(--text-primary)',
+  border: '1px solid var(--border-subtle)', maxWidth: 240,
+}
+
+const rowStyle: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+  padding: '6px 0', fontSize: 'var(--fs-md)', color: 'var(--text-primary)',
+}
+
+const hintStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6,
+  padding: '6px 0',
+}
+
+export function AudioQualitySection() {
+  const audioEngine = useSettingsStore((s) => s.audioEngine)
+  const mpvAudioOutput = useSettingsStore((s) => s.mpvAudioOutput)
+  const mpvDirectMode = useSettingsStore((s) => s.mpvDirectMode)
+  const mpvSpectrumEnabled = useSettingsStore((s) => s.mpvSpectrumEnabled)
+  const updateSetting = useSettingsStore((s) => s.updateSetting)
+  const eqEnabled = useAudioStore((s) => s.eqEnabled)
+  const crossfadeDuration = useAudioStore((s) => s.crossfadeDuration)
+
+  const [devices, setDevices] = React.useState<MpvAudioDevice[]>([])
+  const [params, setParams] = React.useState<Record<string, unknown> | null>(null)
+  const [notice, setNotice] = React.useState<string | null>(null)
+  const [paramsLoaded, setParamsLoaded] = React.useState(false)
+
+  const isMpv = audioEngine === 'mpv'
+  const policy = resolveAudioOutputPolicy({
+    directMode: mpvDirectMode,
+    exclusive: !!mpvAudioOutput.exclusive,
+    eqEnabled,
+    crossfadeDuration,
+    ao: mpvAudioOutput.ao,
+    device: mpvAudioOutput.device,
+    format: mpvAudioOutput.format,
+    samplerate: mpvAudioOutput.samplerate,
+  })
+
+  // 订阅主进程 mpv 错误（独占失败自动回退提示）
+  React.useEffect(() => {
+    if (!isMpv) return
+    return window.electronAPI?.mpv?.onError?.((message) => {
+      if (message.includes('独占') || message.includes('wasapi') || message.includes('audio')) {
+        setNotice(message)
+      }
+    })
+  }, [isMpv])
+
+  const refreshDiagnostics = React.useCallback(async () => {
+    const api = window.electronAPI?.mpv
+    if (!api) return
+    try {
+      const [list, current] = await Promise.all([api.listAudioDevices(), api.getAudioParams()])
+      setDevices(list)
+      setParams(current)
+    } catch {
+      // 主进程尚未就绪时忽略，下次打开设置页可重试
+    } finally {
+      setParamsLoaded(true)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    if (!isMpv) return
+    const api = window.electronAPI?.mpv
+    if (!api) return
+    let cancelled = false
+    Promise.all([api.listAudioDevices(), api.getAudioParams()])
+      .then(([list, current]) => {
+        if (cancelled) return
+        setDevices(list)
+        setParams(current)
+        setParamsLoaded(true)
+      })
+      .catch(() => {
+        if (!cancelled) setParamsLoaded(true)
+      })
+    return () => { cancelled = true }
+  }, [isMpv])
+
+  const patchOutput = (patch: Partial<typeof mpvAudioOutput>) => {
+    updateSetting('mpvAudioOutput', { ...mpvAudioOutput, ...patch })
+  }
+
+  const effectiveExclusive = Boolean(policy.output.exclusive)
+  const displayNotice = policy.notice ?? notice
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <label style={rowStyle}>
+        <span style={{ flex: 1 }}>播放引擎</span>
+        <select
+          aria-label="播放引擎"
+          value={audioEngine}
+          onChange={(e) => updateSetting('audioEngine', e.target.value === 'legacy' ? 'legacy' : 'mpv')}
+          style={selectStyle}
+        >
+          <option value="mpv">libmpv（推荐 · 真旁路 / 独占上限）</option>
+          <option value="legacy">旧 Web Audio（兼容回退）</option>
+        </select>
+      </label>
+      {audioEngine !== 'mpv' && (
+        <div style={hintStyle}>切换回 libmpv 后重启应用生效；旧引擎保留用于兼容回退。</div>
+      )}
+
+      {isMpv && (
+        <>
+          <label style={rowStyle}>
+            <input
+              type="checkbox"
+              checked={mpvDirectMode}
+              onChange={(e) => {
+                updateSetting('mpvDirectMode', e.target.checked)
+                setNotice(null)
+              }}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+            />
+            <span style={{ flex: 1 }}>直通档（关 EQ + WASAPI 独占，与跨淡出互斥）</span>
+          </label>
+
+          <label style={{ ...rowStyle, opacity: mpvDirectMode ? 0.7 : 1 }}>
+            <input
+              type="checkbox"
+              checked={effectiveExclusive}
+              disabled={mpvDirectMode}
+              onChange={(e) => {
+                patchOutput({ exclusive: e.target.checked })
+                setNotice(null)
+              }}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+            />
+            <span style={{ flex: 1 }}>WASAPI 独占输出（设备不支持时自动回退共享）</span>
+          </label>
+
+          <label style={rowStyle}>
+            <span style={{ flex: 1 }}>输出设备</span>
+            <select
+              aria-label="输出设备"
+              value={mpvAudioOutput.device ?? 'auto'}
+              onChange={(e) => patchOutput({ device: e.target.value })}
+              style={selectStyle}
+            >
+              <option value="auto">自动选择</option>
+              {devices.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+          </label>
+
+          <label style={rowStyle}>
+            <span style={{ flex: 1 }}>输出驱动</span>
+            <select
+              aria-label="输出驱动"
+              value={mpvAudioOutput.ao ?? 'auto'}
+              onChange={(e) => patchOutput({ ao: e.target.value })}
+              style={selectStyle}
+            >
+              <option value="auto">自动</option>
+              <option value="wasapi">WASAPI</option>
+            </select>
+          </label>
+
+          <label style={rowStyle}>
+            <span style={{ flex: 1 }}>输出位深</span>
+            <select
+              aria-label="输出位深"
+              value={mpvAudioOutput.format ?? ''}
+              onChange={(e) => patchOutput({ format: e.target.value })}
+              style={selectStyle}
+            >
+              <option value="">跟随源（不转换）</option>
+              <option value="s16">16 bit integer</option>
+              <option value="s24">24 bit integer</option>
+              <option value="s32">32 bit integer</option>
+              <option value="float">32 bit float</option>
+            </select>
+          </label>
+
+          <label style={rowStyle}>
+            <span style={{ flex: 1 }}>输出采样率</span>
+            <select
+              aria-label="输出采样率"
+              value={String(mpvAudioOutput.samplerate ?? 0)}
+              onChange={(e) => patchOutput({ samplerate: Number(e.target.value) })}
+              style={selectStyle}
+            >
+              <option value="0">跟随源（不重采样）</option>
+              <option value="44100">44100 Hz</option>
+              <option value="48000">48000 Hz</option>
+              <option value="96000">96000 Hz</option>
+              <option value="192000">192000 Hz</option>
+            </select>
+          </label>
+
+          <label style={rowStyle}>
+            <input
+              type="checkbox"
+              checked={mpvSpectrumEnabled}
+              onChange={(e) => updateSetting('mpvSpectrumEnabled', e.target.checked)}
+              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+            />
+            <span style={{ flex: 1 }}>实时频谱分析（可视化与桌面背景；关闭后零开销）</span>
+          </label>
+
+          {displayNotice && (
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger, var(--accent))', lineHeight: 1.6, padding: '4px 0' }}>
+              {displayNotice}
+            </div>
+          )}
+          <div style={hintStyle}>
+            独占/直通档开启时自动关闭 EQ 并禁用跨淡出；EQ 关闭且输出参数跟随源时 <code>af</code> 完全清空，实现真旁路基带直通。
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingTop: 4 }}>
+            <button onClick={() => void refreshDiagnostics()} className="glass-btn glass-btn--sm">
+              刷新输出诊断
+            </button>
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              {paramsLoaded
+                ? params
+                  ? `当前输出：${String(params.samplerate ?? '?')}Hz · ${String(params.format ?? '?')} · ${String(params['channel-count'] ?? '?')}ch`
+                  : '当前无播放输出设备（尚未播放或设备不可用）'
+                : '点击刷新以读取输出参数'}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+export default AudioQualitySection

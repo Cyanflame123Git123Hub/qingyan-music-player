@@ -117,6 +117,14 @@ export interface AppSettings {
   reduceMotion: boolean
   /** 启动时显示欢迎页（欢迎页勾选「不再显示」或设置页关闭后为 false，启动直接进入应用） */
   showWelcome: boolean
+  /** E2 · 播放引擎：mpv（默认，真旁路/独占上限）或 legacy（回退旧 Web Audio） */
+  audioEngine: 'mpv' | 'legacy'
+  /** E2 · mpv 音频输出配置（设备/独占/采样格式/采样率） */
+  mpvAudioOutput: MpvAudioOutputOptions
+  /** E2 · 直通档：关闭 EQ + WASAPI 独占，与跨淡出互斥 */
+  mpvDirectMode: boolean
+  /** E2 · 实时频谱分析支路开关（关闭时主进程零开销） */
+  mpvSpectrumEnabled: boolean
 }
 
 /**

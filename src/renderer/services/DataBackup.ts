@@ -286,6 +286,10 @@ function applyMergedStorageToStores(key: BackupStorageKey, state: Record<string,
         spectrumBackgroundEnabled: (s.spectrumBackgroundEnabled as SP['spectrumBackgroundEnabled']) ?? undefined,
         autoBackupEnabled: (s.autoBackupEnabled as SP['autoBackupEnabled']) ?? undefined,
         autoBackupIntervalDays: (s.autoBackupIntervalDays as SP['autoBackupIntervalDays']) ?? undefined,
+        audioEngine: (s.audioEngine as SP['audioEngine']) ?? undefined,
+        mpvAudioOutput: (s.mpvAudioOutput as SP['mpvAudioOutput']) ?? undefined,
+        mpvDirectMode: (s.mpvDirectMode as SP['mpvDirectMode']) ?? undefined,
+        mpvSpectrumEnabled: (s.mpvSpectrumEnabled as SP['mpvSpectrumEnabled']) ?? undefined,
       })
       break
     }

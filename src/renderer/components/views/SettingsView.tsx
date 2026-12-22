@@ -14,6 +14,7 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import { useGovernanceStore } from '@/stores/governanceStore'
 import { CLEANUP_RULE_META, SYNC_HARD_BUDGET_MS } from '@/services/governance/config'
 import { Icon } from '@/components/Icon'
+import { AudioQualitySection } from './AudioQualitySection'
 import { PluginManager } from '@/plugins/PluginManager'
 import { PluginStatus } from '@/plugins/interfaces'
 import { usePlaylistStore } from '@/stores/playlistStore'
@@ -371,6 +372,10 @@ export function SettingsView() {
           </label>
         </>
       ),
+    },
+    {
+      title: '音质与输出',
+      content: <AudioQualitySection />,
     },
     {
       title: '插件',
@@ -876,13 +881,13 @@ export function SettingsView() {
 }
 
 /** 长内容区块独占整行；其余区块双栏并排（T-设置降噪：播放设置已降为短卡，与插件并排） */
-const LONG_SECTION_TITLES = new Set(['数据治理', '数据维护'])
+const LONG_SECTION_TITLES = new Set(['数据治理', '数据维护', '音质与输出'])
 
 /** 设置页分组（视觉降噪：按主题归组，组间小标题分隔；组内卡片仍为 2 栏网格，
     长区块跨整行。h3 section 标题不变，保持既有 E2E 断言兼容） */
 const SETTINGS_GROUPS: Array<{ title: string; items: string[] }> = [
   { title: '基本设置', items: ['通用', '音乐文件夹'] },
-  { title: '播放与插件', items: ['播放设置', '插件'] },
+  { title: '播放与插件', items: ['播放设置', '音质与输出', '插件'] },
   { title: '数据管理', items: ['数据治理', '数据维护'] },
 ]
 

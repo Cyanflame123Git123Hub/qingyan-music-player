@@ -46,6 +46,10 @@ const defaultSettings: AppSettings = {
   baseFontSize: 13,
   reduceMotion: getSystemReduceMotion(),
   showWelcome: true,
+  audioEngine: 'mpv',
+  mpvAudioOutput: {},
+  mpvDirectMode: false,
+  mpvSpectrumEnabled: true,
 }
 
 export const useSettingsStore = create<SettingsStore>()(
@@ -89,6 +93,10 @@ export const useSettingsStore = create<SettingsStore>()(
         baseFontSize: s.baseFontSize,
         reduceMotion: s.reduceMotion,
         showWelcome: s.showWelcome,
+        audioEngine: s.audioEngine,
+        mpvAudioOutput: s.mpvAudioOutput,
+        mpvDirectMode: s.mpvDirectMode,
+        mpvSpectrumEnabled: s.mpvSpectrumEnabled,
       }),
       // 旧持久化数据缺少 autoBackup*/baseFontSize 字段：rehydrate 时补齐默认值，避免 undefined 污染
       merge: (persisted, current) => {
@@ -113,6 +121,13 @@ export const useSettingsStore = create<SettingsStore>()(
           showWelcome: typeof saved.showWelcome === 'boolean' ? saved.showWelcome : current.showWelcome,
           // 字号钳位 10-20 并取整：手改 localStorage / 旧版本数据的非法值一律收敛到合法区间
           baseFontSize: clampFontSize(saved.baseFontSize),
+          // E2：旧持久化数据缺音质字段时补默认值，非法值收敛
+          audioEngine: saved.audioEngine === 'legacy' ? 'legacy' : 'mpv',
+          mpvAudioOutput: saved.mpvAudioOutput && typeof saved.mpvAudioOutput === 'object'
+            ? saved.mpvAudioOutput : current.mpvAudioOutput,
+          mpvDirectMode: typeof saved.mpvDirectMode === 'boolean' ? saved.mpvDirectMode : current.mpvDirectMode,
+          mpvSpectrumEnabled: typeof saved.mpvSpectrumEnabled === 'boolean'
+            ? saved.mpvSpectrumEnabled : current.mpvSpectrumEnabled,
         }
       },
     }
