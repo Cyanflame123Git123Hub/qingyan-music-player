@@ -10,8 +10,26 @@
  */
 
 import { spawn as nodeSpawn, type ChildProcess } from 'child_process'
+import { existsSync } from 'fs'
+import { join } from 'path'
 import { isPathInAllowedRoot } from '../path-auth'
 import { createIpcEndpoint, MpvIpcClient, type IpcTransport, type MpvIpcEvent } from './MpvIpcClient'
+
+/** 解析 mpv 可执行文件：显式配置 > MPV_BINARY > 项目便携版/随包资源 > PATH */
+export function resolveMpvBinary(explicit?: string): string {
+  if (explicit) return explicit
+  if (process.env.MPV_BINARY) return process.env.MPV_BINARY
+  if (process.platform === 'win32') {
+    const candidates = [
+      join(process.cwd(), 'tools', 'mpv', 'mpv.exe'),
+      join(process.resourcesPath ?? '', 'mpv', 'mpv.exe'),
+    ]
+    for (const candidate of candidates) {
+      if (candidate && existsSync(candidate)) return candidate
+    }
+  }
+  return 'mpv'
+}
 
 /** mpv 影子状态：供主进程与渲染侧同步读取（避免每次都跨 IPC 查询） */
 export interface MpvStateSnapshot {
@@ -26,7 +44,7 @@ export interface MpvStateSnapshot {
 }
 
 export interface MpvControllerOptions {
-  /** mpv 可执行文件路径；缺省取 MPV_BINARY 环境变量，再缺省用 PATH 上的 mpv */
+  /** mpv 可执行文件路径；缺省依次取 MPV_BINARY、项目便携版/随包资源、PATH 上的 mpv */
   binaryPath?: string
   /** 注入进程创建（单测用） */
   spawn?: typeof nodeSpawn
@@ -91,7 +109,7 @@ export class MpvController {
   private readonly restartDelayMs: number
 
   constructor(options: MpvControllerOptions = {}) {
-    this.binaryPath = options.binaryPath ?? process.env.MPV_BINARY ?? 'mpv'
+    this.binaryPath = resolveMpvBinary(options.binaryPath)
     this.spawnFn = options.spawn ?? nodeSpawn
     this.ipcFactory = options.ipcFactory
     this.isPathAllowed = options.isPathAllowed ?? isPathInAllowedRoot

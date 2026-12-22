@@ -9,7 +9,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { EventEmitter } from 'events'
 import { MpvIpcClient, type IpcTransport, type MpvIpcEvent } from '@main/mpv/MpvIpcClient'
-import { MpvController } from '@main/mpv/MpvController'
+import { MpvController, resolveMpvBinary } from '@main/mpv/MpvController'
 
 class FakeTransport implements IpcTransport {
   written: string[] = []
@@ -228,5 +228,20 @@ describe('MpvController（E0.1 骨架）', () => {
     const spawnCount = h.spawn.mock.calls.length
     await new Promise((r) => setTimeout(r, 30))
     expect(h.spawn).toHaveBeenCalledTimes(spawnCount)
+  })
+})
+
+describe('resolveMpvBinary', () => {
+  it('显式路径与 MPV_BINARY 环境变量优先于默认发现', () => {
+    expect(resolveMpvBinary('custom-mpv')).toBe('custom-mpv')
+    const prev = process.env.MPV_BINARY
+    process.env.MPV_BINARY = 'env-mpv'
+    try {
+      expect(resolveMpvBinary()).toBe('env-mpv')
+      expect(resolveMpvBinary('override')).toBe('override')
+    } finally {
+      if (prev === undefined) delete process.env.MPV_BINARY
+      else process.env.MPV_BINARY = prev
+    }
   })
 })

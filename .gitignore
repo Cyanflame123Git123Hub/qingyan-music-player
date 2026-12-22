@@ -121,3 +121,6 @@ _electron-helper.ts
 
 # 构建脚本 vite-plugin-electron 生成的 mock 入口（No entry found 时自动写出，非源码）
 index.html
+
+# 本地便携版 mpv 二进制（E0.2 实测用；打包分发由 E3 extraResources 处理）
+/tools/mpv/
