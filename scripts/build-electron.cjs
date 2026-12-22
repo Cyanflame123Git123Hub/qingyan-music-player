@@ -255,7 +255,9 @@ try {
   })
   convertEsmToCjs()
 
-  const cmd = `npx electron-builder --win${extraBuilderArgs} --config.directories.output=${outputDir} --config.electronDist="${electronDist}" ${signingArgs} --publish=never`
+  // 平台旗标已并入 extraBuilderArgs（见上方 PLATFORM_FLAG），此处不能再写死 --win，
+  // 否则会拼出 `--win--win` 被 electron-builder 判为未知参数（平台化改造遗留）
+  const cmd = `npx electron-builder ${extraBuilderArgs} --config.directories.output=${outputDir} --config.electronDist="${electronDist}" ${signingArgs} --publish=never`
   console.log(`\n🔨 Building to: ${path.join(projectRoot, outputDir)}`)
   execSync(cmd, {
     cwd: projectRoot,
