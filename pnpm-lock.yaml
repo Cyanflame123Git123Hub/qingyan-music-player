@@ -21,6 +21,9 @@ importers:
 
   .:
     dependencies:
+      '@ffmpeg-installer/ffmpeg':
+        specifier: ^1.1.0
+        version: 1.1.0
       chokidar:
         specifier: ^5.0.0
         version: 5.0.0
@@ -40,9 +43,6 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.11.0(jiti@2.7.0))
-      '@ffmpeg-installer/ffmpeg':
-        specifier: ^1.1.0
-        version: 1.1.0
       '@playwright/test':
         specifier: ^1.47.0
         version: 1.62.1
