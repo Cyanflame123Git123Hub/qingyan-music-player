@@ -9,7 +9,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { EventEmitter } from 'events'
 import { MpvIpcClient, type IpcTransport, type MpvIpcEvent } from '@main/mpv/MpvIpcClient'
-import { MpvController, resolveMpvBinary } from '@main/mpv/MpvController'
+import { MpvController, resolveMpvBinary, type MpvAudioOutputOptions } from '@main/mpv/MpvController'
 
 class FakeTransport implements IpcTransport {
   written: string[] = []
@@ -82,10 +82,12 @@ class FakeChild extends EventEmitter {
 
 type SpawnFn = typeof import('child_process').spawn
 
-function createHarness(options: { allowed?: (p: string) => boolean } = {}) {
+function createHarness(
+  options: { allowed?: (p: string) => boolean; audioOutput?: MpvAudioOutputOptions } = {},
+) {
   const transports: FakeTransport[] = []
   const children: FakeChild[] = []
-  const spawn = vi.fn(() => {
+  const spawn = vi.fn((_binary: string, _args: string[]) => {
     const child = new FakeChild()
     children.push(child)
     return child as unknown as ReturnType<SpawnFn>
@@ -97,6 +99,7 @@ function createHarness(options: { allowed?: (p: string) => boolean } = {}) {
   })
   const controller = new MpvController({
     binaryPath: 'mpv-stub',
+    audioOutput: options.audioOutput,
     spawn: spawn as unknown as SpawnFn,
     ipcFactory,
     isPathAllowed: options.allowed ?? ((p) => p.startsWith('/allowed')),
@@ -228,6 +231,43 @@ describe('MpvController（E0.1 骨架）', () => {
     const spawnCount = h.spawn.mock.calls.length
     await new Promise((r) => setTimeout(r, 30))
     expect(h.spawn).toHaveBeenCalledTimes(spawnCount)
+  })
+})
+
+describe('E0.2 · 音频输出与真旁路', () => {
+  it('audioOutput 透传启动参数（WASAPI 独占、设备、采样率）', async () => {
+    const h = createHarness({
+      audioOutput: {
+        ao: 'wasapi',
+        exclusive: true,
+        device: 'wasapi/xxx',
+        format: 's24',
+        samplerate: 96000,
+      },
+    })
+    await h.controller.start()
+    const args = h.spawn.mock.calls[0][1]
+    expect(args).toContain('--ao=wasapi')
+    expect(args).toContain('--audio-exclusive=yes')
+    expect(args).toContain('--audio-device=wasapi/xxx')
+    expect(args).toContain('--audio-format=s24')
+    expect(args).toContain('--audio-samplerate=96000')
+    await h.controller.stop()
+  })
+
+  it('setAudioFilter 设置 lavfi 图，传 null 清空 af 实现真旁路', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    const t = h.transports[0]
+    await h.controller.setAudioFilter('equalizer=f=1000:width_type=o:width=1:gain=3')
+    await h.controller.setAudioFilter(null)
+    const writes = t.written
+      .map((s) => JSON.parse(s) as { command: unknown[] })
+      .filter((m) => m.command[0] === 'set_property' && m.command[1] === 'af')
+    expect(writes).toHaveLength(2)
+    expect(writes[0].command[2]).toBe('lavfi=[equalizer=f=1000:width_type=o:width=1:gain=3]')
+    expect(writes[1].command[2]).toEqual([])
+    await h.controller.stop()
   })
 })
 

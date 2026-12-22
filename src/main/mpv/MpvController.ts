@@ -43,9 +43,25 @@ export interface MpvStateSnapshot {
   readonly connected: boolean
 }
 
+/** 音频输出配置（E0.2 实测：EQ 关闭即 af 清空真旁路；独占与跨淡出互斥） */
+export interface MpvAudioOutputOptions {
+  /** 音频输出驱动，如 wasapi / pcm / null；缺省由 mpv 自动选择 */
+  ao?: string
+  /** WASAPI 独占模式（开启时设备不可共享，须禁用跨淡出） */
+  exclusive?: boolean
+  /** 指定输出设备（--audio-device） */
+  device?: string
+  /** 输出采样格式（--audio-format） */
+  format?: string
+  /** 输出采样率 Hz（0 或省略表示跟随源，不重采样） */
+  samplerate?: number
+}
+
 export interface MpvControllerOptions {
   /** mpv 可执行文件路径；缺省依次取 MPV_BINARY、项目便携版/随包资源、PATH 上的 mpv */
   binaryPath?: string
+  /** 音频输出参数，启动时透传给 mpv */
+  audioOutput?: MpvAudioOutputOptions
   /** 注入进程创建（单测用） */
   spawn?: typeof nodeSpawn
   /** 注入 IPC 传输（单测用） */
@@ -102,6 +118,7 @@ export class MpvController {
   private starting = false
 
   private readonly binaryPath: string
+  private readonly audioOutput: MpvAudioOutputOptions
   private readonly spawnFn: typeof nodeSpawn
   private readonly ipcFactory?: (endpoint: string) => IpcTransport
   private readonly isPathAllowed: (filePath: string) => boolean
@@ -110,6 +127,7 @@ export class MpvController {
 
   constructor(options: MpvControllerOptions = {}) {
     this.binaryPath = resolveMpvBinary(options.binaryPath)
+    this.audioOutput = options.audioOutput ?? {}
     this.spawnFn = options.spawn ?? nodeSpawn
     this.ipcFactory = options.ipcFactory
     this.isPathAllowed = options.isPathAllowed ?? isPathInAllowedRoot
@@ -164,6 +182,17 @@ export class MpvController {
     }
   }
 
+  private buildAudioOutputArgs(): string[] {
+    const { ao, exclusive, device, format, samplerate } = this.audioOutput
+    const args: string[] = []
+    if (ao) args.push(`--ao=${ao}`)
+    if (exclusive) args.push('--audio-exclusive=yes')
+    if (device) args.push(`--audio-device=${device}`)
+    if (format) args.push(`--audio-format=${format}`)
+    if (samplerate && samplerate > 0) args.push(`--audio-samplerate=${samplerate}`)
+    return args
+  }
+
   /** 启动 mpv 进程并建立 IPC 连接；重复调用安全 */
   async start(): Promise<void> {
     if (this.child || this.starting) return
@@ -178,6 +207,7 @@ export class MpvController {
         '--no-video',
         `--input-ipc-server=${this.endpoint}`,
         '--msg-level=all=warn',
+        ...this.buildAudioOutputArgs(),
       ]
       const child = this.spawnFn(this.binaryPath, args, { stdio: 'ignore' })
       this.child = child
@@ -358,6 +388,22 @@ export class MpvController {
     this.patchState({ isMuted: muted })
     if (this.state.connected) await this.ipc.command(['set_property', 'mute', muted])
     return muted
+  }
+
+  /** 设置音频滤镜图（lavfi）；传 null 清空 af，实现 EQ 关闭档真旁路 */
+  async setAudioFilter(graph: string | null): Promise<void> {
+    if (!this.state.connected) await this.start()
+    await this.ipc.command(['set_property', 'af', graph ? `lavfi=[${graph}]` : []])
+  }
+
+  /** 读取当前输出音频参数（采样率/位深/声道），用于诊断是否重采样 */
+  async getAudioParams(): Promise<Record<string, unknown> | null> {
+    if (!this.state.connected) return null
+    try {
+      return (await this.ipc.command(['get_property', 'audio-params'])) as Record<string, unknown>
+    } catch {
+      return null
+    }
   }
 
   /** 非预期退出：清理 IPC 并按退避策略重启、恢复上次曲目 */
