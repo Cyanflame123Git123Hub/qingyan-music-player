@@ -117,10 +117,9 @@ jobs:
         env:
           # CI 只做跨平台打包结构验证：mpv/ffmpeg 大二进制不入库，跳过随包（正式包本地构建）
           QY_SKIP_RUNTIME: '1'
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          # CI 不注入任何签名凭据（Windows 已显式 signExecutable=false）；
+          # macOS 关闭身份自动发现，避免把「存在但为空」的 CSC_* 当成证书路径报 not a file
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: 上传构建产物（供下载验证）
         if: matrix.target != 'linux'
