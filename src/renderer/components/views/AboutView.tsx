@@ -23,12 +23,14 @@ interface AppInfo {
 }
 
 const FEATURES = [
-  { icon: 'Music', label: '本地音乐库管理（多目录扫描 / 实时同步）' },
+  { icon: 'Music', label: '本地音乐库管理（多目录扫描 / 实时同步 / 去重与失效清理）' },
   { icon: 'Palette', label: '个性主题与强调色系统' },
-  { icon: 'FileText', label: '歌词库管理与实时同步' },
+  { icon: 'FileText', label: '歌词库管理（lrc/txt 多格式探测 / 手动关联 / 编辑）' },
+  { icon: 'Sparkles', label: '歌词金句卡片（金句分析 + 生成记录）' },
+  { icon: 'BookOpen', label: '听歌日记与音乐日历' },
   { icon: 'Images', label: '封面图库与懒加载' },
-  { icon: 'Activity', label: '可视化频谱（7+3 种效果，背景层可调用）' },
-  { icon: 'Plug', label: '插件扩展系统（播放统计 / 可视化效果）' },
+  { icon: 'Activity', label: '可视化频谱（10 种效果：7 种特效 + 3 种经典）' },
+  { icon: 'Plug', label: '插件扩展系统（播放统计 / 断点续播 / 频谱背景）' },
   { icon: 'Monitor', label: '桌面悬浮迷你播放器' },
 ] as const
 
@@ -151,7 +153,7 @@ export function AboutView() {
           致谢
         </h3>
         <p style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.7, margin: 0 }}>
-          本应用基于开源技术构建：Electron、React、Zustand、Vite 与 electron-builder。
+          本应用基于开源技术构建：Electron、React、Zustand、Dexie、Vite 与 electron-builder。
           界面图标来自 lucide（ISC 协议）。感谢所有为本地音乐体验付出的开源项目。
         </p>
       </section>
