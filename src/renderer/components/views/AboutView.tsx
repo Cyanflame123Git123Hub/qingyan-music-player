@@ -36,6 +36,9 @@ const FEATURES = [
   { icon: 'Monitor', label: '桌面悬浮迷你播放器' },
 ] as const
 
+/** 项目仓库地址（关于页展示，点击经 shell.openExternal 用系统浏览器打开） */
+const REPO_URL = 'https://github.com/Cyanflame123Git123Hub/qingyan-music-player'
+
 export function AboutView() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [runtimeVersion, setRuntimeVersion] = useState<string | null>(null)
@@ -113,6 +116,24 @@ export function AboutView() {
         <p style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', margin: '10px 0 0' }}>
           基于 Electron + React + TypeScript 构建
         </p>
+        {/* 项目仓库：点击用系统浏览器打开（经 openExternal，仅放行 http/https） */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 'var(--fs-sm)', minWidth: 0 }}>
+          <Icon name="ExternalLink" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <span style={{ color: 'var(--text-secondary)', flexShrink: 0 }}>项目仓库</span>
+          <button
+            type="button"
+            onClick={() => void window.electronAPI?.openExternal?.(REPO_URL)}
+            title={REPO_URL}
+            aria-label="在浏览器打开项目仓库"
+            style={{
+              border: 'none', background: 'none', padding: 0, cursor: 'pointer',
+              color: 'var(--accent)', fontSize: 'inherit', textDecoration: 'underline',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0,
+            }}
+          >
+            {REPO_URL.replace(/^https?:\/\//, '')}
+          </button>
+        </div>
       </section>
 
       {/* 版本记录 */}
