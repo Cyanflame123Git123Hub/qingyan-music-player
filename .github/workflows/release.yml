@@ -97,6 +97,26 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
+      # 运行时依赖：mpv 二进制不入库（.gitignore 的 /tools/mpv/），
+      # 干净 runner 需按固定版本拉取 shinchiro Windows 构建并解压到 tools/mpv/，
+      # 否则 build-electron.cjs 的 stageRuntimeBinaries 会因找不到 mpv.exe 失败
+      - name: 准备 mpv 运行时（Windows）
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z'
+          $archive = Join-Path $env:RUNNER_TEMP 'mpv.7z'
+          New-Item -ItemType Directory -Force 'tools/mpv' | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $sevenZip = @('C:\Program Files\7-Zip\7z.exe', 'C:\Program Files (x86)\7-Zip\7z.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $sevenZip) {
+            $cmd = Get-Command 7z -ErrorAction SilentlyContinue
+            if ($cmd) { $sevenZip = $cmd.Source }
+          }
+          if (-not $sevenZip) { throw '未找到 7-Zip，无法解压 mpv 归档' }
+          & $sevenZip x $archive '-otools\mpv' -y | Out-Null
+          if (-not (Test-Path 'tools/mpv/mpv.exe')) { throw 'mpv.exe 未解压到 tools/mpv' }
+          Get-Item 'tools/mpv/mpv.exe' | Select-Object Name, Length
+
       - name: 构建便携版（含 tsc + vite 内嵌版本 + electron-builder）
         run: pnpm build:portable
 
