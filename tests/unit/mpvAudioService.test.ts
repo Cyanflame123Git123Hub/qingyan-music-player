@@ -42,6 +42,7 @@ function makeHarness() {
     toggleMute: vi.fn(async () => true),
     setEq: vi.fn(async () => {}),
     getAudioParams: vi.fn(async () => null),
+    listAudioDevices: vi.fn(async () => []),
     setSpectrumEnabled: vi.fn(async () => makeState()),
     setAudioOutput: vi.fn(async () => makeState()),
     onState: (cb) => { handlers.state.add(cb); return () => { handlers.state.delete(cb) } },

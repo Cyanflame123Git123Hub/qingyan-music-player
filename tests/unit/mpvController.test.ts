@@ -9,7 +9,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { EventEmitter } from 'events'
 import { MpvIpcClient, type IpcTransport, type MpvIpcEvent } from '@main/mpv/MpvIpcClient'
-import { MpvController, resolveMpvBinary, type MpvAudioOutputOptions } from '@main/mpv/MpvController'
+import { MpvController, parseAudioDeviceList, resolveMpvBinary, type MpvAudioOutputOptions } from '@main/mpv/MpvController'
 
 class FakeTransport implements IpcTransport {
   written: string[] = []
@@ -72,6 +72,7 @@ class FakeTransport implements IpcTransport {
 class FakeChild extends EventEmitter {
   exitCode: number | null = null
   killed = false
+  stderr = new EventEmitter()
   kill(): boolean {
     this.killed = true
     this.exitCode = 1
@@ -83,7 +84,11 @@ class FakeChild extends EventEmitter {
 type SpawnFn = typeof import('child_process').spawn
 
 function createHarness(
-  options: { allowed?: (p: string) => boolean; audioOutput?: MpvAudioOutputOptions } = {},
+  options: {
+    allowed?: (p: string) => boolean
+    audioOutput?: MpvAudioOutputOptions
+    listDevices?: () => string
+  } = {},
 ) {
   const transports: FakeTransport[] = []
   const children: FakeChild[] = []
@@ -100,6 +105,7 @@ function createHarness(
   const controller = new MpvController({
     binaryPath: 'mpv-stub',
     audioOutput: options.audioOutput,
+    listDevices: options.listDevices,
     spawn: spawn as unknown as SpawnFn,
     ipcFactory,
     isPathAllowed: options.allowed ?? ((p) => p.startsWith('/allowed')),
@@ -270,6 +276,63 @@ describe('E0.2 · 音频输出与真旁路', () => {
     expect(writes).toHaveLength(2)
     expect(writes[0].command[2]).toBe('lavfi=[equalizer=f=1000:width_type=o:width=1:gain=3]')
     expect(writes[1].command[2]).toEqual([])
+    await h.controller.stop()
+  })
+})
+
+describe('MpvController 音质输出（E2.1）', () => {
+  it('解析 mpv --audio-device=help 输出，保留含括号的设备名并去重', () => {
+    const output = [
+      'List of detected audio devices:',
+      "  'auto' (Autoselect device)",
+      "  'wasapi/{841241fd-32da-46e7-a29c-c4f7c3465603}' (耳机 (HONOR Earbuds A Pro))",
+      "  'openal' (Default (openal))",
+      "  'auto' (Autoselect device)",
+    ].join('\n')
+    expect(parseAudioDeviceList(output)).toEqual([
+      { id: 'auto', name: 'Autoselect device' },
+      { id: 'wasapi/{841241fd-32da-46e7-a29c-c4f7c3465603}', name: '耳机 (HONOR Earbuds A Pro)' },
+      { id: 'openal', name: 'Default (openal)' },
+    ])
+  })
+
+  it('setAudioOutput 更新参数并在下次启动时透传，listAudioDevices 返回探测结果', async () => {
+    const h = createHarness({
+      listDevices: () => "  'auto' (Autoselect device)\n  'wasapi/{dev}' (耳机)\n",
+    })
+    expect(h.controller.listAudioDevices()).toEqual([
+      { id: 'auto', name: 'Autoselect device' },
+      { id: 'wasapi/{dev}', name: '耳机' },
+    ])
+    await h.controller.start()
+    await h.controller.setAudioOutput({ ao: 'wasapi', exclusive: true, device: 'wasapi/{dev}', format: 's24', samplerate: 48000 })
+    // 加速优雅退出
+    h.children[0].emit('exit', 0, null)
+    await h.controller.start()
+    const args = h.spawn.mock.calls[1][1] as string[]
+    expect(args).toContain('--ao=wasapi')
+    expect(args).toContain('--audio-exclusive=yes')
+    expect(args).toContain('--audio-device=wasapi/{dev}')
+    expect(args).toContain('--audio-format=s24')
+    expect(args).toContain('--audio-samplerate=48000')
+    await h.controller.stop()
+  })
+
+  it('WASAPI 独占被设备拒绝时自动回退共享模式并广播提示', async () => {
+    const errors: string[] = []
+    const h = createHarness({ audioOutput: { ao: 'wasapi', exclusive: true } })
+    h.controller.onError((msg) => errors.push(msg))
+    await h.controller.start()
+    expect(h.spawn.mock.calls[0][1]).toContain('--audio-exclusive=yes')
+    h.children[0].stderr.emit('data', '[ao/wasapi] AUDCLNT_E_UNSUPPORTED_FORMAT')
+    // 等 stop() 注册 exit 监听后加速优雅退出，再等待回退重启完成
+    await new Promise((r) => setTimeout(r, 10))
+    h.children[0].emit('exit', 0, null)
+    await new Promise((r) => setTimeout(r, 30))
+    expect(errors.some((m) => m.includes('已自动回退共享模式'))).toBe(true)
+    expect(h.controller.getAudioOutput().exclusive).toBe(false)
+    const lastArgs = h.spawn.mock.calls[h.spawn.mock.calls.length - 1][1] as string[]
+    expect(lastArgs).not.toContain('--audio-exclusive=yes')
     await h.controller.stop()
   })
 })

@@ -9,7 +9,7 @@
  */
 
 import { BrowserWindow } from 'electron'
-import { MpvController, type MpvAudioOutputOptions, type MpvStateSnapshot } from './MpvController'
+import { MpvController, type MpvAudioDevice, type MpvAudioOutputOptions, type MpvStateSnapshot } from './MpvController'
 import { SpectrumBridge, type SpectrumFrame } from './SpectrumBridge'
 
 export interface MpvIpcState extends MpvStateSnapshot {
@@ -67,7 +67,9 @@ export class MpvManager {
     return {
       ...this.controller.getState(),
       engine: 'mpv',
-      audioOutput: this.audioOutput,
+      audioOutput: typeof this.controller.getAudioOutput === 'function'
+        ? this.controller.getAudioOutput()
+        : this.audioOutput,
       spectrumEnabled: this.spectrumEnabled,
     }
   }
@@ -91,12 +93,15 @@ export class MpvManager {
     this.broadcastState()
   }
 
-  /** 更新音频输出配置；mpv 进程已运行时需重启后生效（先停后改，交由渲染侧重试） */
+  /** 探测可用 WASAPI 输出设备（设置页下拉） */
+  getAudioDevices(): MpvAudioDevice[] {
+    return this.controller.listAudioDevices()
+  }
+
+  /** 更新音频输出配置；mpv 进程已运行时先停，下次播放按新参数重启生效 */
   async setAudioOutput(options: MpvAudioOutputOptions): Promise<void> {
     this.audioOutput = { ...options }
-    if (this.controller.getState().connected) {
-      await this.controller.stop()
-    }
+    await this.controller.setAudioOutput(options)
     this.broadcastState()
   }
 

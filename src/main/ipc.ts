@@ -1140,6 +1140,10 @@ export function registerIPCHandlers(): void {
     if (!mpvGuard(event)) return null
     return getMpvManager().getAudioParams()
   })
+  ipcMain.handle('mpv:get-audio-devices', (event) => {
+    if (!mpvGuard(event)) return []
+    return getMpvManager().getAudioDevices()
+  })
   ipcMain.handle('mpv:set-spectrum-enabled', (event, enabled: unknown) => {
     if (!mpvGuard(event)) return null
     getMpvManager().setSpectrumEnabled(!!enabled)

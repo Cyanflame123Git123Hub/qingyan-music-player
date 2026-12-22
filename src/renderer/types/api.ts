@@ -131,6 +131,12 @@ export interface MpvAudioOutputOptions {
   samplerate?: number
 }
 
+/** E2 · mpv 探测到的音频输出设备 */
+export interface MpvAudioDevice {
+  id: string
+  name: string
+}
+
 /** E1 · mpv 影子状态（主进程广播，渲染侧镜像） */
 export interface MpvStatePayload {
   engine: 'mpv'
@@ -165,6 +171,7 @@ export interface MpvApi {
   toggleMute: () => Promise<boolean | null>
   setEq: (graph: string | null) => Promise<void>
   getAudioParams: () => Promise<Record<string, unknown> | null>
+  listAudioDevices: () => Promise<MpvAudioDevice[]>
   setSpectrumEnabled: (enabled: boolean) => Promise<MpvStatePayload | null>
   setAudioOutput: (options: MpvAudioOutputOptions) => Promise<MpvStatePayload | null>
   onState: (callback: (state: MpvStatePayload) => void) => () => void

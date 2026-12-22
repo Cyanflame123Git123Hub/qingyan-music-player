@@ -3,7 +3,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ElectronAPI, MpvApi, MpvSpectrumFrame, MpvStatePayload } from '../renderer/types/api'
+import type { ElectronAPI, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload } from '../renderer/types/api'
 import type { Song, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
 import type { RealtimeWatcherConfig } from '../renderer/types/governance'
 import type { DataBackup } from '../renderer/types/backup'
@@ -29,6 +29,7 @@ const mpvApi: MpvApi = {
   toggleMute: () => ipcRenderer.invoke('mpv:toggle-mute') as Promise<boolean | null>,
   setEq: (graph) => ipcRenderer.invoke('mpv:set-eq', graph) as Promise<void>,
   getAudioParams: () => ipcRenderer.invoke('mpv:get-audio-params') as Promise<Record<string, unknown> | null>,
+  listAudioDevices: () => ipcRenderer.invoke('mpv:get-audio-devices') as Promise<MpvAudioDevice[]>,
   setSpectrumEnabled: (enabled) =>
     ipcRenderer.invoke('mpv:set-spectrum-enabled', enabled) as Promise<MpvStatePayload | null>,
   setAudioOutput: (options) =>

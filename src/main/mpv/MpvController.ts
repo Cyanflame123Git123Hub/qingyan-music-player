@@ -9,7 +9,7 @@
  * 健壮性：mpv 非预期退出时按退避策略自动重启并尝试恢复上次曲目与进度。
  */
 
-import { spawn as nodeSpawn, type ChildProcess } from 'child_process'
+import { spawn as nodeSpawn, spawnSync, type ChildProcess } from 'child_process'
 import { existsSync } from 'fs'
 import { join } from 'path'
 import { isPathInAllowedRoot } from '../path-auth'
@@ -57,11 +57,34 @@ export interface MpvAudioOutputOptions {
   samplerate?: number
 }
 
+/** mpv 探测到的音频输出设备（E2 设置页下拉用） */
+export interface MpvAudioDevice {
+  id: string
+  name: string
+}
+
+/** 解析 `mpv --ao=wasapi --audio-device=help` 输出，每形如 `'id' (name)` 一行 */
+export function parseAudioDeviceList(output: string): MpvAudioDevice[] {
+  const devices: MpvAudioDevice[] = []
+  const seen = new Set<string>()
+  for (const line of output.split(/\r?\n/)) {
+    const match = /^\s+'([^']+)'\s+\((.+)\)\s*$/.exec(line)
+    if (!match) continue
+    const [, id, name] = match
+    if (seen.has(id)) continue
+    seen.add(id)
+    devices.push({ id, name })
+  }
+  return devices
+}
+
 export interface MpvControllerOptions {
   /** mpv 可执行文件路径；缺省依次取 MPV_BINARY、项目便携版/随包资源、PATH 上的 mpv */
   binaryPath?: string
   /** 音频输出参数，启动时透传给 mpv */
   audioOutput?: MpvAudioOutputOptions
+  /** 注入设备探测（单测用） */
+  listDevices?: () => string
   /** 注入进程创建（单测用） */
   spawn?: typeof nodeSpawn
   /** 注入 IPC 传输（单测用） */
@@ -116,9 +139,12 @@ export class MpvController {
   private lastPath: string | null = null
   private lastTime = 0
   private starting = false
+  private stderrTail = ''
+  private exclusiveFallbackPending = false
 
   private readonly binaryPath: string
-  private readonly audioOutput: MpvAudioOutputOptions
+  private audioOutput: MpvAudioOutputOptions
+  private readonly listDevicesFn: () => string
   private readonly spawnFn: typeof nodeSpawn
   private readonly ipcFactory?: (endpoint: string) => IpcTransport
   private readonly isPathAllowed: (filePath: string) => boolean
@@ -127,7 +153,14 @@ export class MpvController {
 
   constructor(options: MpvControllerOptions = {}) {
     this.binaryPath = resolveMpvBinary(options.binaryPath)
-    this.audioOutput = options.audioOutput ?? {}
+    this.audioOutput = { ...(options.audioOutput ?? {}) }
+    this.listDevicesFn = options.listDevices ?? (() => {
+      const res = spawnSync(this.binaryPath, ['--no-config', '--ao=wasapi', '--audio-device=help'], {
+        encoding: 'utf8',
+        timeout: 5000,
+      })
+      return res.stdout || ''
+    })
     this.spawnFn = options.spawn ?? nodeSpawn
     this.ipcFactory = options.ipcFactory
     this.isPathAllowed = options.isPathAllowed ?? isPathInAllowedRoot
@@ -182,6 +215,54 @@ export class MpvController {
     }
   }
 
+  /** 探测可用 WASAPI 输出设备（不占用播放设备，失败时返回空列表） */
+  listAudioDevices(): MpvAudioDevice[] {
+    try {
+      return parseAudioDeviceList(this.listDevicesFn())
+    } catch {
+      return []
+    }
+  }
+
+  /** 获取当前输出配置副本 */
+  getAudioOutput(): MpvAudioOutputOptions {
+    return { ...this.audioOutput }
+  }
+
+  /** 更新输出配置；已连接时先停止进程，下次播放按新参数重启 */
+  async setAudioOutput(options: MpvAudioOutputOptions): Promise<void> {
+    this.audioOutput = { ...options }
+    if (this.state.connected) await this.stop()
+  }
+
+  /** 独占模式被设备拒绝时自动回退共享模式并保留播放进度 */
+  private handleExclusiveFallback(chunk: Buffer | string): void {
+    if (!this.audioOutput.exclusive || this.exclusiveFallbackPending) return
+    this.stderrTail = (this.stderrTail + chunk.toString()).slice(-8192)
+    if (!/AUDCLNT_E_UNSUPPORTED_FORMAT|Failed to initialize audio device/i.test(this.stderrTail)) return
+    this.exclusiveFallbackPending = true
+    this.audioOutput = { ...this.audioOutput, exclusive: false }
+    const wasPlaying = this.state.isPlaying
+    const resumePath = this.lastPath
+    const resumeTime = this.state.currentTime
+    this.emitError('WASAPI 独占模式不受当前音频设备支持，已自动回退共享模式')
+    void (async () => {
+      try {
+        await this.stop()
+        await this.start()
+        if (resumePath && this.isPathAllowed(resumePath)) {
+          await this.load(resumePath)
+          if (resumeTime > 0) await this.seek(resumeTime)
+          if (!wasPlaying) await this.pause()
+        }
+      } catch (err) {
+        this.emitError(`WASAPI 回退共享模式失败: ${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        this.exclusiveFallbackPending = false
+      }
+    })()
+  }
+
   private buildAudioOutputArgs(): string[] {
     const { ao, exclusive, device, format, samplerate } = this.audioOutput
     const args: string[] = []
@@ -209,11 +290,13 @@ export class MpvController {
         '--msg-level=all=warn',
         ...this.buildAudioOutputArgs(),
       ]
-      const child = this.spawnFn(this.binaryPath, args, { stdio: 'ignore' })
+      this.stderrTail = ''
+      const child = this.spawnFn(this.binaryPath, args, { stdio: ['ignore', 'ignore', 'pipe'] })
       this.child = child
       this.ipc = this.createIpc()
       this.ipc.onEvent((event) => this.handleEvent(event))
       this.ipc.onClose(() => this.handleUnexpectedExit('mpv IPC 断开'))
+      child.stderr?.on('data', (chunk: Buffer | string) => this.handleExclusiveFallback(chunk))
 
       child.once('error', (err) => {
         if (this.intentionalStop) return
