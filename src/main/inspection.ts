@@ -79,7 +79,6 @@ export function handleInspectResult(result: unknown): void {
  * 保持 dev 默认开启。
  */
 declare global {
-  // eslint-disable-next-line no-var
   var __QY_ENABLE_INSPECT__: boolean | undefined
 }
 
@@ -87,6 +86,10 @@ function inspectEnabled(): boolean {
   if (typeof __QY_ENABLE_INSPECT__ === 'boolean') return __QY_ENABLE_INSPECT__
   // 回退：dev / 未打包保持开启，打包且无显式开关则关闭
   try {
+    // 有意使用 require：主进程产物本身是 CJS，且该分支只在「直接 node 运行 / 未经 vite define
+    // 注入」时才会走到（正常构建已注入 __QY_ENABLE_INSPECT__），静态 import electron 会把
+    // 依赖提升到模块顶层，破坏该兜底路径的可运行性。
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const electronMod = require('electron') as { app: { isPackaged: boolean } }
     if (electronMod.app?.isPackaged) return false
   } catch {

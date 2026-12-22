@@ -8,14 +8,16 @@
  * - 纯音乐提示
  */
 
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
 import { LyricSyncEngine } from '@/services/LyricSyncEngine'
 import { loadLyricText, onLyricUpdated } from '@/services/LyricCache'
 import { lyricCandidatesFor } from '@/utils/inferLyricPath'
+import { analyzeQuoteLines } from '@/utils/lyricQuoteAnalysis'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
 import { LyricsLibraryList } from '@/components/views/LyricsLibraryList'
+import { LyricCardGallery } from '@/components/views/LyricCardGallery'
 import { LyricCardModal } from '@/components/views/LyricCardModal'
 
 // ============================================================================
@@ -158,16 +160,24 @@ export function LyricsView() {
   const [lines, setLines] = useState<LyricLine[]>([])
   const [currentIndex, setCurrentIndex] = useState(-1)
   const [error, setError] = useState<string | null>(null)
-  /** 歌词 / 歌词库 手动切换（null = 跟随播放状态自动：有歌曲显歌词、无歌曲显歌词库） */
-  const [tabOverride, setTabOverride] = useState<'lyrics' | 'library' | null>(null)
+  /** 歌词 / 歌词库 / 歌词卡 手动切换（null = 跟随播放状态自动：有歌曲显歌词、无歌曲显歌词库） */
+  const [tabOverride, setTabOverride] = useState<'lyrics' | 'library' | 'cards' | null>(null)
   /** T25：歌词金句分享卡片模态开关 */
   const [cardOpen, setCardOpen] = useState(false)
   // 手动切换优先；未手动切时跟随播放状态自动（原行为：无歌曲显歌词库、有歌曲显歌词）
-  const activeTab: 'lyrics' | 'library' = tabOverride ?? (currentSong ? 'lyrics' : 'library')
+  const activeTab: 'lyrics' | 'library' | 'cards' = tabOverride ?? (currentSong ? 'lyrics' : 'library')
   /** 列表内点播放后切回歌词 tab（完善列表管理 → 播放闭环，立即看到正在播放歌词） */
   const handleLibraryPlay = useCallback(() => {
     setTabOverride('lyrics')
   }, [])
+  /**
+   * 是否有可生成卡片的金句：制作人名单 / 语气词 / 超长念白整首都没有有效句时，
+   * 卡片模态会返回空（null），按钮若仍可点击就是「点了没反应」的哑点击，故入口据此禁用。
+   */
+  const hasQuotes = useMemo(
+    () => lines.length > 0 && analyzeQuoteLines(lines, 4).indexes.length > 0,
+    [lines],
+  )
   const engineRef = useRef<LyricSyncEngine | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map())
@@ -347,7 +357,7 @@ export function LyricsView() {
           {/* 标题恒为「歌词」；「歌词库」仅出现在右侧分段按钮里，避免 getByText('歌词库') 的 strict 歧义 */}
           <span style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>歌词</span>
         </div>
-        {/* 分段切换：歌词（无歌曲时禁用）/ 歌词库；未手动切时跟随播放状态自动 */}
+        {/* 分段切换：歌词（无歌曲时禁用）/ 歌词库 / 歌词卡；未手动切时跟随播放状态自动 */}
         <div role="tablist" aria-label="歌词视图切换" style={{ display: 'flex', gap: 4, background: 'var(--glass-subtle)', padding: 3, borderRadius: 8, flexShrink: 0 }}>
           <button
             role="tab"
@@ -368,13 +378,26 @@ export function LyricsView() {
           >
             <Icon name="FileText" size="xs" /> 歌词库
           </button>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'cards'}
+            onClick={() => setTabOverride('cards')}
+            title="生成过的歌词卡记录"
+            style={segTabBtn(activeTab === 'cards')}
+          >
+            <Icon name="Image" size="xs" /> 歌词卡
+          </button>
         </div>
       </header>
 
-      {/* 内容区：歌词（正在播放效果）/ 歌词库（全库管理） */}
+      {/* 内容区：歌词（正在播放效果）/ 歌词库（全库管理）/ 歌词卡（生成记录） */}
       {activeTab === 'library' ? (
         <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <LyricsLibraryList onPlayAfter={handleLibraryPlay} />
+        </div>
+      ) : activeTab === 'cards' ? (
+        <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+          <LyricCardGallery />
         </div>
       ) : (
         <>
@@ -400,18 +423,20 @@ export function LyricsView() {
               <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
                 {duration > 0 ? formatDuration(duration) : '-:--'}
               </div>
-              {/* T25：生成歌词金句分享卡片（入口常驻，无歌词时禁用，避免功能“看不见”） */}
+              {/* T25：生成歌词金句分享卡片（入口常驻；无歌词或无可用金句时禁用，避免功能“看不见”/哑点击） */}
               {currentSong && (
                 <button
                   onClick={() => setCardOpen(true)}
-                  disabled={lines.length === 0}
-                  title={lines.length === 0 ? '暂无歌词，无法生成金句卡片' : '生成歌词金句分享卡片'}
+                  disabled={!hasQuotes}
+                  title={!hasQuotes
+                    ? (lines.length === 0 ? '暂无歌词，无法生成金句卡片' : '暂无可挑选的金句（歌词可能只有制作信息）')
+                    : '生成歌词金句分享卡片'}
                   aria-label="生成歌词卡片"
                   style={{
                     display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0,
                     padding: '5px 12px', borderRadius: 8,
-                    cursor: lines.length === 0 ? 'not-allowed' : 'pointer',
-                    opacity: lines.length === 0 ? 0.45 : 1,
+                    cursor: hasQuotes ? 'pointer' : 'not-allowed',
+                    opacity: hasQuotes ? 1 : 0.45,
                     border: '1px solid var(--border-accent, var(--border-subtle))',
                     background: 'var(--glass-base, transparent)',
                     color: 'var(--accent)', fontSize: 'var(--fs-xs)', fontWeight: 500,

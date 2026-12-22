@@ -112,7 +112,7 @@ export function CollapsedProgressbar({ currentTime, duration, onSeek }: {
       aria-valuetext={`${Math.floor(currentTime / 60)}:${String(Math.floor(currentTime % 60)).padStart(2, '0')} / ${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, background: 'var(--glass-subtle)', cursor: 'pointer', outline: 'none' }}
+      style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, background: 'var(--upb-track)', cursor: 'pointer', outline: 'none' }}
       onClick={(e) => {
         const rect = e.currentTarget.getBoundingClientRect()
         const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))

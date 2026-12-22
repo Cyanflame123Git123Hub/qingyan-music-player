@@ -128,7 +128,8 @@ const defaultSender = { id: 1, mainFrame: {} }
 function emit(channel: string, ...args: unknown[]): void {
   const h = handlers.on.get(channel)
   if (!h) throw new Error(`未注册的 IPC on 通道: ${channel}`)
-  const event = { senderFrame: { url: 'file://' } }
+  // P1-3 起 main:broadcast 会校验 event.sender.id，on 型事件夹具需一并给出 sender
+  const event = { sender: defaultSender, senderFrame: { url: 'file://' } }
   h(event, ...args)
 }
 
@@ -600,6 +601,23 @@ describe('托盘状态', () => {
 })
 
 describe('主进程广播白名单', () => {
+  // P1-3 发送端身份校验：sender 必须属于「已知窗口」，这里注入一个 webContents.id 与
+  // emit 夹具 sender（id=1）一致的主窗口，让用例聚焦在「通道白名单」本身
+  beforeEach(() => {
+    const win = makeWindow({ isDestroyed: () => false })
+    ;(win.webContents as Record<string, unknown>).isDestroyed = () => false
+    state.mainWindow = win as never
+  })
+
+  it('main:broadcast 未知发送端被拒绝', () => {
+    const h = handlers.on.get('main:broadcast')
+    expect(h).toBeTruthy()
+    h?.({ sender: { id: 999 }, senderFrame: { url: 'file://' } } as never, 'audio-state:update', {})
+    expect(runtimeSpies.warn).toHaveBeenCalledWith(
+      expect.stringContaining('rejected unknown sender'),
+    )
+  })
+
   it('main:broadcast 未知通道被拒绝', () => {
     emit('main:broadcast', 'evil-channel', { data: 1 })
     expect(runtimeSpies.warn).toHaveBeenCalledWith(

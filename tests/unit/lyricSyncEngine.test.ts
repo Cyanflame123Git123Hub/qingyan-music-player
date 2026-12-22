@@ -90,9 +90,12 @@ describe('LyricSyncEngine', () => {
       expect(engine.getError()).toBeTruthy()
     })
 
-    it('should handle malformed LRC without crashing', () => {
+    it('无时间戳文本走纯文本兜底（不报错，整段按行静态展示）', () => {
+      // T24：无法解析时间戳时不再判定为错误，而是 plain 模式逐行展示
       engine.loadFromLRC('not a valid lrc at all')
-      expect(engine.getLineCount()).toBe(0)
+      expect(engine.getError()).toBeNull()
+      expect(engine.isPlain()).toBe(true)
+      expect(engine.getLineCount()).toBe(1)
     })
   })
 
@@ -222,12 +225,16 @@ describe('LyricSyncEngine', () => {
       expect(engine.getLineCount()).toBe(6)
     })
 
-    it('loadFromLRC 失败后重新加载可恢复', () => {
+    it('纯文本兜底后重新加载标准 LRC 可恢复同步', () => {
       engine.loadFromLRC('garbage without any lrc tags')
-      expect(engine.getError()).toBeTruthy()
+      // 无时间戳 → plain 兜底，不是 error 态
+      expect(engine.getError()).toBeNull()
+      expect(engine.isPlain()).toBe(true)
+
       const lrc = '[00:01.000]恢复行'
       engine.loadFromLRC(lrc)
       expect(engine.getError()).toBeNull()
+      expect(engine.isPlain()).toBe(false)
       expect(engine.getCurrentLine(1.0).line?.text).toBe('恢复行')
     })
   })

@@ -15,6 +15,26 @@
  */
 
 import { createFxState, renderFx, type FxMode } from '@/components/views/visualizerFx'
+import { resolveTheme } from '@/theme/themeInk'
+
+/** 卡片配色（按解析后的主题明暗取同款深/浅色板） */
+export interface LyricCardColors {
+  bgFrom: string
+  bgTo: string
+  textPrimary: string
+  textSecondary: string
+}
+
+/**
+ * 按主题给出的卡片背景与文本色（与深色/浅色外观口径一致）。
+ * system 主题先解析为实际深浅，保证「跟随系统」下卡片不出现浅底白字。
+ */
+export function lyricCardColors(theme: string): LyricCardColors {
+  if (resolveTheme(theme) === 'light') {
+    return { bgFrom: '#f5f5fb', bgTo: '#e7e5f7', textPrimary: '#1c1830', textSecondary: '#6a6680' }
+  }
+  return { bgFrom: '#0f0e1a', bgTo: '#1b1830', textPrimary: '#f3f1ff', textSecondary: '#9a95b8' }
+}
 
 export interface LyricCardOptions {
   /** 已挑选的金句行（不含时间戳，每行一句） */
@@ -64,29 +84,6 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number,
   }
   if (line !== '') out.push(line)
   return out
-}
-
-/** 从全部歌词行里启发式挑选「金句」：非空、长度适中、去重，取前 maxN 行 */
-export function pickQuoteLines(lines: Array<{ text: string }>, maxN = 4): number[] {
-  const picked: number[] = []
-  const seen = new Set<string>()
-  for (let i = 0; i < lines.length && picked.length < maxN; i++) {
-    const t = lines[i].text.trim()
-    // 金句特征：正文长度 4–40 字，排除过短（标点/语气词）与过长（整段念白）
-    if (t.length < 4 || t.length > 40) continue
-    if (seen.has(t)) continue
-    seen.add(t)
-    picked.push(i)
-  }
-  // 全被长度过滤掉时，退化为取前 maxN 行非空行（保证有内容可生成）
-  if (picked.length === 0) {
-    const nonEmpty: number[] = []
-    for (let i = 0; i < lines.length && nonEmpty.length < maxN; i++) {
-      if (lines[i].text.trim()) nonEmpty.push(i)
-    }
-    return nonEmpty
-  }
-  return picked
 }
 
 /**

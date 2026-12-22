@@ -1,20 +1,26 @@
 /**
  * LyricCardModal - 歌词金句分享卡片（T25）
  *
- * 基于当前歌曲的歌词挑选金句，渲染 1080×1080 PNG 卡片并支持保存。
+ * 基于当前歌曲的歌词做金句分析（lyricQuoteAnalysis）挑句，渲染 1080×1080 PNG 卡片并支持保存。
+ * 分析不出显著金句时随机抽样，不再固定取开头几行。
+ * 每次成功生成都会写入一条记录（LyricCardService），供「歌词卡」记录页回看 / 重存。
  * 配色跟随 settingsStore（accent / 主题明暗），与 App 外观一致。
  *
  * 保存走主进程 card:save（保存对话框落盘）；预览直接 <img src=dataURL>。
  * 浏览器模式（无 Electron 桥）降级：只预览，保存按钮提示不可用。
  */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Song } from '@/types'
+import type { LyricCardRecord, Song } from '@/types'
 import type { LyricLine } from '@/parsers/LyricParser'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
-import { pickQuoteLines, renderLyricCard } from '@/utils/lyricCard'
+import { lyricCardColors, renderLyricCard } from '@/utils/lyricCard'
+import { analyzeQuoteLines } from '@/utils/lyricQuoteAnalysis'
+import { resolveTheme } from '@/theme/themeInk'
+import { getLyricCardService } from '@/services/LyricCardService'
+import { err } from '@/utils/helpers'
 import { FX_MODES, FX_LABELS, type FxMode } from '@/components/views/visualizerFx'
 import { Icon } from '@/components/Icon'
 
@@ -24,13 +30,6 @@ interface LyricCardModalProps {
   onClose: () => void
 }
 
-/** 按主题明暗给出的卡片背景与文本色（与深色/浅色外观口径一致） */
-function cardColors(theme: string): { bgFrom: string; bgTo: string; textPrimary: string; textSecondary: string } {
-  if (theme === 'light') {
-    return { bgFrom: '#f5f5fb', bgTo: '#e7e5f7', textPrimary: '#1c1830', textSecondary: '#6a6680' }
-  }
-  return { bgFrom: '#0f0e1a', bgTo: '#1b1830', textPrimary: '#f3f1ff', textSecondary: '#9a95b8' }
-}
 
 export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
   const accentColor = useSettingsStore((s) => s.accentColor)
@@ -42,17 +41,17 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
   const [fxEnabled, setFxEnabled] = useState(true)
   const [fxMode, setFxMode] = useState<FxMode>(spectrumMode)
 
-  // 金句行（按启发式挑选）
-  const quoteIdx = useMemo(() => pickQuoteLines(lines, 4), [lines])
+  // 金句分析：按情感浓度 / 意象打分挑句；分析不出任何句子时随机抽样（不固定开头几行）
+  const analysis = useMemo(() => analyzeQuoteLines(lines, 4), [lines])
   const quoteLines = useMemo(
-    () => quoteIdx.map((i) => lines[i]?.text ?? '').filter((t) => t.trim() !== ''),
-    [quoteIdx, lines],
+    () => analysis.indexes.map((i) => lines[i]?.text ?? '').filter((t) => t.trim() !== ''),
+    [analysis, lines],
   )
 
   // canvas 渲染卡片（歌词/歌曲信息/背景效果变化时重算）
   const dataUrl = useMemo(() => {
     if (quoteLines.length === 0) return ''
-    const c = cardColors(theme)
+    const c = lyricCardColors(theme)
     return renderLyricCard({
       quoteLines,
       title: song.title,
@@ -66,6 +65,30 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       backgroundFx: fxEnabled ? fxMode : undefined,
     })
   }, [quoteLines, song.title, song.artist, song.album, accentColor, theme, fxEnabled, fxMode])
+
+  /** 本次打开是否已落记录：StrictMode 双调用只记一条；关掉再打开（含删后重生成）会重新记录 */
+  const recordedRef = useRef(false)
+
+  // 生成即入库（「歌词卡」记录页的数据来源）：只存元数据
+  useEffect(() => {
+    if (!dataUrl || quoteLines.length === 0 || recordedRef.current) return
+    recordedRef.current = true
+    const record: LyricCardRecord = {
+      id: 'lc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      songId: song.id,
+      title: song.title,
+      artist: song.artist,
+      album: song.album,
+      quoteLines,
+      analysis: analysis.summary,
+      random: analysis.random,
+      fxMode: fxEnabled ? fxMode : undefined,
+      accent: accentColor,
+      theme: resolveTheme(theme),
+      createdAt: Date.now(),
+    }
+    void getLyricCardService().add(record).catch((e) => err('[LyricCard] record failed:', e))
+  }, [dataUrl, quoteLines, analysis, song.id, song.title, song.artist, song.album, fxEnabled, fxMode, accentColor, theme])
 
   // 生成失败 / 空卡片 → 不渲染模态主体（让调用方隐藏按钮逻辑判断）
   const handleSave = useCallback(async () => {
@@ -116,10 +139,10 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       <div
         style={{
           width: 'min(480px, 92vw)',
-          background: 'var(--bg-panel, var(--glass))',
+          background: 'var(--glass-panel)',
           border: '1px solid var(--border)',
           borderRadius: 14,
-          boxShadow: '0 24px 64px rgba(0,0,0,0.5)',
+          boxShadow: '0 24px 64px var(--shadow-deep)',
           overflow: 'hidden',
           position: 'relative',
           display: 'flex', flexDirection: 'column',
@@ -146,9 +169,27 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
               width: '100%', maxWidth: 380, aspectRatio: '1 / 1',
               objectFit: 'cover', borderRadius: 10,
               border: '1px solid var(--border-subtle)',
-              boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+              boxShadow: '0 8px 24px var(--shadow-deep)',
             }}
           />
+        </div>
+
+        {/* 金句分析结论：展示挑选依据（无分析结果时为随机兜底） */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          padding: '0 16px 10px', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+        }}>
+          <Icon name="Sparkles" size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={analysis.summary}>
+            {analysis.summary}
+          </span>
+          {analysis.random && (
+            <span style={{
+              flexShrink: 0, padding: '1px 6px', borderRadius: 4,
+              fontSize: 'var(--fs-xs)', color: 'var(--accent)',
+              background: 'var(--accent-light)', border: '1px solid var(--border-accent, var(--accent))',
+            }}>随机</span>
+          )}
         </div>
 
         {/* T12：卡片背景可选「可视化效果」渲染 */}

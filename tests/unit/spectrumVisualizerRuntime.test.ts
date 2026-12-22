@@ -140,7 +140,7 @@ describe('SpectrumVisualizer 组件级行为', () => {
     vi.resetModules()
   })
 
-  it('cycleSpectrumMode 按 7 效果循环（particles → waterfall → … → particles）', async () => {
+  it('cycleSpectrumMode 按 10 效果循环（particles → waterfall → … → particles）', async () => {
     const { useUIStore } = await import('@/stores/uiStore')
     useUIStore.setState({ spectrumMode: 'particles', spectrumHintDismissed: false })
 
@@ -148,8 +148,8 @@ describe('SpectrumVisualizer 组件级行为', () => {
     expect(useUIStore.getState().spectrumMode).toBe('waterfall')
     expect(useUIStore.getState().spectrumHintDismissed).toBe(true)
 
-    // 绕一整圈（7 种）后回到默认
-    for (let i = 0; i < 6; i++) useUIStore.getState().cycleSpectrumMode()
+    // 绕一整圈（10 种）后回到默认
+    for (let i = 0; i < 9; i++) useUIStore.getState().cycleSpectrumMode()
     expect(useUIStore.getState().spectrumMode).toBe('particles')
   })
 
@@ -169,13 +169,14 @@ describe('SpectrumVisualizer 组件级行为', () => {
     expect(state.spectrumMode).toBe('radar')
   })
 
-  it('旧持久化模式值（bars/wave/circle）经 normalizeSpectrumMode 归一化到新 7 模式', async () => {
+  it('normalizeSpectrumMode：10 种正式模式原样保留，未知值回落 particles', async () => {
     const { normalizeSpectrumMode } = await import('@/stores/uiStore')
-    expect(normalizeSpectrumMode('bars')).toBe('particles')
-    expect(normalizeSpectrumMode('wave')).toBe('particles')
-    expect(normalizeSpectrumMode('circle')).toBe('radar')
-    // 新版合法值原样保留；非法值（手改 localStorage / 脏数据）回落默认
+    // bars / wave / circle 在 10 效果版本中已是正式模式（经典频谱柱 / 镜像波形 / 圆环频谱）
+    expect(normalizeSpectrumMode('bars')).toBe('bars')
+    expect(normalizeSpectrumMode('wave')).toBe('wave')
+    expect(normalizeSpectrumMode('circle')).toBe('circle')
     expect(normalizeSpectrumMode('waterfall')).toBe('waterfall')
+    // 非法值（手改 localStorage / 脏数据）回落默认
     expect(normalizeSpectrumMode('unknown-mode')).toBe('particles')
     expect(normalizeSpectrumMode(null)).toBe('particles')
   })

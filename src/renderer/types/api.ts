@@ -244,9 +244,9 @@ export interface ElectronAPI {
   /** 读取当前品牌（appName / iconPath；空字段 = 未自定义） */
   getBranding: () => Promise<{ appName?: string; iconPath?: string; prevAppName?: string }>
   /** 设置品牌；iconPath 传源文件路径（主进程复制保管）；返回生效结果或携带 error 原因 */
-  setBranding: (patch: { appName?: string | null; iconPath?: string | null }) => Promise<{ appName?: string; iconPath?: string; error?: string }>
+  setBranding: (patch: { appName?: string | null; iconPath?: string | null }) => Promise<BrandingMutationResult>
   /** 清除全部自定义，名称/图标/快捷方式回落默认 */
-  resetBranding: () => Promise<{ appName?: string; iconPath?: string }>
+  resetBranding: () => Promise<BrandingMutationResult>
   /**
    * 订阅品牌变更广播（T19 被动刷新）：主进程 branding:set/reset/启动应用后广播，
    * 页面内展示点（Titlebar 应用名等）据此即时跟随，无需手动重载。
@@ -317,6 +317,21 @@ export interface ElectronAPI {
   // 应用事件
   /** 由操作系统转交的音频文件（双击文件关联、命令行参数），统一以数组形式投递 */
   onOpenFiles: (callback: (paths: string[]) => void) => () => void
+}
+
+/** 品牌保存返回值：shortcut.ok=false 时不得向用户宣称快捷方式已全部更新 */
+export interface BrandingShortcutResult {
+  ok: boolean
+  updated: string[]
+  removed: string[]
+  failed: Array<{ label: string; path: string; reason: string }>
+}
+
+export interface BrandingMutationResult {
+  appName?: string
+  iconPath?: string
+  error?: string
+  shortcut?: BrandingShortcutResult
 }
 
 // 声明全局 window.electronAPI

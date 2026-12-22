@@ -39,6 +39,8 @@ const libMocks = vi.hoisted(() => ({
   updateSong: vi.fn(async (_id: string, _updates: unknown) => {}),
   updateDurations: vi.fn(async (_updates: Map<string, { duration: number; updatedAt: number }>) => {}),
   probeDurations: vi.fn(async (_paths: string[]) => new Map<string, number>()),
+  /** T17：探测缺失时的容器头兜底（默认空 Map，避免测试真实读盘） */
+  estimateHeaderDurations: vi.fn(async (_paths: string[]) => new Map<string, number>()),
   removeStaleSongs: vi.fn(async (_ids: string[]) => 0),
   removeDuplicates: vi.fn(async (): Promise<unknown[]> => []),
   syncArtistsAndAlbums: vi.fn(async (_songs: unknown[]) => ({
@@ -69,8 +71,11 @@ vi.mock('@/services/MusicLibrary', async (importOriginal) => {
     validate = libMocks.validate
     static songsFromPaths = actual.MusicLibrary.songsFromPaths
     static probeDurations = libMocks.probeDurations
+    static estimateHeaderDurations = libMocks.estimateHeaderDurations
   }
-  return { MusicLibrary }
+  // ...actual：保留 generateSearchKey 等模块级工具导出（store 会直接 import 使用），
+  // 仅用上面的类替换持久化层实例/静态方法
+  return { ...actual, MusicLibrary }
 })
 
 import { useLibraryStore, _resetRefreshGuard, compareSongsByTitle } from '@/stores/libraryStore'

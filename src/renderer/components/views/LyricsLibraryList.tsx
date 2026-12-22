@@ -207,7 +207,7 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
-              <tr style={{ position: 'sticky', top: 0, background: 'var(--bg-panel, var(--glass))' }}>
+              <tr style={{ position: 'sticky', top: 0, background: 'var(--glass-panel)' }}>
                 <Th>歌曲</Th>
                 <Th>歌词</Th>
                 <Th style={{ width: 180, textAlign: 'right' }}>操作</Th>
@@ -411,7 +411,7 @@ function LyricEditor({ song, foundPath, onClose, onSaved }: LyricEditorProps) {
         style={{
           width: 'min(720px, 94vw)',
           height: 'min(560px, 82vh)',
-          background: 'var(--bg-panel, var(--glass))',
+          background: 'var(--glass-panel)',
           border: '1px solid var(--border)',
           borderRadius: 14,
           display: 'flex',

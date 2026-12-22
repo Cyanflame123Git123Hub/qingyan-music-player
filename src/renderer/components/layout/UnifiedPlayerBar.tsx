@@ -20,6 +20,7 @@ import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { Icon } from '@/components/Icon'
+import { useEscapeClose } from '@/hooks/useEscapeClose'
 import {
   CollapsedSongInfo,
   CollapsedControls,
@@ -58,10 +59,39 @@ export function UnifiedPlayerBar() {
   const clearAudioError = useUIStore((s) => s.clearAudioError)
 
   const [eqOpen, setEqOpen] = useState(false)
+  /** EQ 面板锚点：按 EQ 按钮实际位置计算（原先按视口右边 16px 定位，宽屏下远离按钮） */
+  const eqBtnRef = useRef<HTMLButtonElement>(null)
+  const [eqAnchor, setEqAnchor] = useState<{ right: number; bottom: number }>({ right: 16, bottom: 108 })
   const COLLAPSED_H = 40
   const EXPANDED_H = 90
-  const TOGGLE_SIZE = 22 // 展开/折叠按钮边长
   const curH = playerCollapsed ? COLLAPSED_H : EXPANDED_H
+
+  // 打开时把面板钉在 EQ 按钮右下角；已打开则关闭
+  const toggleEq = useCallback(() => {
+    if (eqOpen) {
+      setEqOpen(false)
+      return
+    }
+    const rect = eqBtnRef.current?.getBoundingClientRect()
+    if (rect) {
+      setEqAnchor({
+        right: Math.max(12, window.innerWidth - rect.right),
+        bottom: Math.max(12, window.innerHeight - rect.top + 8),
+      })
+    }
+    setEqOpen(true)
+  }, [eqOpen])
+
+  // 视口变化时面板锚点会失效（fixed 定位按旧坐标），直接收起
+  useEffect(() => {
+    if (!eqOpen) return
+    const onResize = () => setEqOpen(false)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [eqOpen])
+
+  // Escape 收起 EQ 面板（与其它浮层同一交互口径）
+  useEscapeClose(eqOpen ? () => setEqOpen(false) : null)
 
   const cycleMode = useCallback(() => {
     const currentIdx = PLAY_MODES.indexOf(queueMode)
@@ -179,101 +209,80 @@ export function UnifiedPlayerBar() {
         minHeight: curH,
         overflow: 'hidden',
       }}>
-        {/* 左侧：歌曲信息 */}
-        {currentSong ? (
-          playerCollapsed ? (
-            <CollapsedSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} />
+        {/* 左槽：歌曲信息。与右槽等宽（0 1 200px），中央控件才能恒定落在卡片正中 */}
+        <div style={{ flex: '0 1 200px', minWidth: 0, display: 'flex', alignItems: 'center' }}>
+          {currentSong ? (
+            playerCollapsed ? (
+              <CollapsedSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} />
+            ) : (
+              <UpbSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} />
+            )
+          ) : playerCollapsed ? null : (
+            <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-md)' }}>未选择歌曲</span>
+          )}
+        </div>
+
+        {/* 中槽：播放控件（占满两侧之外的空间，进度条才有足够可拖长度） */}
+        <div style={{ flex: '1 1 320px', minWidth: 160, maxWidth: 600, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {currentSong ? (
+            playerCollapsed ? (
+              <CollapsedControls
+                isPlaying={isPlaying}
+                onPrev={handlePlayPrev}
+                onPlayPause={togglePlayPause}
+                onNext={handlePlayNext}
+                mode={queueMode}
+                onCycleMode={cycleMode}
+              />
+            ) : (
+              <UpbControls
+                isPlaying={isPlaying}
+                currentTime={currentTime}
+                duration={duration}
+                mode={queueMode}
+                onPrev={handlePlayPrev}
+                onPlayPause={togglePlayPause}
+                onNext={handlePlayNext}
+                onCycleMode={cycleMode}
+                onSeek={seek}
+              />
+            )
+          ) : null}
+        </div>
+
+        {/* 右槽：音量 + 均衡器 + 展开/折叠（统一靠右，与左槽等宽保持中央对称） */}
+        <div style={{ flex: '0 1 200px', minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
+          {playerCollapsed ? (
+            <CollapsedVolume volume={volume} isMuted={isMuted} onToggleMute={toggleMute} />
           ) : (
-            <UpbSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} />
-          )
-        ) : playerCollapsed ? null : (
-          <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-md)', flex: 1 }}>未选择歌曲</span>
-        )}
+            <UpbVolume volume={volume} isMuted={isMuted} onVolumeChange={setVolume} onToggleMute={toggleMute} />
+          )}
 
-        {/* 中央：播放控件 */}
-        {currentSong ? (
-          playerCollapsed ? (
-            <CollapsedControls
-              isPlaying={isPlaying}
-              onPrev={handlePlayPrev}
-              onPlayPause={togglePlayPause}
-              onNext={handlePlayNext}
-              mode={queueMode}
-              onCycleMode={cycleMode}
-            />
-          ) : (
-            <UpbControls
-              isPlaying={isPlaying}
-              currentTime={currentTime}
-              duration={duration}
-              mode={queueMode}
-              onPrev={handlePlayPrev}
-              onPlayPause={togglePlayPause}
-              onNext={handlePlayNext}
-              onCycleMode={cycleMode}
-              onSeek={seek}
-            />
-          )
-        ) : null}
+          {/* T11：均衡器（EQ）按钮：点击弹出 EqPanel 调节面板（设置页已移除 EQ section）。
+              面板本身渲染在外层 zone（见下方），避免被卡片 overflow:hidden 裁剪；
+              按钮样式统一走 .upb-icon-btn（透明底 + hover 浅底 + focus 焦点环） */}
+          <button
+            ref={eqBtnRef}
+            onClick={toggleEq}
+            title="均衡器（EQ）"
+            aria-label="均衡器"
+            aria-expanded={eqOpen}
+            className="upb-icon-btn"
+            data-active={eqOpen}
+          >
+            <Icon name="SlidersHorizontal" size="sm" />
+          </button>
 
-        {/* 右侧：音量 + 均衡器 + 展开/折叠切换（内联在控件行末尾，靠右统一排列） */}
-        {playerCollapsed ? (
-          <CollapsedVolume volume={volume} isMuted={isMuted} onToggleMute={toggleMute} />
-        ) : (
-          <UpbVolume volume={volume} isMuted={isMuted} onVolumeChange={setVolume} onToggleMute={toggleMute} />
-        )}
-
-        {/* T11：均衡器（EQ）按钮：点击弹出 EqPanel 调节面板（设置页已移除 EQ section）。
-            面板本身渲染在外层 zone（见下方），避免被卡片 overflow:hidden 裁剪 */}
-        <button
-          onClick={() => setEqOpen((v) => !v)}
-          title="均衡器（EQ）"
-          aria-label="均衡器"
-          aria-expanded={eqOpen}
-          style={{
-            flexShrink: 0,
-            width: TOGGLE_SIZE,
-            height: TOGGLE_SIZE,
-            background: eqOpen ? 'var(--accent-light)' : 'var(--glass-subtle)',
-            border: '1px solid ' + (eqOpen ? 'var(--border-accent)' : 'var(--border-glass)'),
-            borderRadius: 5,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: eqOpen ? 'var(--accent)' : 'var(--text-muted)',
-            transition: 'background var(--transition-fast), color var(--transition-fast)',
-            padding: 0,
-          }}
-        >
-          <Icon name="SlidersHorizontal" size="sm" />
-        </button>
-
-        {/* 展开/折叠切换按钮：内联跟随音量之后，随行居中，位置恒定不错乱 */}
-        <button
-          onClick={togglePlayerCollapsed}
-          title={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
-          aria-label={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
-          style={{
-            flexShrink: 0,
-            width: TOGGLE_SIZE,
-            height: TOGGLE_SIZE,
-            background: 'var(--glass-subtle)',
-            border: '1px solid var(--border-glass)',
-            borderRadius: 5,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: 'var(--text-muted)',
-            transition: 'background var(--transition-fast), color var(--transition-fast)',
-            padding: 0,
-          }}
-          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-primary)' }}
-          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-subtle)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)' }}
-        >
-          <Icon name={playerCollapsed ? 'ChevronUp' : 'ChevronDown'} size="sm" />
-        </button>
+          {/* 展开/折叠切换按钮：内联跟随音量之后，随行居中，位置恒定不错乱 */}
+          <button
+            onClick={togglePlayerCollapsed}
+            title={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
+            aria-label={playerCollapsed ? '展开播放栏' : '折叠播放栏'}
+            className="upb-icon-btn"
+          >
+            <Icon name={playerCollapsed ? 'ChevronUp' : 'ChevronDown'} size="sm" />
+          </button>
+        </div>
       </div>
 
       {/* 折叠态细进度条 */}
@@ -339,8 +348,8 @@ export function UnifiedPlayerBar() {
       <div
         style={{
           position: 'fixed',
-          right: 16,
-          bottom: 10 + curH + 8,
+          right: eqAnchor.right,
+          bottom: eqAnchor.bottom,
           zIndex: 300,
           // 外层 zone 为 pointerEvents:none（留白穿透），面板本体必须恢复 auto 才可交互
           pointerEvents: 'auto',

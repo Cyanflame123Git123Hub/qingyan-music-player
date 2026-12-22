@@ -72,12 +72,26 @@ export function ThemeView() {
     void window.electronAPI?.getAppInfo?.()?.then((info) => setAppInfo(info))?.catch(() => {})
   }
 
+  /** 快捷方式写入可能部分失败，按主进程真实结果反馈，避免虚假"已更新" */
+  const formatBrandResult = (
+    res: { error?: string; shortcut?: { ok: boolean; updated: string[]; failed: Array<{ label: string; reason: string }> } },
+    okMsg: string,
+  ): string => {
+    if (res.error) return res.error
+    const sc = res.shortcut
+    if (!sc || sc.ok) return okMsg
+    const detail = sc.failed.map((f) => `${f.label}(${f.reason})`).join('、')
+    return sc.updated.length === 0
+      ? `已保存，但快捷方式未能更新：${detail}；应用名/图标已在标题栏与托盘生效`
+      : `已保存，但 ${sc.failed.length} 处快捷方式未能更新：${detail}；其余已生效`
+  }
+
   const handleSaveBrandName = async () => {
     if (!desktopOnly(setBrandMsg)) return
     setBrandMsg(null)
     const res = await window.electronAPI.setBranding({ appName: brandNameDraft.trim() || null })
     setBrandingState(res)
-    setBrandMsg(res.error ?? '已保存：应用名与桌面/开始菜单快捷方式已更新')
+    setBrandMsg(formatBrandResult(res, '已保存：应用名与桌面/开始菜单快捷方式已更新'))
     refreshAppInfo()
   }
 
@@ -88,7 +102,7 @@ export function ThemeView() {
     if (paths.length === 0) return
     const res = await window.electronAPI.setBranding({ iconPath: paths[0] })
     setBrandingState(res)
-    setBrandMsg(res.error ?? '图标已更新：托盘与任务栏即时生效；桌面/开始菜单快捷方式图标已同步')
+    setBrandMsg(formatBrandResult(res, '图标已更新：托盘与任务栏即时生效；桌面/开始菜单快捷方式图标已同步'))
   }
 
   const handleResetBranding = async () => {
@@ -97,7 +111,7 @@ export function ThemeView() {
     const res = await window.electronAPI.resetBranding()
     setBrandingState(res)
     setBrandNameDraft('')
-    setBrandMsg('已恢复默认名称与图标，快捷方式已还原')
+    setBrandMsg(formatBrandResult(res, '已恢复默认名称与图标，快捷方式已还原'))
     refreshAppInfo()
   }
 
@@ -446,16 +460,17 @@ export function ThemeView() {
           )}
 
           {brandMsg && (
-            <div style={{ fontSize: 'var(--fs-xs)', color: brandMsg.includes('失败') || brandMsg.includes('仅支持') || brandMsg.includes('过长') ? 'var(--danger)' : 'var(--accent)' }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: /失败|未能更新|仅支持|过长|不能包含|保留名|点号结尾/.test(brandMsg) ? 'var(--danger)' : 'var(--accent)' }}>
               {brandMsg}
             </div>
           )}
 
           <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6 }}>
-            · 名称生效范围：标题栏、托盘提示、桌面与开始菜单快捷方式（改名时旧快捷方式自动清理）<br />
+            · 名称生效范围：标题栏、主窗口 OS 标题、托盘提示、桌面与开始菜单快捷方式（含安装器子目录，旧名入口同步清理）<br />
+            · 图标生效范围：托盘、主窗口任务栏、桌面与开始菜单快捷方式图标（PNG 自动转多尺寸 ICO）<br />
             · 当前应用名：{(appInfo?.name || '青焰音乐日记')} {appInfo ? `v${appInfo.version}` : ''}<br />
             · 安装前自定义：构建时传 --app-name="名称" --app-icon=图标.ico（详见构建脚本）<br />
-            · 恢复默认后快捷方式同步还原为「青焰音乐日记」
+            · 恢复默认后快捷方式同步还原为「青焰音乐日记」；EXE 名/安装器/文件关联图标属构建期固定项，运行时不可变
           </div>
         </div>
       </section>

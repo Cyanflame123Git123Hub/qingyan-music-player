@@ -118,6 +118,38 @@ export interface LibrarySnapshot {
 export type LibrarySnapshotInput = Omit<LibrarySnapshot, 'generatedAt' | 'appVersion'>
 
 // ============================================================================
+// 歌词卡生成记录
+// ============================================================================
+
+/**
+ * 歌词卡生成记录：每成功生成一张金句卡片落一条。
+ *
+ * 只存元数据，不存 PNG（1080×1080 数 MB）：记录保留重新绘制所需参数
+ * （歌曲信息 / 金句 / 配色 / 背景效果），「歌词卡」页按需重新渲染预览。
+ */
+export interface LyricCardRecord {
+  id: string
+  /** 生成时的歌曲 id（歌曲可能已被移出曲库，仅作关联线索） */
+  songId?: string
+  title: string
+  artist: string
+  album?: string
+  /** 选中的金句行（不含时间戳，每行一句） */
+  quoteLines: string[]
+  /** 金句分析结论（无分析结果时为随机兜底说明） */
+  analysis: string
+  /** 是否走了随机兜底 */
+  random: boolean
+  /** 卡片背景可视化效果（FxMode）；缺省 = 纯渐变背景 */
+  fxMode?: string
+  /** 生成时的强调色（十六进制） */
+  accent: string
+  /** 生成时解析后的主题（dark / light），保证重绘与生成时一致 */
+  theme: string
+  createdAt: number
+}
+
+// ============================================================================
 // 播放状态
 // ============================================================================
 

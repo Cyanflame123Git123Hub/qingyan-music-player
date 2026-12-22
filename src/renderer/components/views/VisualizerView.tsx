@@ -570,8 +570,8 @@ export function VisualizerView() {
         >
           <div style={{
             width: 'min(520px, 92vw)', maxHeight: '82vh', overflowY: 'auto',
-            background: 'var(--bg-panel, var(--glass))', border: '1px solid var(--border)',
-            borderRadius: 14, boxShadow: '0 24px 64px rgba(0,0,0,0.5)',
+            background: 'var(--glass-panel)', border: '1px solid var(--border)',
+            borderRadius: 14, boxShadow: '0 24px 64px var(--shadow-deep)',
             padding: '18px 20px', position: 'relative',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>

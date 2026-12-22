@@ -9,7 +9,7 @@
  * @param onClose Escape 时执行的关闭动作（传 null 表示仅挂载不监听，可选）
  * @param options.capture 是否捕获阶段（沉浸层用 true 以先于其它 handler 拦截）
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 
 export interface UseEscapeCloseOptions {
   /** true 时用捕获阶段（沉浸层需要在 App 全局 keydown 之前拦截） */
@@ -22,7 +22,11 @@ export function useEscapeClose(
 ): void {
   const { capture = false } = options
   const cbRef = useRef(onClose)
-  cbRef.current = onClose
+  // 回调同步放到 layout effect：既保证事件触发前 ref 已是最新值，
+  // 又避免「渲染期写 ref」触发 react-hooks/refs（并发渲染下渲染不提交会留下脏值）
+  useLayoutEffect(() => {
+    cbRef.current = onClose
+  })
 
   // 监听只注册一次（依赖 capture）；回调经 ref 始终取最新值，
   // 调用方可安全传入每次渲染变化的闭包（如状态依赖的 requestClose）而不反复重挂监听。
