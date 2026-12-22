@@ -1,7 +1,8 @@
 /**
  * useAudioPulse - 音频律动脉冲
  *
- * 复用 AudioService 的 AnalyserNode（与 SpectrumVisualizer 同一数据源），
+ * 复用 IAudioService 的统一频谱数据（与 SpectrumVisualizer 同源：
+ * mpv 引擎为主进程 PCM 分析支路 128 频点，旧引擎为 AnalyserNode），
  * 取低频段（前 1/8 频率 bin，约底鼓/贝斯区）平均能量，经「快升慢降」平滑后
  * 以 CSS 变量 --pulse（0~1）写到目标元素，驱动 transform/opacity 呼吸效果。
  *

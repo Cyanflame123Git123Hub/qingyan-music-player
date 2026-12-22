@@ -20,7 +20,7 @@ import { SpectrumVisualizer } from './SpectrumVisualizer'
 import { FX_MODES, FX_LABELS } from './visualizerFx'
 import { Icon } from '@/components/Icon'
 
-/** 可视化诊断探针（AudioService.getVisualizerDiagnostic 的返回值形状） */
+/** 可视化诊断探针（IAudioService.getVisualizerDiagnostic 的返回值形状） */
 interface VizDiag {
   sourceType: 'none' | 'blob' | 'local-media' | 'remote' | 'mpv'
   analyserReady: boolean
@@ -120,8 +120,20 @@ function useCanvasLayerDiagnostic(hostSelector: string): CanvasLayerDiag | null 
   return diag
 }
 
-/** 诊断面板文案：根据源类型区分“跨源 taint”与“上下文未就绪”两类无信号原因 */
+/** 诊断面板文案：按引擎（mpv / 旧 Web Audio）区分无信号原因 */
 function diagnosticMessage(diag: VizDiag): { level: 'warn' | 'info'; text: string } {
+  if (diag.sourceType === 'mpv') {
+    if (!diag.contextRunning) {
+      return { level: 'warn', text: 'mpv 播放进程尚未连接，点击播放后会自动拉起独立播放进程。' }
+    }
+    if (!diag.analyserReady) {
+      return { level: 'warn', text: 'mpv IPC 通道不可用，请在桌面应用中运行（完整功能需要 Electron 主进程）。' }
+    }
+    return {
+      level: 'warn',
+      text: 'mpv 实时频谱分析支路未就绪或当前音频瞬时静默。可在「设置 → 音质与输出」勾选「实时频谱分析」；关闭时可视化进入装饰态而非假律动。',
+    }
+  }
   if (diag.sourceType === 'local-media') {
     return {
       level: 'warn',
@@ -308,7 +320,7 @@ export function VisualizerView() {
           color: 'var(--success, #34c77b)', fontSize: 'var(--fs-xs)', fontWeight: 600, flexShrink: 0,
         }}>
           <Icon name="CheckCircle" size="xs" />
-          频谱正常：{diag.sourceType === 'blob' ? '本地同源加载（Blob）' : '正常信号源'}
+          频谱正常：{diag.sourceType === 'mpv' ? 'mpv PCM 分析支路' : diag.sourceType === 'blob' ? '本地同源加载（Blob）' : '正常信号源'}
         </span>
       )}
 

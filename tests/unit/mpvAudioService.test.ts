@@ -119,6 +119,29 @@ describe('MpvAudioService（E1 契约）', () => {
     svc.destroy()
   })
 
+  it('A2：桌面窗口独立实例同样接收 mpv:spectrum 广播，inactive 帧进入装饰态', () => {
+    const { svc, handlers } = makeHarness()
+    // 桌面窗口拥有自己的 MpvAudioService 实例，订阅同一主进程广播
+    const desktop = new MpvAudioService()
+    expect(desktop.getAnalyserData().length).toBe(0)
+    expect(desktop.getVisualizerDiagnostic().hasSignal).toBe(false)
+
+    const frequency = new Uint8Array(128).fill(20)
+    const waveform = new Uint8Array(256).fill(128)
+    for (const cb of handlers.spectrum) cb({ frequency, waveform, time: 2, active: true })
+    expect(desktop.getAnalyserData()[0]).toBe(20)
+    expect(svc.getAnalyserData()[0]).toBe(20)
+    expect(desktop.getVisualizerDiagnostic().hasSignal).toBe(true)
+
+    // 暂停/无真实信号时 active=false → 装饰态，不产生假律动
+    for (const cb of handlers.spectrum) cb({
+      frequency: new Uint8Array(128), waveform: new Uint8Array(256).fill(128), time: 3, active: false,
+    })
+    expect(desktop.getVisualizerDiagnostic().hasSignal).toBe(false)
+    desktop.destroy()
+    svc.destroy()
+  })
+
   it('seek/setVolume 夹紧与非法值忽略，EQ 全 0 时清空 af 真旁路', async () => {
     const { svc, api, handlers } = makeHarness()
     expect(svc.seek(150)).toBeNull() // 未 load

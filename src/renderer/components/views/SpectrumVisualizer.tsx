@@ -9,8 +9,9 @@
  * particles 粒子律动 / waterfall 瀑布流光 / planet 3D 星球 / fire 火焰标题 /
  * butterfly 蝴蝶飞舞 / radar 3D 雷达 / clock 歌曲倒计时
  *
- * 无信号（未播放 / 暂停 / 跨源 taint）时各效果自动进入「空闲律动」，
- * 画布永不死白；颜色跟随主题 accentColor。
+ * 无信号（未播放 / 暂停 / mpv 实时频谱分析关闭）时各效果自动进入「装饰态空闲律动」，
+ * 画布永不死白；颜色跟随主题 accentColor。数据统一来自 getAudioService().getAnalyserData()
+ * （E2：mpv 引擎下由主进程 SpectrumBridge 推送 128 频点帧，旧引擎下由 AnalyserNode 提供）。
  */
 
 import React, { useEffect, useRef, useCallback } from 'react'
