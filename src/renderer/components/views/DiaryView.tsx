@@ -358,7 +358,7 @@ function PublishConfirmModal({ content, mood, publishing, onConfirm, onClose }: 
 }
 
 /** 发布灵感编辑器：点击「发布」→ 校验 → 弹出确认模态 → 确认后实际发布 */
-function PostComposer() {
+function PostComposer({ onAdvanced }: { onAdvanced?: (draft: { title?: string; content?: string; mood?: string }) => void }) {
   const publishPost = useDiaryStore((s) => s.publishPost)
   const [content, setContent] = useState('')
   const [mood, setMood] = useState<string | null>(null)
@@ -446,63 +446,90 @@ function PostComposer() {
           outline: 'none',
         }}
       />
-      {/* 心情标签（可选） */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {MOODS.map((m) => {
-          const active = mood === m
-          return (
-            <button
-              key={m}
-              onClick={() => setMood(active ? null : m)}
-              aria-pressed={active}
-              style={{
-                fontSize: 'var(--fs-xs)',
-                padding: '3px 10px',
-                borderRadius: 12,
-                border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
-                background: active ? 'var(--accent-light)' : 'transparent',
-                color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                cursor: 'pointer',
-              }}
-            >
-              {m}
-            </button>
-          )
-        })}
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <button
-          disabled={!canPublish}
-          onClick={() => {
-            if (!canPublish) {
-              setComposerError('请先输入灵感内容再发布')
-              return
-            }
-            setConfirmOpen(true)
-          }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '7px 16px',
-            borderRadius: 8,
-            border: '1px solid var(--border-subtle)',
-            background: 'var(--glass-base)',
-            color: 'var(--text-primary)',
-            // 空内容时禁用发布：与 E2E「空内容校验：发布按钮禁用，不弹窗」契约一致
-            cursor: canPublish ? 'pointer' : 'not-allowed',
-            opacity: canPublish ? 1 : 0.5,
-            fontSize: 'var(--fs-sm)',
-            fontWeight: 600,
-            transition: 'border var(--transition-fast), background var(--transition-fast), opacity var(--transition-fast)',
-          }}
-          onMouseEnter={(e) => {
-            if (canPublish) (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--accent)'
-          }}
-          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-subtle)' }}
-        >
-          <Icon name="Send" size="xs" /> 发布
-        </button>
+      {/* 心情标签 + 操作按钮同一行：左侧心情区可换行，右侧按钮组固定单行不换行（发布键不再被挤到下一行） */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, flex: 1, minWidth: 0 }}>
+          {MOODS.map((m) => {
+            const active = mood === m
+            return (
+              <button
+                key={m}
+                onClick={() => setMood(active ? null : m)}
+                aria-pressed={active}
+                style={{
+                  fontSize: 'var(--fs-xs)',
+                  padding: '3px 10px',
+                  borderRadius: 12,
+                  border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
+                  background: active ? 'var(--accent-light)' : 'transparent',
+                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {m}
+              </button>
+            )
+          })}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {/* 快速发布框只收文字；插图 / 嵌入歌曲走完整编辑器（带入当前文字与心情） */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!onAdvanced) return
+              const text = content.trim()
+              onAdvanced({ title: text.slice(0, 12) || '听歌灵感', content, mood: mood ?? undefined })
+              setContent('')
+              setMood(null)
+            }}
+            title="打开完整编辑器：可插入多张图片、嵌入曲库歌曲"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 5,
+              padding: '6px 10px', borderRadius: 8,
+              border: '1px dashed var(--border-subtle)',
+              background: 'transparent', color: 'var(--text-secondary)',
+              cursor: 'pointer', fontSize: 'var(--fs-xs)',
+              whiteSpace: 'nowrap', flexShrink: 0,
+            }}
+          >
+            <Icon name="ImagePlus" size="xs" /> 插图/歌曲
+          </button>
+          <button
+            disabled={!canPublish}
+            onClick={() => {
+              if (!canPublish) {
+                setComposerError('请先输入灵感内容再发布')
+                return
+              }
+              setConfirmOpen(true)
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 16px',
+              borderRadius: 8,
+              border: '1px solid var(--border-subtle)',
+              background: 'var(--glass-base)',
+              color: 'var(--text-primary)',
+              // 空内容时禁用发布：与 E2E「空内容校验：发布按钮禁用，不弹窗」契约一致
+              cursor: canPublish ? 'pointer' : 'not-allowed',
+              opacity: canPublish ? 1 : 0.5,
+              fontSize: 'var(--fs-sm)',
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+              transition: 'border var(--transition-fast), background var(--transition-fast), opacity var(--transition-fast)',
+            }}
+            onMouseEnter={(e) => {
+              if (canPublish) (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--accent)'
+            }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-subtle)' }}
+          >
+            <Icon name="Send" size="xs" /> 发布
+          </button>
+        </div>
       </div>
 
       {/* 确认发布模态 */}
@@ -526,6 +553,8 @@ export function DiaryView() {
 
   /** 编辑器开关：null 关闭；{ initial: null } 新建；{ initial: post } 编辑 */
   const [editorInitial, setEditorInitial] = useState<DiaryPost | null | undefined>(undefined)
+  /** 新建模式的预填草稿（快速发布框「插图 / 嵌入歌曲」入口带入） */
+  const [editorDraft, setEditorDraft] = useState<{ title?: string; content?: string; mood?: string } | undefined>(undefined)
   /** 详情展示中的日记 */
   const [detailPost, setDetailPost] = useState<DiaryPost | null>(null)
   /** 保存成功提示 */
@@ -537,8 +566,9 @@ export function DiaryView() {
     return () => clearTimeout(id)
   }, [savedNotice])
 
-  const openEditor = useCallback((post: DiaryPost | null = null) => {
+  const openEditor = useCallback((post: DiaryPost | null = null, draft?: { title?: string; content?: string; mood?: string }) => {
     setDetailPost(null)
+    setEditorDraft(draft)
     setEditorInitial(post)
   }, [])
 
@@ -613,7 +643,7 @@ export function DiaryView() {
           </div>
         )}
 
-        <PostComposer />
+        <PostComposer onAdvanced={(draft) => openEditor(null, draft)} />
 
         {/* 瀑布流：CSS 多列 masonry */}
         {cards.length === 0 ? (
@@ -647,8 +677,12 @@ export function DiaryView() {
       {editorInitial !== undefined && (
         <DiaryEntryEditor
           initial={editorInitial}
-          onClose={() => setEditorInitial(undefined)}
-          onSaved={(post) => setSavedNotice(post.updatedAt ? '日记已更新' : '日记已保存到列表')}
+          draft={editorDraft}
+          onClose={() => { setEditorInitial(undefined); setEditorDraft(undefined) }}
+          onSaved={(post) => {
+            setEditorDraft(undefined)
+            setSavedNotice(post.updatedAt ? '日记已更新' : '日记已保存到列表')
+          }}
         />
       )}
 

@@ -32,6 +32,8 @@ import { playDiarySong } from '@/utils/diaryPlay'
 interface DiaryEntryEditorProps {
   /** 传入即进入编辑模式；空/null 为新建 */
   initial?: DiaryPost | null
+  /** 新建模式的预填草稿（快速发布框「插图 / 嵌入歌曲」入口带入的内容与心情） */
+  draft?: { title?: string; content?: string; mood?: string }
   onClose: () => void
   onSaved?: (post: DiaryPost) => void
 }
@@ -71,15 +73,15 @@ const rowBtnStyle: React.CSSProperties = {
   cursor: 'pointer',
 }
 
-export function DiaryEntryEditor({ initial = null, onClose, onSaved }: DiaryEntryEditorProps) {
+export function DiaryEntryEditor({ initial = null, draft, onClose, onSaved }: DiaryEntryEditorProps) {
   const saveDiaryEntry = useDiaryStore((s) => s.saveDiaryEntry)
   const updateDiaryPost = useDiaryStore((s) => s.updateDiaryPost)
   const libraryMap = useLibraryStore((s) => s.songs)
   const librarySongs = useMemo(() => Array.from(libraryMap.values()), [libraryMap])
 
-  const [title, setTitle] = useState(initial?.title ?? '')
-  const [content, setContent] = useState(initial?.content ?? '')
-  const [mood, setMood] = useState<string | null>(initial?.mood ?? null)
+  const [title, setTitle] = useState(initial?.title ?? draft?.title ?? '')
+  const [content, setContent] = useState(initial?.content ?? draft?.content ?? '')
+  const [mood, setMood] = useState<string | null>(initial?.mood ?? draft?.mood ?? null)
   const [images, setImages] = useState<string[]>(initial?.images ?? [])
   const [songs, setSongs] = useState<DiarySongRef[]>(initial?.songs ?? [])
   const [query, setQuery] = useState('')
