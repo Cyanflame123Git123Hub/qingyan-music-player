@@ -135,6 +135,36 @@ export function addToSong(
   return { index, added, sharedWith, duplicates }
 }
 
+/**
+ * 将「已存在于 covers 目录」的封面文件关联到歌曲（图库 → 歌曲的反向链路）。
+ *
+ * 与 addToSong 的区别：不复制文件，直接登记共享引用（同一文件可被多首歌曲使用）。
+ * - files：covers 目录内文件名（含扩展名）；不在 existingFiles 中的记入 missing 并跳过
+ * - 已在该歌曲 order 中的记入 duplicates 并跳过
+ * - 歌曲原本没有主封面时，addToSong 会把首张新增封面设为主封面
+ */
+export function linkExistingToSong(
+  index: CoverAssociationsIndex,
+  songId: string,
+  files: string[],
+  existingFiles: Set<string>,
+): AddToSongResult & { missing: string[] } {
+  const missing: string[] = []
+  const valid: string[] = []
+  const seen = new Set<string>()
+  for (const file of files) {
+    if (!file || seen.has(file)) continue
+    seen.add(file)
+    if (!existingFiles.has(file)) {
+      missing.push(file)
+      continue
+    }
+    valid.push(file)
+  }
+  const result = addToSong(index, songId, valid, existingFiles)
+  return { ...result, missing }
+}
+
 /** 从歌曲移除一张封面关联；被移除的是主封面时回落为剩余第一张。返回是否实际移除 */
 export function removeFromSong(
   index: CoverAssociationsIndex,

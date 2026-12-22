@@ -32,6 +32,7 @@ import {
   dedicatedFileName,
   findReferencingSongs,
   isIndexShape,
+  linkExistingToSong,
   type CoverAssociationsIndex,
 } from './cover-associations'
 
@@ -700,6 +701,35 @@ export function registerIPCHandlers(): void {
       }
     } catch (e) {
       warn('[Main] cover:add-to-song failed:', (e as Error).message)
+      return empty
+    }
+  })
+
+  /**
+   * 图库 → 歌曲：把 covers 目录内已存在的封面关联到歌曲（不复制文件，共享引用）。
+   * 供「歌曲编辑 → 从图库选择」使用，与 cover:add-to-song（上传新图复制副本）互补。
+   */
+  ipcMain.handle('cover:link-to-song', async (_event, options: { songId: string; files: string[] }) => {
+    const empty = { added: [], primaryPath: null, sharedWith: [], duplicates: [], missing: [] }
+    if (!options?.songId || !Array.isArray(options.files) || options.files.length === 0) return empty
+    if (/[\\/]/.test(options.songId) || options.songId.includes('..')) return empty
+    try {
+      const coversDir = join(app.getPath('userData'), 'covers')
+      await fsPromises.mkdir(coversDir, { recursive: true })
+      const existing = new Set(await fsPromises.readdir(coversDir))
+      const index = loadAssocIndex()
+      const result = linkExistingToSong(index, options.songId, options.files.slice(0, 50), existing)
+      saveAssocIndex(result.index)
+      const primaryName = result.index.songs[options.songId]?.primary
+      return {
+        added: result.added,
+        primaryPath: primaryName ? join(coversDir, primaryName) : null,
+        sharedWith: result.sharedWith,
+        duplicates: result.duplicates,
+        missing: result.missing,
+      }
+    } catch (e) {
+      warn('[Main] cover:link-to-song failed:', (e as Error).message)
       return empty
     }
   })

@@ -39,45 +39,57 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
 }) {
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(item.baseName)
-  const [assocTarget, setAssocTarget] = useState('')
+  /** 手动关联目标（多选）：可一次把同一张封面关联到多首歌曲 */
+  const [assocTargets, setAssocTargets] = useState<string[]>([])
   /** 手动关联搜索词（输入即过滤，替代 <select>） */
   const [assocQuery, setAssocQuery] = useState('')
-  const [assocResult, setAssocResult] = useState('')
   const [busy, setBusy] = useState(false)
   /** 手动关联后主进程回报的共享引用歌曲数（>0 时在卡片下方提示） */
   const [sharedCount, setSharedCount] = useState<number | null>(null)
   const updateSong = useLibraryStore((s) => s.updateSong)
 
+  /** 歌曲 id → 歌曲（展示已关联歌曲名、判断是否已关联） */
+  const songById = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs])
+  /** 已引用该封面的歌曲名（含自动关联推断） */
+  const ownerNames = item.refSongIds
+    .map((id) => songById.get(id)?.title)
+    .filter((t): t is string => Boolean(t))
+
   /** 手动关联：搜索词过滤歌曲（≤ 30 条，避免渲染大量 DOM）；未输入时显示最近 12 条 */
   const assocResults = useMemo(() => {
-    const q = (assocQuery || assocResult).trim().toLowerCase()
+    const q = assocQuery.trim().toLowerCase()
     if (!q) return songs.slice(0, 12)
     return songs
       .filter((s) => s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q))
       .slice(0, 30)
-  }, [songs, assocQuery, assocResult])
+  }, [songs, assocQuery])
 
   const applyError = (e: unknown, fallback: string) => console.warn('[CoverGallery]', fallback, e)
 
+  /** 批量关联：逐首复制专有副本 + 登记关联 + 设主封面；已关联过的歌曲跳过 */
   const handleApplyAssociate = async () => {
-    if (!assocTarget || busy) return
+    const targets = assocTargets.filter((id) => !item.refSongIds.includes(id))
+    if (targets.length === 0 || busy) return
     setBusy(true)
+    let shared = 0
+    let done = 0
     try {
-      // 主进程已完成：复制专有副本 + 登记关联 + 设主封面；primaryPath 需回写 song.cover
-      const res = await galleryApi.associateCover(item.path, assocTarget)
-      if (res) {
-        const target = songs.find((s) => s.id === assocTarget)
+      for (const targetId of targets) {
+        const res = await galleryApi.associateCover(item.path, targetId)
+        if (!res) continue
+        const target = songById.get(targetId)
+        // primaryPath 需回写 song.cover（含播放中同步）
         if (target) await updateSongCover(target.id, res.primaryPath, updateSong)
-        // 该文件同时被其他歌曲引用时在卡片下方提示冲突
-        const shared = res.sharedWith.reduce((n, e) => n + e.songIds.length, 0)
-        setSharedCount(shared > 0 ? shared : null)
-        onRefresh()
+        shared += res.sharedWith.reduce((n, e) => n + e.songIds.length, 0)
+        done++
       }
+      setSharedCount(shared > 0 ? shared : null)
+      if (done > 0) onRefresh()
     } catch (e) {
       applyError(e, '关联失败')
     } finally {
       setBusy(false)
-      setAssocTarget('')
+      setAssocTargets([])
     }
   }
 
@@ -178,9 +190,11 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
           </div>
         )}
 
-        {/* 关联状态 */}
-        <div style={{ fontSize: 'var(--fs-xs)', color: item.matchedSong ? 'var(--accent)' : 'var(--text-muted)' }}>
-          {item.matchedSong ? `已关联：${item.matchedSong.title}` : '未关联歌曲'}
+        {/* 关联状态：展示全部已关联歌曲（多歌共享时不再只显示第一首） */}
+        <div style={{ fontSize: 'var(--fs-xs)', color: item.matchedSong ? 'var(--accent)' : 'var(--text-muted)', lineHeight: 1.5 }}>
+          {ownerNames.length > 0
+            ? `已关联：${ownerNames.slice(0, 2).join('、')}${ownerNames.length > 2 ? ` 等 ${ownerNames.length} 首` : ''}`
+            : item.matchedSong ? `已关联：${item.matchedSong.title}` : '未关联歌曲'}
         </div>
 
         {/* 共享引用冲突提示：同一文件被多首歌曲引用 */}
@@ -203,7 +217,7 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
           <div style={{ display: 'flex', gap: 4 }}>
             <input
               value={assocQuery}
-              onChange={(e) => { setAssocQuery(e.target.value); setAssocTarget('') }}
+              onChange={(e) => setAssocQuery(e.target.value)}
               placeholder="输入歌名/歌手手动关联…"
               aria-label="手动关联歌曲搜索"
               style={{
@@ -212,8 +226,13 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
                 color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', padding: '3px 6px', outline: 'none',
               }}
             />
-            <button onClick={handleApplyAssociate} disabled={!assocTarget || busy} style={{ ...btnS, opacity: !assocTarget || busy ? 0.5 : 1 }} title="应用为该歌曲封面">
-              应用
+            <button
+              onClick={() => void handleApplyAssociate()}
+              disabled={assocTargets.length === 0 || busy}
+              style={{ ...btnS, opacity: assocTargets.length === 0 || busy ? 0.5 : 1 }}
+              title="把该封面关联到所选歌曲（已关联的自动跳过）"
+            >
+              应用{assocTargets.length > 0 ? `（${assocTargets.length}）` : ''}
             </button>
           </div>
           {assocResults.length > 0 && (
@@ -221,25 +240,38 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
               display: 'flex', flexDirection: 'column', maxHeight: 140, overflowY: 'auto',
               border: '1px solid var(--border-subtle)', borderRadius: 6, background: 'var(--glass-base)',
             }}>
-              {assocResults.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => { setAssocTarget(s.id); setAssocQuery(''); setAssocResult('') }}
-                  style={{
-                    display: 'flex', gap: 6, alignItems: 'center',
-                    background: assocTarget === s.id ? 'var(--accent-light)' : 'transparent',
-                    border: 'none', borderLeft: assocTarget === s.id ? '2px solid var(--accent)' : '2px solid transparent',
-                    color: assocTarget === s.id ? 'var(--accent)' : 'var(--text-secondary)',
-                    cursor: 'pointer', padding: '4px 8px', fontSize: 'var(--fs-xs)', textAlign: 'left',
-                    width: '100%',
-                  }}
-                >
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {s.title} - {s.artist}
-                  </span>
-                  {assocTarget === s.id && <Icon name="Check" size={11} />}
-                </button>
-              ))}
+              {assocResults.map((s) => {
+                const linked = item.refSongIds.includes(s.id)
+                const selected = assocTargets.includes(s.id)
+                return (
+                  <button
+                    key={s.id}
+                    disabled={linked}
+                    aria-pressed={selected}
+                    title={linked ? '该歌曲已关联此封面' : '点击选择（可多选）'}
+                    onClick={() => {
+                      if (linked) return
+                      setAssocTargets((prev) => selected ? prev.filter((id) => id !== s.id) : [...prev, s.id])
+                    }}
+                    style={{
+                      display: 'flex', gap: 6, alignItems: 'center',
+                      background: selected ? 'var(--accent-light)' : 'transparent',
+                      border: 'none', borderLeft: selected ? '2px solid var(--accent)' : '2px solid transparent',
+                      color: selected ? 'var(--accent)' : linked ? 'var(--text-muted)' : 'var(--text-secondary)',
+                      opacity: linked ? 0.65 : 1,
+                      cursor: linked ? 'default' : 'pointer', padding: '4px 8px', fontSize: 'var(--fs-xs)', textAlign: 'left',
+                      width: '100%',
+                    }}
+                  >
+                    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {s.title} - {s.artist}
+                    </span>
+                    {linked
+                      ? <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)' }}>已关联</span>
+                      : selected && <Icon name="Check" size={11} />}
+                  </button>
+                )
+              })}
             </div>
           )}
         </div>

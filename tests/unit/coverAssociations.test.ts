@@ -18,6 +18,8 @@ import {
   cascadeRemoveSongs,
   pruneMissingFiles,
   resolveSongCovers,
+  linkExistingToSong,
+  findReferencingSongs,
   type CoverAssociationsIndex,
 } from '../../src/main/cover-associations'
 
@@ -237,5 +239,42 @@ describe('resolveSongCovers（查询）与 isIndexShape（载入防线）', () =
     expect(isIndexShape({ version: 2, songs: {} })).toBe(false)
     expect(isIndexShape({ version: 1, songs: { s1: { order: 'not-array', primary: '' } } })).toBe(false)
     expect(isIndexShape({ version: 1, songs: { s1: { order: [42], primary: '' } } })).toBe(false)
+  })
+})
+
+describe('linkExistingToSong（图库 → 歌曲，共享引用不复制）', () => {
+  it('关联图库已有文件：登记成功并自动设为主封面', () => {
+    const idx = emptyIndex()
+    const r = linkExistingToSong(idx, 's1', ['gallery-a.png', 'gallery-b.jpg'], files('gallery-a.png', 'gallery-b.jpg'))
+    expect(r.added).toEqual(['gallery-a.png', 'gallery-b.jpg'])
+    expect(r.missing).toEqual([])
+    expect(r.index.songs.s1).toEqual({ order: ['gallery-a.png', 'gallery-b.jpg'], primary: 'gallery-a.png' })
+  })
+
+  it('磁盘不存在的文件名记入 missing 且不登记', () => {
+    const idx = emptyIndex()
+    const r = linkExistingToSong(idx, 's1', ['gone.png', 'ok.png'], files('ok.png'))
+    expect(r.added).toEqual(['ok.png'])
+    expect(r.missing).toEqual(['gone.png'])
+    expect(r.index.songs.s1).toEqual({ order: ['ok.png'], primary: 'ok.png' })
+  })
+
+  it('重复关联同一文件记入 duplicates，主封面保持不变', () => {
+    const idx = emptyIndex()
+    linkExistingToSong(idx, 's1', ['a.png'], files('a.png'))
+    setPrimary(idx, 's1', 'a.png')
+    const r = linkExistingToSong(idx, 's1', ['a.png', 'b.png'], files('a.png', 'b.png'))
+    expect(r.duplicates).toEqual(['a.png'])
+    expect(r.added).toEqual(['b.png'])
+    expect(r.index.songs.s1).toEqual({ order: ['a.png', 'b.png'], primary: 'a.png' })
+  })
+
+  it('同一文件关联到多首歌曲时上报共享引用（文件只登记一次，不复制）', () => {
+    const idx = emptyIndex()
+    linkExistingToSong(idx, 's1', ['shared.png'], files('shared.png'))
+    const r = linkExistingToSong(idx, 's2', ['shared.png'], files('shared.png'))
+    expect(r.added).toEqual(['shared.png'])
+    expect(r.sharedWith).toEqual([{ file: 'shared.png', songIds: ['s1'] }])
+    expect(findReferencingSongs(r.index, 'shared.png')).toEqual(['s1', 's2'])
   })
 })

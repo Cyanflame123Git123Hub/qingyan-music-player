@@ -490,6 +490,19 @@ describe('文件系统', () => {
     const result = await invoke('song:save-cover', { songId: 'abc', filePath: '/allowed/x.svg' })
     expect(result).toBeNull()
   })
+
+  it('cover:link-to-song 缺 songId / files 时返回空结果（不触碰文件系统）', async () => {
+    const empty = { added: [], primaryPath: null, sharedWith: [], duplicates: [], missing: [] }
+    expect(await invoke('cover:link-to-song', { songId: '', files: ['a.png'] })).toEqual(empty)
+    expect(await invoke('cover:link-to-song', { songId: 'abc', files: [] })).toEqual(empty)
+    expect(await invoke('cover:link-to-song', null as never)).toEqual(empty)
+  })
+
+  it('cover:link-to-song 拒绝含路径分隔符 / 上级目录的 songId', async () => {
+    const empty = { added: [], primaryPath: null, sharedWith: [], duplicates: [], missing: [] }
+    expect(await invoke('cover:link-to-song', { songId: '../x', files: ['a.png'] })).toEqual(empty)
+    expect(await invoke('cover:link-to-song', { songId: 'a/b', files: ['a.png'] })).toEqual(empty)
+  })
 })
 
 describe('曲库快照导出（D7）', () => {

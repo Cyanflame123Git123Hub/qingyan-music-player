@@ -277,6 +277,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** 批量添加：复制源图片为歌曲专有副本并登记关联（单批上限 20） */
   addCoversToSong: (songId: string, filePaths: string[]) =>
     ipcRenderer.invoke('cover:add-to-song', { songId, filePaths }),
+  /** 从图库选择：关联 covers 目录内已有封面（不复制文件，共享引用；单批上限 50） */
+  linkCoversToSong: (songId: string, files: string[]) =>
+    ipcRenderer.invoke('cover:link-to-song', { songId, files }),
   /** 设默认主封面（渲染层同步 song.cover） */
   setPrimaryCover: (songId: string, file: string) =>
     ipcRenderer.invoke('cover:set-primary', { songId, file }),

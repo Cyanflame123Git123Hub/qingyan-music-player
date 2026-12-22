@@ -304,6 +304,11 @@ export interface ElectronAPI {
   listCoversBySong: (songId: string) => Promise<CoverFileInfo[]>
   /** 批量添加：复制源图片为歌曲专有副本并登记关联（单批上限 20） */
   addCoversToSong: (songId: string, filePaths: string[]) => Promise<AddCoversResult>
+  /**
+   * 从图库选择已有封面并关联到歌曲（不复制文件，共享引用）。
+   * primaryPath = 关联后的主封面绝对路径（歌曲原无主封面时取首张）。
+   */
+  linkCoversToSong: (songId: string, files: string[]) => Promise<AddCoversResult & { missing: string[] }>
   /** 设默认主封面；返回主封面绝对路径（渲染层同步 song.cover） */
   setPrimaryCover: (songId: string, file: string) => Promise<string | null>
   /** 重排歌曲封面展示顺序 */

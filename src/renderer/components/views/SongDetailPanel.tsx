@@ -53,15 +53,19 @@ function validateForm(data: Partial<Song>): ValidationErrors {
 
 interface CoverSectionProps {
   song: Song
+  /** 当前封面（受控）：主封面在「封面（多）」里被更换时，顶部预览需同步刷新 */
+  cover: string | null
   onChange: (coverPath: string | null) => void
   /** 保存失败时向面板 Toast 上报原因（此前静默失败，用户无从得知被拒原因） */
   onError?: (message: string) => void
 }
 
-function CoverSection({ song, onChange, onError }: CoverSectionProps) {
-  // 封面路径直接由 props 初始化（面板每次打开都会重新挂载）
-  const [coverSrc, setCoverSrc] = useState<string | null>(song.cover ?? null)
+function CoverSection({ song, cover, onChange, onError }: CoverSectionProps) {
   const [uploading, setUploading] = useState(false)
+  /** 加载失败的封面路径（换图后自动恢复显示，避免一次失败后永久占位） */
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const coverSrc = cover ?? null
+  const showImage = coverSrc !== null && failedSrc !== coverSrc
 
   const handleUpload = async () => {
     // 扩展名「不带点」：主进程 fs:open-files 已做归一化兜底，但此处按 Electron
@@ -76,7 +80,6 @@ function CoverSection({ song, onChange, onError }: CoverSectionProps) {
     try {
       const savedPath = await window.electronAPI.saveSongCover(song.id, paths[0])
       if (savedPath) {
-        setCoverSrc(savedPath)
         onChange(savedPath)
       } else {
         // 主进程拒绝（越权目录 / 非白名单格式 / 超过 20MB / 写盘失败）此前静默返回 null
@@ -124,15 +127,13 @@ function CoverSection({ song, onChange, onError }: CoverSectionProps) {
           ;(e.currentTarget as HTMLDivElement).style.transform = 'scale(1)'
         }}
       >
-        {coverSrc ? (
+        {showImage ? (
           <img
             src={resolveCoverUrl(coverSrc) ?? undefined}
             alt="封面"
             style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }}
-            onError={(e) => {
-              // 封面文件失效 / 路径无法加载时回落占位，避免破图图标
-              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-            }}
+            onError={() => setFailedSrc(coverSrc)}
+            onLoad={() => setFailedSrc(null)}
           />
         ) : (
           <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -276,6 +277,12 @@ function MultiCoverSection({ song, onPrimaryChange }: {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  /** 图库选择器：可选封面（全部图库文件，已关联的已剔除） */
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerLoading, setPickerLoading] = useState(false)
+  const [pickerAll, setPickerAll] = useState<CoverFileInfo[]>([])
+  const [pickerSelected, setPickerSelected] = useState<string[]>([])
+  const [pickerQuery, setPickerQuery] = useState('')
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -348,12 +355,69 @@ function MultiCoverSection({ song, onPrimaryChange }: {
     } finally { setBusy(false) }
   }
 
+  /** 打开「从图库选择」：拉取全部封面并剔除本歌曲已关联项（避免重复登记） */
+  const openPicker = async () => {
+    if (busy) return
+    setBusy(true)
+    setNotice(null)
+    setPickerOpen(true)
+    setPickerLoading(true)
+    setPickerSelected([])
+    setPickerQuery('')
+    try {
+      const all = await window.electronAPI.listCovers()
+      const own = new Set(covers.map((c) => c.name))
+      setPickerAll(all.filter((c) => !own.has(c.name)))
+    } catch {
+      setPickerAll([])
+    } finally {
+      setPickerLoading(false)
+      setBusy(false)
+    }
+  }
+
+  const togglePick = (name: string) => {
+    setPickerSelected((prev) => prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name])
+  }
+
+  /** 关联图库已有封面（主进程只登记共享引用，不复制文件） */
+  const handleLink = async () => {
+    if (busy || pickerSelected.length === 0) return
+    setBusy(true)
+    try {
+      const res = await window.electronAPI.linkCoversToSong(song.id, pickerSelected)
+      const shared = res.sharedWith.reduce((n, e) => n + e.songIds.length, 0)
+      if (res.added.length > 0) {
+        setNotice(shared > 0
+          ? `已关联 ${res.added.length} 张图库封面（其中 ${shared} 处为其他歌曲共享引用）`
+          : `已从图库关联 ${res.added.length} 张封面`)
+      } else if (res.duplicates.length > 0) {
+        setNotice('所选封面均已关联到本歌曲')
+      } else {
+        setNotice('所选封面在磁盘上已不存在，请刷新图库后重试')
+      }
+      setPickerOpen(false)
+      await refresh()
+      if (res.primaryPath) onPrimaryChange(res.primaryPath)
+    } finally { setBusy(false) }
+  }
+
+  // 选择器可见列表：按文件名过滤，最多渲染 120 张（避免大图库一次性建大量 DOM）
+  const pickerKeyword = pickerQuery.trim().toLowerCase()
+  const pickerVisible = (pickerKeyword
+    ? pickerAll.filter((c) => c.name.toLowerCase().includes(pickerKeyword))
+    : pickerAll
+  ).slice(0, 120)
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px', background: 'var(--glass-subtle)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>封面（多）</span>
         <button onClick={handleAdd} disabled={busy} style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)', opacity: busy ? 0.7 : 1 }} title="为本歌曲添加多张封面">
           <Icon name="Images" size="xs" /> 添加
+        </button>
+        <button onClick={() => void openPicker()} disabled={busy} style={{ ...btnS, opacity: busy ? 0.7 : 1 }} title="从图库选择已有封面关联到本歌曲（不复制文件）">
+          <Icon name="ImagePlus" size="xs" /> 从图库选择
         </button>
         {notice && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', marginLeft: 'auto' }}>{notice}</span>}
       </div>
@@ -386,6 +450,105 @@ function MultiCoverSection({ song, onPrimaryChange }: {
               </div>
             )
           })}
+        </div>
+      )}
+
+      {/* 从图库选择：多选已有封面 → 只登记共享引用，不复制文件 */}
+      {pickerOpen && (
+        <div
+          role="dialog"
+          aria-label="从图库选择封面"
+          onClick={(e) => { if (e.target === e.currentTarget) setPickerOpen(false) }}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 320,
+            background: 'color-mix(in srgb, var(--bg-primary) 55%, transparent)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}
+        >
+          <div style={{
+            width: 'min(620px, 92vw)', maxHeight: '76vh', display: 'flex', flexDirection: 'column', gap: 10,
+            background: 'var(--modal-surface)', border: '1px solid var(--border-glass)', borderRadius: 14,
+            boxShadow: 'var(--shadow-glass-lg)', padding: 16,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>从图库选择封面</span>
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>已关联到本歌曲的封面不会重复出现</span>
+              <button
+                onClick={() => setPickerOpen(false)}
+                aria-label="关闭图库选择"
+                style={{ marginLeft: 'auto', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', padding: 4, borderRadius: 6 }}
+              >
+                <Icon name="X" size="sm" />
+              </button>
+            </div>
+            <input
+              value={pickerQuery}
+              onChange={(e) => setPickerQuery(e.target.value)}
+              placeholder="按文件名过滤…"
+              aria-label="过滤图库封面"
+              style={{
+                background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)', borderRadius: 8,
+                padding: '6px 10px', color: 'var(--text-primary)', fontSize: 'var(--fs-sm)', outline: 'none',
+              }}
+            />
+            <div style={{ flex: 1, minHeight: 120, overflowY: 'auto' }}>
+              {pickerLoading ? (
+                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', padding: '12px 2px' }}>加载中…</div>
+              ) : pickerVisible.length === 0 ? (
+                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', padding: '12px 2px' }}>
+                  {pickerAll.length === 0 ? '图库中暂无可关联的封面，请先在「封面图库」上传' : '没有匹配的封面'}
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))', gap: 8 }}>
+                  {pickerVisible.map((c) => {
+                    const selected = pickerSelected.includes(c.name)
+                    const url = resolveCoverUrl(c.path)
+                    return (
+                      <button
+                        key={c.name}
+                        onClick={() => togglePick(c.name)}
+                        aria-pressed={selected}
+                        title={c.name}
+                        style={{
+                          position: 'relative', aspectRatio: '1 / 1', padding: 0, borderRadius: 8, overflow: 'hidden',
+                          border: `2px solid ${selected ? 'var(--accent)' : 'var(--border-subtle)'}`,
+                          background: 'var(--glass-base)', cursor: 'pointer',
+                        }}
+                      >
+                        {url ? (
+                          <img src={url} alt={c.name} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                        ) : (
+                          <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+                            <Icon name="Image" size="sm" />
+                          </span>
+                        )}
+                        {selected && (
+                          <span style={{ position: 'absolute', top: 3, right: 3, width: 18, height: 18, borderRadius: 4, background: 'var(--accent)', color: 'var(--text-on-accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Icon name="Check" size={12} />
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>已选 {pickerSelected.length} 张</span>
+              <button onClick={() => setPickerOpen(false)} style={{ ...btnS, marginLeft: 'auto' }}>取消</button>
+              <button
+                onClick={() => void handleLink()}
+                disabled={pickerSelected.length === 0 || busy}
+                style={{
+                  ...btnS, border: 'none', background: 'var(--accent)', color: 'var(--text-on-accent)',
+                  opacity: pickerSelected.length === 0 || busy ? 0.5 : 1,
+                }}
+              >
+                关联
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -668,7 +831,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
           style={{ display: 'flex', gap: 20, padding: '18px', overflowY: 'auto', overflowX: 'hidden', flex: 1, minHeight: 0, flexWrap: 'wrap' }}
         >
           {/* 封面 */}
-          <CoverSection song={song} onChange={handleChangeCover} onError={(msg) => setToast({ type: 'error', message: msg })} />
+          <CoverSection song={song} cover={cover ?? null} onChange={handleChangeCover} onError={(msg) => setToast({ type: 'error', message: msg })} />
 
           {/* 字段 */}
           <div style={{ flex: '1 1 240px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
