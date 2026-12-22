@@ -74,7 +74,7 @@ export function PlayerView() {
   // 挂载时加载音乐库（空状态由 store 的 isLoading 驱动，无需额外的挂载标志）
   useEffect(() => {
     loadLibrary()
-  }, [])
+  }, [loadLibrary])
 
   // 歌曲相关数据速览（迁移自日记页）：曲库总数 / 歌词数 / 累计播放 / 累计收听 / 今日收听
   const [overview, setOverview] = useState(() => readPlayerOverviewStats())

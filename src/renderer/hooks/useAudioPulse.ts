@@ -31,6 +31,9 @@ export function useAudioPulse(enabled: boolean, target: RefObject<HTMLElement | 
     if (!enabled) return
     if (reduceMotion) return
 
+    // 在 effect 内固定目标节点：cleanup 时不再读取可能已变化的 ref.current
+    const el = target.current
+
     const tick = (now: number) => {
       rafRef.current = requestAnimationFrame(tick)
       if (now - lastFrameRef.current < FRAME_MS) return
@@ -52,14 +55,14 @@ export function useAudioPulse(enabled: boolean, target: RefObject<HTMLElement | 
           ? smoothRef.current * 0.6 + energy * 0.4
           : smoothRef.current * 0.92 + energy * 0.08
 
-      target.current?.style.setProperty('--pulse', smoothRef.current.toFixed(3))
+      el?.style.setProperty('--pulse', smoothRef.current.toFixed(3))
     }
 
     rafRef.current = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(rafRef.current)
       smoothRef.current = 0
-      target.current?.style.setProperty('--pulse', '0')
+      el?.style.setProperty('--pulse', '0')
     }
   }, [enabled, target, reduceMotion])
 }

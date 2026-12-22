@@ -139,6 +139,8 @@ export function useGalleryData(
       }
     }, 0)
     return () => clearTimeout(id)
+    // 仅挂载时拉取一次：refresh 每次渲染重建，纳入依赖会导致重复刷新
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // 自动关联推断：关联索引反向映射 / songId 直接匹配 / 基名与歌曲标题同名归一化匹配

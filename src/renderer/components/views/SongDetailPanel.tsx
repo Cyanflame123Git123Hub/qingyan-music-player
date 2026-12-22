@@ -722,6 +722,8 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
+    // 显式订阅表单字段：字段变化时重挂监听以绑定最新 handleSave 闭包
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title, artist, album, year, genre, cover])
 
   const handleChangeCover = useCallback((path: string | null) => {

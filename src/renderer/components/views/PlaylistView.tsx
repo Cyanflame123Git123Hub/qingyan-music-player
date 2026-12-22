@@ -63,12 +63,14 @@ export function PlaylistView() {
 
   const [dragIdx, setDragIdx] = useState<number | null>(null)
 
-  useEffect(() => { loadPlaylists() }, [])
+  useEffect(() => { loadPlaylists() }, [loadPlaylists])
 
   // 真「最近播放」序（StatsPlugin path→lastPlayed 翻译为 songId→时间戳）；
   // 统计未启用 / 未就绪时 undefined，recent 排序退化为 updatedAt（确定性）。
   // 依赖 currentSong/isPlaying：播放结束/切歌时重算，让智能歌单排序跟随真实听歌。
   const recentOrder = useMemo(() => toRecentOrderById(buildRecentOrder(), allSongs),
+    // 两个 audio 字段是重算触发信号（不进计算体），故显式声明为依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [allSongs, currentSong, isPlaying])
 
   const activePlaylist = playlists.find((p) => p.id === activeId)

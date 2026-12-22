@@ -18,6 +18,7 @@ export function registerBuiltinPlugins(pm: PluginManager): void {
   ]
 
   const result = pm.registerAll(plugins)
+  // eslint-disable-next-line no-console -- 启动时一次性注册摘要，便于排查插件加载情况
   console.log(`[PluginRegistry] Registered ${result.registered.length} plugins, ${result.failed.length} failed`)
   if (result.failed.length > 0) {
     console.warn('[PluginRegistry] Failed plugins:', result.failed)

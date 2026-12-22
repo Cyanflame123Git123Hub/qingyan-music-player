@@ -13,6 +13,7 @@ export function isDev(): boolean {
  * 否则 App.tsx 的 catch 路径（loadLibrary 失败 / 外部导入失败）在生产静默，
  * 用户侧无任何反馈。
  */
+// eslint-disable-next-line no-console -- 仅开发环境生效，生产环境已替换为空函数静默
 export const log = isDev() ? console.log : (() => {}) as (...args: unknown[]) => void
 export const warn = isDev() ? console.warn : (() => {}) as (...args: unknown[]) => void
 export const err = (...args: unknown[]) => {

@@ -109,6 +109,7 @@ export function getHTMLPath(filename: string): string {
  * - err：生产环境保留 console.error（P1-3 故障可观测性：黑屏/无声/扫描失败时
  *   主进程侧需留取证通道），并异步追加到 userData/logs/main-<day>.log。
  */
+// eslint-disable-next-line no-console -- 仅开发环境生效，生产环境静默（见上方说明）
 export const log = isDev() ? console.log : (() => {}) as (...args: unknown[]) => void
 export const warn = isDev() ? console.warn : (() => {}) as (...args: unknown[]) => void
 

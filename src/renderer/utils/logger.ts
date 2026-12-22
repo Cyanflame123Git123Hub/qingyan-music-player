@@ -59,9 +59,11 @@ export class Logger {
         console.warn(prefix, message, ...args)
         break
       case LogLevel.INFO:
+        // eslint-disable-next-line no-console -- 统一日志器需按级别映射到对应的 console 方法
         console.info(prefix, message, ...args)
         break
       case LogLevel.DEBUG:
+        // eslint-disable-next-line no-console -- 同上，DEBUG 级别需输出到 DevTools 控制台
         console.debug(prefix, message, ...args)
         break
     }
