@@ -1,0 +1,232 @@
+/**
+ * E0.1 · MPV Helper Process 骨架单测
+ *
+ * 用虚拟传输 + 虚拟子进程驱动完整 IPC 协议，不依赖本机 mpv 二进制。
+ * 覆盖：JSON 行分帧、请求/响应配对、事件分发、白名单校验、影子状态、
+ * 播放控制、崩溃自愈与优雅停止。
+ */
+
+import { describe, it, expect, vi } from 'vitest'
+import { EventEmitter } from 'events'
+import { MpvIpcClient, type IpcTransport, type MpvIpcEvent } from '@main/mpv/MpvIpcClient'
+import { MpvController } from '@main/mpv/MpvController'
+
+class FakeTransport implements IpcTransport {
+  written: string[] = []
+  closed = false
+  /** 默认自动成功应答命令，模拟正常工作的 mpv */
+  autoReply = true
+  private dataListeners = new Set<(chunk: string) => void>()
+  private closeListeners = new Set<() => void>()
+  private errorListeners = new Set<(err: Error) => void>()
+
+  ready(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  write(chunk: string): void {
+    this.written.push(chunk)
+    if (!this.autoReply) return
+    const msg = JSON.parse(chunk) as { command: string[]; request_id: number }
+    const prop = msg.command[1]
+    const value = prop === 'pause' ? true : prop === 'volume' ? 80 : prop === 'mute' ? false : 0
+    queueMicrotask(() => {
+      if (this.closed) return
+      this.pushLine({
+        error: 'success',
+        request_id: msg.request_id,
+        data: msg.command[0] === 'get_property' ? value : null,
+      })
+    })
+  }
+
+  onData(listener: (chunk: string) => void): () => void {
+    this.dataListeners.add(listener)
+    return () => this.dataListeners.delete(listener)
+  }
+
+  onClose(listener: () => void): () => void {
+    this.closeListeners.add(listener)
+    return () => this.closeListeners.delete(listener)
+  }
+
+  onError(listener: (err: Error) => void): () => void {
+    this.errorListeners.add(listener)
+    return () => this.errorListeners.delete(listener)
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    this.closeListeners.forEach((l) => l())
+  }
+
+  /** 模拟 mpv 发来的一行 JSON（splitAt > 0 时切分成两块，验证分帧） */
+  pushLine(payload: unknown, splitAt = -1): void {
+    const line = JSON.stringify(payload) + '\n'
+    const chunks = splitAt > 0 ? [line.slice(0, splitAt), line.slice(splitAt)] : [line]
+    for (const chunk of chunks) this.dataListeners.forEach((l) => l(chunk))
+  }
+}
+
+class FakeChild extends EventEmitter {
+  exitCode: number | null = null
+  killed = false
+  kill(): boolean {
+    this.killed = true
+    this.exitCode = 1
+    this.emit('exit', 1, 'SIGTERM')
+    return true
+  }
+}
+
+type SpawnFn = typeof import('child_process').spawn
+
+function createHarness(options: { allowed?: (p: string) => boolean } = {}) {
+  const transports: FakeTransport[] = []
+  const children: FakeChild[] = []
+  const spawn = vi.fn(() => {
+    const child = new FakeChild()
+    children.push(child)
+    return child as unknown as ReturnType<SpawnFn>
+  })
+  const ipcFactory = vi.fn(() => {
+    const t = new FakeTransport()
+    transports.push(t)
+    return t
+  })
+  const controller = new MpvController({
+    binaryPath: 'mpv-stub',
+    spawn: spawn as unknown as SpawnFn,
+    ipcFactory,
+    isPathAllowed: options.allowed ?? ((p) => p.startsWith('/allowed')),
+    maxRestarts: 2,
+    restartDelayMs: 5,
+  })
+  return { controller, transports, children, spawn }
+}
+
+describe('MpvIpcClient（JSON IPC 协议）', () => {
+  it('按行分帧并配对命令响应，跨块 JSON 也能正确解析', async () => {
+    const t = new FakeTransport()
+    t.autoReply = false
+    const client = new MpvIpcClient(() => t)
+    client.attach(t)
+    const promise = client.command(['get_property', 'time-pos'])
+    const parsed = JSON.parse(t.written[0]) as { command: string[]; request_id: number }
+    expect(parsed.command).toEqual(['get_property', 'time-pos'])
+    t.pushLine({ error: 'success', request_id: parsed.request_id, data: 12.5 }, 7)
+    await expect(promise).resolves.toBe(12.5)
+    client.close()
+  })
+
+  it('命令失败与连接断开均正确拒绝，事件订阅者异常被隔离', async () => {
+    const t = new FakeTransport()
+    t.autoReply = false
+    const client = new MpvIpcClient(() => t)
+    client.attach(t)
+    const events: MpvIpcEvent[] = []
+    client.onEvent(() => {
+      throw new Error('subscriber boom')
+    })
+    client.onEvent((e) => events.push(e))
+
+    const failed = client.command(['loadfile', '/allowed/a.mp3'])
+    const req = JSON.parse(t.written[0]) as { request_id: number }
+    t.pushLine({ error: 'loading failed', request_id: req.request_id })
+    await expect(failed).rejects.toThrow('loading failed')
+
+    t.pushLine({ event: 'property-change', name: 'pause', data: false })
+    expect(events).toHaveLength(1)
+    expect(events[0].name).toBe('pause')
+
+    const pending = client.command(['seek', 10, 'absolute'])
+    t.close()
+    await expect(pending).rejects.toThrow('连接已断开')
+  })
+})
+
+describe('MpvController（E0.1 骨架）', () => {
+  it('启动官方 mpv 并带 --input-ipc-server，订阅属性并同步影子状态', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    const t = h.transports[0]
+    expect(h.spawn).toHaveBeenCalledWith('mpv-stub', expect.arrayContaining([
+      '--no-config',
+      '--idle=yes',
+      expect.stringMatching(/^--input-ipc-server=/),
+    ]), expect.any(Object))
+    expect(h.controller.getState().connected).toBe(true)
+    expect(h.controller.getState().isPlaying).toBe(false)
+    expect(h.controller.getState().volume).toBeCloseTo(0.8)
+
+    t.pushLine({ event: 'property-change', name: 'time-pos', data: 42 })
+    t.pushLine({ event: 'property-change', name: 'pause', data: false })
+    t.pushLine({ event: 'property-change', name: 'duration', data: 180 })
+    expect(h.controller.getState().currentTime).toBe(42)
+    expect(h.controller.getState().isPlaying).toBe(true)
+    expect(h.controller.getState().duration).toBe(180)
+    await h.controller.stop()
+  })
+
+  it('拒绝未授权路径，授权路径 load 成功并更新影子状态', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    const t = h.transports[0]
+    const errors: string[] = []
+    h.controller.onError((m) => errors.push(m))
+    expect(await h.controller.load('/etc/passwd')).toBe(false)
+    expect(errors.some((e) => e.includes('拒绝加载未授权路径'))).toBe(true)
+    expect(t.written.some((w) => w.includes('loadfile'))).toBe(false)
+
+    expect(await h.controller.load('/allowed/song.flac')).toBe(true)
+    expect(h.controller.getState().path).toBe('/allowed/song.flac')
+    expect(h.controller.getState().isPlaying).toBe(true)
+    await h.controller.stop()
+  })
+
+  it('播放控制命令与 end-file 事件驱动状态上报', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    const t = h.transports[0]
+    expect(await h.controller.load('/allowed/a.mp3')).toBe(true)
+    const onEnded = vi.fn()
+    h.controller.onEnded(onEnded)
+    t.pushLine({ event: 'property-change', name: 'duration', data: 120 })
+
+    await h.controller.pause()
+    expect(h.controller.getState().isPlaying).toBe(false)
+    expect(t.written.some((w) => JSON.parse(w).command[0] === 'set_property')).toBe(true)
+    await h.controller.play()
+    expect(h.controller.getState().isPlaying).toBe(true)
+    expect(await h.controller.seek(30)).toBe(30)
+    expect(await h.controller.setVolume(0.5)).toBeCloseTo(0.5)
+    expect(await h.controller.toggleMute()).toBe(true)
+    expect(h.controller.getState().isMuted).toBe(true)
+
+    t.pushLine({ event: 'end-file' })
+    expect(onEnded).toHaveBeenCalledWith('/allowed/a.mp3')
+    expect(h.controller.getState().isPlaying).toBe(false)
+    await h.controller.stop()
+  })
+
+  it('mpv 非预期退出时自动重启并恢复上次曲目与进度，stop 不触发自愈', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    const t1 = h.transports[0]
+    await h.controller.load('/allowed/resume.mp3')
+    t1.pushLine({ event: 'property-change', name: 'time-pos', data: 17 })
+    expect(h.controller.getState().currentTime).toBe(17)
+
+    h.children[0].emit('exit', 1, 'SIGKILL')
+    await vi.waitFor(() => expect(h.spawn).toHaveBeenCalledTimes(2))
+    const t2 = h.transports[1]
+    await vi.waitFor(() => expect(t2.written.some((w) => w.includes('resume.mp3'))).toBe(true))
+    await vi.waitFor(() => expect(h.controller.getState().connected).toBe(true))
+
+    await h.controller.stop()
+    const spawnCount = h.spawn.mock.calls.length
+    await new Promise((r) => setTimeout(r, 30))
+    expect(h.spawn).toHaveBeenCalledTimes(spawnCount)
+  })
+})

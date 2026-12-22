@@ -1,0 +1,417 @@
+/**
+ * MPV Helper Process 控制器（E0.1 骨架）
+ *
+ * 以独立进程方式托管官方 mpv 二进制（解码 / 音频输出 / 状态上报），
+ * 通过 --input-ipc-server JSON IPC 通信。渲染进程与 UI 不直接触碰音频链路，
+ * 音质上限由 mpv 决定（E0.2 再验证 WASAPI 独占与真旁路）。
+ *
+ * 安全边界：任何交给 mpv 的本地文件路径必须先经 path-auth 白名单校验。
+ * 健壮性：mpv 非预期退出时按退避策略自动重启并尝试恢复上次曲目与进度。
+ */
+
+import { spawn as nodeSpawn, type ChildProcess } from 'child_process'
+import { isPathInAllowedRoot } from '../path-auth'
+import { createIpcEndpoint, MpvIpcClient, type IpcTransport, type MpvIpcEvent } from './MpvIpcClient'
+
+/** mpv 影子状态：供主进程与渲染侧同步读取（避免每次都跨 IPC 查询） */
+export interface MpvStateSnapshot {
+  readonly path: string | null
+  readonly isPlaying: boolean
+  readonly currentTime: number
+  readonly duration: number
+  readonly volume: number
+  readonly isMuted: boolean
+  readonly buffering: boolean
+  readonly connected: boolean
+}
+
+export interface MpvControllerOptions {
+  /** mpv 可执行文件路径；缺省取 MPV_BINARY 环境变量，再缺省用 PATH 上的 mpv */
+  binaryPath?: string
+  /** 注入进程创建（单测用） */
+  spawn?: typeof nodeSpawn
+  /** 注入 IPC 传输（单测用） */
+  ipcFactory?: (endpoint: string) => IpcTransport
+  /** 注入路径白名单校验（单测用） */
+  isPathAllowed?: (filePath: string) => boolean
+  /** 非预期退出时的最大自动重启次数 */
+  maxRestarts?: number
+  /** 重启基础退避毫秒 */
+  restartDelayMs?: number
+  /** 状态变更订阅 */
+  onStateChange?: (state: MpvStateSnapshot) => void
+}
+
+/** 需要 observe_property 的属性 → 影子状态字段映射 */
+const OBSERVED_PROPERTIES: Record<string, keyof MpvStateSnapshot> = {
+  'time-pos': 'currentTime',
+  duration: 'duration',
+  pause: 'isPlaying',
+  volume: 'volume',
+  mute: 'isMuted',
+  path: 'path',
+  'core-idle': 'buffering',
+}
+
+const DEFAULT_STATE: MpvStateSnapshot = Object.freeze({
+  path: null,
+  isPlaying: false,
+  currentTime: 0,
+  duration: 0,
+  volume: 0.8,
+  isMuted: false,
+  buffering: false,
+  connected: false,
+})
+
+/** 退出后强制 kill 的等待上限 */
+const QUIT_GRACE_MS = 1000
+
+export class MpvController {
+  private child: ChildProcess | null = null
+  private ipc: MpvIpcClient
+  private endpoint = ''
+  private state: MpvStateSnapshot = DEFAULT_STATE
+  private listeners = new Set<(state: MpvStateSnapshot) => void>()
+  private endedListeners = new Set<(path: string | null) => void>()
+  private errorListeners = new Set<(message: string) => void>()
+  private intentionalStop = false
+  private restartCount = 0
+  private restartTimer: ReturnType<typeof setTimeout> | null = null
+  private quitTimer: ReturnType<typeof setTimeout> | null = null
+  private lastPath: string | null = null
+  private lastTime = 0
+  private starting = false
+
+  private readonly binaryPath: string
+  private readonly spawnFn: typeof nodeSpawn
+  private readonly ipcFactory?: (endpoint: string) => IpcTransport
+  private readonly isPathAllowed: (filePath: string) => boolean
+  private readonly maxRestarts: number
+  private readonly restartDelayMs: number
+
+  constructor(options: MpvControllerOptions = {}) {
+    this.binaryPath = options.binaryPath ?? process.env.MPV_BINARY ?? 'mpv'
+    this.spawnFn = options.spawn ?? nodeSpawn
+    this.ipcFactory = options.ipcFactory
+    this.isPathAllowed = options.isPathAllowed ?? isPathInAllowedRoot
+    this.maxRestarts = options.maxRestarts ?? 3
+    this.restartDelayMs = options.restartDelayMs ?? 500
+    this.ipc = this.createIpc()
+    if (options.onStateChange) this.listeners.add(options.onStateChange)
+  }
+
+  private createIpc(): MpvIpcClient {
+    return this.ipcFactory ? new MpvIpcClient(this.ipcFactory) : new MpvIpcClient()
+  }
+
+  getState(): MpvStateSnapshot {
+    return this.state
+  }
+
+  onStateChange(listener: (state: MpvStateSnapshot) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  onEnded(listener: (path: string | null) => void): () => void {
+    this.endedListeners.add(listener)
+    return () => this.endedListeners.delete(listener)
+  }
+
+  onError(listener: (message: string) => void): () => void {
+    this.errorListeners.add(listener)
+    return () => this.errorListeners.delete(listener)
+  }
+
+  private patchState(patch: Partial<MpvStateSnapshot>): void {
+    const next: MpvStateSnapshot = Object.freeze({ ...this.state, ...patch })
+    this.state = next
+    for (const listener of this.listeners) {
+      try {
+        listener(next)
+      } catch {
+        // 订阅者异常隔离，不阻断状态同步
+      }
+    }
+  }
+
+  private emitError(message: string): void {
+    for (const listener of this.errorListeners) {
+      try {
+        listener(message)
+      } catch {
+        // 同上
+      }
+    }
+  }
+
+  /** 启动 mpv 进程并建立 IPC 连接；重复调用安全 */
+  async start(): Promise<void> {
+    if (this.child || this.starting) return
+    this.intentionalStop = false
+    this.starting = true
+    try {
+      this.endpoint = createIpcEndpoint()
+      const args = [
+        '--no-config',
+        '--idle=yes',
+        '--force-window=no',
+        '--no-video',
+        `--input-ipc-server=${this.endpoint}`,
+        '--msg-level=all=warn',
+      ]
+      const child = this.spawnFn(this.binaryPath, args, { stdio: 'ignore' })
+      this.child = child
+      this.ipc = this.createIpc()
+      this.ipc.onEvent((event) => this.handleEvent(event))
+      this.ipc.onClose(() => this.handleUnexpectedExit('mpv IPC 断开'))
+
+      child.once('error', (err) => {
+        if (this.intentionalStop) return
+        this.emitError(`mpv 进程启动失败: ${err.message}`)
+        this.handleUnexpectedExit(err.message)
+      })
+      child.once('exit', (code, signal) => {
+        if (this.intentionalStop) return
+        this.handleUnexpectedExit(`mpv 退出: code=${code} signal=${signal}`)
+      })
+
+      await this.ipc.connect(this.endpoint)
+      this.patchState({ connected: true })
+      this.restartCount = 0
+      await this.observeProperties()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      this.emitError(message)
+      this.patchState({ connected: false })
+      this.handleUnexpectedExit(message)
+      throw err
+    } finally {
+      this.starting = false
+    }
+  }
+
+  private async observeProperties(): Promise<void> {
+    for (const name of Object.keys(OBSERVED_PROPERTIES)) {
+      try {
+        await this.ipc.command(['observe_property', 1, name])
+      } catch {
+        // 单个属性不支持时不阻断其余订阅（不同 mpv 版本属性集略有差异）
+      }
+    }
+    // 拉一次当前值，补齐连接前的状态
+    const [pause, volume, mute, timePos, duration] = await Promise.all([
+      this.getProperty('pause', false),
+      this.getProperty('volume', 80),
+      this.getProperty('mute', false),
+      this.getProperty('time-pos', 0),
+      this.getProperty('duration', 0),
+    ])
+    this.patchState({
+      isPlaying: !pause,
+      volume: Number(volume) / 100,
+      isMuted: Boolean(mute),
+      currentTime: Number(timePos) || 0,
+      duration: Number(duration) || 0,
+    })
+  }
+
+  private async getProperty(name: string, fallback: unknown): Promise<unknown> {
+    try {
+      return await this.ipc.command(['get_property', name])
+    } catch {
+      return fallback
+    }
+  }
+
+  private handleEvent(event: MpvIpcEvent): void {
+    if (event.event === 'property-change' && event.name) {
+      const field = OBSERVED_PROPERTIES[event.name]
+      if (!field) return
+      switch (event.name) {
+        case 'pause':
+          this.patchState({ [field]: !event.data })
+          break
+        case 'volume':
+          this.patchState({ [field]: (Number(event.data) || 0) / 100 })
+          break
+        case 'mute':
+          this.patchState({ [field]: Boolean(event.data) })
+          break
+        case 'core-idle':
+          this.patchState({ [field]: Boolean(event.data) && this.state.isPlaying })
+          break
+        case 'time-pos':
+          this.lastTime = Number(event.data) || 0
+          this.patchState({ [field]: this.lastTime })
+          break
+        case 'duration':
+          this.patchState({ [field]: Number(event.data) || 0 })
+          break
+        case 'path':
+          this.patchState({ [field]: typeof event.data === 'string' ? event.data : null })
+          break
+      }
+      return
+    }
+    if (event.event === 'file-loaded') {
+      this.patchState({ buffering: false, isPlaying: true })
+      return
+    }
+    if (event.event === 'playback-restart') {
+      this.patchState({ buffering: false })
+      return
+    }
+    if (event.event === 'end-file') {
+      const endedPath = this.state.path
+      this.patchState({ isPlaying: false, currentTime: 0 })
+      for (const listener of this.endedListeners) {
+        try {
+          listener(endedPath)
+        } catch {
+          // 异常隔离
+        }
+      }
+    }
+  }
+
+  /** 加载本地文件：先过 path-auth 白名单，再交给 mpv */
+  async load(filePath: string): Promise<boolean> {
+    if (!this.isPathAllowed(filePath)) {
+      this.emitError(`拒绝加载未授权路径: ${filePath}`)
+      return false
+    }
+    if (!this.state.connected) await this.start()
+    try {
+      await this.ipc.command(['loadfile', filePath, 'replace'])
+      this.lastPath = filePath
+      this.lastTime = 0
+      this.patchState({ path: filePath, currentTime: 0, isPlaying: true })
+      return true
+    } catch (err) {
+      this.emitError(err instanceof Error ? err.message : String(err))
+      return false
+    }
+  }
+
+  async play(): Promise<void> {
+    if (!this.state.connected) await this.start()
+    const prev = this.state.isPlaying
+    this.patchState({ isPlaying: true })
+    try {
+      await this.ipc.command(['set_property', 'pause', false])
+    } catch (err) {
+      this.patchState({ isPlaying: prev })
+      throw err
+    }
+  }
+
+  async pause(): Promise<void> {
+    if (!this.state.connected) return
+    const prev = this.state.isPlaying
+    this.patchState({ isPlaying: false })
+    try {
+      await this.ipc.command(['set_property', 'pause', true])
+    } catch (err) {
+      this.patchState({ isPlaying: prev })
+      throw err
+    }
+  }
+
+  /** 绝对定位（秒），返回夹紧后的目标时间 */
+  async seek(time: number): Promise<number> {
+    if (!this.state.connected) return 0
+    const target = Math.max(0, Math.min(this.state.duration > 0 ? this.state.duration : time, time))
+    await this.ipc.command(['seek', target, 'absolute+exact'])
+    this.patchState({ currentTime: target })
+    return target
+  }
+
+  async setVolume(volume: number): Promise<number> {
+    const clamped = Math.max(0, Math.min(1, volume))
+    this.patchState({ volume: clamped })
+    if (this.state.connected) await this.ipc.command(['set_property', 'volume', clamped * 100])
+    return clamped
+  }
+
+  async toggleMute(): Promise<boolean> {
+    const muted = !this.state.isMuted
+    this.patchState({ isMuted: muted })
+    if (this.state.connected) await this.ipc.command(['set_property', 'mute', muted])
+    return muted
+  }
+
+  /** 非预期退出：清理 IPC 并按退避策略重启、恢复上次曲目 */
+  private handleUnexpectedExit(reason: string): void {
+    // child 已置空说明同一次退出的 error/exit/IPC 关闭事件已处理过，防重入
+    if (this.intentionalStop || !this.child) return
+    this.ipc.close()
+    try {
+      this.child.kill()
+    } catch {
+      // 进程已退出，忽略
+    }
+    this.child = null
+    this.patchState({ connected: false, isPlaying: false })
+    if (this.restartCount >= this.maxRestarts) {
+      this.emitError(`mpv 重启已达上限（${this.maxRestarts}）: ${reason}`)
+      return
+    }
+    if (this.restartTimer) clearTimeout(this.restartTimer)
+    const delay = this.restartDelayMs * (this.restartCount + 1)
+    this.restartCount++
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null
+      void this.start()
+        .then(async () => {
+          if (this.lastPath && this.isPathAllowed(this.lastPath)) {
+            await this.load(this.lastPath)
+            if (this.lastTime > 0) await this.seek(this.lastTime)
+          }
+        })
+        .catch(() => {
+          // start() 内部已上报错误并再次触发自愈
+        })
+    }, delay)
+  }
+
+  /** 优雅停止：先发 quit，超时后强杀；不触发自愈 */
+  async stop(): Promise<void> {
+    this.intentionalStop = true
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer)
+      this.restartTimer = null
+    }
+    if (this.quitTimer) {
+      clearTimeout(this.quitTimer)
+      this.quitTimer = null
+    }
+    const child = this.child
+    this.child = null
+    this.patchState({ connected: false, isPlaying: false })
+    if (!child) return
+    if (child.exitCode !== null || child.killed) {
+      this.ipc.close()
+      return
+    }
+    try {
+      // 先发 quit 再关 IPC，否则命令会因连接已关闭直接失败
+      await this.ipc.command(['quit'])
+    } catch {
+      // 进程可能已退出，忽略
+    }
+    this.ipc.close()
+    await new Promise<void>((resolve) => {
+      this.quitTimer = setTimeout(() => {
+        if (child.exitCode === null) child.kill()
+        resolve()
+      }, QUIT_GRACE_MS)
+      child.once('exit', () => {
+        if (this.quitTimer) clearTimeout(this.quitTimer)
+        this.quitTimer = null
+        resolve()
+      })
+    })
+  }
+}
