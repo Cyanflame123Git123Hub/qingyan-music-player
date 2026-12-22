@@ -46,6 +46,8 @@ describe('金句卡片透明度可读性', () => {
     expect(card).toContain('relativeLuminance')
     expect(card).toContain('paintReadingBand')
     expect(card).toContain('ctx.fillStyle = opts.textPrimary')
-    expect(card).toContain('isLight ? 0.90 : 0.88')
+    // 整屏压暗蒙层保留可视化可见度，文字区改用更高不透明度阅读带托底保对比度
+    expect(card).toContain('isLight ? 0.58 : 0.54')
+    expect(card).toContain('isLight ? 0.72 : 0.68')
   })
 })

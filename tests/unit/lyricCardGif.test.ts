@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import sharp from 'sharp'
-import { encodeGif, lzwEncode, type GifFrame } from '@/utils/lyricCardGif'
+import { buildAdaptivePalette, encodeGif, loopFrameOrder, lzwEncode, type GifFrame } from '@/utils/lyricCardGif'
 import { LYRIC_CARD_SIZES, LYRIC_CARD_SIZE_IDS, getLyricCardDimensions } from '@/utils/lyricCard'
 
 /** 与编码器对应的最小 LZW 解码器，用于往返校验码流正确性 */
@@ -110,5 +110,60 @@ describe('歌词动图卡 GIF89a 编码', () => {
   it('空帧或非法尺寸返回空', () => {
     expect(encodeGif([])).toBe('')
     expect(encodeGif([{ width: 0, height: 10, rgba: new Uint8ClampedArray(0) }])).toBe('')
+  })
+})
+
+describe('歌词动图卡效果优化（自适应调色板 / 无缝循环）', () => {
+  it('自适应调色板保留渐变细节：真解码后平均误差远小于固定 6×6×6 色立方', async () => {
+    const w = 64
+    const h = 4
+    const rgba = new Uint8ClampedArray(w * h * 4)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 4
+        rgba[p] = Math.round((x / (w - 1)) * 200) + 20
+        rgba[p + 1] = Math.round((y / (h - 1)) * 60) + 40
+        rgba[p + 2] = Math.round((x / (w - 1)) * 40) + 100
+        rgba[p + 3] = 255
+      }
+    }
+    const url = encodeGif([{ width: w, height: h, rgba }], 10)
+    const buf = Buffer.from(url.slice('data:image/gif;base64,'.length), 'base64')
+    const { data } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    let maxErr = 0
+    let sumErr = 0
+    for (let i = 0; i < w * h; i++) {
+      for (let c = 0; c < 3; c++) {
+        const err = Math.abs(data[i * 4 + c] - rgba[i * 4 + c])
+        if (err > maxErr) maxErr = err
+        sumErr += err
+      }
+    }
+    expect(maxErr).toBeLessThan(24)
+    expect(sumErr / (w * h * 3)).toBeLessThan(8)
+  })
+
+  it('buildAdaptivePalette 输出 256 色表并覆盖画面主色', () => {
+    const rgba = new Uint8ClampedArray(4 * 2 * 4)
+    for (let i = 0; i < 8; i++) {
+      const white = i % 2 === 0
+      rgba[i * 4] = white ? 255 : 0
+      rgba[i * 4 + 1] = white ? 255 : 0
+      rgba[i * 4 + 2] = white ? 255 : 0
+      rgba[i * 4 + 3] = 255
+    }
+    const palette = buildAdaptivePalette([{ width: 4, height: 2, rgba }])
+    expect(palette.length).toBe(768)
+    const colors = new Set<string>()
+    for (let i = 0; i < 256; i++) colors.add(`${palette[i * 3]},${palette[i * 3 + 1]},${palette[i * 3 + 2]}`)
+    expect(colors.has('255,255,255')).toBe(true)
+    expect(colors.has('0,0,0')).toBe(true)
+  })
+
+  it('loopFrameOrder：正放 + 倒放（不重复首尾）构成无缝循环', () => {
+    expect(loopFrameOrder(4, true)).toEqual([0, 1, 2, 3, 2, 1])
+    expect(loopFrameOrder(4, false)).toEqual([0, 1, 2, 3])
+    expect(loopFrameOrder(1, true)).toEqual([0])
+    expect(loopFrameOrder(0, true)).toEqual([])
   })
 })

@@ -6,10 +6,10 @@
  *
  * 支持常见社交分享比例（9:16 / 3:4 / 4:3 / 16:9 / 1:1），按画布短边等比缩放
  * 边距、字号与布局区间；横版自动切换为居中排版，长金句自动缩字号防溢出。
- * 可选 backgroundFx 复用可视化效果渲染一帧（animatedFrame 可驱动动图卡逐帧）。
+ * 可选 backgroundFx 复用可视化效果渲染一帧（animatedMs 可驱动动图卡逐帧）。
  */
 
-import { createFxState, renderFx, type FxMode } from '@/components/views/visualizerFx'
+import { createFxState, renderFx, type FxMode, type FxState } from '@/components/views/visualizerFx'
 import { resolveTheme } from '@/theme/themeInk'
 
 /** 支持的卡片比例 */
@@ -74,6 +74,20 @@ export interface LyricCardOptions {
   size?: LyricCardSizeId
   /** 动图卡帧序号：>0 时推进可视化动画时间相位，静态卡保持默认 */
   animatedFrame?: number
+}
+
+/** 逐帧渲染环境（可选）：动图卡复用状态与降分辨率渲染 */
+export interface LyricCardRenderEnv {
+  /**
+   * 复用的可视化状态。
+   * 必须由调用方跨帧持有同一份——可视化引擎里的粒子/火焰/瀑布/星球等为有状态动画，
+   * 每帧新建 state 会让它们每帧重置（表现为随机抖动或完全静止）。
+   */
+  fxState?: FxState
+  /** 显式动画时间（ms）：逐帧渲染传单调递增时间，优先级高于 animatedFrame */
+  animatedMs?: number
+  /** 输出最大宽度（px）：预览 / 动图按此宽度输出，缺省按卡片原始尺寸 */
+  maxWidth?: number
 }
 
 /** 十六进制色 → rgba 字符串（alpha 0-1） */
@@ -167,43 +181,60 @@ function fitQuoteLines(
 }
 
 /**
- * 渲染歌词金句卡片为 PNG dataURL。
- * @returns 'data:image/png;base64,...'（供 card:save 保存或 <img> 预览）
+ * 在给定 2D 上下文上绘制整张卡片（尺寸任意，布局全部按 W/H 比例推导，
+ * 因此可直接按低分辨率输出动图帧，无需 1080 画布 → PNG → 解码 → 缩放）。
  */
-export function renderLyricCard(opts: LyricCardOptions): string {
-  const { width: W, height: H } = getLyricCardDimensions(opts.size)
+function paintLyricCard(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  opts: LyricCardOptions,
+  env: LyricCardRenderEnv,
+): void {
   const short = Math.min(W, H)
   const margin = Math.round(short * 0.077)
   const innerW = W - margin * 2
   const isWide = W > H
 
-  const canvas = document.createElement('canvas')
-  canvas.width = W
-  canvas.height = H
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return ''
-
   // 主题明暗：用背景亮度判定，不依赖调用方传 theme 字段
   const isLight = relativeLuminance(opts.bgFrom) > 0.45
   const readBandColor = isLight ? opts.bgFrom : opts.bgTo
-  // 浅色板用浅底高不透明蒙层；深色板用深底高不透明蒙层（绝不对浅色卡片压黑）
-  const scrimAlpha = isLight ? 0.90 : 0.88
+  // 动图时间相位（ms）：仅显式传入 animatedMs 时视为动图帧
+  const animated = env.animatedMs !== undefined
+  const phase = animated ? env.animatedMs! / 1000 : null
+  // 整屏压暗蒙层：保留可视化纹理可见度（旧值 0.88/0.90 几乎把效果完全盖掉），
+  // 文字区再由下方高不透明度阅读带托底保可读性
+  const scrimAlpha = isLight ? 0.58 : 0.54
 
   // ── 背景 ──
   if (opts.backgroundFx) {
-    // 复用可视化效果渲染一帧（空闲律动帧）；animatedFrame 推进时间相位供动图卡使用
+    // 复用可视化效果渲染一帧（空闲律动帧）；逐帧渲染时复用调用方传入的 fxState
     const fxCanvas = document.createElement('canvas')
     fxCanvas.width = W
     fxCanvas.height = H
     const fxCtx = fxCanvas.getContext('2d')
     if (fxCtx) {
-      const fxState = createFxState()
-      const now = 1000 + (opts.animatedFrame ?? 0) * 90
-      renderFx(fxCtx, W, H, opts.backgroundFx, opts.accent, new Uint8Array(0), false, now, fxState, { title: opts.title })
+      const fxState = env.fxState ?? createFxState()
+      const now = env.animatedMs ?? (1000 + (opts.animatedFrame ?? 0) * 90)
+      renderFx(fxCtx, W, H, opts.backgroundFx, opts.accent, new Uint8Array(0), false, now, fxState, {
+        title: opts.title,
+        ink: opts.textPrimary,
+      })
       ctx.drawImage(fxCanvas, 0, 0)
-      // 统一用同色系高不透明蒙层覆盖可视化光束，保留纹理但不让亮斑吃掉文字对比度
+      // 统一用同色系中高不透明度蒙层覆盖可视化光束，保留纹理但不让亮斑吃掉文字对比度
       ctx.fillStyle = hexToRgba(readBandColor, scrimAlpha)
       ctx.fillRect(0, 0, W, H)
+      // 动图卡叠加缓慢游走的强调色呼吸光晕：整体有节律，不再只有底层纹理在动
+      if (phase !== null) {
+        const gx = W * (0.5 + 0.32 * Math.cos(phase * 1.05))
+        const gy = H * (0.36 + 0.2 * Math.sin(phase * 0.85))
+        const glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, short * 0.58)
+        const glowAlpha = (isLight ? 0.08 : 0.14) + (isLight ? 0.04 : 0.07) * (0.5 + 0.5 * Math.sin(phase * 1.55))
+        glow.addColorStop(0, hexToRgba(opts.accent, glowAlpha))
+        glow.addColorStop(1, hexToRgba(opts.accent, 0))
+        ctx.fillStyle = glow
+        ctx.fillRect(0, 0, W, H)
+      }
     } else {
       const bg = ctx.createLinearGradient(0, 0, W, H)
       bg.addColorStop(0, opts.bgFrom)
@@ -218,9 +249,14 @@ export function renderLyricCard(opts: LyricCardOptions): string {
     ctx.fillStyle = bg
     ctx.fillRect(0, 0, W, H)
 
-    // 柔光压低透明度，避免高亮强调色（浅色主题下尤其明显）冲淡正文
-    const glow = ctx.createRadialGradient(W * 0.15, H * 0.12, 0, W * 0.15, H * 0.12, short * 0.75)
-    glow.addColorStop(0, hexToRgba(opts.accent, isLight ? 0.16 : 0.24))
+    // 柔光压低透明度，避免高亮强调色（浅色主题下尤其明显）冲淡正文；
+    // 动图卡让光晕中心缓慢游走并呼吸（纯渐变背景也有轻微生命感）
+    const glowX = W * (0.15 + (phase !== null ? 0.06 * Math.sin(phase * 0.9) : 0))
+    const glowY = H * (0.12 + (phase !== null ? 0.05 * Math.cos(phase * 0.7) : 0))
+    const baseGlowAlpha = isLight ? 0.16 : 0.24
+    const glowAlpha = phase !== null ? baseGlowAlpha * (0.82 + 0.18 * Math.sin(phase * 1.4)) : baseGlowAlpha
+    const glow = ctx.createRadialGradient(glowX, glowY, 0, glowX, glowY, short * 0.75)
+    glow.addColorStop(0, hexToRgba(opts.accent, glowAlpha))
     glow.addColorStop(1, hexToRgba(opts.bgFrom, 0))
     ctx.fillStyle = glow
     ctx.fillRect(0, 0, W, H)
@@ -241,7 +277,7 @@ export function renderLyricCard(opts: LyricCardOptions): string {
       bandHeight + pad * 2,
       readBandColor,
       Math.round(short * 0.036),
-      isLight ? 0.55 : 0.50,
+      isLight ? 0.72 : 0.68,
     )
     paintReadingBand(
       ctx,
@@ -251,7 +287,7 @@ export function renderLyricCard(opts: LyricCardOptions): string {
       Math.round(margin * 1.7),
       readBandColor,
       Math.round(short * 0.028),
-      isLight ? 0.50 : 0.45,
+      isLight ? 0.66 : 0.62,
     )
   }
 
@@ -302,6 +338,52 @@ export function renderLyricCard(opts: LyricCardOptions): string {
   ctx.textAlign = 'right'
   ctx.font = `400 ${Math.round(short * 0.022)}px "Microsoft YaHei", "PingFang SC", sans-serif`
   ctx.fillText('青焰音乐日记 · 聆听每一天', W - margin, H - Math.round(margin * 0.5), innerW)
+}
 
-  return canvas.toDataURL('image/png')
+
+/**
+ * 渲染歌词金句卡片为 canvas。
+ * 指定 env.maxWidth 时按该宽度等比输出（低分辨率输出内部先 2× 超采样再缩回，保证小字平滑）。
+ * 无可用 canvas 上下文时返回 null。
+ */
+export function renderLyricCardCanvas(
+  opts: LyricCardOptions,
+  env: LyricCardRenderEnv = {},
+): HTMLCanvasElement | null {
+  const full = getLyricCardDimensions(opts.size)
+  const outputScale = env.maxWidth ? Math.min(1, env.maxWidth / full.width) : 1
+  // 低分辨率输出：先高分辨率绘制（至多 2×）再高质量缩回，避免小字号文字发虚
+  const superScale = outputScale < 1 ? Math.min(2, 1 / outputScale) : 1
+  const drawW = Math.max(1, Math.round(full.width * outputScale * superScale))
+  const drawH = Math.max(1, Math.round(full.height * outputScale * superScale))
+
+  const drawCanvas = document.createElement('canvas')
+  drawCanvas.width = drawW
+  drawCanvas.height = drawH
+  const drawCtx = drawCanvas.getContext('2d')
+  if (!drawCtx) return null
+  paintLyricCard(drawCtx, drawW, drawH, opts, env)
+
+  if (superScale === 1) return drawCanvas
+
+  const outW = Math.max(1, Math.round(full.width * outputScale))
+  const outH = Math.max(1, Math.round(full.height * outputScale))
+  const out = document.createElement('canvas')
+  out.width = outW
+  out.height = outH
+  const outCtx = out.getContext('2d')
+  if (!outCtx) return null
+  outCtx.imageSmoothingEnabled = true
+  outCtx.imageSmoothingQuality = 'high'
+  outCtx.drawImage(drawCanvas, 0, 0, outW, outH)
+  return out
+}
+
+/**
+ * 渲染歌词金句卡片为 PNG dataURL。
+ * @returns 'data:image/png;base64,...'（供 card:save 保存或 <img> 预览）
+ */
+export function renderLyricCard(opts: LyricCardOptions, env: LyricCardRenderEnv = {}): string {
+  const canvas = renderLyricCardCanvas(opts, env)
+  return canvas ? canvas.toDataURL('image/png') : ''
 }
