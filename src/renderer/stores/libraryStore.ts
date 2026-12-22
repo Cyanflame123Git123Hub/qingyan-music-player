@@ -12,6 +12,7 @@ import { err } from '@/utils/helpers'
 import { syncMonitor } from '@/services/governance/realtime'
 import { entityVersion, VersionConflictError } from '@/services/governance/versioning'
 import { requestChangeCleanup } from '@/services/governance/triggers'
+import { applyLockedArtistToSong, lockedArtistNameForPath } from '@/stores/artistCenterStore'
 
 /**
  * MusicLibrary 单例：Dexie 数据库连接池有限（每个实例都打开一个 DB 连接），
@@ -158,6 +159,13 @@ interface LibraryStore {
    * 供音乐库设置面板一键重探。返回本次参与探测的歌曲数。
    */
   probeMissingDurations: () => Promise<number>
+  /**
+   * 个人中心：把「锁定专属目录」内的现有歌曲艺术家名一次性修正为锁定名称。
+   * 新入库（扫描 / 导入 / 文件监听）的歌曲已在入库链路自动修正，此入口
+   * 用于用户新增目录或修改锁定名称后对存量歌曲补做修正。
+   * 返回 { scanned, updated }：scanned=曲库总曲目数，updated=实际改写条数。
+   */
+  applyArtistLocks: () => Promise<{ scanned: number; updated: number }>
   /**
    * 处理 chokidar 文件系统变更事件（主进程 fs:changed 广播）。
    * - added：增量扫描新增音频文件（ID3 解析 + upsert + 异步探测 duration）
@@ -643,6 +651,61 @@ export const useLibraryStore = create<LibraryStore>()(
         return stale.length
       },
 
+      // 个人中心：对存量歌曲补做「锁定艺术家名称」修正（只影响锁定目录内歌曲）
+      applyArtistLocks: async () => {
+        const all = Array.from(get().songs.values())
+        const changes: Array<{ song: Song; target: string }> = []
+        for (const song of all) {
+          const target = lockedArtistNameForPath(song.path)
+          if (target && song.artist !== target) changes.push({ song, target })
+        }
+        if (changes.length === 0) return { scanned: all.length, updated: 0 }
+
+        const now = Date.now()
+        const updated = changes.map(({ song, target }) => ({
+          ...song,
+          artist: target,
+          // 检索键随艺术家名重算，否则搜索仍按旧名命中
+          searchKey: `${song.title} ${target} ${song.album}`.toLowerCase().trim(),
+          updatedAt: now,
+          version: entityVersion(song) + 1,
+        }))
+
+        // 1) 内存一次性收敛（列表即时刷新）
+        const tx = syncMonitor.begin('library', 'update', 'user')
+        set((s) => {
+          const newSongs = new Map(s.songs)
+          for (const song of updated) newSongs.set(song.id, song)
+          return { songs: newSongs }
+        })
+        tx.commit(updated.length)
+
+        // 2) 批量落库（override 只覆盖 ID3 来源字段，封面 / 时长 / 歌词等用户字段保留）
+        const library = getLibrary()
+        try {
+          await library.init()
+          await library.upsertSongs(updated, true)
+        } catch (e) {
+          err('[libraryStore] 艺术家名称锁定批量落库失败（内存已更新，下次扫描会重试）:', e)
+        }
+
+        // 3) 派生分类表 + 队列 / 当前播放的独立 Song 副本同步
+        void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
+        const updatedById = new Map(updated.map((s) => [s.id, s]))
+        const audio = useAudioStore.getState()
+        const playing = audio.currentSong ? updatedById.get(audio.currentSong.id) : undefined
+        if (playing) useAudioStore.setState({ currentSong: playing })
+        useQueueStore.setState((s) => ({
+          items: s.items.map((it) => {
+            const next = updatedById.get(it.song.id)
+            return next ? { ...it, song: next } : it
+          }),
+        }))
+        requestChangeCleanup('mutation')
+
+        return { scanned: all.length, updated: updated.length }
+      },
+
       scanFolder: async (folderPath: string) => {
         set({ isLoading: true, error: null, scanProgress: null, scanResult: null })
         try {
@@ -729,6 +792,9 @@ export const useLibraryStore = create<LibraryStore>()(
           await attachFingerprints(songs, stats)
           await attachFingerprints(backfillSongs, stats)
 
+          // 个人中心：锁定专属目录内的歌曲艺术家名统一修正为锁定名称（入库前原地改写）
+          for (const song of songs) applyLockedArtistToSong(song)
+
           // 保存到 IndexedDB：新增走增量合并；变更 / 回填走字段级覆盖
           // （回填歌曲传入的就是库中现数据，覆盖后字段值不变，仅补上 fileMtime/fileSize）
           await library.upsertSongs(songs, true)
@@ -813,6 +879,8 @@ export const useLibraryStore = create<LibraryStore>()(
         await library.init()
         // A3：导入的文件也写入指纹，后续扫描可据此判定是否被修改
         await attachFingerprints(songs)
+        // 个人中心：锁定专属目录内的歌曲艺术家名统一修正为锁定名称
+        for (const song of songs) applyLockedArtistToSong(song)
         await library.upsertSongs(songs)
         get().addSongs(songs)
         // 异步补全 duration
@@ -916,6 +984,8 @@ export const useLibraryStore = create<LibraryStore>()(
           )
           if (newPaths.length > 0) {
             const placeholders = MusicLibrary.inferSongsFromPaths(newPaths)
+            // 个人中心：占位条目也按锁定目录修正艺术家名（列表首帧即显示正确名称）
+            for (const song of placeholders) applyLockedArtistToSong(song)
             get().addSongs(placeholders)
             result.addedCount = placeholders.length
           }
@@ -960,6 +1030,8 @@ export const useLibraryStore = create<LibraryStore>()(
                   (fallbackCount) => set({ id3Fallback: fallbackCount }),
                 )
                 await attachFingerprints(newSongs)
+                // 个人中心：监听新增的歌曲同样按锁定目录修正艺术家名
+                for (const song of newSongs) applyLockedArtistToSong(song)
                 await library.upsertSongs(newSongs)
                 // 用补全后的条目替换占位条目（保留 addedAt，避免列表顺序跳动）
                 const byId = new Map(newSongs.map((song) => [song.id, song]))
@@ -1000,6 +1072,8 @@ export const useLibraryStore = create<LibraryStore>()(
                     (fallbackCount) => set({ id3Fallback: fallbackCount }),
                   )
                   await attachFingerprints(refreshed)
+                  // 个人中心：标签重读后再次按锁定目录修正艺术家名（避免被文件标签改回）
+                  for (const song of refreshed) applyLockedArtistToSong(song)
                   await library.upsertSongs(refreshed, true)
                   // 同步刷新内存 Map（仅覆盖 ID3 来源字段）
                   const refreshedById = new Map(refreshed.map((s) => [s.path, s]))

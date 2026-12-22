@@ -1,4 +1,5 @@
 export * from './base'
+export * from './artistCenter'
 export * from './models'
 export * from './api'
 export * from './governance'

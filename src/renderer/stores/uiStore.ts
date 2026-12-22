@@ -7,7 +7,7 @@ import { persist } from 'zustand/middleware'
 import type { LibraryFilter } from '@/utils/libraryFilter'
 import { EMPTY_FILTER } from '@/utils/libraryFilter'
 
-export type ViewKey = 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics' | 'covers' | 'visualizer' | 'about' | 'theme'
+export type ViewKey = 'center' | 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics' | 'covers' | 'visualizer' | 'about' | 'theme'
 /**
  * 可视化效果模式（visualizerFx 引擎的 10 种效果：7 种 FX + 3 种经典频谱重建）。
  * T12 重建 bars/wave/circle 引擎后，这三者重新成为合法模式；持久化值可直接复用，

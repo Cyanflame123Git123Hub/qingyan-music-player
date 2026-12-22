@@ -99,6 +99,7 @@ describe('compareSongsByTitle（曲库稳定展示序）', () => {
 })
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
+import { useArtistCenterStore } from '@/stores/artistCenterStore'
 import { MusicLibrary } from '@/services/MusicLibrary'
 
 /** 构造歌曲 */
@@ -776,6 +777,43 @@ describe('useLibraryStore', () => {
     it('空数组返回空', async () => {
       const result = await useLibraryStore.getState().importFiles([])
       expect(result).toEqual([])
+    })
+  })
+
+  describe('applyArtistLocks（个人中心：锁定目录内歌曲改名）', () => {
+    beforeEach(() => {
+      useArtistCenterStore.setState({ artists: [], dirs: [], activeArtistId: null })
+    })
+
+    it('只改写锁定专属目录内歌曲的 artist / searchKey，其它目录不受影响', async () => {
+      const a = useArtistCenterStore.getState().addArtist('青焰')!
+      useArtistCenterStore.getState().addDir('E:\\Music\\Qingyan', a.id)
+      const inside = makeSong('in', {
+        path: 'E:\\Music\\Qingyan\\a.mp3',
+        artist: 'Unknown',
+        title: 'Song',
+        album: 'Alb',
+      })
+      const outside = makeSong('out', { path: 'E:\\Music\\Other\\b.mp3', artist: 'Other' })
+      useLibraryStore.setState({ songs: new Map([[inside.id, inside], [outside.id, outside]]) })
+
+      const r = await useLibraryStore.getState().applyArtistLocks()
+
+      const songs = useLibraryStore.getState().songs
+      expect(r).toEqual({ scanned: 2, updated: 1 })
+      expect(songs.get('in')!.artist).toBe('青焰')
+      expect(songs.get('in')!.searchKey).toBe('song 青焰 alb')
+      expect(songs.get('out')!.artist).toBe('Other')
+      // 批量落库只发生一次（不逐首全表重建分类表）
+      expect(libMocks.upsertSongs).toHaveBeenCalledTimes(1)
+    })
+
+    it('没有锁定目录时不改写任何歌曲、不写库', async () => {
+      useLibraryStore.setState({ songs: new Map([['a', makeSong('a')]]) })
+      const r = await useLibraryStore.getState().applyArtistLocks()
+      expect(r).toEqual({ scanned: 1, updated: 0 })
+      expect(useLibraryStore.getState().songs.get('a')!.artist).toBe('Artista')
+      expect(libMocks.upsertSongs).not.toHaveBeenCalled()
     })
   })
 })

@@ -22,9 +22,11 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { _resetGovernanceScheduler } from '@/stores/governanceStore'
 import { useAppBootstrap } from '@/hooks/useAppBootstrap'
 import { useAppEventListeners } from '@/hooks/useAppEventListeners'
+import { useMpvAudioOutputSync } from '@/hooks/useMpvAudioOutputSync'
 import { useDiaryAutoLog } from '@/hooks/useDiaryAutoLog'
 import { useMusicCalendarLog } from '@/hooks/useMusicCalendarLog'
 import { DiaryView } from '@/components/views/DiaryView'
+import { ArtistCenterView } from '@/components/views/ArtistCenterView'
 import type { ViewKey } from '@/stores/uiStore'
 import { Shell } from '@/components/layout/Shell'
 import { PlayerView } from '@/components/views/PlayerView'
@@ -72,6 +74,9 @@ export function App() {
       destroyAudio()
     }
   }, [destroyAudio])
+
+  // E2：音质设置（输出设备/独占/直通档/频谱开关）与主进程 mpv 同步
+  useMpvAudioOutputSync()
 
   // 桌面背景窗口（独立透明窗口，系统级壁纸层）：
   // - 启动时按持久设置 desktopBackgroundEnabled 恢复主进程窗口显隐；
@@ -283,6 +288,7 @@ export function App() {
 
   const renderView = () => {
     switch (currentView) {
+      case 'center': return <ArtistCenterView />
       case 'diary': return <DiaryView />
       case 'playlist': return <PlaylistView />
       case 'library': return <LibraryView />

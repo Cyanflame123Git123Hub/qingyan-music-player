@@ -14,6 +14,7 @@ import type { ViewKey } from '@/stores/uiStore'
 import { Icon, type IconName } from '@/components/Icon'
 
 const NAV_ITEMS = [
+  { key: 'center' as const, label: '个人中心', icon: 'UserRound' },
   { key: 'diary' as const, label: '日记', icon: 'NotebookPen' },
   { key: 'player' as const, label: '播放', icon: 'Music' },
   { key: 'playlist' as const, label: '歌单', icon: 'List' },

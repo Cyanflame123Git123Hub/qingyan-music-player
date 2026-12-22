@@ -11,7 +11,7 @@ import { expect, test } from './fixtures/electronApp'
 import type { Page } from '@playwright/test'
 
 /** 侧边栏导航项（与 Sidebar.tsx 的 aria-label 一致；日记为默认首页） */
-const NAV_LABELS = ['日记', '播放', '歌单', '音乐库', '歌词', '设置', '个性主题', '关于'] as const
+const NAV_LABELS = ['个人中心', '日记', '播放', '歌单', '音乐库', '歌词', '设置', '个性主题', '关于'] as const
 type NavLabel = (typeof NAV_LABELS)[number]
 
 /** 点击「开始使用」从欢迎页进入应用外壳 */
@@ -50,6 +50,11 @@ async function clickNav(page: Page, label: NavLabel): Promise<void> {
 /** 断言当前视图渲染出预期根元素/特征元素 */
 async function expectViewReady(page: Page, label: NavLabel): Promise<void> {
   switch (label) {
+    case '个人中心':
+      // 个人中心：标题 + 未锁定艺术家时的空态提示（E2E 独立 userData 无锁定配置）
+      await expect(page.getByRole('heading', { name: '个人中心', level: 2 })).toBeVisible()
+      await expect(page.getByText('还没有锁定艺术家').first()).toBeVisible()
+      break
     case '播放':
       // 播放页特征元素：搜索框 + 歌曲列表容器
       await expect(page.locator('#search-input')).toBeVisible()
