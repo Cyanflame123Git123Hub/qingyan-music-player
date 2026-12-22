@@ -117,12 +117,10 @@ jobs:
           if (-not (Test-Path 'tools/mpv/mpv.exe')) { throw 'mpv.exe 未解压到 tools/mpv' }
           Get-Item 'tools/mpv/mpv.exe' | Select-Object Name, Length
 
-      - name: 构建便携版（含 tsc + vite 内嵌版本 + electron-builder）
-        # CI 无 mpv/ffmpeg 运行时（大二进制不入库）：仅做打包结构验证，
-        # 不带运行时的产物不得作为正式发布包——正式包在本地带运行时构建后手工上传
-        env:
-          QY_SKIP_RUNTIME: '1'
-        run: pnpm build:portable
+      - name: 构建正式安装包（含 tsc + vite 内嵌版本 + 随包运行时 + electron-builder）
+        # 与本地 pnpm build:win 同口径：mpv 由上一步下载，ffmpeg 来自 @ffmpeg-installer/win32-x64；
+        # 构建脚本会暂存 runtime/，并完成随包运行时与 app.asar 验收
+        run: pnpm build:win
 
       # 构建产物带版本号：dist 已构建，embedded 版本校验此时生效（与 package.json 一致）
       - name: 构建后版本一致性校验（embedded）
@@ -131,8 +129,11 @@ jobs:
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: portable-${{ matrix.os }}
-          path: release/
+          name: installer-${{ matrix.os }}
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml
           retention-days: 14
 
   # ------------------------------------------------------------------
@@ -141,7 +142,7 @@ jobs:
   publish:
     name: 发布
     needs: [verify-version, build]
-    # CI 构建不含 mpv/ffmpeg 运行时，默认不自动发布（避免发出残缺包）；
+    # CI 构建已包含随包运行时（mpv / ffmpeg）；默认不自动发布，
     # 需要自动发布时在仓库 Variables 设置 ENABLE_CI_RELEASE=true
     if: ${{ vars.ENABLE_CI_RELEASE == 'true' }}
     runs-on: ubuntu-latest
@@ -167,9 +168,9 @@ jobs:
             echo
             # 抽取 CHANGELOG 中该版本节（若存在），否则提示查看 git log
             awk -v v="[${VER}]" '
-              index($0, v) { capture=1 }
+              capture && (/^## / || /^---/) && !index($0, v) { exit }
               capture { print }
-              capture && /^## / && !index($0, v) { exit }
+              /^## / && index($0, v) { capture=1; print }
             ' CHANGELOG.md | head -n 80
           } > release-notes.md
           echo '--- release-notes.md ---'
@@ -189,4 +190,5 @@ jobs:
           allowUpdates: true
           files: |
             artifacts/**/*.exe
-            artifacts/**/*-setup.exe
+            artifacts/**/*.blockmap
+            artifacts/**/*.yml

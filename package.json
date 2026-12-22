@@ -73,6 +73,7 @@
   "build": {
     "appId": "com.qingyan.musicplayer",
     "productName": "青焰音乐日记",
+    "artifactName": "qingyan-music-player-setup-${version}.${ext}",
     "copyright": "Copyright © 2026 Music Player Team",
     "icon": "assets/build/icon.ico",
     "directories": {
