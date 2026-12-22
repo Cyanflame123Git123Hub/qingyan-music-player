@@ -228,15 +228,22 @@ if (outputForm !== 'nsis') {
 //     与 MpvController.resolveMpvBinary / SpectrumBridge.resolveFfmpegBinary 的随包路径对齐。
 const { stageRuntimeBinaries } = require('./lib/runtime-binaries.cjs')
 console.log('\n🎵 准备运行时二进制 (mpv / ffmpeg)...')
+// CI 结构验证模式：大二进制（mpv 117MB）无法入库，跳过随包并跳过后续运行时验收；
+// 正式安装包必须本地（带 tools/mpv + ffmpeg）构建后发布
+const skipRuntime = process.env.QY_SKIP_RUNTIME === '1'
 let stagedRuntime
 try {
-  stagedRuntime = stageRuntimeBinaries(projectRoot, { platform: buildPlatform })
-  console.log(`  ✓ mpv: ${stagedRuntime.mpv.join(', ')}`)
-  console.log(`  ✓ ffmpeg: ${stagedRuntime.ffmpeg.join(', ')}`)
-  console.log(
-    `  暂存目录：${path.relative(projectRoot, stagedRuntime.runtimeDir)}` +
-    `（合计 ${(stagedRuntime.totalBytes / 1024 / 1024).toFixed(1)} MB，随包增量）`
-  )
+  stagedRuntime = stageRuntimeBinaries(projectRoot, { platform: buildPlatform, skip: skipRuntime })
+  if (stagedRuntime.skipped) {
+    console.log('  ⚠ QY_SKIP_RUNTIME=1：CI 结构验证构建，不随包 mpv / ffmpeg')
+  } else {
+    console.log(`  ✓ mpv: ${stagedRuntime.mpv.join(', ')}`)
+    console.log(`  ✓ ffmpeg: ${stagedRuntime.ffmpeg.join(', ')}`)
+    console.log(
+      `  暂存目录：${path.relative(projectRoot, stagedRuntime.runtimeDir)}` +
+      `（合计 ${(stagedRuntime.totalBytes / 1024 / 1024).toFixed(1)} MB，随包增量）`
+    )
+  }
 } catch (e) {
   console.error(`\n✗ 运行时二进制准备失败：${e.message}`)
   process.exit(1)
@@ -329,13 +336,17 @@ try {
   }
 
   // E3：随包二进制验收（resources/mpv、resources/ffmpeg、licenses 必须真实落盘）
-  try {
-    console.log('\n🔎 随包运行时二进制验收...')
-    execSync(`node scripts/verify-runtime.cjs ${outputDir}`, { cwd: projectRoot, stdio: 'inherit' })
-    console.log('✓ mpv / ffmpeg / 许可文件随包验收通过')
-  } catch (e) {
-    console.error('\n✗ 随包运行时二进制验收失败：请确认 extraResources 与 runtime/ 暂存步骤')
-    process.exit(1)
+  if (skipRuntime) {
+    console.log('\n· 已跳过随包运行时二进制验收（QY_SKIP_RUNTIME=1）')
+  } else {
+    try {
+      console.log('\n🔎 随包运行时二进制验收...')
+      execSync(`node scripts/verify-runtime.cjs ${outputDir}`, { cwd: projectRoot, stdio: 'inherit' })
+      console.log('✓ mpv / ffmpeg / 许可文件随包验收通过')
+    } catch (e) {
+      console.error('\n✗ 随包运行时二进制验收失败：请确认 extraResources 与 runtime/ 暂存步骤')
+      process.exit(1)
+    }
   }
 } catch (error) {
   console.error('\n✗ Build failed:', error.message)

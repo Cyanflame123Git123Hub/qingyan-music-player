@@ -115,6 +115,8 @@ jobs:
               --publish=never
           fi
         env:
+          # CI 只做跨平台打包结构验证：mpv/ffmpeg 大二进制不入库，跳过随包（正式包本地构建）
+          QY_SKIP_RUNTIME: '1'
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}

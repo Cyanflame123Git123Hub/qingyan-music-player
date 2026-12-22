@@ -71,6 +71,10 @@ function stageRuntimeBinaries(projectRoot, options = {}) {
   if (!nodePlatform) throw new Error(`不支持的打包平台：${platform}（期望 win|mac|linux）`)
   const arch = options.arch || 'x64'
   const runtimeDir = options.runtimeDir || path.join(projectRoot, 'runtime')
+  // CI 结构验证：不随包 mpv/ffmpeg（大二进制无法入库），正式包必须带运行时
+  if (options.skip) {
+    return { runtimeDir, mpv: [], ffmpeg: [], totalBytes: 0, skipped: true }
+  }
   const mpvOut = path.join(runtimeDir, 'mpv')
   const ffmpegOut = path.join(runtimeDir, 'ffmpeg')
   fs.mkdirSync(mpvOut, { recursive: true })
