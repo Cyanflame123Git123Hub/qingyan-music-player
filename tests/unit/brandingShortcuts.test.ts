@@ -242,7 +242,9 @@ describe('updateShortcuts 全量发现与清理', () => {
   })
 })
 
-describe('桌面/任务栏图标生效链路', () => {
+// 桌面快捷方式与任务栏固定是 Windows 专属链路（PowerShell / 开始菜单 / 公共桌面路径语义），
+// 非 Windows 平台无法真实执行（CI 为 ubuntu）；Windows 本地与发版机仍全量运行
+describe.skipIf(process.platform !== 'win32')('桌面/任务栏图标生效链路', () => {
   it('自定义图标写入 .lnk 时同时设置 icon 与 iconIndex（Electron 契约）', async () => {
     addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
     // 直接构造一个已落盘的 .ico 副本路径，避免依赖真实 PNG 转码
