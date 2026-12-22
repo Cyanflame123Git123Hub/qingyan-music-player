@@ -15,9 +15,8 @@ jobs:
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@v4
-        with:
-          # 与本地生成 pnpm-lock.yaml 的版本保持一致，确保 --frozen-lockfile 可校验
-          version: 11
+        # 版本由 package.json 的 packageManager 字段唯一决定（pnpm@11.7.0）；
+        # 此处不得再写 version，否则 action-setup 会因「两处版本指定」直接失败
 
       - name: 安装 Node.js
         uses: actions/setup-node@v4
@@ -75,8 +74,7 @@ jobs:
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11
+        # 版本取自 package.json packageManager（避免与 action 的 version 冲突）
 
       - name: 安装 Node.js
         uses: actions/setup-node@v4

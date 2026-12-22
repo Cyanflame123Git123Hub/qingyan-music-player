@@ -37,8 +37,7 @@ jobs:
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11
+        # 版本取自 package.json packageManager（避免与 action 的 version 冲突）
 
       - name: 安装 Node.js
         uses: actions/setup-node@v4
@@ -87,8 +86,7 @@ jobs:
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11
+        # 版本取自 package.json packageManager（避免与 action 的 version 冲突）
 
       - name: 安装 Node.js
         uses: actions/setup-node@v4
