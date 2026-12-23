@@ -35,6 +35,7 @@ vi.mock('electron', () => ({
     getAppPath: () => '/app',
     getPath: () => '/userdata',
   },
+  net: { fetch: vi.fn() },
 }))
 
 vi.mock('@main/path-auth', async (importOriginal) => {

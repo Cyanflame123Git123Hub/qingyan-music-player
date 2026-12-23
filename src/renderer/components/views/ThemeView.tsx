@@ -15,6 +15,7 @@ import { FONT_BASE, FONT_MIN, FONT_MAX, FONT_STEP, clampFontSize } from '@/theme
 import { sanitizeImportedTheme } from '@/theme/themeImport'
 import { PRESET_BRAND_ICONS, renderPresetIconDataUrl, type PresetBrandIcon } from '@/utils/presetBrandIcons'
 import { Icon } from '@/components/Icon'
+import { pageContainerStyle } from '@/components/layout/pageLayout'
 
 /** P6：浏览器模式（无 Electron 桥）下桌面专属功能守卫，点击给出就地提示而非报错 */
 function desktopOnly(setter: (msg: string) => void): boolean {
@@ -230,7 +231,7 @@ export function ThemeView() {
   const brandMsgIsError = !!brandMsg && /失败|未能更新|仅支持|过长|不能包含|保留名|点号结尾/.test(brandMsg)
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: '4px 8px 24px', display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 960, margin: '0 auto', width: '100%' }}>
+    <div style={{ ...pageContainerStyle, gap: 14 }}>
       {/* 页头：标题 + 主题配置导入导出（提升到首屏顶部，避免埋在一堆设置项中间） */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2 aria-label="个性主题" style={{ fontSize: 'var(--fs-2xl)', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>

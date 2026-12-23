@@ -14,6 +14,7 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import { useGovernanceStore } from '@/stores/governanceStore'
 import { CLEANUP_RULE_META, SYNC_HARD_BUDGET_MS } from '@/services/governance/config'
 import { Icon, type IconName } from '@/components/Icon'
+import { pageContainerStyle } from '@/components/layout/pageLayout'
 import { AudioQualitySection } from './AudioQualitySection'
 import { PluginManager } from '@/plugins/PluginManager'
 import { PluginStatus } from '@/plugins/interfaces'
@@ -990,13 +991,7 @@ function GovSlider({ value, min, max, step, onCommit }: {
 // ===== 页面 / 分组 / 卡片 =====
 
 const pageStyle: React.CSSProperties = {
-  minHeight: '100%',
-  maxWidth: 1040,
-  width: '100%',
-  margin: '0 auto',
-  padding: '4px 8px 24px',
-  display: 'flex',
-  flexDirection: 'column',
+  ...pageContainerStyle,
   gap: 20,
 }
 

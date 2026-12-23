@@ -10,6 +10,8 @@
 
 import { useEffect, useState } from 'react'
 import { Icon } from '@/components/Icon'
+import { pageContainerStyle } from '@/components/layout/pageLayout'
+import type { UpdateCheckResult } from '@/types'
 import { CHANGELOG } from '../../../shared/changelog'
 
 interface AppInfo {
@@ -45,6 +47,8 @@ const DOCS_URL = 'https://cyanflame123git123hub.github.io/qingyan-music-player/'
 export function AboutView() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [runtimeVersion, setRuntimeVersion] = useState<string | null>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null)
   // 历史版本展开集合：默认全部折叠，仅最新一条常驻展开
   const [expandedVersions, setExpandedVersions] = useState<Set<string>>(() => new Set())
 
@@ -77,6 +81,33 @@ export function AboutView() {
     return () => { cancelled = true }
   }, [])
 
+  /** 手动检查更新：只读查询 GitHub 最新正式版，不自动下载或安装 */
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return
+    setCheckingUpdate(true)
+    setUpdateResult(null)
+    try {
+      const result = await window.electronAPI?.checkForUpdates?.()
+      if (!result) {
+        setUpdateResult({
+          status: 'error',
+          currentVersion: appInfo?.version ?? '',
+          message: '当前环境不支持检查更新',
+        })
+      } else {
+        setUpdateResult(result)
+      }
+    } catch {
+      setUpdateResult({
+        status: 'error',
+        currentVersion: appInfo?.version ?? '',
+        message: '检查更新失败，请稍后重试',
+      })
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }
+
   const h3Style: React.CSSProperties = {
     fontSize: 'var(--fs-lg)', fontWeight: 600, color: 'var(--text-primary)',
     display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 10px',
@@ -89,7 +120,7 @@ export function AboutView() {
   }
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: '4px 8px 24px', display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760, margin: '0 auto', width: '100%' }}>
+    <div style={{ ...pageContainerStyle, gap: 14 }}>
       <h2 style={{ fontSize: 'var(--fs-2xl)', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
         关于
       </h2>
@@ -135,6 +166,57 @@ export function AboutView() {
         ) : (
           <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>版本信息获取中…</div>
         )}
+        {/* 手动检查更新：点击后查询 GitHub 最新正式版，仅提示并跳转下载页 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+          <button
+            type="button"
+            className="glass-btn glass-btn--sm"
+            onClick={handleCheckUpdate}
+            disabled={checkingUpdate || !appInfo}
+            title="向 GitHub 查询最新正式版（仅检测，不自动下载）"
+            aria-label="检查更新"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <Icon
+              name={checkingUpdate ? 'Loader' : 'RefreshCw'}
+              size="xs"
+              style={checkingUpdate ? { animation: 'spin 1s linear infinite' } : undefined}
+            />
+            {checkingUpdate ? '正在检查…' : '检查更新'}
+          </button>
+          {updateResult && (
+            <span
+              role="status"
+              aria-live="polite"
+              style={{
+                fontSize: 'var(--fs-sm)',
+                color:
+                  updateResult.status === 'update-available'
+                    ? 'var(--accent)'
+                    : updateResult.status === 'error'
+                      ? 'var(--danger)'
+                      : 'var(--text-muted)',
+              }}
+            >
+              {updateResult.status === 'update-available'
+                ? `发现新版本 v${updateResult.latestVersion}（当前 v${updateResult.currentVersion}）`
+                : updateResult.status === 'up-to-date'
+                  ? `已是最新版本（v${updateResult.latestVersion}）`
+                  : updateResult.message}
+            </span>
+          )}
+          {updateResult?.status === 'update-available' && (
+            <button
+              type="button"
+              className="glass-btn glass-btn--accent glass-btn--sm"
+              onClick={() => void window.electronAPI?.openExternal?.(updateResult.releaseUrl)}
+              title="在浏览器打开 GitHub Releases 下载新版安装包"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              <Icon name="Download" size="xs" /> 前往下载
+            </button>
+          )}
+        </div>
         <p style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', margin: '10px 0 0' }}>
           基于 Electron + React + TypeScript 构建，音频由内置 mpv / ffmpeg 运行时驱动
         </p>

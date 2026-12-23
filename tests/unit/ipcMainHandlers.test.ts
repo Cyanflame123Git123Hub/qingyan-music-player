@@ -58,6 +58,9 @@ const runtimeSpies = vi.hoisted(() => ({
   getBuildVersion: vi.fn(() => '0.0.0'),
 }))
 
+/** net.fetch 替身：手动检查更新通道测试用 */
+const netSpy = vi.hoisted(() => ({ fetch: vi.fn() }))
+
 /**
  * electron 模块替身
  * 注意：ipc.ts 内部通过 `await import('electron')` 取 app，
@@ -83,6 +86,7 @@ vi.mock('electron', () => ({
     getName: vi.fn(() => '青焰音乐日记'),
     on: vi.fn(),
   },
+  net: netSpy,
 }))
 
 vi.mock('@main/path-auth', () => ({
@@ -165,6 +169,7 @@ beforeEach(() => {
   runtimeSpies.getBuildVersion.mockReturnValue('2.0.0-alpha')
   vi.mocked(dialog.showOpenDialog).mockReset()
   vi.mocked(dialog.showSaveDialog).mockReset()
+  netSpy.fetch.mockReset()
   registerIPCHandlers()
 })
 
@@ -225,6 +230,30 @@ describe('应用信息（版本单一真源）', () => {
     expect(info.version).toBe('9.9.9-build')
     expect(info.runtimeVersion).toBe('2.0.0-alpha')
     expect(info.version).not.toBe(info.runtimeVersion)
+  })
+
+  it('app:check-update 查询最新 Release 并与构建版本比较', async () => {
+    runtimeSpies.getBuildVersion.mockReturnValue('2.5.5')
+    netSpy.fetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tag_name: 'v2.5.6',
+        html_url: 'https://github.com/Cyanflame123Git123Hub/qingyan-music-player/releases/tag/v2.5.6',
+        published_at: null,
+      }),
+    })
+    const result = (await invoke('app:check-update')) as {
+      status: string
+      currentVersion: string
+      latestVersion: string
+    }
+    expect(result).toMatchObject({
+      status: 'update-available',
+      currentVersion: '2.5.5',
+      latestVersion: '2.5.6',
+    })
+    expect(netSpy.fetch).toHaveBeenCalledTimes(1)
   })
 })
 

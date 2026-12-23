@@ -17,6 +17,7 @@ import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
 import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
+import { checkForUpdate } from './update-check'
 import { getBranding, getCustomTrayIcon, setBranding, resetBranding, getEffectiveAppName } from './branding'
 import { getMpvManager } from './mpv/MpvManager'
 import type { MpvAudioOutputOptions } from './mpv/MpvController'
@@ -100,6 +101,10 @@ export function registerIPCHandlers(): void {
     arch: process.arch,
     runtimeVersion: (() => { try { return app.getVersion() } catch { return '' } })(),
   }))
+
+  // 手动检查更新：仅用户点击时查询 GitHub 最新正式版，只读比较版本；
+  // 不下载、不安装、不做后台轮询。网络异常在 checkForUpdate 内归一为 error 结果。
+  ipcMain.handle('app:check-update', () => checkForUpdate(getBuildVersion()))
 
   // ===== 品牌自定义（安装后）：名称 / 图标 / 快捷方式 =====
   ipcMain.handle('branding:get', () => getBranding())

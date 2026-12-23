@@ -190,11 +190,39 @@ export interface MpvApi {
   onSpectrumFrame: (callback: (frame: MpvSpectrumFrame) => void) => () => void
 }
 
+/**
+ * 手动检查更新结果（只读，不下载/安装）。
+ * - update-available：GitHub 最新正式版比当前构建新
+ * - up-to-date：已是最新（或当前构建领先于已发布版本）
+ * - error：网络/超时/响应异常，message 可直接展示
+ */
+export type UpdateCheckResult =
+  | {
+      status: 'update-available'
+      currentVersion: string
+      latestVersion: string
+      releaseUrl: string
+      publishedAt: string | null
+    }
+  | {
+      status: 'up-to-date'
+      currentVersion: string
+      latestVersion: string
+      releaseUrl: string
+    }
+  | {
+      status: 'error'
+      currentVersion: string
+      message: string
+    }
+
 export interface ElectronAPI {
   // 窗口控制
   minimizeWindow: () => void
   maximizeWindow: () => void
   closeWindow: () => void
+  /** 手动检查更新（主进程请求 GitHub Releases API；仅用户点击时发起，不下载不安装） */
+  checkForUpdates: () => Promise<UpdateCheckResult>
   /** 应用信息（版本号单一真源：构建期冻结，回退运行时 app.getVersion()） */
   getAppInfo: () => Promise<{
     version: string
