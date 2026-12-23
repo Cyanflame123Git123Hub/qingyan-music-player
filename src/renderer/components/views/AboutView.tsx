@@ -4,7 +4,7 @@
  * T10：从设置页「关于」section 迁移并扩展：
  * - 产品简介（功能亮点）
  * - 版本信息（app:get-info 单一真源）
- * - 版本记录（CHANGELOG.ts 倒序渲染，发版统一在此维护）
+ * - 版本记录（CHANGELOG.ts 倒序渲染，最新一条始终展开，历史条目可折叠，发版统一在此维护）
  * - 致谢 / 开源说明
  */
 
@@ -42,6 +42,25 @@ const REPO_URL = 'https://github.com/Cyanflame123Git123Hub/qingyan-music-player'
 export function AboutView() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [runtimeVersion, setRuntimeVersion] = useState<string | null>(null)
+  // 历史版本展开集合：默认全部折叠，仅最新一条常驻展开
+  const [expandedVersions, setExpandedVersions] = useState<Set<string>>(() => new Set())
+
+  const olderEntries = CHANGELOG.slice(1)
+  const allOlderExpanded =
+    olderEntries.length > 0 && olderEntries.every((entry) => expandedVersions.has(entry.version))
+
+  const toggleVersion = (version: string) => {
+    setExpandedVersions((prev) => {
+      const next = new Set(prev)
+      if (next.has(version)) next.delete(version)
+      else next.add(version)
+      return next
+    })
+  }
+
+  const toggleAllOlder = () => {
+    setExpandedVersions(allOlderExpanded ? new Set() : new Set(olderEntries.map((entry) => entry.version)))
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -136,36 +155,104 @@ export function AboutView() {
         </div>
       </section>
 
-      {/* 版本记录 */}
+      {/* 版本记录：最新一条始终展开，历史版本默认折叠（支持单条与全部展开/收起） */}
       <section style={cardStyle}>
-        <h3 style={h3Style}>
-          <Icon name="History" size="sm" style={{ color: 'var(--accent)' }} />
-          版本记录
-        </h3>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {CHANGELOG.map((entry) => (
-            <div key={entry.version} style={{ borderLeft: '2px solid var(--border-subtle)', paddingLeft: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                <span style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>v{entry.version}</span>
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{entry.date}</span>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
+          <h3 style={{ ...h3Style, margin: 0 }}>
+            <Icon name="History" size="sm" style={{ color: 'var(--accent)' }} />
+            版本记录
+          </h3>
+          {olderEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleAllOlder}
+              style={{
+                border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)',
+                color: 'var(--text-secondary)', borderRadius: 6, padding: '3px 10px',
+                fontSize: 'var(--fs-xs)', cursor: 'pointer', flexShrink: 0,
+                transition: 'background var(--transition-fast), color var(--transition-fast)',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'var(--glass-hover)'
+                e.currentTarget.style.color = 'var(--text-primary)'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'var(--glass-subtle)'
+                e.currentTarget.style.color = 'var(--text-secondary)'
+              }}
+            >
+              {allOlderExpanded ? '收起全部' : '展开全部'}
+            </button>
+          )}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {CHANGELOG.map((entry, index) => {
+            const isLatest = index === 0
+            const open = isLatest || expandedVersions.has(entry.version)
+            const contentId = `changelog-${entry.version.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+            const summary = [
+              entry.added.length > 0 ? `新增 ${entry.added.length}` : null,
+              entry.improved.length > 0 ? `优化 ${entry.improved.length}` : null,
+              entry.fixed.length > 0 ? `修复 ${entry.fixed.length}` : null,
+            ].filter(Boolean).join(' · ')
+            return (
+              <div key={entry.version} style={{ borderLeft: `2px solid ${isLatest ? 'var(--accent)' : 'var(--border-subtle)'}`, paddingLeft: 12 }}>
+                {isLatest ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>v{entry.version}</span>
+                    <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{entry.date}</span>
+                    <span style={{
+                      fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--accent)',
+                      background: 'var(--accent-light)', border: '1px solid var(--border-accent)',
+                      borderRadius: 999, padding: '0 7px', lineHeight: 1.6,
+                    }}>
+                      最新
+                    </span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => toggleVersion(entry.version)}
+                    aria-expanded={open}
+                    aria-controls={contentId}
+                    title={`${open ? '收起' : '展开'} v${entry.version} 更新内容`}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+                      width: 'calc(100% + 12px)', margin: '-4px -6px', padding: '4px 6px',
+                      background: 'transparent', border: 'none', borderRadius: 6,
+                      cursor: 'pointer', textAlign: 'left', font: 'inherit',
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--glass-hover)' }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
+                  >
+                    <Icon name={open ? 'ChevronDown' : 'ChevronRight'} size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                    <span style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>v{entry.version}</span>
+                    <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{entry.date}</span>
+                    {summary && (
+                      <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginLeft: 'auto' }}>{summary}</span>
+                    )}
+                  </button>
+                )}
+                <div id={contentId} hidden={!open} style={{ marginTop: 6 }}>
+                  {entry.added.length > 0 && (
+                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+                      {entry.added.map((t) => <li key={t}>新增：{t}</li>)}
+                    </ul>
+                  )}
+                  {entry.improved.length > 0 && (
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+                      {entry.improved.map((t) => <li key={t}>优化：{t}</li>)}
+                    </ul>
+                  )}
+                  {entry.fixed.length > 0 && (
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+                      {entry.fixed.map((t) => <li key={t}>修复：{t}</li>)}
+                    </ul>
+                  )}
+                </div>
               </div>
-              {entry.added.length > 0 && (
-                <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-                  {entry.added.map((t) => <li key={t}>新增：{t}</li>)}
-                </ul>
-              )}
-              {entry.improved.length > 0 && (
-                <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-                  {entry.improved.map((t) => <li key={t}>优化：{t}</li>)}
-                </ul>
-              )}
-              {entry.fixed.length > 0 && (
-                <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-                  {entry.fixed.map((t) => <li key={t}>修复：{t}</li>)}
-                </ul>
-              )}
-            </div>
-          ))}
+            )
+          })}
         </div>
       </section>
 

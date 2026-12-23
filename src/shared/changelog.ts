@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.3',
+    date: '2026-12',
+    added: [],
+    improved: [
+      '关于页版本记录支持折叠：最新版本常驻展开并标注「最新」，历史版本默认折叠，可单条展开/收起或一键「展开全部 / 收起全部」，折叠标题右侧显示该版本新增 / 优化 / 修复的条目数量摘要',
+    ],
+    fixed: [],
+  },
+  {
     version: '2.5.2',
     date: '2026-12',
     added: [
