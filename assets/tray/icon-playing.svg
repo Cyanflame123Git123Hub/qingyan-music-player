@@ -1,27 +1,32 @@
 <!--
   青焰音乐日记 - 系统托盘图标（播放中状态）
   ============================================================
-  与 tray/icon.svg 完全同底同火焰，仅把音符符头替换为
-  「渐变圆 + 深色播放三角」，表示正在播放。
+  与 tray/icon.svg 同底同音符，仅把符头内部替换为深色播放三角，
+  表示正在播放。
 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
   <defs>
-    <linearGradient id="trayGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#7c6cf0"/>
-      <stop offset="55%" stop-color="#a29bfe"/>
-      <stop offset="100%" stop-color="#fd79a8"/>
+    <linearGradient id="trayPlayingBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a343d"/>
+      <stop offset="100%" stop-color="#03151b"/>
     </linearGradient>
-    <clipPath id="trayClip">
+    <linearGradient id="trayPlayingNote" x1="15%" y1="10%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#c8fffb"/>
+      <stop offset="30%" stop-color="#7bfff5"/>
+      <stop offset="65%" stop-color="#2ff2e7"/>
+      <stop offset="100%" stop-color="#03bcbb"/>
+    </linearGradient>
+    <clipPath id="trayPlayingClip">
       <rect width="24" height="24" rx="5"/>
     </clipPath>
   </defs>
-  <g clip-path="url(#trayClip)">
-    <rect width="24" height="24" fill="#08081a"/>
-    <!-- 火焰（与 logo-sm / tray icon 等比） -->
-    <path d="M12 3 C8.5 7.5 7 10 7 13 A5 5 0 0 0 17 13 C17 10 15.5 7.5 12 3 Z"
-          fill="url(#trayGrad)"/>
-    <!-- 播放态符头：渐变圆 + 深色播放三角 -->
-    <circle cx="15.5" cy="17" r="3" fill="url(#trayGrad)"/>
-    <polygon points="14.6,15.6 14.6,18.4 17.2,17" fill="#08081a"/>
+  <g clip-path="url(#trayPlayingClip)">
+    <rect width="24" height="24" fill="url(#trayPlayingBg)"/>
+    <rect x="1" y="1" width="22" height="22" rx="4.2" fill="none" stroke="#53efe7" stroke-width="0.5" opacity="0.5"/>
+    <rect x="11.6" y="4.6" width="2.4" height="10.6" rx="1.2" fill="url(#trayPlayingNote)"/>
+    <path d="M 12.2 4.6 C 14.7 5.1 16.8 6.2 18.4 7.5 C 18.8 7.8 18.9 8.2 18.9 8.6 L 18.9 9.9 C 18.9 10.3 18.5 10.5 18.2 10.3 C 16.5 9.4 14.8 8.9 12.9 8.7 Z" fill="url(#trayPlayingNote)"/>
+    <circle cx="10.1" cy="16.8" r="3.9" fill="url(#trayPlayingNote)"/>
+    <!-- 播放态：深色播放三角 -->
+    <polygon points="8.9,14.9 8.9,18.7 12.4,16.8" fill="#03151b"/>
   </g>
 </svg>

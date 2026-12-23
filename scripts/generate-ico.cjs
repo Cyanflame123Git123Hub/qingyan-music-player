@@ -14,9 +14,9 @@ const zlib = require('zlib')
 const OUTPUT_DIR = path.join(__dirname, '../assets/build')
 const SIZES = [16, 20, 24, 32, 48, 64, 128, 256]
 // 统一设计源（与 scripts/generate-icons.cjs 同一造型语言）：
-//   ≤48px 用小尺寸版 logo-sm.svg（大火焰 + 实心音符头，避免小尺寸糊掉）
-//   >48px 用完整版 logo.svg（火焰 + 音符头/干/尾）
-const BRAND = {  primary: [124, 108, 240],  accent: [253, 121, 168],  bg: [8, 8, 26],}
+//   ≤48px 用小尺寸版 logo-sm.svg（深空青黑底 + 发光青色单音符，避免小尺寸糊掉）
+//   >48px 用完整版 logo.svg（带光晕、暖橙余烬与火星）
+const BRAND = { primary: [47, 242, 231], accent: [255, 177, 67], bg: [3, 21, 27] }
 let sharp = null
 try { sharp = require('sharp') }
 catch (e) { /* sharp 不可用，使用纯 JS fallback */ }
@@ -61,7 +61,7 @@ function crc32_buf(buf) {
  * 用纯 JS 生成带品牌渐变的圆角方形 PNG（RGBA）
  */
 function generateGradientPNG(size) {
-  const BRAND = { primary: [124, 108, 240], accent: [253, 121, 168], bg: [8, 8, 26] }
+  const BRAND = { primary: [47, 242, 231], accent: [255, 177, 67], bg: [3, 21, 27] }
   const rowBytes = size * 4
   const filterNone = Buffer.from([0])
   const rows = []

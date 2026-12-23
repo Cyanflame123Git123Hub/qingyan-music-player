@@ -1,35 +1,44 @@
 <!--
   青焰音乐日记 - 统一品牌主图标（小尺寸版，用于 16–48px）
   ============================================================
-  与 logo.svg 同一造型语言，但按小尺寸优化：
-    - 火焰放大加粗（占画面比例更高），描边加粗
-    - 去掉内焰高光与装饰火花，避免糊成一团
-    - 音符只保留符头（实心圆），与火焰底部相切
-    - 圆角 rx = 20% 画布（48 → 10）
+  与 logo.svg 同一设计语言，按小尺寸做减法：
+    - 深空青黑圆角底 + 细青绿边框
+    - 放大加粗的发光青色单音符（符头 / 符干 / 符尾）
+    - 去掉光晕滤镜与火星，仅在符头保留一点暖橙余烬，保证 16px 仍可辨识
+    - 圆角 rx = 20.8% 画布（48 → 10）
   用途：系统托盘 / 窗口小图标 / 任务栏小尺寸 / favicon 小尺寸
 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
   <defs>
-    <linearGradient id="flameGradSm" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#7c6cf0"/>
-      <stop offset="55%" stop-color="#a29bfe"/>
-      <stop offset="100%" stop-color="#fd79a8"/>
+    <linearGradient id="bgGradSm" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a343d"/>
+      <stop offset="100%" stop-color="#03151b"/>
     </linearGradient>
-    <linearGradient id="noteGradSm" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#a29bfe"/>
-      <stop offset="100%" stop-color="#7c6cf0"/>
+    <linearGradient id="noteGradSm" x1="15%" y1="10%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#c8fffb"/>
+      <stop offset="30%" stop-color="#7bfff5"/>
+      <stop offset="65%" stop-color="#2ff2e7"/>
+      <stop offset="100%" stop-color="#03bcbb"/>
     </linearGradient>
+    <radialGradient id="emberSm" cx="35%" cy="68%" r="55%">
+      <stop offset="0%" stop-color="#ffb143" stop-opacity="0.92"/>
+      <stop offset="60%" stop-color="#ff8a2a" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#ff8a2a" stop-opacity="0"/>
+    </radialGradient>
     <clipPath id="smClip">
       <rect width="48" height="48" rx="10"/>
     </clipPath>
   </defs>
   <g clip-path="url(#smClip)">
-    <!-- 深色底 -->
-    <rect width="48" height="48" fill="#08081a"/>
-    <!-- 火焰（放大、简化为单块渐变） -->
-    <path d="M24 6 C17 15 13 20 13 27 A11 11 0 0 0 35 27 C35 20 31 15 24 6 Z"
-          fill="url(#flameGradSm)"/>
-    <!-- 音符符头（实心，与火焰右下弧相切） -->
-    <circle cx="30.5" cy="36" r="5.5" fill="url(#noteGradSm)"/>
+    <rect width="48" height="48" fill="url(#bgGradSm)"/>
+    <rect x="2" y="2" width="44" height="44" rx="8.5" fill="none" stroke="#53efe7" stroke-width="0.9" opacity="0.55"/>
+    <!-- 音符符干 -->
+    <rect x="23.2" y="9.2" width="4.6" height="20.8" rx="2.3" fill="url(#noteGradSm)"/>
+    <!-- 音符符尾 -->
+    <path d="M 24.4 9.2 C 29.4 10.2 33.5 12.3 36.8 15.1 C 37.5 15.7 37.8 16.5 37.8 17.3 L 37.8 19.9 C 37.8 20.7 37 21.1 36.3 20.7 C 33 18.9 29.5 17.8 25.8 17.4 Z" fill="url(#noteGradSm)"/>
+    <!-- 音符符头 + 暖橙余烬 -->
+    <circle cx="20.2" cy="33.6" r="7.6" fill="url(#noteGradSm)"/>
+    <circle cx="20.2" cy="33.6" r="7.6" fill="url(#emberSm)"/>
+    <ellipse cx="17.8" cy="31.1" rx="2.6" ry="1.8" fill="#ffffff" opacity="0.24" transform="rotate(-24 17.8 31.1)"/>
   </g>
 </svg>

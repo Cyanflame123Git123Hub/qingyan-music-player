@@ -1,0 +1,110 @@
+<!--
+  自定义推荐图标 3 - 双音符·流光
+  设计：深灰蓝玻璃质感圆角底 + 青色双音符（弧形梁）+ 青蓝火焰环（底部暖橙余烬）
+  优化：降低背景对比度突出青色音符；火焰环柔化为半透明流光，避免小尺寸下细节糊成一团
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="48%" r="72%">
+      <stop offset="0%" stop-color="#31454f"/>
+      <stop offset="60%" stop-color="#1c2a33"/>
+      <stop offset="100%" stop-color="#0d161d"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="15%" y1="8%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#c9e7ee" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#7da6b3" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#1a2b34" stop-opacity="0.32"/>
+    </linearGradient>
+    <linearGradient id="glassRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e8fbff" stop-opacity="0.62"/>
+      <stop offset="50%" stop-color="#7bb6c2" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#c8edf5" stop-opacity="0.42"/>
+    </linearGradient>
+    <linearGradient id="note" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#c8fffb"/>
+      <stop offset="28%" stop-color="#7bfff5"/>
+      <stop offset="60%" stop-color="#2ff2e7"/>
+      <stop offset="100%" stop-color="#04bdbd"/>
+    </linearGradient>
+    <linearGradient id="flameOuter" x1="20%" y1="100%" x2="80%" y2="0%">
+      <stop offset="0%" stop-color="#1a7f8f"/>
+      <stop offset="55%" stop-color="#36cfd2"/>
+      <stop offset="100%" stop-color="#9bfff6"/>
+    </linearGradient>
+    <linearGradient id="flameInner" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2bc3c8"/>
+      <stop offset="60%" stop-color="#7df6ee"/>
+      <stop offset="100%" stop-color="#d8fffb"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff8a2a"/>
+      <stop offset="60%" stop-color="#ffb347"/>
+      <stop offset="100%" stop-color="#ffe3a3"/>
+    </linearGradient>
+    <filter id="noteGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0.12  0 0 0 0 0.95  0 0 0 0 0.9  0 0 0 1 0"/>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="clip">
+      <rect width="256" height="256" rx="52"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="256" height="256" fill="url(#bg)"/>
+    <!-- 玻璃质感内嵌面板 -->
+    <rect x="24" y="24" width="208" height="208" rx="42" fill="url(#glass)" stroke="url(#glassRim)" stroke-width="2.4"/>
+
+    <!-- 青蓝火焰环（半透明流光） -->
+    <g filter="url(#softGlow)" opacity="0.9">
+      <path d="M 44 176 C 30 152 32 122 50 102 C 48 122 54 138 66 150 C 58 160 50 168 44 176 Z" fill="url(#flameOuter)" opacity="0.75"/>
+      <path d="M 48 106 C 40 80 52 54 76 40 C 68 58 68 76 76 92 C 64 96 56 100 48 106 Z" fill="url(#flameOuter)" opacity="0.75"/>
+      <path d="M 78 42 C 90 26 108 18 128 20 C 114 28 104 40 100 56 C 92 48 84 44 78 42 Z" fill="url(#flameOuter)" opacity="0.7"/>
+      <path d="M 132 20 C 154 14 176 24 190 44 C 172 38 154 42 142 54 C 140 42 136 30 132 20 Z" fill="url(#flameOuter)" opacity="0.7"/>
+      <path d="M 190 46 C 212 58 224 80 222 106 C 210 90 196 82 182 80 C 186 68 190 56 190 46 Z" fill="url(#flameOuter)" opacity="0.75"/>
+      <path d="M 222 108 C 230 132 222 158 204 174 C 204 154 198 138 186 128 C 200 122 212 116 222 108 Z" fill="url(#flameOuter)" opacity="0.75"/>
+      <path d="M 204 176 C 188 200 160 212 132 212 C 148 198 158 182 162 166 C 176 172 192 174 204 176 Z" fill="url(#flameOuter)" opacity="0.75"/>
+      <path d="M 46 178 C 64 200 92 212 122 212 C 106 198 98 182 94 166 C 76 172 60 176 46 178 Z" fill="url(#flameOuter)" opacity="0.75"/>
+    </g>
+    <!-- 内圈亮焰 -->
+    <g filter="url(#softGlow)" opacity="0.72">
+      <path d="M 64 160 C 54 140 58 118 70 102 C 70 120 76 134 86 146 C 78 150 70 156 64 160 Z" fill="url(#flameInner)" opacity="0.7"/>
+      <path d="M 194 158 C 204 140 202 118 188 102 C 188 120 182 134 172 144 C 180 150 188 154 194 158 Z" fill="url(#flameInner)" opacity="0.7"/>
+      <path d="M 80 192 C 94 206 114 214 136 214 C 122 204 112 194 106 182 C 96 188 88 190 80 192 Z" fill="url(#flameInner)" opacity="0.65"/>
+      <path d="M 176 190 C 164 202 148 210 128 212 C 140 202 148 190 152 178 C 160 184 168 188 176 190 Z" fill="url(#flameInner)" opacity="0.65"/>
+    </g>
+    <!-- 底部暖橙余烬 -->
+    <g filter="url(#softGlow)">
+      <path d="M 46 178 C 52 191 60 200 70 205 C 58 204 48 198 42 188 Z" fill="url(#amber)" opacity="0.85"/>
+      <path d="M 204 176 C 200 189 192 198 182 203 C 194 201 202 195 208 187 Z" fill="url(#amber)" opacity="0.85"/>
+    </g>
+
+    <!-- 发光青色双音符（弧形梁） -->
+    <g filter="url(#noteGlow)">
+      <rect x="119" y="78" width="15" height="90" rx="7.5" fill="url(#note)"/>
+      <rect x="174" y="96" width="13" height="68" rx="6.5" fill="url(#note)"/>
+      <path d="M 118 84 C 132 68 164 68 184 94" fill="none" stroke="url(#note)" stroke-width="18" stroke-linecap="round"/>
+      <ellipse cx="98" cy="168" rx="30" ry="25" fill="url(#note)" transform="rotate(-16 98 168)"/>
+      <ellipse cx="162" cy="162" rx="22" ry="20" fill="url(#note)" transform="rotate(-16 162 162)"/>
+    </g>
+    <ellipse cx="88" cy="160" rx="10" ry="6.2" fill="#ffffff" opacity="0.28" transform="rotate(-24 88 160)"/>
+    <ellipse cx="155" cy="155" rx="7" ry="4.8" fill="#ffffff" opacity="0.24" transform="rotate(-24 155 155)"/>
+
+    <!-- 微光点 -->
+    <g fill="#d8fffb">
+      <circle cx="66" cy="32" r="1.8" opacity="0.65"/>
+      <circle cx="222" cy="90" r="1.7" opacity="0.55"/>
+      <circle cx="38" cy="142" r="1.6" opacity="0.6"/>
+    </g>
+  </g>
+</svg>

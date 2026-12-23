@@ -1,12 +1,13 @@
 /**
  * 系统层图标统一生成脚本
  *
- * 设计源（全部来自同一造型语言）：
- *   - assets/build/logo.svg        完整版（火焰 + 音符头/干/尾），用于 >48px
- *   - assets/build/logo-sm.svg     小尺寸版（大火焰 + 实心音符头），用于 ≤48px
+ * 设计源（全部来自同一造型语言：深空青黑底 + 发光青色单音符 + 暖橙余烬）：
+ *   - assets/build/logo.svg        完整版（带光晕、余烬与火星），用于 >48px
+ *   - assets/build/logo-sm.svg     小尺寸版（去光晕滤镜，放大音符），用于 ≤48px
  *   - assets/tray/icon.svg         托盘默认态（同小尺寸造型）
- *   - assets/tray/icon-playing.svg 托盘播放态（音符头内嵌深色播放三角）
+ *   - assets/tray/icon-playing.svg 托盘播放态（符头内嵌深色播放三角）
  *   - src/renderer/favicon.svg     favicon（同小尺寸造型）
+ *   - assets/preset-icons/*.svg    自定义推荐图标（双音符系列，输出 256×256 PNG）
  *
  * 用法：node scripts/generate-icons.cjs
  */
@@ -37,6 +38,14 @@ const SVG = {
   trayPlaying: path.join(DIRS.tray, 'icon-playing.svg'),
   favicon: path.join(DIRS.renderer, 'favicon.svg'),
 }
+// 自定义推荐图标：主文件在 assets/preset-icons，256×256 PNG 输出给渲染层打包
+const PRESET_SRC_DIR = path.join(ROOT, 'assets/preset-icons')
+const PRESET_OUT_DIR = path.join(DIRS.renderer, 'assets/preset-icons')
+const PRESET_ICONS = [
+  ['duo-flame-amber.svg', 'duo-flame-amber.png', 'Preset amber'],
+  ['duo-flame-cyan.svg', 'duo-flame-cyan.png', 'Preset cyan'],
+  ['duo-flame-ring.svg', 'duo-flame-ring.png', 'Preset ring'],
+]
 
 // 尺寸分级：≤48px 用小尺寸版，>48px 用完整版（同一造型，细节密度不同）
 function sourceForSize(size) {
@@ -56,7 +65,7 @@ function createPlaceholderPNG(size) {
   const rowBytes = size * 4
   const row = Buffer.alloc(rowBytes, 0)
   for (let x = 0; x < size; x++) {
-    row[x * 4] = 124; row[x * 4 + 1] = 108; row[x * 4 + 2] = 240; row[x * 4 + 3] = 255
+    row[x * 4] = 47; row[x * 4 + 1] = 242; row[x * 4 + 2] = 231; row[x * 4 + 3] = 255
   }
   const rawImage = Buffer.concat([Buffer.from([0]), row])
   const deflated = zlib.deflateSync(rawImage, { level: 6 })
@@ -153,6 +162,12 @@ async function generateAll() {
   // 1024 供 mac 打包（electron-builder 的 mac.icon 推荐 1024×1024 png）
   for (const size of [16, 22, 24, 32, 48, 64, 128, 256, 512, 1024]) {
     await emit(DIRS.build, `icon-${size}x${size}.png`, sourceForSize(size), size, 'App icon')
+  }
+
+  // 5. 自定义推荐图标（256×256 PNG，供关于页/主题页「系统推荐图标」与 branding:set 转码）
+  fs.mkdirSync(PRESET_OUT_DIR, { recursive: true })
+  for (const [srcName, outName, label] of PRESET_ICONS) {
+    await emit(PRESET_OUT_DIR, outName, path.join(PRESET_SRC_DIR, srcName), 256, label)
   }
 
   console.log('\nIcon generation complete! (all sizes share one design language)')

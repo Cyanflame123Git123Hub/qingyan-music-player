@@ -18,6 +18,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.4',
+    date: '2026-12',
+    added: [
+      '系统推荐图标新增三枚双音符青焰图片预设：双音符·橙焰 / 双音符·青焰 / 双音符·流光，母稿与 256×256 PNG 由 pnpm icons 统一生成，点击后经统一 ICO / 托盘转码链路应用',
+    ],
+    improved: [
+      '默认品牌图标焕新：按「深空青黑圆角底 + 发光青色单音符 + 暖橙余烬」主视觉重绘，重新生成多尺寸应用图标 / ICO、托盘默认与播放态、favicon / PWA / Apple Touch 图标及安装 / 卸载向导侧栏',
+    ],
+    fixed: [],
+  },
+  {
     version: '2.5.3',
     date: '2026-12',
     added: [],

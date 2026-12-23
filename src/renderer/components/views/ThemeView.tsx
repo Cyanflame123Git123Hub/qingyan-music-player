@@ -99,7 +99,13 @@ export function ThemeView() {
   const handlePickPresetIcon = async (preset: PresetBrandIcon) => {
     if (!desktopOnly(setBrandMsg)) return
     setBrandMsg(null)
-    const dataUrl = renderPresetIconDataUrl(preset)
+    let dataUrl: string
+    try {
+      dataUrl = await renderPresetIconDataUrl(preset)
+    } catch {
+      setBrandMsg(`「${preset.label}」图标加载失败，请稍后重试`)
+      return
+    }
     if (!dataUrl) {
       setBrandMsg('预设图标渲染失败')
       return
@@ -463,6 +469,7 @@ export function ThemeView() {
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {PRESET_BRAND_ICONS.map((p) => {
                 const active = branding?.presetId === p.id
+                const isImagePreset = Boolean(p.imageUrl)
                 return (
                   <button
                     key={p.id}
@@ -474,11 +481,24 @@ export function ThemeView() {
                       width: 38, height: 38, borderRadius: 9, cursor: 'pointer',
                       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                       fontSize: 'var(--fs-xl)', lineHeight: 1, color: '#fff',
-                      background: `linear-gradient(135deg, ${p.bgFrom}, ${p.bgTo})`,
+                      padding: isImagePreset ? 0 : undefined,
+                      overflow: isImagePreset ? 'hidden' : undefined,
+                      background: isImagePreset
+                        ? 'transparent'
+                        : `linear-gradient(135deg, ${p.bgFrom}, ${p.bgTo})`,
                       border: active ? '2px solid var(--accent)' : '1px solid var(--border-subtle)',
                       boxShadow: active ? '0 0 0 2px var(--accent-light)' : 'none',
                     }}
-                  >{p.emoji}</button>
+                  >
+                    {isImagePreset ? (
+                      <img
+                        src={p.imageUrl}
+                        alt=""
+                        draggable={false}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      />
+                    ) : p.emoji}
+                  </button>
                 )
               })}
             </div>

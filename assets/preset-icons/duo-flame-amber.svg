@@ -1,0 +1,94 @@
+<!--
+  自定义推荐图标 1 - 双音符·橙焰
+  设计：深空青黑圆角底 + 发光青色双音符（双梁）+ 橙金火焰环绕
+  优化：去掉生成图水印与多余噪点，火焰收束为可辨认的环状火舌，小尺寸下仍保持音符轮廓清晰
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="70%">
+      <stop offset="0%" stop-color="#123847"/>
+      <stop offset="55%" stop-color="#0a202c"/>
+      <stop offset="100%" stop-color="#06131c"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5ff8f0" stop-opacity="0.7"/>
+      <stop offset="55%" stop-color="#0d6b73" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#49e6df" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="note" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#c8fffb"/>
+      <stop offset="28%" stop-color="#7bfff5"/>
+      <stop offset="60%" stop-color="#2ff2e7"/>
+      <stop offset="100%" stop-color="#04bdbd"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff8a2a"/>
+      <stop offset="55%" stop-color="#ffb347"/>
+      <stop offset="100%" stop-color="#ffe3a3"/>
+    </linearGradient>
+    <filter id="noteGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0.12  0 0 0 0 0.95  0 0 0 0 0.9  0 0 0 1 0"/>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="amberGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="clip">
+      <rect width="256" height="256" rx="52"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="256" height="256" fill="url(#bg)"/>
+    <ellipse cx="128" cy="136" rx="104" ry="98" fill="#19e8e0" opacity="0.1"/>
+    <rect x="12" y="12" width="232" height="232" rx="44" fill="none" stroke="url(#rim)" stroke-width="2"/>
+
+    <!-- 橙金火环（外圈火舌） -->
+    <g filter="url(#amberGlow)">
+      <path d="M 34 176 C 18 146 22 108 48 84 C 42 108 48 128 62 144 C 52 154 42 166 34 176 Z" fill="url(#amber)" opacity="0.9"/>
+      <path d="M 58 86 C 52 58 70 34 102 24 C 86 40 80 58 84 76 C 74 78 66 82 58 86 Z" fill="url(#amber)" opacity="0.82"/>
+      <path d="M 102 24 C 122 12 148 12 166 24 C 148 28 134 38 126 52 C 118 40 110 32 102 24 Z" fill="url(#amber)" opacity="0.58"/>
+      <path d="M 224 160 C 238 132 232 100 210 78 C 212 102 208 122 196 138 C 208 144 216 152 224 160 Z" fill="url(#amber)" opacity="0.9"/>
+      <path d="M 48 198 C 70 224 104 238 140 236 C 118 226 102 214 92 198 C 76 202 62 202 48 198 Z" fill="url(#amber)" opacity="0.92"/>
+      <path d="M 210 204 C 196 220 176 230 152 234 C 168 220 176 206 180 190 C 192 196 202 200 210 204 Z" fill="url(#amber)" opacity="0.86"/>
+    </g>
+    <!-- 火舌高光 -->
+    <g fill="#ffe8b5" opacity="0.8">
+      <path d="M 40 164 C 30 142 36 116 52 100 C 46 120 50 138 62 150 Z" opacity="0.55"/>
+      <path d="M 58 200 C 78 220 104 230 132 230 C 112 224 96 214 84 200 Z" opacity="0.5"/>
+    </g>
+    <!-- 青色火线点缀 -->
+    <g fill="none" stroke="#5ff8f0" stroke-width="2" stroke-linecap="round" opacity="0.65">
+      <path d="M 46 126 C 54 92 78 64 108 48"/>
+      <path d="M 212 118 C 210 148 200 176 184 198"/>
+      <path d="M 72 206 C 92 224 120 234 150 232"/>
+    </g>
+    <!-- 火星 -->
+    <g fill="url(#amber)">
+      <circle cx="62" cy="40" r="2.4" opacity="0.8"/>
+      <circle cx="192" cy="50" r="2" opacity="0.7"/>
+      <circle cx="228" cy="106" r="2.2" opacity="0.65"/>
+      <circle cx="34" cy="132" r="1.8" opacity="0.7"/>
+      <circle cx="128" cy="234" r="2" opacity="0.6"/>
+    </g>
+
+    <!-- 发光青色双音符（双梁） -->
+    <g filter="url(#noteGlow)">
+      <rect x="119" y="82" width="15" height="90" rx="7.5" fill="url(#note)"/>
+      <rect x="174" y="70" width="14" height="94" rx="7" fill="url(#note)"/>
+      <path d="M 116 86 C 116 79 120 75 127 73 L 183 62 C 189 61 193 65 193 72 L 193 79 C 193 84 190 87 185 88 L 124 100 C 119 101 116 96 116 91 Z" fill="url(#note)"/>
+      <path d="M 116 108 C 116 101 120 97 127 95 L 183 84 C 189 83 193 87 193 94 L 193 101 C 193 106 190 109 185 110 L 124 122 C 119 123 116 118 116 113 Z" fill="url(#note)"/>
+      <ellipse cx="97" cy="172" rx="31" ry="26" fill="url(#note)" transform="rotate(-18 97 172)"/>
+      <ellipse cx="162" cy="164" rx="28" ry="23" fill="url(#note)" transform="rotate(-18 162 164)"/>
+    </g>
+    <ellipse cx="87" cy="164" rx="11" ry="7" fill="#ffffff" opacity="0.28" transform="rotate(-24 87 164)"/>
+    <ellipse cx="154" cy="157" rx="9" ry="6" fill="#ffffff" opacity="0.24" transform="rotate(-24 154 157)"/>
+  </g>
+</svg>

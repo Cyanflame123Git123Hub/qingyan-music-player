@@ -16,11 +16,11 @@
  * branding.json 随 userData（.e2e-userdata 独立目录）天然隔离。
  */
 import { test, expect, PROJECT_ROOT } from './fixtures/electronApp'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { buildDibEntry, packIco } from '../../../src/main/icoFormat'
-import { enterApp } from './fixtures/appHelpers'
+import { enterApp, clickNav } from './fixtures/appHelpers'
 
 /** 应用构建图标源 PNG（正方形 256×256，模拟用户上传的自定义图标） */
 const SRC_PNG = join(PROJECT_ROOT, 'assets', 'build', 'icon-256x256.png')
@@ -149,6 +149,61 @@ test.describe('品牌自定义图标（桌面快捷方式 + 托盘）', () => {
       expect(reset.iconPath).toBeUndefined()
     } finally {
       // 恢复真实桌面/开始菜单路径（路径已在临时目录完成全部写入）
+      await electronApp.evaluate(({ app }) => {
+        const holder = globalThis as { __qyOrigShortcutPaths?: { desktop: string; appData: string } }
+        if (holder.__qyOrigShortcutPaths) {
+          app.setPath('desktop', holder.__qyOrigShortcutPaths.desktop)
+          app.setPath('appData', holder.__qyOrigShortcutPaths.appData)
+        }
+      }).catch(() => {})
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test('系统推荐图标包含三枚双音符青焰预设，点击即应用并可一键恢复默认', async ({ electronApp, mainPage }) => {
+    const tmp = mkdtempSync(join(tmpdir(), 'qy-e2e-presets-'))
+    try {
+      await electronApp.evaluate(({ app }, dir: string) => {
+        const holder = globalThis as { __qyOrigShortcutPaths?: { desktop: string; appData: string } }
+        holder.__qyOrigShortcutPaths = { desktop: app.getPath('desktop'), appData: app.getPath('appData') }
+        app.setPath('desktop', dir)
+        app.setPath('appData', dir)
+      }, tmp)
+
+      await enterApp(mainPage)
+      await clickNav(mainPage, '个性主题')
+      await expect(mainPage.getByRole('heading', { name: '个性主题', level: 2 })).toBeVisible()
+
+      const labels = ['双音符·橙焰', '双音符·青焰', '双音符·流光']
+      for (const label of labels) {
+        const btn = mainPage.getByRole('button', { name: `应用${label}图标`, exact: true })
+        await expect(btn).toBeVisible()
+        // 图片预设需真实加载成功（dist 产物通过 new URL 解析到的 hashed PNG）
+        await expect.poll(
+          () => btn.locator('img').evaluate((img) => {
+            const el = img as HTMLImageElement
+            return el.complete && el.naturalWidth > 0
+          }),
+          { message: `${label} 预设图标应成功加载` },
+        ).toBe(true)
+      }
+
+      const amberBtn = mainPage.getByRole('button', { name: '应用双音符·橙焰图标', exact: true })
+      await amberBtn.click()
+      await expect(mainPage.getByText(/已应用「双音符·橙焰」图标/)).toBeVisible({ timeout: 8000 })
+      await expect(amberBtn).toHaveAttribute('aria-pressed', 'true')
+
+      // 转码落盘：iconDataUrl 通道仍产出 custom-icon.ico + 24px 托盘 PNG
+      const iconDir = await electronApp.evaluate(({ app }) => app.getPath('userData') + '\\branding-icons')
+      expect(
+        existsSync(join(iconDir, 'custom-icon.ico')) && existsSync(join(iconDir, 'custom-icon-tray.png')),
+        '图片预设应走统一 ICO/托盘转码链路',
+      ).toBe(true)
+
+      await mainPage.getByRole('button', { name: '一键恢复默认' }).click()
+      await expect(mainPage.getByText(/已恢复默认名称与图标/)).toBeVisible({ timeout: 8000 })
+      await expect(amberBtn).toHaveAttribute('aria-pressed', 'false')
+    } finally {
       await electronApp.evaluate(({ app }) => {
         const holder = globalThis as { __qyOrigShortcutPaths?: { desktop: string; appData: string } }
         if (holder.__qyOrigShortcutPaths) {

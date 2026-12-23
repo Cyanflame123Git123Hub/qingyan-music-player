@@ -63,14 +63,14 @@ function encodeBmp(width, height, rgba) {
   return buf
 }
 
-// 统一品牌色（与 generate-ico.cjs / 应用主题默认 accent 同源）
+// 统一品牌色（与新主图标「发光青色单音符」同源）
 const BRAND = {
-  primary: [124, 108, 240], // #7c6cf0 强调紫
-  accent: [253, 121, 168], // #fd79a8 火焰粉
-  bgTop: [16, 14, 38],
-  bgBottom: [8, 8, 26],
-  ink: [243, 241, 255],
-  inkDim: [154, 149, 184],
+  primary: [53, 239, 231], // 发光青色音符
+  accent: [255, 177, 67], // 暖橙余烬
+  bgTop: [10, 46, 55],
+  bgBottom: [2, 14, 20],
+  ink: [232, 255, 253],
+  inkDim: [146, 198, 198],
 }
 
 const W = 164
@@ -94,27 +94,52 @@ function drawSidebar(ctx, { uninst = false } = {}) {
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, W, H)
 
-  // 音符（与 logo.svg 造型语言一致的抽象音符：实心头 + 旗杆 + 尾）
+  // 发光青色单音符（与 logo.svg 造型语言一致：符干 + 符尾 + 符头 + 暖橙余烬）
   ctx.save()
   ctx.translate(W / 2, 96)
-  // 音符头
-  ctx.fillStyle = `rgba(${BRAND.ink.join(',')},0.96)`
-  ctx.beginPath()
-  ctx.ellipse(-14, 18, 15, 11, -0.32, 0, Math.PI * 2)
-  ctx.fill()
-  // 旗杆
-  ctx.strokeStyle = `rgba(${BRAND.ink.join(',')},0.96)`
-  ctx.lineWidth = 5
+  const noteGrad = ctx.createLinearGradient(-22, -46, 28, 34)
+  noteGrad.addColorStop(0, 'rgb(200,255,251)')
+  noteGrad.addColorStop(0.32, 'rgb(47,242,231)')
+  noteGrad.addColorStop(1, 'rgb(3,188,187)')
+  // 符干
+  ctx.strokeStyle = noteGrad
+  ctx.lineWidth = 8
   ctx.lineCap = 'round'
   ctx.beginPath()
-  ctx.moveTo(2, 18)
-  ctx.lineTo(2, -26)
+  ctx.moveTo(6, 20)
+  ctx.lineTo(6, -28)
   ctx.stroke()
-  // 尾
+  // 符尾（向右下舒展的厚弧）
+  ctx.fillStyle = noteGrad
   ctx.beginPath()
-  ctx.moveTo(2, -26)
-  ctx.quadraticCurveTo(20, -22, 22, -4)
-  ctx.stroke()
+  ctx.moveTo(6, -28)
+  ctx.bezierCurveTo(16, -25, 26, -18, 32, -10)
+  ctx.bezierCurveTo(34, -8, 34, -5, 34, -2)
+  ctx.lineTo(34, 3)
+  ctx.bezierCurveTo(34, 5, 32, 6, 30, 5)
+  ctx.bezierCurveTo(24, 1, 17, -1, 10, -2)
+  ctx.closePath()
+  ctx.fill()
+  // 符头
+  ctx.beginPath()
+  ctx.arc(-7, 20, 16, 0, Math.PI * 2)
+  ctx.fill()
+  // 暖橙余烬（符头内部左下）
+  const ember = ctx.createRadialGradient(-12, 24, 0, -12, 24, 12)
+  ember.addColorStop(0, 'rgba(255,177,67,0.9)')
+  ember.addColorStop(0.6, 'rgba(255,138,42,0.3)')
+  ember.addColorStop(1, 'rgba(255,138,42,0)')
+  ctx.fillStyle = ember
+  ctx.beginPath()
+  ctx.arc(-7, 20, 16, 0, Math.PI * 2)
+  ctx.fill()
+  // 暖橙火星点缀
+  ctx.fillStyle = 'rgba(255,177,67,0.75)'
+  for (const [sx, sy, sr] of [[-30, 6, 2.2], [-26, 30, 1.8], [26, 22, 2]]) {
+    ctx.beginPath()
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2)
+    ctx.fill()
+  }
   ctx.restore()
 
   // 竖排应用名（卸载态改「卸载」提示；安装态跟随安装前 --app-name）
