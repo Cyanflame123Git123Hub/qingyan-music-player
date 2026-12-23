@@ -63,6 +63,28 @@ describe('关于页检查更新', () => {
     return Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(text))
   }
 
+  it('版本、检查更新按钮与结果位于同一行容器，运行环境信息仍在下方网格', async () => {
+    checkForUpdates.mockResolvedValue({
+      status: 'up-to-date',
+      currentVersion: appInfo.version,
+      latestVersion: appInfo.version,
+      releaseUrl: 'https://github.com/Cyanflame123Git123Hub/qingyan-music-player/releases',
+    })
+    const button = findButton('检查更新')!
+    await act(async () => {
+      button.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const row = container.querySelector('[data-testid="version-update-row"]')
+    expect(row).not.toBeNull()
+    expect(row?.textContent).toContain(`版本 ${appInfo.version}`)
+    expect(row?.contains(button)).toBe(true)
+    expect(row?.textContent).toContain(`已是最新版本（v${appInfo.version}）`)
+    expect(row?.textContent).not.toContain('构建平台')
+  })
+
   it('按钮可见并展示新版本', async () => {
     checkForUpdates.mockResolvedValue({
       status: 'update-available',

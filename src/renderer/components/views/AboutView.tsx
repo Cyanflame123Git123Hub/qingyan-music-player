@@ -152,9 +152,73 @@ export function AboutView() {
           <Icon name="Info" size="sm" style={{ color: 'var(--accent)' }} />
           版本信息
         </h3>
-        {appInfo ? (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 8, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)' }}>
-            <div>版本 <b style={{ color: 'var(--text-primary)' }}>{appInfo.version}</b></div>
+        <div
+          data-testid="version-update-row"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}
+        >
+          <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', flexShrink: 0 }}>
+            {appInfo ? (
+              <>版本 <b style={{ color: 'var(--text-primary)' }}>{appInfo.version}</b></>
+            ) : (
+              <span style={{ color: 'var(--text-muted)' }}>版本信息获取中…</span>
+            )}
+          </div>
+          {/* 手动检查更新：点击后查询 GitHub 最新正式版，仅提示并跳转下载页 */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="glass-btn glass-btn--sm"
+              onClick={handleCheckUpdate}
+              disabled={checkingUpdate || !appInfo}
+              title="向 GitHub 查询最新正式版（仅检测，不自动下载）"
+              aria-label="检查更新"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              <Icon
+                name={checkingUpdate ? 'Loader' : 'RefreshCw'}
+                size="xs"
+                style={checkingUpdate ? { animation: 'spin 1s linear infinite' } : undefined}
+              />
+              {checkingUpdate ? '正在检查…' : '检查更新'}
+            </button>
+            {updateResult && (
+              <span
+                role="status"
+                aria-live="polite"
+                style={{
+                  fontSize: 'var(--fs-sm)',
+                  color:
+                    updateResult.status === 'update-available'
+                      ? 'var(--accent)'
+                      : updateResult.status === 'error'
+                        ? 'var(--danger)'
+                        : 'var(--text-muted)',
+                }}
+              >
+                {updateResult.status === 'update-available'
+                  ? `发现新版本 v${updateResult.latestVersion}（当前 v${updateResult.currentVersion}）`
+                  : updateResult.status === 'up-to-date'
+                    ? updateResult.currentVersion === updateResult.latestVersion
+                      ? `已是最新版本（v${updateResult.currentVersion}）`
+                      : `当前版本 v${updateResult.currentVersion} 高于最新发布版 v${updateResult.latestVersion}`
+                    : updateResult.message}
+              </span>
+            )}
+            {updateResult?.status === 'update-available' && (
+              <button
+                type="button"
+                className="glass-btn glass-btn--accent glass-btn--sm"
+                onClick={() => void window.electronAPI?.openExternal?.(updateResult.releaseUrl)}
+                title="在浏览器打开 GitHub Releases 下载新版安装包"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                <Icon name="Download" size="xs" /> 前往下载
+              </button>
+            )}
+          </div>
+        </div>
+        {appInfo && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 8, marginTop: 12, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)' }}>
             <div>构建平台 <b style={{ color: 'var(--text-primary)' }}>{appInfo.platform}-{appInfo.arch}</b></div>
             <div>Electron <b style={{ color: 'var(--text-primary)' }}>{appInfo.electron}</b></div>
             <div>Chromium <b style={{ color: 'var(--text-primary)' }}>{appInfo.chrome}</b></div>
@@ -163,62 +227,7 @@ export function AboutView() {
               <div style={{ color: 'var(--danger)' }}>运行时版本 {runtimeVersion}（与构建版本不一致）</div>
             )}
           </div>
-        ) : (
-          <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>版本信息获取中…</div>
         )}
-        {/* 手动检查更新：点击后查询 GitHub 最新正式版，仅提示并跳转下载页 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
-          <button
-            type="button"
-            className="glass-btn glass-btn--sm"
-            onClick={handleCheckUpdate}
-            disabled={checkingUpdate || !appInfo}
-            title="向 GitHub 查询最新正式版（仅检测，不自动下载）"
-            aria-label="检查更新"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Icon
-              name={checkingUpdate ? 'Loader' : 'RefreshCw'}
-              size="xs"
-              style={checkingUpdate ? { animation: 'spin 1s linear infinite' } : undefined}
-            />
-            {checkingUpdate ? '正在检查…' : '检查更新'}
-          </button>
-          {updateResult && (
-            <span
-              role="status"
-              aria-live="polite"
-              style={{
-                fontSize: 'var(--fs-sm)',
-                color:
-                  updateResult.status === 'update-available'
-                    ? 'var(--accent)'
-                    : updateResult.status === 'error'
-                      ? 'var(--danger)'
-                      : 'var(--text-muted)',
-              }}
-            >
-              {updateResult.status === 'update-available'
-                ? `发现新版本 v${updateResult.latestVersion}（当前 v${updateResult.currentVersion}）`
-                : updateResult.status === 'up-to-date'
-                  ? updateResult.currentVersion === updateResult.latestVersion
-                    ? `已是最新版本（v${updateResult.currentVersion}）`
-                    : `当前版本 v${updateResult.currentVersion} 高于最新发布版 v${updateResult.latestVersion}`
-                  : updateResult.message}
-            </span>
-          )}
-          {updateResult?.status === 'update-available' && (
-            <button
-              type="button"
-              className="glass-btn glass-btn--accent glass-btn--sm"
-              onClick={() => void window.electronAPI?.openExternal?.(updateResult.releaseUrl)}
-              title="在浏览器打开 GitHub Releases 下载新版安装包"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-            >
-              <Icon name="Download" size="xs" /> 前往下载
-            </button>
-          )}
-        </div>
         <p style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', margin: '10px 0 0' }}>
           基于 Electron + React + TypeScript 构建，音频由内置 mpv / ffmpeg 运行时驱动
         </p>
