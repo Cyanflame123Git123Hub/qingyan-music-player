@@ -44,7 +44,24 @@ const windowsSpies = vi.hoisted(() => ({
   resize: vi.fn(),
   COLLAPSED: 96,
   broadcast: vi.fn(),
+  toggle: vi.fn(),
+  ensureVisible: vi.fn(),
+  applyAlwaysOnTop: vi.fn(),
 }))
+
+/** 主进程启动偏好替身 */
+const launchPrefsSpy = vi.hoisted(() => {
+  const defaults = { fileAssocMiniOnly: true, miniAlwaysOnTop: true, trayClickMini: true }
+  let prefs = { ...defaults }
+  return {
+    get: vi.fn(() => ({ ...prefs })),
+    set: vi.fn((patch: Record<string, boolean>) => {
+      prefs = { ...prefs, ...patch }
+      return { ...prefs }
+    }),
+    reset: () => { prefs = { ...defaults } },
+  }
+})
 
 /** 可变窗口列表：让广播测试可动态注入 BrowserWindow.getAllWindows 返回值 */
 const windowList = vi.hoisted(() => ({ list: [] as unknown[] }))
@@ -100,7 +117,15 @@ vi.mock('@main/windows', () => ({
   createMiniWindow: windowsSpies.createMini,
   resizeMiniWindow: windowsSpies.resize,
   MINI_WIN_HEIGHT_COLLAPSED: windowsSpies.COLLAPSED,
-  broadcastMiniWindowState: windowsSpies.broadcast ?? vi.fn(),
+  broadcastMiniWindowState: windowsSpies.broadcast,
+  toggleMiniWindow: windowsSpies.toggle,
+  ensureMiniWindowVisible: windowsSpies.ensureVisible,
+  applyMiniAlwaysOnTop: windowsSpies.applyAlwaysOnTop,
+}))
+
+vi.mock('@main/launch-prefs', () => ({
+  getLaunchPrefs: launchPrefsSpy.get,
+  setLaunchPrefs: launchPrefsSpy.set,
 }))
 
 vi.mock('@main/runtime', () => ({
@@ -164,6 +189,24 @@ beforeEach(() => {
   pathAuth.authorizeDirForSession.mockClear()
   windowsSpies.createMini.mockClear()
   windowsSpies.resize.mockClear()
+  windowsSpies.broadcast.mockClear()
+  windowsSpies.toggle.mockClear()
+  windowsSpies.ensureVisible.mockClear()
+  windowsSpies.applyAlwaysOnTop.mockClear()
+  launchPrefsSpy.reset()
+  launchPrefsSpy.get.mockClear()
+  launchPrefsSpy.set.mockClear()
+  // toggleMiniWindow 替身：复刻 windows.ts 的显隐/创建/广播语义，供 IPC 路由断言
+  windowsSpies.toggle.mockImplementation(() => {
+    const win = state.miniWindow
+    if (win && !(win as { isDestroyed?: () => boolean }).isDestroyed?.()) {
+      if (win.isVisible()) win.hide()
+      else win.show()
+    } else {
+      windowsSpies.createMini()
+    }
+    windowsSpies.broadcast()
+  })
   runtimeSpies.warn.mockClear()
   runtimeSpies.getBuildVersion.mockClear()
   runtimeSpies.getBuildVersion.mockReturnValue('2.0.0-alpha')
@@ -171,6 +214,22 @@ beforeEach(() => {
   vi.mocked(dialog.showSaveDialog).mockReset()
   netSpy.fetch.mockReset()
   registerIPCHandlers()
+})
+
+describe('启动偏好 IPC', () => {
+  it('launch-prefs:get 返回主进程偏好；set 仅主窗口主 frame 可写并热更新置顶', async () => {
+    state.mainWindow = makeWindow() as never
+    expect(await invoke('launch-prefs:get')).toMatchObject({ fileAssocMiniOnly: true })
+    const applied = await invoke('launch-prefs:set', { miniAlwaysOnTop: false })
+    expect(applied).toMatchObject({ miniAlwaysOnTop: false })
+    expect(windowsSpies.applyAlwaysOnTop).toHaveBeenCalled()
+
+    // 非主窗口 sender 被拒绝写入
+    const h = handlers.handle.get('launch-prefs:set')!
+    const foreign = h({ sender: { id: 999, mainFrame: {} }, senderFrame: { url: 'file://' } }, { miniAlwaysOnTop: true })
+    expect(await foreign).toMatchObject({ miniAlwaysOnTop: false })
+    expect(launchPrefsSpy.set).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('窗口控制', () => {

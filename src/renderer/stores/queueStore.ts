@@ -57,10 +57,20 @@ function resolveModePrevIndex(items: QueueItem[], currentIndex: number, mode: Pl
 
 /** P2 持久化快照：超长队列按「保留最近使用」截断 1000 条并重映射当前索引（partialize/merge 共用） */
 const MAX_PERSIST = 1000
-function queuePersistSnapshot(s: { mode: PlayMode; items: QueueItem[]; currentIndex: number }): {
+/** 「下一首播放」插队队列入队上限（FIFO，保留最早的）；内存与持久化共用同一上限 */
+export const MAX_INTERRUPT = 100
+/** 标记历史中的插队曲，区别于已被移出原队列的普通历史项 */
+const INTERRUPT_SOURCE = 'interrupt'
+function queuePersistSnapshot(s: {
   mode: PlayMode
   items: QueueItem[]
   currentIndex: number
+  interrupt: QueueItem[]
+}): {
+  mode: PlayMode
+  items: QueueItem[]
+  currentIndex: number
+  interrupt: QueueItem[]
 } {
   const items = s.items.length > MAX_PERSIST
     ? s.items.slice(s.items.length - MAX_PERSIST)
@@ -68,13 +78,36 @@ function queuePersistSnapshot(s: { mode: PlayMode; items: QueueItem[]; currentIn
   const currentIndex = s.items.length > MAX_PERSIST
     ? Math.max(0, s.currentIndex - (s.items.length - MAX_PERSIST))
     : s.currentIndex
-  return { mode: s.mode, items, currentIndex }
+  const interrupt = s.interrupt.length > MAX_INTERRUPT
+    ? s.interrupt.slice(0, MAX_INTERRUPT)
+    : s.interrupt
+  return { mode: s.mode, items, currentIndex, interrupt }
+}
+
+/** 校验持久化队列项（唯一绕过类型系统的入口，失效项丢弃） */
+function sanitizeQueueItems(raw: unknown): QueueItem[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as unknown[]).filter(
+    (it): it is QueueItem =>
+      typeof it === 'object' && it !== null &&
+      typeof (it as QueueItem).song === 'object' && (it as QueueItem).song !== null &&
+      typeof (it as QueueItem).song.id === 'string' &&
+      typeof (it as QueueItem).song.path === 'string',
+  )
 }
 
 interface QueueStore extends QueueState {
+  /** 当前在播的插队歌（不持久化，仅用于 history 回退溯源） */
+  activeInterrupt: QueueItem | null
+  /** 经「上一首」回到插队曲时记录的原队列停留索引（不持久化），下一次 playNext 先恢复到该位置，避免跳过原当前曲 */
+  interruptResumeIndex: number | null
   // Actions
   setQueue: (songs: Song[], startIndex?: number) => void
   addToQueue: (song: Song, afterIndex?: number) => void
+  /** 「下一首播放」：仅入队不切歌（无播放副作用）；已入队或为当前在播曲则忽略；返回是否入队 */
+  enqueueNext: (song: Song) => boolean
+  removeInterrupt: (index: number) => void
+  clearInterrupt: () => void
   removeFromQueue: (index: number) => void
   moveInQueue: (fromIndex: number, toIndex: number) => void
   setQueueMode: (mode: PlayMode) => void
@@ -97,12 +130,18 @@ export const useQueueStore = create<QueueStore>()(
       currentIndex: 0,
       mode: 'sequential',
       history: [],
+      interrupt: [],
+      activeInterrupt: null,
+      interruptResumeIndex: null,
 
       setQueue: (songs, startIndex = 0) =>
         set({
           items: songs.map((s) => ({ song: s })),
           currentIndex: Math.max(0, Math.min(startIndex, songs.length - 1)),
           history: [],
+          interrupt: [],
+          activeInterrupt: null,
+          interruptResumeIndex: null,
         }),
 
       addToQueue: (song, afterIndex) =>
@@ -112,6 +151,22 @@ export const useQueueStore = create<QueueStore>()(
           newItems.splice(insertAt, 0, { song })
           return { items: newItems }
         }),
+
+      enqueueNext: (song) => {
+        const { items, currentIndex, interrupt, activeInterrupt } = get()
+        const currentId = (activeInterrupt ?? items[currentIndex])?.song.id
+        if (song.id === currentId) return false
+        if (interrupt.some((item) => item.song.id === song.id)) return false
+        // 内存与持久化同口径限流：满 100 条直接拒收，避免内存无限增长、重启后被快照截断静默丢失
+        if (interrupt.length >= MAX_INTERRUPT) return false
+        set({ interrupt: [...interrupt, { song, source: INTERRUPT_SOURCE }] })
+        return true
+      },
+
+      removeInterrupt: (index) =>
+        set((s) => ({ interrupt: s.interrupt.filter((_, i) => i !== index) })),
+
+      clearInterrupt: () => set({ interrupt: [] }),
 
       removeFromQueue: (index) =>
         set((s) => {
@@ -145,9 +200,43 @@ export const useQueueStore = create<QueueStore>()(
       setCurrentIndex: (currentIndex) => set({ currentIndex }),
 
       playNext: (options) => {
-        const { items, currentIndex, mode, history } = get()
-        if (items.length === 0) return null
+        const { items, currentIndex, mode, history, interrupt, activeInterrupt, interruptResumeIndex } = get()
+        if (items.length === 0 && interrupt.length === 0) return null
         const manual = options?.manual === true
+
+        // 「下一首播放」插队队列优先：与播放模式正交（single/shuffle 同样先播插队歌）
+        if (interrupt.length > 0) {
+          const nextItem = interrupt[0]
+          const current = activeInterrupt ?? items[currentIndex]
+          set({
+            interrupt: interrupt.slice(1),
+            activeInterrupt: nextItem,
+            // 离开的当前曲入历史（同曲不重复入栈）；currentIndex 保持不变
+            history: current && current.song.id !== nextItem.song.id ? pushHistory(history, current) : history,
+          })
+          return nextItem
+        }
+        if (items.length === 0) return null
+
+        // 单曲循环：当前在播插队歌且为自动续播时，重播该插队歌（不跳回原队列）
+        if (mode === 'single' && !manual && activeInterrupt) return activeInterrupt
+
+        // P1：经「上一首」从历史回到插队曲后，下一次「下一首」先恢复到离开时的原队列位置
+        // （如 s0→x→s1→上一首(回到 x)→下一首 若不恢复会直接跳到 s2，s1 被跳过且 x 再次入栈）
+        if (activeInterrupt && interruptResumeIndex !== null) {
+          const resumeIdx = Math.max(0, Math.min(interruptResumeIndex, items.length - 1))
+          const resumeItem = items[resumeIdx]
+          set({
+            currentIndex: resumeIdx,
+            activeInterrupt: null,
+            interruptResumeIndex: null,
+            // 离开的插队曲入历史（同曲不重复入栈），往返后仍可再「上一首」回到它
+            history: activeInterrupt.song.id !== resumeItem.song.id
+              ? pushHistory(history, activeInterrupt)
+              : history,
+          })
+          return resumeItem
+        }
 
         let nextIndex: number
 
@@ -175,40 +264,70 @@ export const useQueueStore = create<QueueStore>()(
         }
 
         const nextItem = items[nextIndex]
+        const current = activeInterrupt ?? items[currentIndex]
+        const leaving = activeInterrupt !== null || nextIndex !== currentIndex
         set({
           currentIndex: nextIndex,
+          activeInterrupt: null,
+          interruptResumeIndex: null,
           // P6：单曲循环自动重播（含单曲队列 loop/shuffle 原地回绕）索引未变时不入历史栈，
           // 否则最多 50 条的历史会被同一首歌刷满，切到其他模式后「上一首」回溯异常
-          history: nextIndex !== currentIndex ? pushHistory(history, items[currentIndex]) : history,
+          history: leaving && current ? pushHistory(history, current) : history,
         })
         return nextItem
       },
 
       playPrev: (options) => {
         const { items, currentIndex, mode, history } = get()
-        if (items.length === 0) return null
 
-        // 优先回溯历史：shuffle 等模式下线性回退是错的，历史栈顶才是真实上一首。
-        // 弹出栈顶，避免连续按"上一首"反复跳回同一首。
+        // 优先回溯历史：历史栈顶才是真实上一首（shuffle 下线性回退是错的）。
+        // 弹出栈顶，避免连续按上一首反复跳回同一首。
         const histIndex = indexFromHistory(items, history)
         if (histIndex !== -1) {
-          set({ currentIndex: histIndex, history: history.slice(0, -1) })
+          set({
+            currentIndex: histIndex,
+            history: history.slice(0, -1),
+            activeInterrupt: null,
+            interruptResumeIndex: null,
+          })
           return items[histIndex]
         }
+
+        // 历史栈顶不在 items（此前播过的插队歌）：直接弹出并恢复 activeInterrupt。
+        // 与 playNext 允许空队列消费插队曲对称：空队列时也能经历史回到插队曲；
+        // 同时记录恢复点，下一次 playNext 先回到离开时的原队列位置（P1）。
+        const lastHist = history[history.length - 1]
+        if (lastHist?.source === INTERRUPT_SOURCE && !items.some((it) => it.song.id === lastHist.song.id)) {
+          set({
+            history: history.slice(0, -1),
+            activeInterrupt: lastHist,
+            interruptResumeIndex: currentIndex,
+          })
+          return lastHist
+        }
+
+        if (items.length === 0) return null
 
         // 无可用历史（如用户点选歌曲后直接按上一首）：按播放模式回退
         const prevIndex = resolveModePrevIndex(items, currentIndex, mode, options?.manual === true)
         if (prevIndex === -1) return null
-        set({ currentIndex: prevIndex })
+        set({ currentIndex: prevIndex, activeInterrupt: null, interruptResumeIndex: null })
         return items[prevIndex]
       },
-
       clearHistory: () => set({ history: [] }),
 
       /** 只读：查看下一首（不推进索引） */
       peekNext: (): QueueItem | null => {
-        const { items, currentIndex, mode } = get()
+        const { items, currentIndex, mode, interrupt, activeInterrupt, interruptResumeIndex } = get()
+        // 插队队列优先（与 playNext 对齐）
+        if (interrupt.length > 0) return interrupt[0]
         if (items.length === 0) return null
+        // 单曲循环：在播插队歌时预览该插队歌
+        if (mode === 'single' && activeInterrupt) return activeInterrupt
+        // 与 playNext 对齐：经上一首回到插队曲后，预览原队列恢复点而非按模式推进
+        if (activeInterrupt && interruptResumeIndex !== null) {
+          return items[Math.max(0, Math.min(interruptResumeIndex, items.length - 1))] ?? null
+        }
         let nextIndex: number
         switch (mode) {
           case 'single':
@@ -235,11 +354,13 @@ export const useQueueStore = create<QueueStore>()(
       /** 只读：查看上一首（不推进索引） */
       peekPrev: (): QueueItem | null => {
         const { items, currentIndex, mode, history } = get()
-        if (items.length === 0) return null
-        // 与 playPrev 保持一致：优先预览历史栈顶
+        // 与 playPrev 保持一致：优先预览历史栈顶（含不在 items 中的插队歌，空队列同样可用）
         const histIndex = indexFromHistory(items, history)
-        const prevIndex =
-          histIndex !== -1 ? histIndex : resolveModePrevIndex(items, currentIndex, mode)
+        if (histIndex !== -1) return items[histIndex] ?? null
+        const lastHist = history[history.length - 1]
+        if (lastHist?.source === INTERRUPT_SOURCE) return lastHist
+        if (items.length === 0) return null
+        const prevIndex = resolveModePrevIndex(items, currentIndex, mode)
         return prevIndex === -1 ? null : items[prevIndex] ?? null
       },
     }),
@@ -255,19 +376,21 @@ export const useQueueStore = create<QueueStore>()(
        * 同时 UI 查不到该模式、显示不出名称。
        */
       merge: (persisted, current) => {
-        const saved = persisted as { mode?: unknown; items?: unknown; currentIndex?: unknown } | undefined
+        const saved = persisted as {
+          mode?: unknown
+          items?: unknown
+          currentIndex?: unknown
+          interrupt?: unknown
+        } | undefined
         // 队列结构校验：数组且每项含合法 song（id/path 为字符串），失效项整体丢弃回落空队列
         let items = current.items
         if (Array.isArray(saved?.items)) {
-          const valid = (saved.items as unknown[]).filter(
-            (it): it is QueueItem =>
-              typeof it === 'object' && it !== null &&
-              typeof (it as QueueItem).song === 'object' && (it as QueueItem).song !== null &&
-              typeof (it as QueueItem).song.id === 'string' &&
-              typeof (it as QueueItem).song.path === 'string',
-          )
+          const valid = sanitizeQueueItems(saved.items)
           if (valid.length > 0) items = valid
         }
+        const interrupt = saved?.interrupt === undefined
+          ? current.interrupt
+          : sanitizeQueueItems(saved.interrupt).map((item) => ({ ...item, source: INTERRUPT_SOURCE }))
         // currentIndex 校验：越界/非法收敛到 [0, items.length-1]；
         // 随后走持久化快照截断（手改/旧版本的超长数据同样收敛到 1000 条上限）
         const rawIndex = typeof saved?.currentIndex === 'number' ? saved.currentIndex : 0
@@ -276,8 +399,9 @@ export const useQueueStore = create<QueueStore>()(
           mode: isPlayMode(saved?.mode) ? saved.mode : current.mode,
           items,
           currentIndex: validatedIndex,
+          interrupt,
         })
-        return { ...current, ...snapshot }
+        return { ...current, ...snapshot, activeInterrupt: null, interruptResumeIndex: null }
       },
     }
   )

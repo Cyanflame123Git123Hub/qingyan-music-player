@@ -134,6 +134,14 @@ function resetStore(): void {
     id3Fallback: 0,
     scanResult: null,
   })
+  useQueueStore.setState({
+    items: [],
+    currentIndex: 0,
+    history: [],
+    interrupt: [],
+    activeInterrupt: null,
+  })
+  useAudioStore.setState({ currentSong: null, isPlaying: false })
 }
 
 describe('useLibraryStore', () => {
@@ -201,6 +209,28 @@ describe('useLibraryStore', () => {
       useLibraryStore.getState().setSongs([makeSong('a'), makeSong('b')])
       useLibraryStore.getState().removeSong('a')
       expect(Array.from(useLibraryStore.getState().songs.keys())).toEqual(['b'])
+    })
+
+    it('removeSongsByIds 同步清理被删歌曲的插队引用并停止在播插队曲', async () => {
+      const a = makeSong('a')
+      const b = makeSong('b')
+      const c = makeSong('c')
+      useLibraryStore.getState().setSongs([a, b, c])
+      useQueueStore.setState({
+        items: [{ song: a }, { song: b }],
+        currentIndex: 0,
+        interrupt: [{ song: b }, { song: c }],
+        activeInterrupt: { song: c },
+      })
+      useAudioStore.setState({ currentSong: c, isPlaying: true })
+
+      await useLibraryStore.getState().removeSongsByIds(['b', 'c'])
+
+      expect(useQueueStore.getState().items.map((item) => item.song.id)).toEqual(['a'])
+      expect(useQueueStore.getState().interrupt).toEqual([])
+      expect(useQueueStore.getState().activeInterrupt).toBeNull()
+      expect(useAudioStore.getState().currentSong).toBeNull()
+      expect(useAudioStore.getState().isPlaying).toBe(false)
     })
 
     it('updateSong 局部更新字段', async () => {
@@ -550,6 +580,8 @@ describe('useLibraryStore', () => {
         items: [{ song: makeSong('a') }, { song: makeSong('b') }],
         currentIndex: 1,
         history: [{ song: makeSong('b') }],
+        interrupt: [{ song: makeSong('a') }],
+        activeInterrupt: { song: makeSong('b') },
       })
       useAudioStore.setState({ currentSong: makeSong('a'), isPlaying: true })
 
@@ -559,6 +591,8 @@ describe('useLibraryStore', () => {
       expect(useQueueStore.getState().items).toEqual([])
       expect(useQueueStore.getState().currentIndex).toBe(0)
       expect(useQueueStore.getState().history).toEqual([])
+      expect(useQueueStore.getState().interrupt).toEqual([])
+      expect(useQueueStore.getState().activeInterrupt).toBeNull()
       // 播放停止且当前曲目置空
       expect(useAudioStore.getState().currentSong).toBeNull()
       expect(useAudioStore.getState().isPlaying).toBe(false)
@@ -581,6 +615,30 @@ describe('useLibraryStore', () => {
   })
 
   describe('pruneStaleSongs', () => {
+    it('失效清理同步过滤 interrupt，并停止被移除的在播插队曲', async () => {
+      const a = makeSong('a')
+      const b = makeSong('b')
+      useLibraryStore.getState().setSongs([a, b])
+      useQueueStore.setState({
+        items: [{ song: a }, { song: b }],
+        currentIndex: 0,
+        interrupt: [{ song: a }, { song: b }],
+        activeInterrupt: { song: b },
+      })
+      useAudioStore.setState({ currentSong: b, isPlaying: true })
+      statFilesMock.mockResolvedValue(new Map<string, StatEntry>([
+        [a.path, statExists()],
+        [b.path, statMissing()],
+      ]))
+
+      await useLibraryStore.getState().pruneStaleSongs()
+
+      expect(useQueueStore.getState().interrupt.map((item) => item.song.id)).toEqual(['a'])
+      expect(useQueueStore.getState().activeInterrupt).toBeNull()
+      expect(useAudioStore.getState().currentSong).toBeNull()
+      expect(useAudioStore.getState().isPlaying).toBe(false)
+    })
+
     it('空库时返回 checked=0 / removed=0，不调用 statFiles', async () => {
       const result = await useLibraryStore.getState().pruneStaleSongs()
       expect(result).toEqual({ checked: 0, removed: 0 })

@@ -94,6 +94,8 @@ function buildLaunchEnv(userDataDir: string): Record<string, string> {
   // Electron 层 userData 重定向：主进程 ready 前 setPath('userData')，使 DevToolsActivePort、
   // GPU ShaderCache、mini-pos.json 等全部写入收敛到本目录（与 --user-data-dir 双通道隔离）
   env.QYMP_E2E_USER_DATA_DIR = userDataDir
+  // 无音频设备宿主：mpv 强制空音频输出，保证播放态稳定持续至曲目结束
+  env.QYMP_E2E_AO_NULL = '1'
   return env
 }
 
@@ -119,8 +121,13 @@ function createIsolatedUserDataDir(): string {
   return mkdtempSync(join(E2E_USER_DATA_DIR, `run-${process.pid}-${launchSeq}-`))
 }
 
-/** 启动真实 Electron 应用（入口取 package.json 的 main：dist/electron/index.cjs） */
-export async function launchElectronApp(): Promise<ElectronApplication> {
+/**
+ * 启动真实 Electron 应用（入口取 package.json 的 main：dist/electron/index.cjs）。
+ *
+ * extraArgs 用于模拟「文件关联冷启动」（把外部文件路径追加到命令行），
+ * 或模拟 second-instance（传入与已有实例相同的 --user-data-dir）。
+ */
+export async function launchElectronApp(extraArgs: readonly string[] = []): Promise<ElectronApplication> {
   const userDataDir = createIsolatedUserDataDir()
   const app = await electron.launch({
     // 双通道用户数据隔离：
@@ -135,6 +142,7 @@ export async function launchElectronApp(): Promise<ElectronApplication> {
       // （Windows 上表现为 0x80000003）。E2E 只断言窗口与 IPC，不需要 GPU。
       '--no-sandbox',
       '--disable-gpu',
+      ...extraArgs,
     ],
     cwd: PROJECT_ROOT,
     env: buildLaunchEnv(userDataDir),
@@ -151,6 +159,21 @@ export async function launchElectronApp(): Promise<ElectronApplication> {
     timer.unref?.()
   })
   return app
+}
+
+/**
+ * 以指定 userData 启动一个关联实例（模拟 second-instance / 文件关联热启动）。
+ * 与已有实例共享 userData 时，新实例会经单实例锁把命令行转交已有实例后自行退出。
+ */
+export async function launchLinkedInstance(
+  userDataDir: string,
+  extraArgs: readonly string[]
+): Promise<ElectronApplication> {
+  return electron.launch({
+    args: ['.', `--user-data-dir=${userDataDir}`, '--no-sandbox', '--disable-gpu', ...extraArgs],
+    cwd: PROJECT_ROOT,
+    env: buildLaunchEnv(userDataDir),
+  })
 }
 
 /** 按页面标识等待窗口出现（主窗口/迷你窗口/DevTools 共存时按 URL 精确匹配） */

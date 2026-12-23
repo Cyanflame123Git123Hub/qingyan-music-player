@@ -32,6 +32,8 @@ export interface QueueState {
   currentIndex: number
   mode: PlayMode
   history: QueueItem[]   // 已播放历史
+  /** 「下一首播放」插队队列（§9.8）：FIFO，playNext 优先于播放模式消费 */
+  interrupt: QueueItem[]
 }
 
 // ============================================================================

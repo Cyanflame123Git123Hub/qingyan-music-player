@@ -216,6 +216,13 @@ export type UpdateCheckResult =
       message: string
     }
 
+/** 主进程启动偏好（与 src/main/launch-prefs.ts 同口径） */
+export interface LaunchPrefs {
+  fileAssocMiniOnly: boolean
+  miniAlwaysOnTop: boolean
+  trayClickMini: boolean
+}
+
 export interface ElectronAPI {
   // 窗口控制
   minimizeWindow: () => void
@@ -430,6 +437,16 @@ export interface ElectronAPI {
   // 应用事件
   /** 由操作系统转交的音频文件（双击文件关联、命令行参数），统一以数组形式投递 */
   onOpenFiles: (callback: (paths: string[]) => void) => () => void
+  /** 由操作系统转交的 .lrc 歌词文件，走歌词页分流 */
+  onOpenLyricFiles: (callback: (paths: string[]) => void) => () => void
+
+  // 启动偏好（主进程为真相源，冷启动首帧可读）
+  getLaunchPrefs: () => Promise<LaunchPrefs>
+  setLaunchPrefs: (patch: Partial<LaunchPrefs>) => Promise<LaunchPrefs>
+  /** 渲染层监听就绪后通知主进程投递冷启动暂存的关联文件 */
+  notifyRendererReady: () => void
+  /** 启动上下文：是否由外部文件（文件关联/命令行）唤起，用于跳过欢迎页 */
+  getLaunchContext: () => Promise<{ externalFiles: boolean }>
 
   /** E1 · mpv 播放引擎（主进程托管，渲染侧仅经 IPC 控制与订阅） */
   mpv: MpvApi

@@ -39,9 +39,13 @@ interface UIStore {
   sidebarWidth: number
   playerCollapsed: boolean
   audioError: string | null
+  /** 普通操作成功提示（与 audioError 互斥，避免错误/成功 Toast 重叠） */
+  infoMessage: string | null
 
   // 音乐库详细筛选（T15）：视图级状态，跨视图切换保留、不持久化到磁盘
   libraryFilter: LibraryFilter
+  /** 双击 .lrc 但无同名音频时，歌词页的只读预览路径（纯运行时，不持久化） */
+  previewLyricPath: string | null
 
   // Actions
   setTab: (tab: ViewKey) => void
@@ -62,9 +66,12 @@ interface UIStore {
   dismissCanvasDiag: () => void
   pushAudioError: (message: string) => void
   clearAudioError: () => void
+  pushInfoMessage: (message: string) => void
+  clearInfoMessage: () => void
   /** 设置音乐库详细筛选（T15）：patch 合并，传 EMPTY_FILTER 语义可经 reset 重置 */
   setLibraryFilter: (patch: Partial<LibraryFilter>) => void
   resetLibraryFilter: () => void
+  setPreviewLyricPath: (path: string | null) => void
 }
 
 const SPECTRUM_MODES: SpectrumMode[] = ['particles', 'waterfall', 'planet', 'fire', 'butterfly', 'radar', 'clock', 'bars', 'wave', 'circle']
@@ -92,7 +99,9 @@ export const useUIStore = create<UIStore>()(
       spectrumBarCount: 64,
       sidebarWidth: 200,
       audioError: null,
+      infoMessage: null,
       libraryFilter: EMPTY_FILTER,
+      previewLyricPath: null,
 
       setTab: (tab) => set({ activeTab: tab }),
 
@@ -130,14 +139,20 @@ export const useUIStore = create<UIStore>()(
 
       dismissCanvasDiag: () => set({ canvasDiagDismissed: true }),
 
-      pushAudioError: (message) => set({ audioError: message }),
+      pushAudioError: (message) => set({ audioError: message, infoMessage: null }),
 
       clearAudioError: () => set({ audioError: null }),
+
+      pushInfoMessage: (message) => set({ infoMessage: message, audioError: null }),
+
+      clearInfoMessage: () => set({ infoMessage: null }),
 
       setLibraryFilter: (patch) =>
         set((s) => ({ libraryFilter: { ...s.libraryFilter, ...patch } })),
 
       resetLibraryFilter: () => set({ libraryFilter: EMPTY_FILTER }),
+
+      setPreviewLyricPath: (previewLyricPath) => set({ previewLyricPath }),
     }),
     {
       name: 'qingyan-ui',

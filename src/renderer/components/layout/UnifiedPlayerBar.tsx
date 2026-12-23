@@ -57,6 +57,8 @@ export function UnifiedPlayerBar() {
   const sidebarW = sidebarCollapsed ? 104 : 200
   const audioError = useUIStore((s) => s.audioError)
   const clearAudioError = useUIStore((s) => s.clearAudioError)
+  const infoMessage = useUIStore((s) => s.infoMessage)
+  const clearInfoMessage = useUIStore((s) => s.clearInfoMessage)
 
   const [eqOpen, setEqOpen] = useState(false)
   /** EQ 面板锚点：按 EQ 按钮实际位置计算（原先按视口右边 16px 定位，宽屏下远离按钮） */
@@ -158,6 +160,13 @@ export function UnifiedPlayerBar() {
     const id = setTimeout(() => clearAudioError(), 3000)
     return () => clearTimeout(id)
   }, [audioError, clearAudioError])
+
+  // 普通操作成功 Toast —— 3s 后自动清除
+  useEffect(() => {
+    if (!infoMessage) return
+    const id = setTimeout(() => clearInfoMessage(), 3000)
+    return () => clearTimeout(id)
+  }, [infoMessage, clearInfoMessage])
 
   return (
     // 外层定位区：全宽透明，仅用于在「侧边栏右侧的剩余空间」内水平居中播放栏卡片。
@@ -339,6 +348,35 @@ export function UnifiedPlayerBar() {
           title={audioError}
         >
           {audioError}
+        </div>
+      )}
+
+      {/* ── 操作成功 Toast（infoMessage 非空时渲染，与 audioError 互斥） ── */}
+      {infoMessage && (
+        <div
+          role="status"
+          style={{
+            position: 'absolute',
+            bottom: 'calc(100% + 8px)',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'var(--glass-strong)',
+            backdropFilter: 'blur(12px)',
+            border: '1px solid var(--border-accent)',
+            borderRadius: 8,
+            padding: '6px 14px',
+            fontSize: 'var(--fs-sm)',
+            color: 'var(--accent)',
+            zIndex: 103,
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap',
+            maxWidth: 'min(80vw, 480px)',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+          title={infoMessage}
+        >
+          {infoMessage}
         </div>
       )}
     </footer>

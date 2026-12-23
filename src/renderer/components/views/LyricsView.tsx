@@ -10,8 +10,10 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
+import { useUIStore } from '@/stores/uiStore'
+import { useLibraryStore } from '@/stores/libraryStore'
 import { LyricSyncEngine } from '@/services/LyricSyncEngine'
-import { loadLyricText, onLyricUpdated } from '@/services/LyricCache'
+import { loadLyricText, invalidateLyricText, onLyricUpdated } from '@/services/LyricCache'
 import { lyricCandidatesFor } from '@/utils/inferLyricPath'
 import { analyzeQuoteLines } from '@/utils/lyricQuoteAnalysis'
 import { formatDuration } from '@/utils/helpers'
@@ -156,6 +158,11 @@ export function LyricsView() {
   const currentSong = useAudioStore((s) => s.currentSong)
   const isPlaying = useAudioStore((s) => s.isPlaying)
   const duration = useAudioStore((s) => s.duration)
+  const previewLyricPath = useUIStore((s) => s.previewLyricPath)
+  const setPreviewLyricPath = useUIStore((s) => s.setPreviewLyricPath)
+  const updateSong = useLibraryStore((s) => s.updateSong)
+  /** 双击 .lrc 且无同名音频时的只读预览态 */
+  const isPreview = !!previewLyricPath
 
   const [lines, setLines] = useState<LyricLine[]>([])
   const [currentIndex, setCurrentIndex] = useState(-1)
@@ -164,8 +171,8 @@ export function LyricsView() {
   const [tabOverride, setTabOverride] = useState<'lyrics' | 'library' | 'cards' | null>(null)
   /** T25：歌词金句分享卡片模态开关 */
   const [cardOpen, setCardOpen] = useState(false)
-  // 手动切换优先；未手动切时跟随播放状态自动（原行为：无歌曲显歌词库、有歌曲显歌词）
-  const activeTab: 'lyrics' | 'library' | 'cards' = tabOverride ?? (currentSong ? 'lyrics' : 'library')
+  // 手动切换优先；未手动切时跟随播放状态自动（预览态也强制落到歌词页）
+  const activeTab: 'lyrics' | 'library' | 'cards' = tabOverride ?? (currentSong || isPreview ? 'lyrics' : 'library')
   /** 列表内点播放后切回歌词 tab（完善列表管理 → 播放闭环，立即看到正在播放歌词） */
   const handleLibraryPlay = useCallback(() => {
     setTabOverride('lyrics')
@@ -198,11 +205,12 @@ export function LyricsView() {
   }, [])
 
   const handleLineSeek = useCallback((time: number) => {
+    if (isPreview) return // 预览态只读，不跳转播放进度
     const store = useAudioStore.getState()
     store.seek(time)
     // 使用 store 实时值判断：暂停后 rAF 循环尚未销毁时闭包 isPlaying 仍为 true
     if (!store.isPlaying) void store.play()
-  }, [])
+  }, [isPreview])
 
   // 滚动到指定歌词行（需先于同步循环 effect 声明，供其引用）
   const scrollIntoView = useCallback((index: number) => {
@@ -246,16 +254,30 @@ export function LyricsView() {
   // 初始化引擎并加载歌词
   useEffect(() => {
     let cancelled = false
+    const engine = new LyricSyncEngine()
+    engineRef.current = engine
     const loadLyrics = async () => {
+      // 预览态：直接读 .lrc 文件路径，不依赖 currentSong
+      if (previewLyricPath) {
+        const text = await loadLyricText(previewLyricPath)
+        if (cancelled) return
+        setCurrentIndex(-1)
+        if (text) {
+          engine.loadFromLRC(text)
+          setLines(engine.getLines())
+          setError(null)
+        } else {
+          setLines([])
+          setError('歌词加载失败')
+        }
+        return
+      }
       // 无歌曲时清空歌词状态（在异步函数内 setState，避免 effect 内同步级联渲染）
       if (!currentSong) {
         setLines([])
         setError(null)
         return
       }
-
-      const engine = new LyricSyncEngine()
-      engineRef.current = engine
 
       // T24：多格式候选探测（手动关联 → 已存在的同名/变体 .lrc/.txt）
       const { text, reason } = await loadLyricTextSmart()
@@ -275,7 +297,7 @@ export function LyricsView() {
 
     // 外部（全库列表）编辑/保存了当前歌的歌词后，重新拉取并刷新（T24：多格式候选）
     const offUpdated = onLyricUpdated(() => {
-      if (cancelled) return
+      if (cancelled || isPreview) return
       void loadLyricTextSmart().then(({ text }) => {
         if (cancelled || !text) return
         engineRef.current?.loadFromLRC(text)
@@ -290,15 +312,16 @@ export function LyricsView() {
       engineRef.current?.clear()
       engineRef.current = null
     }
+  // isPreview 入依赖：确保 onLyricUpdated 回调不捕获旧预览态（否则退出预览后外部刷新仍被屏蔽）
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSong?.path, currentSong?.lyricPath])
+  }, [currentSong?.path, currentSong?.lyricPath, previewLyricPath, isPreview])
 
   // 歌词同步主循环
   // 播放时间从 store 读取而非作为依赖：原先 currentTime 在依赖里，每次 timeupdate
   // 都会销毁并重建 rAF 循环；同时索引写入 ref，使高亮与滚动在同一帧完成
   // （原先 scrollIntoView 用的是闭包中上一帧的 currentIndex，滚动滞后一帧）
   useEffect(() => {
-    if (!engineRef.current || !isPlaying) return
+    if (!engineRef.current || !isPlaying || isPreview) return
 
     // 循环重建时重置索引，保证首帧必定重新定位并滚动（换歌、暂停后恢复播放）
     currentIndexRef.current = -1
@@ -342,7 +365,7 @@ export function LyricsView() {
 
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [isPlaying, lines, scrollIntoView])
+  }, [isPlaying, lines, scrollIntoView, isPreview])
 
   // 内容区高度契约：底部避让由 Shell 的 main padding-bottom 统一承担（固定播放栏 106/56px），
   // 歌词页根节点不再自加 paddingBottom: var(--player-bar-height)——旧实现双重预留把歌词区
@@ -362,10 +385,10 @@ export function LyricsView() {
           <button
             role="tab"
             aria-selected={activeTab === 'lyrics'}
-            disabled={!currentSong}
+            disabled={!currentSong && !isPreview}
             onClick={() => setTabOverride('lyrics')}
-            title={!currentSong ? '先播放一首歌曲再看歌词' : '正在播放的歌词'}
-            style={segTabBtn(activeTab === 'lyrics', !currentSong)}
+            title={!currentSong && !isPreview ? '先播放一首歌曲再看歌词' : '正在播放的歌词'}
+            style={segTabBtn(activeTab === 'lyrics', !currentSong && !isPreview)}
           >
             <Icon name="Music" size="xs" /> 歌词
           </button>
@@ -401,6 +424,64 @@ export function LyricsView() {
         </div>
       ) : (
         <>
+          {/* 歌词文件预览头（双击 .lrc 且无同名音频时显示） */}
+          {isPreview && (
+            <div
+              className="lyrics-header"
+              style={{
+                padding: '14px 20px',
+                borderBottom: '1px solid var(--border)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                flexShrink: 0,
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 'var(--fs-lg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  歌词预览 · {previewLyricPath.split(/[\\/]/).pop() ?? previewLyricPath}
+                </div>
+                <div style={{ fontSize: 'var(--fs-md)', color: 'var(--text-secondary)', marginTop: 4 }}>
+                  未找到同名音频，仅展示歌词内容
+                </div>
+              </div>
+              {currentSong && (
+                <button
+                  onClick={() => {
+                    void (async () => {
+                      await updateSong(currentSong.id, { lyricPath: previewLyricPath })
+                      invalidateLyricText(previewLyricPath)
+                      useAudioStore.getState().setSong({ ...currentSong, lyricPath: previewLyricPath })
+                      setPreviewLyricPath(null)
+                      useUIStore.getState().pushInfoMessage(`已为《${currentSong.title}》关联歌词`)
+                    })().catch((error) => {
+                      const reason = error instanceof Error ? error.message : '未知错误'
+                      useUIStore.getState().pushAudioError(`关联歌词失败：${reason}`)
+                    })
+                  }}
+                  style={{
+                    flexShrink: 0, padding: '5px 12px', borderRadius: 8, cursor: 'pointer',
+                    border: '1px solid var(--border-accent, var(--border-subtle))',
+                    background: 'var(--accent-light, transparent)', color: 'var(--accent)',
+                    fontSize: 'var(--fs-xs)', fontWeight: 500,
+                  }}
+                >
+                  关联到当前歌曲
+                </button>
+              )}
+              <button
+                onClick={() => setPreviewLyricPath(null)}
+                style={{
+                  flexShrink: 0, padding: '5px 12px', borderRadius: 8, cursor: 'pointer',
+                  border: '1px solid var(--border-subtle)', background: 'transparent',
+                  color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)',
+                }}
+              >
+                关闭预览
+              </button>
+            </div>
+          )}
+
           {/* 歌曲信息头（有当前歌曲时显示） */}
           {currentSong && (
             <div
@@ -466,7 +547,9 @@ export function LyricsView() {
                 <div style={{ fontSize: 'var(--fs-3xl)', marginBottom: 12 }}>📄</div>
                 <p>{error}</p>
                 <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8 }}>
-                  请将 .lrc 歌词文件与音频文件放在同一目录，文件名保持一致
+                  {isPreview
+                    ? '请确认该 .lrc 文件编码为 UTF-8 且未损坏'
+                    : '请将 .lrc 歌词文件与音频文件放在同一目录，文件名保持一致'}
                 </p>
               </div>
             ) : lines.length === 0 ? (
@@ -496,7 +579,7 @@ export function LyricsView() {
           </div>
 
           {/* 底部进度控制：独立组件订阅 currentTime，避免歌词列表每帧重渲染 */}
-          {lines.length > 0 && <LyricProgress />}
+          {lines.length > 0 && !isPreview && <LyricProgress />}
         </>
       )}
 

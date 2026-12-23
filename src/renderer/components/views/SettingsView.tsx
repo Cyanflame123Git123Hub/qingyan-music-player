@@ -23,6 +23,7 @@ import { buildBackup, importBackup, runAutoBackup } from '@/services/DataBackup'
 import { clearLyricCache } from '@/services/LyricCache'
 import { clampNumber } from '@/utils/helpers'
 import type { CleanupRuleId, CleanupTrigger } from '@/types'
+import type { LaunchPrefs } from '@/types/api'
 
 /** P6：浏览器模式（无 Electron 桥）下桌面专属功能守卫，点击给出就地提示而非报错 */
 function desktopOnly(setter: (msg: string) => void): boolean {
@@ -56,6 +57,22 @@ export function SettingsView() {
   const autoBackupEnabled = useSettingsStore((s) => s.autoBackupEnabled)
   const autoBackupIntervalDays = useSettingsStore((s) => s.autoBackupIntervalDays)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
+
+  // ===== 启动偏好（主进程为真相源：冷启动首帧可读，故不写入渲染层 settingsStore）=====
+  const [launchPrefs, setLaunchPrefsState] = React.useState<LaunchPrefs>({
+    fileAssocMiniOnly: true,
+    miniAlwaysOnTop: true,
+    trayClickMini: true,
+  })
+  React.useEffect(() => {
+    void window.electronAPI?.getLaunchPrefs?.().then(setLaunchPrefsState).catch(() => {})
+  }, [])
+  const changeLaunchPref = (key: keyof LaunchPrefs, checked: boolean) => {
+    setLaunchPrefsState((prev) => ({ ...prev, [key]: checked }))
+    void window.electronAPI?.setLaunchPrefs?.({ [key]: checked })
+      .then(setLaunchPrefsState)
+      .catch(() => {})
+  }
 
   // ===== 数据治理（实时同步 / 清理规则 / 保留期 / 审计回滚）=====
   const govConfig = useGovernanceStore((s) => s.config)
@@ -315,6 +332,33 @@ export function SettingsView() {
               style={checkboxStyle}
             />
             <span style={{ flex: 1 }}>启动时显示欢迎页（关闭后启动直接进入应用）</span>
+          </label>
+          <label style={labelStyle}>
+            <input
+              type="checkbox"
+              checked={launchPrefs.fileAssocMiniOnly}
+              onChange={(e) => changeLaunchPref('fileAssocMiniOnly', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ flex: 1 }}>文件关联时仅显示迷你播放器（不弹出主窗口）</span>
+          </label>
+          <label style={labelStyle}>
+            <input
+              type="checkbox"
+              checked={launchPrefs.miniAlwaysOnTop}
+              onChange={(e) => changeLaunchPref('miniAlwaysOnTop', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ flex: 1 }}>迷你播放器始终置顶</span>
+          </label>
+          <label style={labelStyle}>
+            <input
+              type="checkbox"
+              checked={launchPrefs.trayClickMini}
+              onChange={(e) => changeLaunchPref('trayClickMini', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ flex: 1 }}>托盘图标单击切换迷你播放器（Alt+M 全局唤起）</span>
           </label>
         </>
       ),

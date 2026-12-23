@@ -201,7 +201,9 @@ export function AboutView() {
               {updateResult.status === 'update-available'
                 ? `发现新版本 v${updateResult.latestVersion}（当前 v${updateResult.currentVersion}）`
                 : updateResult.status === 'up-to-date'
-                  ? `已是最新版本（v${updateResult.latestVersion}）`
+                  ? updateResult.currentVersion === updateResult.latestVersion
+                    ? `已是最新版本（v${updateResult.currentVersion}）`
+                    : `当前版本 v${updateResult.currentVersion} 高于最新发布版 v${updateResult.latestVersion}`
                   : updateResult.message}
             </span>
           )}

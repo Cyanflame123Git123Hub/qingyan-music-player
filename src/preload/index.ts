@@ -3,7 +3,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ElectronAPI, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload, UpdateCheckResult } from '../renderer/types/api'
+import type { ElectronAPI, LaunchPrefs, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload, UpdateCheckResult } from '../renderer/types/api'
 import type { Song, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
 import type { RealtimeWatcherConfig } from '../renderer/types/governance'
 import type { DataBackup } from '../renderer/types/backup'
@@ -224,6 +224,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('app:open-files', handler)
     return () => ipcRenderer.removeListener('app:open-files', handler)
   },
+  /** 由操作系统转交的 .lrc 歌词文件（双击文件关联），走歌词页分流 */
+  onOpenLyricFiles: (callback: (paths: string[]) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, paths: string[]) => callback(paths)
+    ipcRenderer.on('app:open-lyric', handler)
+    return () => ipcRenderer.removeListener('app:open-lyric', handler)
+  },
+
+  // ===== 启动偏好（主进程为真相源） =====
+  getLaunchPrefs: () => ipcRenderer.invoke('launch-prefs:get'),
+  setLaunchPrefs: (patch: Partial<LaunchPrefs>) => ipcRenderer.invoke('launch-prefs:set', patch),
+
+  /** 渲染层监听注册完成，主进程据此投递冷启动暂存的关联文件 */
+  notifyRendererReady: () => ipcRenderer.send('app:renderer-ready'),
+  /** 启动上下文：是否由外部文件（文件关联/命令行）唤起，用于跳过欢迎页 */
+  getLaunchContext: () => ipcRenderer.invoke('app:launch-context'),
 
   // ===== 全局快捷键事件 =====
   // 同托盘事件：主进程（index.ts registerShortcuts）只发通道名不带 payload，

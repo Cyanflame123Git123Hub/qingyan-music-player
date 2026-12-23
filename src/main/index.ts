@@ -19,11 +19,12 @@ import { authorizeDirForSession, loadAuthorizedRoots } from './path-auth'
 import { registerMediaProtocolHandler, registerMediaScheme } from './media-protocol'
 import { isDev, log, warn, err, safeSend } from './runtime'
 import { state } from './state'
-import { createMainWindow } from './windows'
+import { createMainWindow, ensureMiniWindowVisible, toggleMiniWindow } from './windows'
 import { createTray } from './tray'
 import { applyBrandingAtStartup } from './branding'
 import { registerIPCHandlers } from './ipc'
-import { audioFilesFromCommandLine, createOpenFileQueue } from './open-files'
+import { getLaunchPrefs, loadLaunchPrefs } from './launch-prefs'
+import { classifyCommandLineFiles, createOpenFileQueue, markExternalLaunch } from './open-files'
 import { stopFsWatcher } from './fs-watcher'
 import { stopInspection } from './inspection'
 import { shutdownMpvManager } from './mpv/MpvManager'
@@ -65,6 +66,63 @@ function installGlobalProcessGuards(): void {
 
 installGlobalProcessGuards()
 
+// ============================================================================
+// 崩溃诊断
+//
+// 渲染进程 / GPU / 工具子进程异常退出时，默认只有 stderr 一条无上下文的
+// crashpad 告警，无法区分「哪个窗口、什么原因、退出码多少」。统一挂
+// render-process-gone / child-process-gone / preload-error 取证日志，
+// 并在渲染进程消失时带上 URL 与 PID，便于定位 E2E 偶发崩溃与线上异常。
+// 必须早于任何窗口创建（模块加载期）注册。
+// ============================================================================
+function installCrashDiagnostics(): void {
+  const write = (msg: string): void => {
+    // err 在 app ready 前调用 app.getPath 会失败，包一层兜底到 console.error
+    try {
+      err(msg)
+    } catch {
+      console.error(msg)
+    }
+  }
+
+  app.on('render-process-gone', (_event, contents, details) => {
+    let url = ''
+    let pid = -1
+    let dumps: string
+    try {
+      url = contents.getURL()
+      pid = contents.getOSProcessId()
+    } catch {
+      // webContents 可能已销毁，取证字段降级为空
+    }
+    try {
+      dumps = app.getPath('crashDumps')
+    } catch {
+      dumps = ''
+    }
+    write(
+      `[Main] CRASH render-process-gone pid=${pid} reason=${details.reason} exitCode=${details.exitCode} url=${url} crashDumps=${dumps}`
+    )
+  })
+
+  app.on('child-process-gone', (_event, details) => {
+    write(
+      `[Main] CRASH child-process-gone type=${details.type} reason=${details.reason} exitCode=${details.exitCode} name=${details.name ?? ''} service=${details.serviceName ?? ''}`
+    )
+  })
+
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+      write(`[Main] did-fail-load code=${code} desc=${desc} mainFrame=${isMainFrame} url=${url}`)
+    })
+    contents.on('preload-error', (_e, preloadPath, error) => {
+      write(`[Main] preload-error path=${preloadPath} error=${error?.stack || String(error)}`)
+    })
+  })
+}
+
+installCrashDiagnostics()
+
 // 必须在 app ready 之前声明自定义媒体协议（见 media-protocol.ts）
 registerMediaScheme()
 
@@ -105,18 +163,44 @@ function setupAutoUpdater(): void {
 const openFileQueue = createOpenFileQueue((files) => {
   safeSend(state.mainWindow?.webContents, 'app:open-files', files)
 })
+const openLyricQueue = createOpenFileQueue((files) => {
+  safeSend(state.mainWindow?.webContents, 'app:open-lyric', files)
+})
+
+/** macOS open-file 可能在 app ready 前触发，此时禁止创建 BrowserWindow，先暂存路径 */
+const preReadyFiles: string[] = []
 
 /**
- * 处理「打开音频文件」请求（双击文件关联、命令行参数、macOS open-file）。
+ * 处理「由操作系统转交文件」请求（双击文件关联、命令行参数、macOS open-file）。
  *
- * 这些路径只做会话级授权：用户的意图是「打开这个文件」，而不是把其所在目录
- * 永久加入白名单（见 path-auth.ts 中 authorizeDirForSession 的说明）。
+ * 音频与 .lrc 走不同通道：.lrc 不可播放，交给渲染层打开歌词页（预览或绑定同名音频）。
+ * 会话级授权仅覆盖文件所在目录，不持久化到白名单（见 path-auth.ts）。
  */
-function handleOpenFiles(files: string[]): void {
-  if (files.length === 0) return
-  for (const f of files) authorizeDirForSession(dirname(f))
-  state.mainWindow?.show()
-  openFileQueue.push(files)
+function handleExternalFiles(argv: readonly string[]): void {
+  // ready 前不创建任何窗口、不投递队列：等 whenReady 合并 process.argv 后统一处理
+  if (!app.isReady()) {
+    preReadyFiles.push(...argv)
+    return
+  }
+  const { audio, lyric } = classifyCommandLineFiles(argv)
+  if (audio.length === 0 && lyric.length === 0) return
+  // 外部文件唤起：渲染层跳过欢迎页，避免 App 未挂载导致事件投递无人接收
+  markExternalLaunch()
+  for (const f of audio.concat(lyric)) authorizeDirForSession(dirname(f))
+
+  const miniOnly = audio.length > 0 && lyric.length === 0 && getLaunchPrefs().fileAssocMiniOnly
+  if (miniOnly) {
+    // 文件关联 → 迷你模式：主窗口保持隐藏（渲染层仍加载并持有 mpv 控制链路）。
+    // 热启动时主窗口可能可见，须主动 hide；不可 destroy，否则 window-all-closed 会退出应用
+    state.mainWindow?.hide()
+    ensureMiniWindowVisible()
+  } else {
+    // 含 .lrc 或关闭了迷你模式：显示主窗口
+    state.mainWindow?.show()
+    if (audio.length > 0) ensureMiniWindowVisible()
+  }
+  openFileQueue.push(audio)
+  openLyricQueue.push(lyric)
 }
 
 // ============================================================================
@@ -129,8 +213,8 @@ if (!isFirstInstance) {
   app.quit()
 } else {
   app.on('second-instance', (_event, commandLine) => {
-    // 已有实例在运行时，外部再次打开音频文件
-    handleOpenFiles(audioFilesFromCommandLine(commandLine))
+    // 已有实例在运行时，外部再次打开音频/歌词文件
+    handleExternalFiles(commandLine)
   })
 }
 
@@ -147,6 +231,8 @@ app.whenReady().then(async () => {
   log('[Main] resourcesPath:', process.resourcesPath)
   log('[Main] appPath:', app.getAppPath())
 
+  // 冷启动首帧即载入启动偏好（文件关联是否隐藏主窗口 / 迷你窗置顶）
+  loadLaunchPrefs()
   // 先恢复已授权的音乐库目录，再注册 IPC 与媒体协议，避免首帧读取被误拒
   await loadAuthorizedRoots()
   registerMediaProtocolHandler()
@@ -159,16 +245,24 @@ app.whenReady().then(async () => {
     callback(false)
   })
 
-  const win = createMainWindow()
-  // 冷启动时 argv 里的文件在本函数执行时已被解析出来，而渲染进程此时尚未加载完成，
-  // 必须等 did-finish-load 后再投递，否则 send 会被丢弃、文件关联静默失效
-  win.webContents.once('did-finish-load', () => openFileQueue.markReady())
+  // 合并 ready 前 macOS open-file 暂存路径与 argv，统一判定冷启动是否隐藏主窗口
+  const coldArgs = [...preReadyFiles, ...process.argv]
+  preReadyFiles.length = 0
+  const coldLaunch = classifyCommandLineFiles(coldArgs)
+  const coldMiniOnly = coldLaunch.audio.length > 0
+    && coldLaunch.lyric.length === 0
+    && getLaunchPrefs().fileAssocMiniOnly
+  createMainWindow({ show: !coldMiniOnly })
   // 冷启动文件关联：Windows/Linux 通过 argv 传入（macOS 走 open-file 事件）
-  handleOpenFiles(audioFilesFromCommandLine(process.argv))
+  // 双队列等渲染层监听注册完成（app:renderer-ready）后再投递，避免 send 被丢弃
+  handleExternalFiles(coldArgs)
   // 应用持久化品牌（自定义名称/图标）：应用到托盘与窗口图标
   applyBrandingAtStartup()
   createTray()
-  registerIPCHandlers()
+  registerIPCHandlers(() => {
+    openFileQueue.markReady()
+    openLyricQueue.markReady()
+  })
   setupAutoUpdater()
 
   // ===== 全局快捷键 =====
@@ -226,6 +320,11 @@ app.whenReady().then(async () => {
         safeSend(state.mainWindow?.webContents, event)
       }, `nav-${key}`)
     }
+
+    // 全局唤起/隐藏迷你播放器（主进程直接切换，不依赖主窗口渲染层）
+    registerWithFallback(process.platform === 'darwin' ? 'Cmd+Option+M' : 'Alt+M', null, () => {
+      toggleMiniWindow()
+    }, 'mini-toggle')
   }
 
   registerShortcuts()
@@ -271,5 +370,5 @@ app.on('will-quit', () => {
 // 处理文件关联打开（macOS 双击文件；该事件可能在 app ready 之前触发）
 app.on('open-file', (event, filePath: string) => {
   event.preventDefault()
-  handleOpenFiles(audioFilesFromCommandLine([filePath]))
+  handleExternalFiles([filePath])
 })

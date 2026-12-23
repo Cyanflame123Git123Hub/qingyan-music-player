@@ -168,6 +168,11 @@ test.describe('迷你窗口', () => {
     await expect(miniPage.locator('.mini-player')).toContainText(SONG_TITLES[0])
     await expect(miniPage.locator('.mini-player button[aria-label="暂停"]')).toBeVisible()
 
+    // 冻结真实播放：3 秒测试曲播完会自动续播下一首并持续广播，
+    // 否则会覆盖下面模拟的 song=null 清空广播
+    await mainPage.evaluate(() => window.electronAPI.mpv.pause())
+    await expect(controlButton(mainPage, '播放')).toBeVisible()
+
     // 模拟主窗口清空当前歌曲（删库/清空队列）：广播 song=null
     await mainPage.evaluate(() => {
       window.electronAPI.sendToMiniWindow('audio-state:update', {

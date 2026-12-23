@@ -271,13 +271,18 @@ export const useAudioStore = create<AudioStore>()(
 
       playNext: (options) => {
         const queueStore = useQueueStore.getState()
+        // 重试上限需覆盖等待/在播插队曲；原队列为空时至少允许尝试刚取出的 interrupt[0]
+        const maxAttempts = Math.max(
+          1,
+          queueStore.items.length + queueStore.interrupt.length + (queueStore.activeInterrupt ? 1 : 0),
+        )
         const next = queueStore.playNext(options)
         if (!next) return
 
         const svc = getAudioService()
         // 记录已尝试的歌曲数量，防止递归栈溢出
         const attempts = get()._playNextAttempts || 0
-        if (attempts >= queueStore.items.length) {
+        if (attempts >= maxAttempts) {
           err('[AudioStore] playNext exhausted all tracks, stopping')
           // 本轮续播链到此结束，计数归零，否则残留计数会让下一次自动续播一进判定就 exhausted
           set({ _playNextAttempts: 0, isPlaying: false, queueExhausted: true })
@@ -461,6 +466,28 @@ export const useAudioStore = create<AudioStore>()(
           ? (cs as typeof current.currentSong)
           : null
         return { ...current, volume, isMuted, eqEnabled, eqPreset, eqBands, crossfadeDuration, currentSong }
+      },
+      onRehydrateStorage: () => (state) => {
+        // currentSong 与队列分别恢复；将插队/单曲选中态校准到同一首，避免重启后重复入队
+        const queue = useQueueStore.getState()
+        const currentSong = state?.currentSong
+        if (!currentSong) {
+          if (queue.activeInterrupt || queue.interruptResumeIndex !== null) {
+            useQueueStore.setState({ activeInterrupt: null, interruptResumeIndex: null })
+          }
+          return
+        }
+        const queueCurrent = queue.activeInterrupt ?? queue.items[queue.currentIndex]
+        if (queueCurrent?.song.id === currentSong.id) return
+        const itemIndex = queue.items.findIndex((item) => item.song.id === currentSong.id)
+        if (itemIndex >= 0) {
+          useQueueStore.setState({ currentIndex: itemIndex, activeInterrupt: null, interruptResumeIndex: null })
+        } else {
+          useQueueStore.setState({
+            activeInterrupt: { song: currentSong, source: 'interrupt' },
+            interruptResumeIndex: null,
+          })
+        }
       },
     }
   )

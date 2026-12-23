@@ -17,6 +17,7 @@ import { useUIStore } from '@/stores/uiStore'
 import { formatDuration } from '@/utils/helpers'
 import { matchSongQuery } from '@/utils/libraryFilter'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
+import { requestNextPlay } from '@/utils/requestNextPlay'
 import { PlayerStatsPanel, readPlayerOverviewStats } from './PlayerStatsPanel'
 import { Icon } from '@/components/Icon'
 
@@ -248,12 +249,13 @@ export function PlayerView() {
                 <th style={thStyle}>艺术家</th>
                 <th style={thStyle}>专辑</th>
                 <th style={{ ...thStyle, width: 60, textAlign: 'right' }}>时长</th>
+                <th style={{ ...thStyle, width: 40 }}></th>
               </tr>
             </thead>
             <tbody>
               {topPad > 0 && (
                 <tr style={{ height: topPad }}>
-                  <td colSpan={5} style={spacerCellStyle} />
+                  <td colSpan={6} style={spacerCellStyle} />
                 </tr>
               )}
               {filteredSongs.slice(start, end).map((song, i) => {
@@ -262,6 +264,7 @@ export function PlayerView() {
                 return (
                   <tr
                     key={song.id}
+                    className="player-song-row"
                     onClick={() => handlePlay(song)}
                     style={{
                       ...trStyle,
@@ -302,12 +305,27 @@ export function PlayerView() {
                     <td className="col-muted" style={{ ...tdStyle, textAlign: 'right' }}>
                       {song.duration > 0 ? formatDuration(song.duration) : '-:--'}
                     </td>
+                    <td style={{ ...tdStyle, width: 40, textAlign: 'center' }}>
+                      <button
+                        className="player-song-row-action"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          requestNextPlay(song)
+                        }}
+                        title="下一首播放"
+                        aria-label={`下一首播放 ${song.title}`}
+                        style={{
+                          background: 'transparent', border: 'none', color: 'var(--text-secondary)',
+                          cursor: 'pointer', padding: '3px', borderRadius: 4, lineHeight: 1,
+                        }}
+                      ><Icon name="ListPlus" size="xs" /></button>
+                    </td>
                   </tr>
                 )
               })}
               {bottomPad > 0 && (
                 <tr style={{ height: bottomPad }}>
-                  <td colSpan={5} style={spacerCellStyle} />
+                  <td colSpan={6} style={spacerCellStyle} />
                 </tr>
               )}
             </tbody>

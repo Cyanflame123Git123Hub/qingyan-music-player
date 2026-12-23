@@ -12,6 +12,7 @@ import { filterSongs, deriveFilterOptions, activeFilterCount, matchSongQuery } f
 import type { LibraryFilter } from '@/utils/libraryFilter'
 import { formatDuration } from '@/utils/helpers'
 import { ROW_HEIGHT, OVERSCAN, computeVirtualWindow } from '@/utils/virtualScroll'
+import { requestNextPlay } from '@/utils/requestNextPlay'
 // 保留导出：兼容既有测试与外部引用
 export { ROW_HEIGHT, OVERSCAN, computeVirtualWindow }
 import type { Song } from '@/types'
@@ -599,7 +600,7 @@ export function LibraryView() {
                 <th style={{ ...thStyle, width: 52 }}>年份</th>
                 <th style={{ ...thStyle, width: 80 }}>流派</th>
                 <th style={{ ...thStyle, width: 60, textAlign: 'right' }}>时长</th>
-                <th style={{ ...thStyle, width: 100, textAlign: 'center' }}>操作</th>
+                <th style={{ ...thStyle, width: 128, textAlign: 'center' }}>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -687,7 +688,18 @@ export function LibraryView() {
                   <td className="col-muted" style={{ ...tdStyle, textAlign: 'right', width: 56 }}>
                     {formatDuration(song.duration)}
                   </td>
-                  <td style={{ ...tdStyle, textAlign: 'center', width: 100 }}>
+                  <td style={{ ...tdStyle, textAlign: 'center', width: 128 }}>
+                    <button
+                      onClick={() => requestNextPlay(song)}
+                      title="下一首播放"
+                      aria-label={`下一首播放 ${song.title}`}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                        verticalAlign: 'middle', marginRight: 4, padding: '4px',
+                        background: 'none', border: 'none', borderRadius: 4,
+                        color: 'var(--text-muted)', cursor: 'pointer',
+                      }}
+                    ><Icon name="ListPlus" size="xs" /></button>
                     <button
                       onClick={() => setDetailSong(song)}
                       title="查看歌曲详情"

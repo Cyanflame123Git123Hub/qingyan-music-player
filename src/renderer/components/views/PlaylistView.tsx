@@ -24,6 +24,7 @@ import { Icon } from '@/components/Icon'
 import { PlaylistSidebar } from './playlist/PlaylistSidebar'
 import { SongRow } from './playlist/SongRow'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
+import { requestNextPlay } from '@/utils/requestNextPlay'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 主组件
@@ -284,7 +285,7 @@ export function PlaylistView() {
                       <th style={thStyle}>标题</th>
                       <th style={thStyle}>艺术家</th>
                       <th style={{ ...thStyle, width: 56, textAlign: 'right' }}>时长</th>
-                      <th style={{ ...thStyle, width: 40 }}></th>
+                      <th style={{ ...thStyle, width: 88 }}></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -303,6 +304,7 @@ export function PlaylistView() {
                           index={idx}
                           isActive={currentSong?.id === song.id && isPlaying}
                           onPlay={handlePlaySong}
+                          onPlayNext={requestNextPlay}
                           onRemove={(sid) => removeSong(activeId!, sid)}
                           onDragStart={(i2) => setDragIdx(i2)}
                           onDrop={(dropIdx2) => {

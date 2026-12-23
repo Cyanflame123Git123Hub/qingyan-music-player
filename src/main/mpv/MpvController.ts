@@ -355,6 +355,9 @@ export class MpvController {
         `--input-ipc-server=${this.endpoint}`,
         '--msg-level=all=warn',
         ...this.buildAudioOutputArgs(),
+        // E2E 宿主无音频设备：后置 --ao=null 覆盖任何用户输出配置，
+        // 避免 file-loaded 后 25ms 即 end-file error（播放态窗口过短导致用例 flaky）
+        ...(process.env.QYMP_E2E_AO_NULL === '1' ? ['--ao=null'] : []),
       ]
       this.stderrTail = ''
       const child = this.spawnFn(this.binaryPath, args, { stdio: ['ignore', 'ignore', 'pipe'] })

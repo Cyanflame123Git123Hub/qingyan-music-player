@@ -121,6 +121,23 @@ export async function injectMusicFolder(
   // 音乐库视图出现期望歌曲（首个标题足够；扫描为异步入库后 loadLibrary 刷新）
   await clickNav(mainPage, '音乐库')
   await expect(mainPage.getByText(expectTitles[0]).first()).toBeVisible({ timeout: 15000 })
+
+  // fs-watcher 的变更广播可能晚于扫描完成到达并触发曲库重建；
+  // 等 qy:fs-applied 静默后再交还控制权，避免后续点击表格行撞上 DOM detach
+  await mainPage.evaluate(() => new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const settle = () => {
+      if (timer) clearTimeout(timer)
+      window.removeEventListener('qy:fs-applied', onApplied)
+      resolve()
+    }
+    const onApplied = () => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(settle, 600)
+    }
+    window.addEventListener('qy:fs-applied', onApplied)
+    timer = setTimeout(settle, 600)
+  }))
 }
 
 /** 注入主测试目录（3 首正常曲 + 1 首损坏曲 + 1 个 lrc），并断言入库成功 */

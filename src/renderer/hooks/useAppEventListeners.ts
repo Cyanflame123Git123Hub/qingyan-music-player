@@ -14,6 +14,8 @@ import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import type { ViewKey } from '@/stores/uiStore'
 import { requestChangeCleanup } from '@/services/governance/triggers'
+import { invalidateLyricText } from '@/services/LyricCache'
+import { audioCandidatesForLyric } from '@/utils/inferLyricPath'
 import { err } from '@/utils/helpers'
 
 /** 统一的播放控制回调，避免重复代码 */
@@ -84,6 +86,12 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
     // 浏览器模式（纯 Web 预览，无 Electron 桥）：不存在 IPC 事件源，跳过全部监听注册
     if (!window.electronAPI) return
 
+    // 同一会话内的外部音频/歌词事件串行处理，避免同路径并发导入与播放状态互相覆盖
+    let externalFileTasks = Promise.resolve()
+    const scheduleExternalFileTask = (task: () => Promise<void>): void => {
+      externalFileTasks = externalFileTasks.then(task, task)
+    }
+
     // 监听托盘操作事件
     const cleanupTray = window.electronAPI.onTrayAction((action: string) => {
       handleTrayOrShortcut(action)
@@ -135,8 +143,9 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
 
     // 文件关联：外部打开音频文件（双击文件、命令行参数）→ 导入音乐库并立即播放
     const cleanupOpenFiles = window.electronAPI.onOpenFiles((paths) => {
-      void (async () => {
+      scheduleExternalFileTask(async () => {
         try {
+          useUIStore.getState().setPreviewLyricPath(null)
           const songs = await useLibraryStore.getState().importFiles(paths)
           if (songs.length === 0) return
           useQueueStore.getState().setQueue(songs, 0)
@@ -148,7 +157,47 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
           const reason = e instanceof Error ? e.message : '未知错误'
           useUIStore.getState().pushAudioError(`导入文件失败：${reason}`)
         }
-      })()
+      })
+    })
+
+    // 文件关联：双击 .lrc → 优先播放同名音频并绑定该歌词；无同名音频则进入歌词预览模式
+    const cleanupOpenLyricFiles = window.electronAPI.onOpenLyricFiles((paths) => {
+      scheduleExternalFileTask(async () => {
+        const lrc = paths[0]
+        if (!lrc) return
+        try {
+          const cands = audioCandidatesForLyric(lrc)
+          const stats = await window.electronAPI.statFiles(cands)
+          const sibling = cands.find((p) => {
+            const st = stats.get(p)
+            return st?.exists === true && st.size > 0
+          })
+          if (sibling) {
+            const songs = await useLibraryStore.getState().importFiles([sibling])
+            const imported = songs[0]
+            if (imported) {
+              await useLibraryStore.getState().updateSong(imported.id, { lyricPath: lrc })
+              invalidateLyricText(lrc)
+              const bound = useLibraryStore.getState().songs.get(imported.id) ?? imported
+              const audio = useAudioStore.getState()
+              const alreadyCurrent = audio.currentSong?.id === bound.id
+              const hasQueueItem = useQueueStore.getState().items.some((item) => item.song.id === bound.id)
+              // 混合打开时音频分支已建立队列并起播：仅更新绑定，不重复起播或重建队列
+              if (!alreadyCurrent || !hasQueueItem) useQueueStore.getState().setQueue([bound], 0)
+              useAudioStore.getState().setSong(bound)
+              if (!alreadyCurrent || !audio.isPlaying) await useAudioStore.getState().play()
+              useUIStore.getState().setPreviewLyricPath(null)
+            }
+          } else {
+            useUIStore.getState().setPreviewLyricPath(lrc)
+          }
+          navigate('lyrics')
+        } catch (e) {
+          err('[App] 打开外部歌词文件失败:', e)
+          const reason = e instanceof Error ? e.message : '未知错误'
+          useUIStore.getState().pushAudioError(`打开歌词失败：${reason}`)
+        }
+      })
     })
 
     // A2：监听主进程 chokidar 文件系统变更广播，驱动音乐库增量更新
@@ -192,6 +241,9 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       )
     })
 
+    // 全部监听注册完成后向主进程报到：投递冷启动阶段暂存的音频 / .lrc 文件
+    window.electronAPI.notifyRendererReady?.()
+
     return () => {
       cleanupTray()
       cleanupShortcut()
@@ -200,6 +252,7 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       cleanupAppNavigate()
       cleanupMiniVisible()
       cleanupOpenFiles()
+      cleanupOpenLyricFiles()
       cleanupFsChanged()
       cleanupInspectRun()
       cleanupInspectAlert()

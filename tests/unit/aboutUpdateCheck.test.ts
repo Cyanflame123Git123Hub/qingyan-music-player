@@ -87,6 +87,23 @@ describe('关于页检查更新', () => {
     expect(openExternal).toHaveBeenCalled()
   })
 
+  it('当前版本高于最新发布版时明确展示两个版本', async () => {
+    checkForUpdates.mockResolvedValue({
+      status: 'up-to-date',
+      currentVersion: '2.5.5',
+      latestVersion: '2.5.4',
+      releaseUrl: 'https://github.com/Cyanflame123Git123Hub/qingyan-music-player/releases',
+    })
+    const btn = findButton('检查更新') as HTMLButtonElement | undefined
+    await act(async () => {
+      btn!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('当前版本 v2.5.5 高于最新发布版 v2.5.4')
+    expect(container.textContent).not.toContain('已是最新版本（v2.5.4）')
+  })
+
   it('失败时展示错误提示', async () => {
     checkForUpdates.mockResolvedValue({
       status: 'error',

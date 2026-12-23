@@ -38,6 +38,9 @@ function resetStore(): void {
     currentIndex: 0,
     mode: 'sequential',
     history: [],
+    interrupt: [],
+    activeInterrupt: null,
+    interruptResumeIndex: null,
   })
 }
 
@@ -452,6 +455,276 @@ describe('useQueueStore', () => {
       const next = useQueueStore.getState().playNext()
       expect(next?.song.id).toBe('s0')
       expect(useQueueStore.getState().history).toEqual([])
+    })
+  })
+
+  describe('下一首播放：enqueueNext 入队与 playNext 消费', () => {
+    it('enqueueNext 只写 interrupt，不改变原队列、当前索引或历史', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 1)
+      const before = useQueueStore.getState()
+
+      expect(useQueueStore.getState().enqueueNext(makeSong('x'))).toBe(true)
+
+      const after = useQueueStore.getState()
+      expect(after.interrupt.map((item) => item.song.id)).toEqual(['x'])
+      expect(after.items).toBe(before.items)
+      expect(after.currentIndex).toBe(1)
+      expect(after.history).toBe(before.history)
+      expect(after.activeInterrupt).toBeNull()
+    })
+
+    it('enqueueNext 连续入队保持 FIFO 顺序', () => {
+      useQueueStore.getState().setQueue(makeSongs(2))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().enqueueNext(makeSong('y'))
+      expect(useQueueStore.getState().interrupt.map((item) => item.song.id)).toEqual(['x', 'y'])
+    })
+
+    it('enqueueNext 忽略已在等待队列中的同曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(2))
+      expect(useQueueStore.getState().enqueueNext(makeSong('x'))).toBe(true)
+      expect(useQueueStore.getState().enqueueNext(makeSong('x'))).toBe(false)
+      expect(useQueueStore.getState().interrupt).toHaveLength(1)
+    })
+
+    it('enqueueNext 忽略原队列中的当前在播曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(2), 1)
+      expect(useQueueStore.getState().enqueueNext(makeSong('s1'))).toBe(false)
+      expect(useQueueStore.getState().interrupt).toEqual([])
+    })
+
+    it('enqueueNext 忽略当前在播的插队曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(2))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().playNext()
+      expect(useQueueStore.getState().enqueueNext(makeSong('x'))).toBe(false)
+      expect(useQueueStore.getState().interrupt).toEqual([])
+    })
+
+    it('removeInterrupt 与 clearInterrupt 只清理等待队列', () => {
+      useQueueStore.getState().setQueue(makeSongs(2))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().enqueueNext(makeSong('y'))
+      useQueueStore.getState().enqueueNext(makeSong('z'))
+      useQueueStore.getState().removeInterrupt(1)
+      expect(useQueueStore.getState().interrupt.map((item) => item.song.id)).toEqual(['x', 'z'])
+      useQueueStore.getState().clearInterrupt()
+      expect(useQueueStore.getState().interrupt).toEqual([])
+      expect(useQueueStore.getState().items).toHaveLength(2)
+    })
+
+    it('setQueue 重建上下文时清空等待与在播插队曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(2))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().enqueueNext(makeSong('y'))
+      useQueueStore.getState().playNext()
+      useQueueStore.getState().setQueue(makeSongs(3), 2)
+      expect(useQueueStore.getState().interrupt).toEqual([])
+      expect(useQueueStore.getState().activeInterrupt).toBeNull()
+      expect(useQueueStore.getState().currentIndex).toBe(2)
+    })
+
+    it('peekNext 优先预览队首但不消费', () => {
+      useQueueStore.getState().setQueue(makeSongs(2))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      expect(useQueueStore.getState().peekNext()?.song.id).toBe('x')
+      expect(useQueueStore.getState().interrupt).toHaveLength(1)
+      expect(useQueueStore.getState().currentIndex).toBe(0)
+    })
+
+    it.each(['sequential', 'loop', 'shuffle', 'single'] as const)('%s 模式下 playNext 均优先消费插队曲且不推进索引', (mode) => {
+      useQueueStore.getState().setQueue(makeSongs(3), 1)
+      useQueueStore.getState().setQueueMode(mode)
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('x')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+      expect(useQueueStore.getState().activeInterrupt?.song.id).toBe('x')
+    })
+
+    it('手动 playNext 与自然播完使用同一 FIFO 消费顺序', () => {
+      useQueueStore.getState().setQueue(makeSongs(3))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().enqueueNext(makeSong('y'))
+      expect(useQueueStore.getState().playNext({ manual: true })?.song.id).toBe('x')
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('y')
+      expect(useQueueStore.getState().interrupt).toEqual([])
+      expect(useQueueStore.getState().currentIndex).toBe(0)
+    })
+
+    it('插队曲耗尽后回到原队列，并记录真实播放历史', () => {
+      useQueueStore.getState().setQueue(makeSongs(3))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().playNext()
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('s1')
+      expect(useQueueStore.getState().activeInterrupt).toBeNull()
+      expect(useQueueStore.getState().history.map((item) => item.song.id)).toEqual(['s0', 'x'])
+    })
+
+    it('在播插队曲时 playPrev 回到原队列当前曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 1)
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().playNext()
+      expect(useQueueStore.getState().playPrev()?.song.id).toBe('s1')
+      expect(useQueueStore.getState().activeInterrupt).toBeNull()
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('返回原队列后 playPrev 可回到上一首插队曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().playNext()
+      useQueueStore.getState().playNext()
+      expect(useQueueStore.getState().playPrev()?.song.id).toBe('x')
+      expect(useQueueStore.getState().activeInterrupt?.song.id).toBe('x')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('peekPrev 预览上一首插队曲且不弹出历史', () => {
+      useQueueStore.getState().setQueue(makeSongs(3))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().playNext()
+      useQueueStore.getState().playNext()
+      const history = useQueueStore.getState().history
+      expect(useQueueStore.getState().peekPrev()?.song.id).toBe('x')
+      expect(useQueueStore.getState().history).toBe(history)
+      expect(useQueueStore.getState().activeInterrupt).toBeNull()
+    })
+
+    it('原队列为空时 playNext 仍可消费等待队列', () => {
+      useQueueStore.setState({ items: [], currentIndex: 0, interrupt: [{ song: makeSong('x') }] })
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('x')
+      expect(useQueueStore.getState().activeInterrupt?.song.id).toBe('x')
+      expect(useQueueStore.getState().interrupt).toEqual([])
+    })
+
+    it('partialize 持久化 interrupt，但不持久化 activeInterrupt', () => {
+      useQueueStore.getState().setQueue(makeSongs(2))
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().enqueueNext(makeSong('y'))
+      useQueueStore.getState().playNext()
+      const raw = localStorage.getItem('qingyan-queue')
+      const parsed = JSON.parse(raw as string)
+      expect(parsed.state.interrupt.map((item: { song: Song }) => item.song.id)).toEqual(['y'])
+      expect(parsed.state).not.toHaveProperty('activeInterrupt')
+    })
+
+    it('rehydrate 恢复合法 interrupt 并始终保持 activeInterrupt 为空', async () => {
+      const items = makeSongs(2).map((song) => ({ song }))
+      const interrupt = [{ song: makeSong('x') }]
+      localStorage.setItem('qingyan-queue', JSON.stringify({ state: { items, interrupt, currentIndex: 1 }, version: 0 }))
+      await useQueueStore.persist.rehydrate()
+      expect(useQueueStore.getState().interrupt.map((item) => item.song.id)).toEqual(['x'])
+      expect(useQueueStore.getState().activeInterrupt).toBeNull()
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('rehydrate 丢弃结构非法的 interrupt 项', async () => {
+      const items = makeSongs(2).map((song) => ({ song }))
+      const interrupt = [{ song: makeSong('x') }, { song: { title: 'broken' } }, null]
+      localStorage.setItem('qingyan-queue', JSON.stringify({ state: { items, interrupt }, version: 0 }))
+      await useQueueStore.persist.rehydrate()
+      expect(useQueueStore.getState().interrupt.map((item) => item.song.id)).toEqual(['x'])
+    })
+
+    it('partialize 将 interrupt 按 FIFO 截断为最早 100 条', () => {
+      useQueueStore.getState().setQueue(makeSongs(1))
+      for (let i = 0; i < 105; i++) useQueueStore.getState().enqueueNext(makeSong(`x${i}`))
+      const parsed = JSON.parse(localStorage.getItem('qingyan-queue') as string)
+      expect(parsed.state.interrupt).toHaveLength(100)
+      expect(parsed.state.interrupt[0].song.id).toBe('x0')
+      expect(parsed.state.interrupt[99].song.id).toBe('x99')
+    })
+
+    it('rehydrate 同样将 interrupt 截断为最早 100 条', async () => {
+      const interrupt = Array.from({ length: 105 }, (_, i) => ({ song: makeSong(`x${i}`) }))
+      localStorage.setItem('qingyan-queue', JSON.stringify({ state: { items: [], interrupt }, version: 0 }))
+      await useQueueStore.persist.rehydrate()
+      expect(useQueueStore.getState().interrupt).toHaveLength(100)
+      expect(useQueueStore.getState().interrupt[0].song.id).toBe('x0')
+      expect(useQueueStore.getState().interrupt[99].song.id).toBe('x99')
+    })
+  })
+
+  describe('下一首播放审核 P1/P2：恢复点、内存上限与空队列对称', () => {
+    it('P1：playPrev 回到插队曲后再 playNext，先恢复原队列位置而非跳过当前曲', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('x')  // s0 -> x
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('s1') // x -> s1（原队列当前位置）
+      expect(useQueueStore.getState().playPrev()?.song.id).toBe('x')  // 上一首回到插队曲 x
+
+      // 修复前：nextIndex = currentIndex+1 = 2，s1 被跳过且 x 再次入历史
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('s1')
+      const s = useQueueStore.getState()
+      expect(s.currentIndex).toBe(1)
+      expect(s.activeInterrupt).toBeNull()
+      expect(s.interruptResumeIndex).toBeNull()
+      expect(s.history.map((i) => i.song.id)).toEqual(['s0', 'x'])
+
+      // 往返之后继续正常推进到 s2
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('s2')
+    })
+
+    it('P1：回到插队曲期间 peekNext 预览恢复点，与 playNext 一致', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().playNext() // -> x
+      useQueueStore.getState().playNext() // -> s1
+      useQueueStore.getState().playPrev() // -> x（恢复点 1）
+      expect(useQueueStore.getState().peekNext()?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1) // 只读不推进
+    })
+
+    it('P1：loop 模式下往返同样先恢复恢复点，而非按模式推进到 s2', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().setQueueMode('loop')
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().playNext() // -> x
+      useQueueStore.getState().playNext() // -> s1
+      useQueueStore.getState().playPrev() // -> x
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('s1')
+      expect(useQueueStore.getState().currentIndex).toBe(1)
+    })
+
+    it('P1：反复「上一首/下一首」往返不丢曲且不重复入历史', () => {
+      useQueueStore.getState().setQueue(makeSongs(3), 0)
+      useQueueStore.getState().enqueueNext(makeSong('x'))
+      useQueueStore.getState().playNext() // x
+      useQueueStore.getState().playNext() // s1
+      for (let i = 0; i < 3; i++) {
+        expect(useQueueStore.getState().playPrev()?.song.id).toBe('x')
+        expect(useQueueStore.getState().playNext()?.song.id).toBe('s1')
+      }
+      expect(useQueueStore.getState().history.map((item) => item.song.id)).toEqual(['s0', 'x'])
+    })
+
+    it('P2：enqueueNext 内存上限 100 条，满额拒收且与持久化快照一致', () => {
+      useQueueStore.getState().setQueue(makeSongs(1))
+      for (let i = 0; i < 100; i++) {
+        expect(useQueueStore.getState().enqueueNext(makeSong(`x${i}`))).toBe(true)
+      }
+      expect(useQueueStore.getState().enqueueNext(makeSong('overflow'))).toBe(false)
+      const { interrupt } = useQueueStore.getState()
+      expect(interrupt).toHaveLength(100)
+      expect(interrupt[0].song.id).toBe('x0')
+      expect(interrupt[99].song.id).toBe('x99')
+      const parsed = JSON.parse(localStorage.getItem('qingyan-queue') as string)
+      expect(parsed.state.interrupt).toHaveLength(100)
+      expect(parsed.state.interrupt.map((item: { song: Song }) => item.song.id)).toEqual(
+        interrupt.map((item) => item.song.id),
+      )
+    })
+
+    it('P2：原队列为空时，在播插队曲仍可经 playPrev 回到上一首插队曲', () => {
+      useQueueStore.getState().setQueue([])
+      expect(useQueueStore.getState().enqueueNext(makeSong('x'))).toBe(true)
+      expect(useQueueStore.getState().enqueueNext(makeSong('y'))).toBe(true)
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('x')
+      expect(useQueueStore.getState().playNext()?.song.id).toBe('y')
+      expect(useQueueStore.getState().peekPrev()?.song.id).toBe('x')
+      const prev = useQueueStore.getState().playPrev()
+      expect(prev?.song.id).toBe('x')
+      expect(useQueueStore.getState().activeInterrupt?.song.id).toBe('x')
     })
   })
 })

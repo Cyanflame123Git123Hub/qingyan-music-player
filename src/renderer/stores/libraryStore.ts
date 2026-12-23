@@ -264,18 +264,7 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
         return { songs: newSongs }
       })
       // 清理队列中被删除的歌曲引用（避免播放时访问孤儿条目）
-      useQueueStore.setState((state) => {
-        const newItems = state.items.filter((item) => !removedIds.has(item.song.id))
-        return {
-          items: newItems,
-          currentIndex: Math.min(state.currentIndex, Math.max(0, newItems.length - 1)),
-        }
-      })
-      // 若当前正在播放的歌曲被删除，停止播放并清空
-      const currentSong = useAudioStore.getState().currentSong
-      if (currentSong && removedIds.has(currentSong.id)) {
-        useAudioStore.setState({ currentSong: null, isPlaying: false })
-      }
+      removeSongsFromPlayback(removedIds)
       // F3 补齐：去重删歌后同步派生分类表，避免 artists/albums 的 songCount 偏高
       void syncArtistsAlbumsInMemory(Array.from(useLibraryStore.getState().songs.values()), library)
     }
@@ -287,6 +276,25 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
 /** 仅供测试重置模块级竞态守卫状态 */
 export function _resetRefreshGuard(): void {
   _refreshPromise = null
+}
+
+/** 删除歌曲后同步收敛原队列与插队队列，并停止仍在播放的被删歌曲 */
+function removeSongsFromPlayback(removedIds: Set<string>): void {
+  useQueueStore.setState((state) => {
+    const items = state.items.filter((item) => !removedIds.has(item.song.id))
+    return {
+      items,
+      currentIndex: Math.min(state.currentIndex, Math.max(0, items.length - 1)),
+      interrupt: state.interrupt.filter((item) => !removedIds.has(item.song.id)),
+      activeInterrupt: state.activeInterrupt && removedIds.has(state.activeInterrupt.song.id)
+        ? null
+        : state.activeInterrupt,
+    }
+  })
+  const currentSong = useAudioStore.getState().currentSong
+  if (currentSong && removedIds.has(currentSong.id)) {
+    useAudioStore.setState({ currentSong: null, isPlaying: false })
+  }
 }
 
 /**
@@ -382,17 +390,7 @@ export const useLibraryStore = create<LibraryStore>()(
           for (const id of ids) newSongs.delete(id)
           return { songs: newSongs, lastScanTime: Date.now() }
         })
-        useQueueStore.setState((state) => {
-          const newItems = state.items.filter((item) => !idSet.has(item.song.id))
-          return {
-            items: newItems,
-            currentIndex: Math.min(state.currentIndex, Math.max(0, newItems.length - 1)),
-          }
-        })
-        const currentSong = useAudioStore.getState().currentSong
-        if (currentSong && idSet.has(currentSong.id)) {
-          useAudioStore.setState({ currentSong: null, isPlaying: false })
-        }
+        removeSongsFromPlayback(idSet)
         const remaining = Array.from(get().songs.values())
         if (remaining.length > 0) void syncArtistsAlbumsInMemory(remaining, library)
         else useLibraryStore.setState({ artists: new Map(), albums: new Map() })
@@ -604,6 +602,7 @@ export const useLibraryStore = create<LibraryStore>()(
           for (const song of stale) newSongs.delete(song.id)
           return { songs: newSongs, lastScanTime: Date.now() }
         })
+        removeSongsFromPlayback(new Set(stale.map((song) => song.id)))
         // F3：歌曲删除后同步 artists/albums，移除已无歌曲的分类条目
         const remaining = Array.from(get().songs.values())
         if (remaining.length > 0) {
@@ -625,17 +624,7 @@ export const useLibraryStore = create<LibraryStore>()(
           for (const r of removed) newSongs.delete(r.id)
           return { songs: newSongs, lastScanTime: Date.now() }
         })
-        useQueueStore.setState((state) => {
-          const newItems = state.items.filter((item) => !removedIds.has(item.song.id))
-          return {
-            items: newItems,
-            currentIndex: Math.min(state.currentIndex, Math.max(0, newItems.length - 1)),
-          }
-        })
-        const currentSong = useAudioStore.getState().currentSong
-        if (currentSong && removedIds.has(currentSong.id)) {
-          useAudioStore.setState({ currentSong: null, isPlaying: false })
-        }
+        removeSongsFromPlayback(removedIds)
         void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
         // 级联清理被删歌曲的封面关联与专有副本
         void window.electronAPI.coverCascadeRemove?.(Array.from(removedIds))?.catch(() => {})
@@ -903,7 +892,7 @@ export const useLibraryStore = create<LibraryStore>()(
           lastScanTime: null,
         })
         // 清理队列中所有歌曲引用（避免播放时访问孤儿条目），history 同为 Song 引用需一并清空
-        useQueueStore.setState({ items: [], currentIndex: 0, history: [] })
+        useQueueStore.setState({ items: [], currentIndex: 0, history: [], interrupt: [], activeInterrupt: null })
         // 若当前正在播放的歌曲被删除，停止播放并清空
         const currentSong = useAudioStore.getState().currentSong
         if (currentSong) {
@@ -957,18 +946,7 @@ export const useLibraryStore = create<LibraryStore>()(
               return { songs: newSongs, lastScanTime: Date.now() }
             })
             // 清理队列中被删除的歌曲引用（避免播放时访问孤儿条目）
-            useQueueStore.setState((qState) => {
-              const newItems = qState.items.filter((item) => !staleSet.has(item.song.id))
-              return {
-                items: newItems,
-                currentIndex: Math.min(qState.currentIndex, Math.max(0, newItems.length - 1)),
-              }
-            })
-            // 若当前正在播放的歌曲被删除，停止播放并清空
-            const currentSong = useAudioStore.getState().currentSong
-            if (currentSong && staleSet.has(currentSong.id)) {
-              useAudioStore.setState({ currentSong: null, isPlaying: false })
-            }
+            removeSongsFromPlayback(staleSet)
             result.removedCount = staleIds.length
           }
         }

@@ -31,6 +31,15 @@ describe('LyricsView 渲染结构守护', () => {
     expect(src).toMatch(/const registerLineRef = useCallback\(/)
     expect(src).toMatch(/const handleLineSeek = useCallback\(/)
   })
+
+  it('手动关联歌词失败必须捕获异常并给出用户可见错误', () => {
+    const labelIndex = src.indexOf('关联到当前歌曲')
+    const handlerStart = src.lastIndexOf('onClick=', labelIndex)
+    const handler = src.slice(handlerStart, labelIndex)
+    expect(handler).toContain('.catch(')
+    expect(handler).toContain('pushAudioError(')
+    expect(handler).toContain('关联歌词失败')
+  })
 })
 
 describe('SpectrumVisualizer 绘制结构守护', () => {

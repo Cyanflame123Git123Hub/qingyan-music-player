@@ -8,8 +8,9 @@ import { app, Menu, Tray } from 'electron'
 import { existsSync } from 'fs'
 import { getTrayIconPath, log, warn, err, safeSend } from './runtime'
 import { getCustomTrayIcon, getEffectiveAppName } from './branding'
+import { getLaunchPrefs } from './launch-prefs'
 import { state } from './state'
-import { createMiniWindow, broadcastMiniWindowState } from './windows'
+import { toggleMiniWindow } from './windows'
 
 /**
  * 取「存活」的主窗口引用（已销毁视为不存在）。
@@ -60,19 +61,7 @@ export function createTray(): Tray | null {
       },
       {
         label: '迷你模式',
-        click: () => {
-          // 与 mini-window:toggle 同语义：未创建则创建，可见则隐藏，隐藏则显示。
-          // 旧实现仅在 state.miniWindow 存在时 hide/show：窗口从未创建或被销毁后
-          // 点菜单毫无反应（“切换无反应”根因之一），且从不通知渲染层，侧边栏按钮状态漂移。
-          if (state.miniWindow && !state.miniWindow.isDestroyed()) {
-            if (state.miniWindow.isVisible()) state.miniWindow.hide()
-            else state.miniWindow.show()
-          } else {
-            state.miniWindow = null
-            createMiniWindow()
-          }
-          broadcastMiniWindowState()
-        },
+        click: () => toggleMiniWindow(),
       },
       { type: 'separator' },
       {
@@ -88,6 +77,10 @@ export function createTray(): Tray | null {
     state.trayPlayingIconPath = playingIconPath
 
     state.trayInstance.on('click', () => {
+      if (getLaunchPrefs().trayClickMini) {
+        toggleMiniWindow()
+        return
+      }
       const win = liveMainWindow()
       if (!win) return
       if (win.isVisible()) win.minimize()

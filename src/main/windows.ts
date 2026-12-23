@@ -9,6 +9,7 @@ import { existsSync, promises as fsPromises } from 'fs'
 import { join } from 'path'
 import { MAIN_DIR, getHTMLPath, getTaskbarIconPath, isDev, log, warn, err, safeSend } from './runtime'
 import { getEffectiveAppName } from './branding'
+import { getLaunchPrefs } from './launch-prefs'
 import { state } from './state'
 import {
   MINI_WIN_WIDTH as SHARED_MINI_WIN_WIDTH,
@@ -35,12 +36,14 @@ function hardenNavigation(win: BrowserWindow): void {
   })
 }
 
-export function createMainWindow(): BrowserWindow {
+/** 文件关联冷启动可隐藏主窗口：渲染层仍加载并持有音频链路，仅不显示 */
+export function createMainWindow(options: { show?: boolean } = {}): BrowserWindow {
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 900,
     minHeight: 600,
+    show: options.show ?? true,
     frame: false, // 无边框窗口
     backgroundColor: '#0a0a0f',
     icon: join(MAIN_DIR, '../../assets/build/icon.ico'),
@@ -79,8 +82,8 @@ export function createMainWindow(): BrowserWindow {
     warn('[Main] Taskbar icon not found at:', taskbarIconPath)
   }
 
-  // 开发工具
-  if (isDev()) {
+  // 开发工具（隐藏启动时不弹出 DevTools，否则会把主窗口带出屏幕）
+  if (isDev() && (options.show ?? true)) {
     win.webContents.openDevTools()
   }
 
@@ -145,12 +148,13 @@ export function broadcastMiniWindowState(): void {
 
 export function createMiniWindow(): BrowserWindow {
   const posPromise = getSavedMiniPos()
+  log('[Main] createMiniWindow: creating BrowserWindow')
   const win = new BrowserWindow({
     width: MINI_WIN_WIDTH,
     height: MINI_WIN_HEIGHT_COLLAPSED,
     frame: false,
     transparent: true,
-    alwaysOnTop: true,
+    alwaysOnTop: getLaunchPrefs().miniAlwaysOnTop,
     skipTaskbar: true,
     webPreferences: {
       preload: join(MAIN_DIR, 'preload.cjs'),
@@ -317,4 +321,35 @@ export function hideDesktopBackgroundWindow(): void {
   }
   state.desktopBackground.enabled = false
   broadcastDesktopBackgroundState()
+}
+
+/** 迷你窗口置顶偏好热更新（设置页切换后立即作用于存活窗口） */
+export function applyMiniAlwaysOnTop(): void {
+  const win = state.miniWindow
+  if (win && !win.isDestroyed()) win.setAlwaysOnTop(getLaunchPrefs().miniAlwaysOnTop)
+}
+
+/** 确保迷你窗口存在且可见（文件关联 / 托盘唤起统一入口） */
+export function ensureMiniWindowVisible(): void {
+  const win = state.miniWindow
+  if (!win || win.isDestroyed()) {
+    state.miniWindow = null
+    createMiniWindow()
+  } else if (!win.isVisible()) {
+    win.show()
+  }
+  broadcastMiniWindowState()
+}
+
+/** 迷你窗口显隐切换（IPC / 托盘 / 全局快捷键统一入口，主进程直接执行不经渲染层） */
+export function toggleMiniWindow(): void {
+  const win = state.miniWindow
+  if (win && !win.isDestroyed()) {
+    if (win.isVisible()) win.hide()
+    else win.show()
+  } else {
+    state.miniWindow = null
+    createMiniWindow()
+  }
+  broadcastMiniWindowState()
 }

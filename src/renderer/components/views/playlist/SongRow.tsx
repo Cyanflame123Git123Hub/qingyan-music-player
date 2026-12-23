@@ -14,6 +14,7 @@ interface SongRowProps {
   index: number
   isActive: boolean
   onPlay: (index: number) => void
+  onPlayNext: (song: Song) => void
   onRemove: (songId: string) => void
   onDragStart: (idx: number) => void
   onDrop: (dropIdx: number) => void
@@ -21,7 +22,7 @@ interface SongRowProps {
   rowHeight?: number
 }
 
-export const SongRow = React.memo(function SongRow({ song, index, isActive, onPlay, onRemove, onDragStart, onDrop, rowHeight }: SongRowProps) {
+export const SongRow = React.memo(function SongRow({ song, index, isActive, onPlay, onPlayNext, onRemove, onDragStart, onDrop, rowHeight }: SongRowProps) {
   const [isHovered, setIsHovered] = useState(false)
   return (
     <tr
@@ -59,7 +60,7 @@ export const SongRow = React.memo(function SongRow({ song, index, isActive, onPl
         {song.duration > 0 ? formatDuration(song.duration) : '-:--'}
       </td>
       {/* 操作 */}
-      <td style={{ ...tdStyle, width: 40, textAlign: 'center' }}>
+      <td style={{ ...tdStyle, width: 88, textAlign: 'center' }}>
         {isHovered && (
           <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
             <button
@@ -68,6 +69,12 @@ export const SongRow = React.memo(function SongRow({ song, index, isActive, onPl
               aria-label={`播放 ${song.title}`}
               style={iconBtnStyle}
             ><Icon name="Play" size="xs" /></button>
+            <button
+              onClick={() => onPlayNext(song)}
+              title="下一首播放"
+              aria-label={`下一首播放 ${song.title}`}
+              style={iconBtnStyle}
+            ><Icon name="ListPlus" size="xs" /></button>
             <button
               onClick={() => onRemove(song.id)}
               title="从歌单移除"

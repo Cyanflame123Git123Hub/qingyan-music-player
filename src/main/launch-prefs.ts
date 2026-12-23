@@ -1,0 +1,77 @@
+/**
+ * 主进程启动偏好（冷启动首帧可读）
+ *
+ * 与渲染层 settingsStore（localStorage）分开持久化：主进程在 app.whenReady 时
+ * 就要决定「文件关联是否隐藏主窗口 / 迷你窗口是否置顶」，此时渲染层尚未加载，
+ * 无法读取 localStorage。故由主进程独立持有 userData/launch-prefs.json，
+ * 设置页通过 launch-prefs:get/set 与之同步。
+ */
+
+import { app } from 'electron'
+import { existsSync, promises as fsPromises, readFileSync } from 'fs'
+import { join } from 'path'
+import { warn } from './runtime'
+
+export interface LaunchPrefs {
+  /** 文件关联打开音频时仅显示迷你播放器（不弹出主窗口），默认开 */
+  fileAssocMiniOnly: boolean
+  /** 迷你播放器始终置顶，默认开 */
+  miniAlwaysOnTop: boolean
+  /** 托盘图标单击切换迷你播放器（关则维持旧行为：切换主窗口显隐），默认开 */
+  trayClickMini: boolean
+}
+
+export const DEFAULT_LAUNCH_PREFS: LaunchPrefs = {
+  fileAssocMiniOnly: true,
+  miniAlwaysOnTop: true,
+  trayClickMini: true,
+}
+
+let current: LaunchPrefs = { ...DEFAULT_LAUNCH_PREFS }
+/** 写盘串行链：快速连点开关时保证磁盘内容与最后一次内存态一致 */
+let writeChain: Promise<void> = Promise.resolve()
+
+function getPrefsFile(): string {
+  return join(app.getPath('userData'), 'launch-prefs.json')
+}
+
+function sanitize(raw: unknown): LaunchPrefs {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  return {
+    fileAssocMiniOnly: typeof src.fileAssocMiniOnly === 'boolean'
+      ? src.fileAssocMiniOnly : DEFAULT_LAUNCH_PREFS.fileAssocMiniOnly,
+    miniAlwaysOnTop: typeof src.miniAlwaysOnTop === 'boolean'
+      ? src.miniAlwaysOnTop : DEFAULT_LAUNCH_PREFS.miniAlwaysOnTop,
+    trayClickMini: typeof src.trayClickMini === 'boolean'
+      ? src.trayClickMini : DEFAULT_LAUNCH_PREFS.trayClickMini,
+  }
+}
+
+/** 在 app.whenReady 早期调用：同步读盘，保证创建窗口前偏好已生效 */
+export function loadLaunchPrefs(): LaunchPrefs {
+  try {
+    const file = getPrefsFile()
+    if (existsSync(file)) {
+      current = sanitize(JSON.parse(readFileSync(file, 'utf-8')) as unknown)
+    }
+  } catch (e) {
+    warn('[Main] 读取 launch-prefs.json 失败，回落默认偏好:', e)
+    current = { ...DEFAULT_LAUNCH_PREFS }
+  }
+  return getLaunchPrefs()
+}
+
+export function getLaunchPrefs(): LaunchPrefs {
+  return { ...current }
+}
+
+/** 归一化并串行写盘；写失败仅告警，不影响内存态（下次启动回落旧文件） */
+export function setLaunchPrefs(patch: unknown): LaunchPrefs {
+  const src = patch && typeof patch === 'object' ? (patch as Record<string, unknown>) : {}
+  current = sanitize({ ...current, ...src })
+  const snapshot = current
+  writeChain = writeChain
+    .then(() => fsPromises.writeFile(getPrefsFile(), JSON.stringify(snapshot, null, 2), 'utf-8'))
+    .catch((e) => { warn('[Main] 写入 launch-prefs.json 失败:', e) })
+  return getLaunchPrefs()
+}

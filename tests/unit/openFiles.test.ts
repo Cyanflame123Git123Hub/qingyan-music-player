@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { audioFilesFromCommandLine, createOpenFileQueue } from '@main/open-files'
+import { audioFilesFromCommandLine, classifyCommandLineFiles, lyricFilesFromCommandLine, createOpenFileQueue } from '@main/open-files'
 
 describe('audioFilesFromCommandLine', () => {
   it('只保留音频文件路径，剔除可执行文件、开关与非音频文件', () => {
@@ -32,6 +32,31 @@ describe('audioFilesFromCommandLine', () => {
 
   it('没有任何音频参数时返回空数组', () => {
     expect(audioFilesFromCommandLine(['qingyan.exe', '--dev'])).toEqual([])
+  })
+})
+
+describe('classifyCommandLineFiles 音频/歌词分流', () => {
+  it('音频与 .lrc 分别归类，忽略可执行文件、开关与非媒体文件', () => {
+    const argv = [
+      'C:\\Program Files\\qingyan\\qingyan.exe',
+      '--enable-logging',
+      'E:\\Music\\起风了.mp3',
+      'E:\\Music\\起风了.lrc',
+      'E:\\Music\\song.FLAC',
+      'E:\\Music\\cover.jpg',
+    ]
+    expect(classifyCommandLineFiles(argv)).toEqual({
+      audio: ['E:\\Music\\起风了.mp3', 'E:\\Music\\song.FLAC'],
+      lyric: ['E:\\Music\\起风了.lrc'],
+    })
+    expect(lyricFilesFromCommandLine(argv)).toEqual(['E:\\Music\\起风了.lrc'])
+  })
+
+  it('仅有 .lrc 时音频队列为空，不会进入播放链路', () => {
+    expect(classifyCommandLineFiles(['E:\\Music\\lyric.LRC'])).toEqual({
+      audio: [],
+      lyric: ['E:\\Music\\lyric.LRC'],
+    })
   })
 })
 

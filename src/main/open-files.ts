@@ -7,6 +7,8 @@
 
 /** 可播放的音频扩展名。歌词（.lrc）不可播放，故不在此列 */
 const AUDIO_FILE_RE = /\.(mp3|flac|wav|ogg|m4a|aac|wma|opus)$/i
+/** 歌词文件扩展名（双击 .lrc 走独立分流，不进入音频播放队列） */
+const LYRIC_FILE_RE = /\.lrc$/i
 
 /**
  * 从命令行参数中筛出音频文件路径。
@@ -14,6 +16,42 @@ const AUDIO_FILE_RE = /\.(mp3|flac|wav|ogg|m4a|aac|wma|opus)$/i
  */
 export function audioFilesFromCommandLine(argv: readonly string[]): string[] {
   return argv.filter((arg) => typeof arg === 'string' && AUDIO_FILE_RE.test(arg))
+}
+
+/** 从命令行参数中筛出歌词文件路径 */
+export function lyricFilesFromCommandLine(argv: readonly string[]): string[] {
+  return argv.filter((arg) => typeof arg === 'string' && LYRIC_FILE_RE.test(arg))
+}
+
+/** 外部转交文件的分流结果：音频与歌词走不同投递通道 */
+export interface ClassifiedExternalFiles {
+  audio: string[]
+  lyric: string[]
+}
+
+/** 一次扫描命令行，分别取出音频与歌词，避免重复遍历 */
+export function classifyCommandLineFiles(argv: readonly string[]): ClassifiedExternalFiles {
+  const audio: string[] = []
+  const lyric: string[] = []
+  for (const arg of argv) {
+    if (typeof arg !== 'string') continue
+    if (AUDIO_FILE_RE.test(arg)) audio.push(arg)
+    else if (LYRIC_FILE_RE.test(arg)) lyric.push(arg)
+  }
+  return { audio, lyric }
+}
+
+/** 本次启动是否由外部文件（文件关联 / 命令行 / open-file）唤起：用于跳过欢迎页 */
+let externalLaunch = false
+
+/** 标记本次启动为「外部文件唤起」（渲染层据此跳过欢迎页，避免阻塞事件投递） */
+export function markExternalLaunch(): void {
+  externalLaunch = true
+}
+
+/** 查询是否为外部文件启动（仅当前进程有效） */
+export function isExternalLaunch(): boolean {
+  return externalLaunch
 }
 
 /**

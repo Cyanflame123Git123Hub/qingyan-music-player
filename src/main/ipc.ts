@@ -12,7 +12,9 @@ import type { FileStatEntry } from '../renderer/types/api'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
 import { state } from './state'
-import { createMiniWindow, resizeMiniWindow, broadcastMiniWindowState, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
+import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
+import { getLaunchPrefs, setLaunchPrefs } from './launch-prefs'
+import { isExternalLaunch } from './open-files'
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
 import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
@@ -73,8 +75,11 @@ function normalizeGrantPath(p: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-export function registerIPCHandlers(): void {
+export function registerIPCHandlers(onRendererReady?: () => void): void {
   pendingDirectoryGrants.clear()
+  // 渲染层监听注册完成后主动报到：比 did-finish-load 更可靠，
+  // 避免冷启动文件关联在 React useEffect 挂载前投递而被丢弃
+  ipcMain.on('app:renderer-ready', () => onRendererReady?.())
   // 窗口控制
   ipcMain.on('window:minimize', () => state.mainWindow?.minimize())
   ipcMain.on('window:maximize', () => {
@@ -125,16 +130,21 @@ export function registerIPCHandlers(): void {
     void shell.openExternal(parsed.toString()).catch((e) => warn('[Main] shell.openExternal failed:', e))
     return true
   })
+  // 启动上下文：渲染层首帧询问是否由外部文件唤起（是则跳过欢迎页）
+  ipcMain.handle('app:launch-context', () => ({ externalFiles: isExternalLaunch() }))
+  // 启动偏好：主进程为真相源（冷启动首帧可读），设置页经此同步
+  ipcMain.handle('launch-prefs:get', () => getLaunchPrefs())
+  ipcMain.handle('launch-prefs:set', (event, patch: unknown) => {
+    if (!isTrustedMainFrameSender(event)) return getLaunchPrefs()
+    const applied = setLaunchPrefs(patch)
+    applyMiniAlwaysOnTop()
+    return applied
+  })
   // 迷你窗口控制
-  ipcMain.on('mini-window:toggle', () => {
-    if (state.miniWindow) {
-      if (state.miniWindow.isVisible()) state.miniWindow.hide()
-      else state.miniWindow.show()
-    } else {
-      createMiniWindow()
-    }
-    // 无论走哪个分支，操作完成后广播权威可见状态，纠正渲染层镜像漂移
-    broadcastMiniWindowState()
+  ipcMain.on('mini-window:toggle', () => toggleMiniWindow())
+  ipcMain.on('mini-window:ensure-visible', (event) => {
+    if (!isTrustedMainFrameSender(event)) return
+    ensureMiniWindowVisible()
   })
   ipcMain.on('mini-window:close', () => {
     state.miniWindow?.hide()

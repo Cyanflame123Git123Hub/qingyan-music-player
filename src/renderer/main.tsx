@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import { HomePage } from './pages/HomePage'
 import { App } from './App'
@@ -25,6 +25,18 @@ function AppBoot() {
   // T9：showWelcome=false（欢迎页勾选「不再显示」或设置页关闭）时跳过欢迎页
   const showWelcome = useSettingsStore((s) => s.showWelcome)
   const [started, setStarted] = useState(!showWelcome)
+
+  // 外部文件（文件关联 / 命令行）唤起时跳过欢迎页：
+  // 欢迎页期间 App 未挂载，事件监听未注册，文件关联投递会被阻塞直到用户点「开始使用」
+  useEffect(() => {
+    if (started) return
+    let cancelled = false
+    void window.electronAPI?.getLaunchContext?.()
+      .then((ctx) => { if (!cancelled && ctx?.externalFiles) setStarted(true) })
+      .catch(() => { /* 查询失败维持欢迎页默认行为 */ })
+    return () => { cancelled = true }
+  }, [started])
+
   if (!started) return <HomePage onStart={() => setStarted(true)} />
   return <App />
 }

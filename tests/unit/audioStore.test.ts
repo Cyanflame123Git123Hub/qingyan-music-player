@@ -290,4 +290,89 @@ describe('audioStore 持久化 rehydrate（P2 回归锁定）', () => {
     expect(s.crossfadeDuration).toBe(2)
     expect(s.currentSong).toBeNull()
   })
+
+  it('rehydrate：插队 currentSong 与原队列不一致时恢复插队身份并阻止重复入队', async () => {
+    const a = makeSong('a')
+    const b = makeSong('b')
+    const x = makeSong('x')
+    useQueueStore.setState({
+      items: [{ song: a }, { song: b }],
+      currentIndex: 0,
+      mode: 'sequential',
+      history: [],
+      interrupt: [],
+      activeInterrupt: null,
+      interruptResumeIndex: null,
+    })
+    localStorage.setItem('qingyan-audio', JSON.stringify({
+      state: { currentSong: x },
+      version: 0,
+    }))
+
+    await useAudioStore.persist.rehydrate()
+
+    expect(useAudioStore.getState().currentSong?.id).toBe('x')
+    expect(useQueueStore.getState().activeInterrupt?.song.id).toBe('x')
+    expect(useQueueStore.getState().enqueueNext(x)).toBe(false)
+    expect(useQueueStore.getState().playNext({ manual: true })?.song.id).toBe('b')
+    expect(useQueueStore.getState().history.map((item) => item.song.id)).toEqual(['x'])
+  })
+})
+
+describe('audioStore 消费下一首播放队列', () => {
+  let svc: ReturnType<typeof getAudioService>
+
+  beforeEach(() => {
+    localStorage.setItem(AUDIO_ENGINE_STORAGE_KEY, 'legacy')
+    useQueueStore.setState({
+      items: [],
+      currentIndex: 0,
+      mode: 'sequential',
+      history: [],
+      interrupt: [],
+      activeInterrupt: null,
+    })
+    useAudioStore.setState({
+      currentSong: makeSong('current'),
+      isPlaying: true,
+      _playNextAttempts: 0,
+      queueExhausted: false,
+    })
+    svc = getAudioService()
+    vi.spyOn(svc, 'load').mockResolvedValue(true)
+    vi.spyOn(svc, 'play').mockResolvedValue(true)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    useAudioStore.getState().destroy()
+    setSongLoadedHook(null)
+  })
+
+  it('自然播完时，原队列为空也能加载并播放 interrupt[0]', async () => {
+    const target = makeSong('interrupt')
+    useQueueStore.setState({ interrupt: [{ song: target, source: 'interrupt' }] })
+
+    useAudioStore.getState().onEnded()
+
+    await vi.waitFor(() => {
+      expect(svc.load).toHaveBeenCalledWith(target)
+      expect(useAudioStore.getState().currentSong?.id).toBe('interrupt')
+    })
+    expect(svc.play).toHaveBeenCalledWith(target)
+    expect(useQueueStore.getState().interrupt).toEqual([])
+  })
+
+  it('手动下一首时，原队列为空也能加载并播放 interrupt[0]', async () => {
+    const target = makeSong('interrupt')
+    useQueueStore.setState({ interrupt: [{ song: target, source: 'interrupt' }] })
+
+    useAudioStore.getState().playNext({ manual: true })
+
+    await vi.waitFor(() => {
+      expect(svc.load).toHaveBeenCalledWith(target)
+      expect(useAudioStore.getState().currentSong?.id).toBe('interrupt')
+    })
+    expect(svc.play).toHaveBeenCalledWith(target)
+  })
 })

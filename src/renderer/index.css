@@ -640,6 +640,16 @@ table tbody tr:hover {
   background: var(--bg-hover);
 }
 
+/* 播放页行内「下一首播放」：hover 或键盘聚焦时显示 */
+.player-song-row-action {
+  opacity: 0;
+  transition: opacity var(--transition-fast), color var(--transition-fast);
+}
+.player-song-row:hover .player-song-row-action,
+.player-song-row-action:focus-visible {
+  opacity: 1;
+}
+
 /* ── 响应式布局（断点数值见 :root 的 --bp-md/--bp-lg；媒体查询不支持 var()，故字面量保持同步） ── */
 @media (max-width: 900px) { /* ≤ --bp-lg */
   /* 窄屏时隐藏歌词视图标签页，避免内容挤压 */
