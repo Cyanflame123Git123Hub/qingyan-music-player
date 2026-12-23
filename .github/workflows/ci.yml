@@ -159,7 +159,11 @@ jobs:
         shell: bash
         run: |
           echo '=== release 产物 ==='
-          find release -maxdepth 1 -type f -printf '%f\t%s bytes\n' | sort
+          # macOS 自带 BSD find 不支持 -printf，改用纯 POSIX 循环统计
+          for f in release/*; do
+            [ -f "$f" ] || continue
+            printf '%s\t%s bytes\n' "$(basename "$f")" "$(wc -c < "$f" | tr -d ' ')"
+          done | sort
 
       - name: 上传构建产物（安装包）
         uses: actions/upload-artifact@v4
