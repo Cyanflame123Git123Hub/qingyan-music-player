@@ -149,12 +149,15 @@ function drawSidebar(ctx, { uninst = false } = {}) {
   const fontPx = chars.length > 8 ? 12 : 15
   ctx.font = `600 ${fontPx}px "Microsoft YaHei","PingFang SC",sans-serif`
   ctx.textAlign = 'center'
-  // 逐字竖排（侧栏窄，横排会溢出；长名称动态收紧行距避免超出底部标语）
+  // 逐字竖排在音符下方与底部标语之间垂直居中：
+  // 首字与符头保持安全间距，短名称（如「卸载」两字）也不会挤在顶部
   const startX = W / 2
-  const top = 140
-  const bottom = H - 48
-  const step = chars.length > 1 ? Math.min(20, (bottom - top) / (chars.length - 1)) : 0
-  let ly = top
+  const areaTop = 156
+  const areaBottom = H - 42
+  const step = chars.length > 1 ? Math.min(22, (areaBottom - areaTop) / (chars.length - 1)) : 0
+  const blockHeight = step * Math.max(0, chars.length - 1)
+  const startY = Math.round(areaTop + (areaBottom - areaTop - blockHeight) / 2)
+  let ly = startY
   for (const ch of chars) {
     ctx.fillText(ch, startX, ly)
     ly += step

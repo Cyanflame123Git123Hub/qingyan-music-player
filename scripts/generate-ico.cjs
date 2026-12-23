@@ -133,7 +133,8 @@ async function main() {
         // 按尺寸选择设计源（≤48 小尺寸版 / >48 完整版），与 generate-icons.cjs 保持一致
         const buf = await sharp(sourceForSize(size))
           .resize(size, size, { fit: 'cover' })
-          .png().toBuffer()
+          .png({ compressionLevel: 9, adaptiveFiltering: true, effort: 10 })
+          .toBuffer()
         pngBuffers.push(buf)
       } catch (err) {
         console.error(`  ✗ sharp ${size}px: ${err.message}`)
@@ -149,7 +150,7 @@ async function main() {
   }
 
   const stat = fs.statSync(outputPath)
-  console.log(`✓ ${outputPath} (${(stat.length / 1024).toFixed(1)} KB, ${SIZES.length} resolutions)`)
+  console.log(`✓ ${outputPath} (${(stat.size / 1024).toFixed(1)} KB, ${SIZES.length} resolutions)`)
 }
 
 main().catch(err => { console.error('ICO generation failed:', err); process.exit(1) })

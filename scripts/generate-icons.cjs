@@ -54,7 +54,12 @@ function sourceForSize(size) {
 
 async function renderSVGToPNG(svgPath, size) {
   if (engine.name === 'sharp') {
-    return engine.sharp(svgPath).resize(size, size).png().toBuffer()
+    // 最高无损压缩：图标以渐变/光晕为主，高压缩等级可显著减小 1024px 等大图体积
+    return engine.sharp(svgPath).resize(size, size).png({
+      compressionLevel: 9,
+      adaptiveFiltering: true,
+      effort: 10,
+    }).toBuffer()
   }
   return createPlaceholderPNG(size)
 }

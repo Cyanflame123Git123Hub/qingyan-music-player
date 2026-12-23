@@ -15,10 +15,22 @@
       <stop offset="45%" stop-color="#2e8d9a" stop-opacity="0.12"/>
       <stop offset="100%" stop-color="#0b2a34" stop-opacity="0.35"/>
     </linearGradient>
+    <!-- 玻璃外面板光感：左上受光高光 → 中段暗青 → 右下阴影 -->
     <linearGradient id="glassRim" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#c7ffff" stop-opacity="0.75"/>
-      <stop offset="45%" stop-color="#42bfc7" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#b9f8ff" stop-opacity="0.55"/>
+      <stop offset="0%" stop-color="#f2fffe" stop-opacity="0.92"/>
+      <stop offset="16%" stop-color="#8bfff7" stop-opacity="0.62"/>
+      <stop offset="48%" stop-color="#2f9aa5" stop-opacity="0.28"/>
+      <stop offset="80%" stop-color="#052830" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#031a21" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="glassLight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.75"/>
+      <stop offset="30%" stop-color="#a8fffa" stop-opacity="0.32"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glassShade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="45%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.6"/>
     </linearGradient>
     <linearGradient id="note" x1="20%" y1="0%" x2="80%" y2="100%">
       <stop offset="0%" stop-color="#d6fffc"/>
@@ -62,8 +74,11 @@
   </defs>
   <g clip-path="url(#clip)">
     <rect width="256" height="256" fill="url(#bg)"/>
-    <!-- 玻璃质感内嵌面板 -->
-    <rect x="24" y="24" width="208" height="208" rx="42" fill="url(#glass)" stroke="url(#glassRim)" stroke-width="2.4"/>
+    <!-- 玻璃质感内嵌面板：外受光描边 + 内高光 + 内阴影凹槽 + 左上镜面弧 -->
+    <rect x="24" y="24" width="208" height="208" rx="42" fill="url(#glass)" stroke="url(#glassRim)" stroke-width="2.8"/>
+    <rect x="28" y="28" width="200" height="200" rx="38" fill="none" stroke="url(#glassLight)" stroke-width="1.2"/>
+    <rect x="30.5" y="30.5" width="195" height="195" rx="35.5" fill="none" stroke="url(#glassShade)" stroke-width="2" opacity="0.8"/>
+    <path d="M 38 82 C 41 54 58 38 86 35" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
 
     <!-- 青绿火焰环（外圈大焰） -->
     <g filter="url(#softGlow)">

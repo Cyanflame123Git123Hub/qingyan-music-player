@@ -25,13 +25,27 @@
       <stop offset="60%" stop-color="#ff8a2a" stop-opacity="0.35"/>
       <stop offset="100%" stop-color="#ff8a2a" stop-opacity="0"/>
     </radialGradient>
+    <!-- 外框光感：左上受光高光 → 中段青绿 → 右下阴影 -->
+    <linearGradient id="rimGradSm" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f0fffe" stop-opacity="0.95"/>
+      <stop offset="18%" stop-color="#7efbf3" stop-opacity="0.8"/>
+      <stop offset="55%" stop-color="#0d6b73" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#031c22" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="rimShadeSm" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="40%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.6"/>
+    </linearGradient>
     <clipPath id="smClip">
       <rect width="48" height="48" rx="10"/>
     </clipPath>
   </defs>
   <g clip-path="url(#smClip)">
     <rect width="48" height="48" fill="url(#bgGradSm)"/>
-    <rect x="2" y="2" width="44" height="44" rx="8.5" fill="none" stroke="#53efe7" stroke-width="0.9" opacity="0.55"/>
+    <!-- 外框轮廓：受光描边 + 内阴影凹槽 + 左上镜面弧 -->
+    <rect x="2" y="2" width="44" height="44" rx="8.5" fill="none" stroke="url(#rimGradSm)" stroke-width="1.3"/>
+    <rect x="3.4" y="3.4" width="41.2" height="41.2" rx="7.5" fill="none" stroke="url(#rimShadeSm)" stroke-width="0.8" opacity="0.75"/>
+    <path d="M 5.4 13 C 5.8 8.6 8.6 5.8 13 5.4" fill="none" stroke="#ffffff" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/>
     <!-- 音符符干 -->
     <rect x="23.2" y="9.2" width="4.6" height="20.8" rx="2.3" fill="url(#noteGradSm)"/>
     <!-- 音符符尾 -->

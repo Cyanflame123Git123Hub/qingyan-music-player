@@ -21,15 +21,35 @@
       <stop offset="55%" stop-color="#0bb9b6" stop-opacity="0.14"/>
       <stop offset="100%" stop-color="#0bb9b6" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="noteGrad" x1="20%" y1="10%" x2="80%" y2="100%">
+    <!-- 音符统一渐变（userSpaceOnUse 覆盖符干+符尾整体，连接处不再出现色阶断层） -->
+    <linearGradient id="noteGrad" gradientUnits="userSpaceOnUse" x1="520" y1="196" x2="680" y2="700">
       <stop offset="0%" stop-color="#c8fffb"/>
       <stop offset="22%" stop-color="#7bfff5"/>
       <stop offset="55%" stop-color="#2ff2e7"/>
-      <stop offset="100%" stop-color="#03c2c0"/>
+      <stop offset="100%" stop-color="#00b4b6"/>
     </linearGradient>
-    <radialGradient id="headEmber" cx="32%" cy="68%" r="42%">
-      <stop offset="0%" stop-color="#ffb143" stop-opacity="0.85"/>
-      <stop offset="45%" stop-color="#ff8a2a" stop-opacity="0.32"/>
+    <!-- 符头实体渐变：边缘收深，避免看起来过透 -->
+    <radialGradient id="headGrad" cx="35%" cy="30%" r="75%">
+      <stop offset="0%" stop-color="#c8fffb"/>
+      <stop offset="30%" stop-color="#7bfff5"/>
+      <stop offset="65%" stop-color="#2af0e5"/>
+      <stop offset="100%" stop-color="#06b9ba"/>
+    </radialGradient>
+    <!-- 符干与符头颈部融合柔光 -->
+    <radialGradient id="neckBlend" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#7bfff5" stop-opacity="0.5"/>
+      <stop offset="45%" stop-color="#2ff2e7" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#2ff2e7" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 符头底部柔和阴影（底部渐深，无硬描边） -->
+    <linearGradient id="headBottomShade" gradientUnits="userSpaceOnUse" x1="470" y1="600" x2="470" y2="840">
+      <stop offset="0%" stop-color="#013b45" stop-opacity="0"/>
+      <stop offset="52%" stop-color="#013b45" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#013b45" stop-opacity="0.34"/>
+    </linearGradient>
+    <radialGradient id="headEmber" cx="34%" cy="66%" r="30%">
+      <stop offset="0%" stop-color="#ffb143" stop-opacity="0.82"/>
+      <stop offset="38%" stop-color="#ff8a2a" stop-opacity="0.32"/>
       <stop offset="100%" stop-color="#ff8a2a" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="amberGrad" x1="0%" y1="100%" x2="100%" y2="0%">
@@ -37,16 +57,122 @@
       <stop offset="55%" stop-color="#ffb347"/>
       <stop offset="100%" stop-color="#ffe3a3"/>
     </linearGradient>
-    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#5ff8f0" stop-opacity="0.75"/>
-      <stop offset="50%" stop-color="#0d7d84" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#44e7e0" stop-opacity="0.65"/>
+    <!-- 火焰渐变：尖端透明度收尾，避免硬边剪影 -->
+    <linearGradient id="flameGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff8a2a" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#ffb347" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#ffe3a3" stop-opacity="0.38"/>
     </linearGradient>
-    <filter id="glowCyan" x="-60%" y="-60%" width="220%" height="220%">
+    <!-- 符头柔光高光（径向渐隐，替代硬边白椭圆） -->
+    <radialGradient id="glossGrad" cx="38%" cy="32%" r="62%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#c8fffb" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 火焰环境暖光（渗入背景，减少贴图割裂感） -->
+    <radialGradient id="warmAmbient" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff9a3c" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#ff8a2a" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#ff8a2a" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 音符体积明暗（覆盖整符 userSpaceOnUse，连接处连续过渡） -->
+    <linearGradient id="noteShade" gradientUnits="userSpaceOnUse" x1="520" y1="196" x2="720" y2="716">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="42%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#014b52" stop-opacity="0.32"/>
+    </linearGradient>
+    <!-- 玻璃质感：左上柔光、对角反射带、底部折射光与边缘亮线 -->
+    <radialGradient id="glassBloom" cx="20%" cy="10%" r="62%">
+      <stop offset="0%" stop-color="#eafffe" stop-opacity="0.2"/>
+      <stop offset="38%" stop-color="#8bfff7" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glassBand" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.11"/>
+      <stop offset="24%" stop-color="#d8fffc" stop-opacity="0.035"/>
+      <stop offset="46%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glassEdgeTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.78"/>
+      <stop offset="28%" stop-color="#b8fffa" stop-opacity="0.22"/>
+      <stop offset="56%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glassRefract" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7efbf3" stop-opacity="0"/>
+      <stop offset="60%" stop-color="#4ff3e9" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#b8fffa" stop-opacity="0.5"/>
+    </linearGradient>
+    <linearGradient id="noteEdge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.6"/>
+      <stop offset="60%" stop-color="#d8fffc" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="noteEdgeH" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.5"/>
+      <stop offset="45%" stop-color="#d8fffc" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <!-- 整体柔光雾化（非常轻，只做弥散氛围） -->
+    <radialGradient id="ambientHaze" cx="50%" cy="54%" r="52%">
+      <stop offset="0%" stop-color="#b8fffa" stop-opacity="0.06"/>
+      <stop offset="45%" stop-color="#3ff0e8" stop-opacity="0.024"/>
+      <stop offset="100%" stop-color="#3ff0e8" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 外框光感：左上受光高光 → 中段青绿 → 右下背光深影 -->
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#eafffe" stop-opacity="0.95"/>
+      <stop offset="12%" stop-color="#7efbf3" stop-opacity="0.85"/>
+      <stop offset="48%" stop-color="#14949c" stop-opacity="0.55"/>
+      <stop offset="78%" stop-color="#073b45" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#0a2a33" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="rimLight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="24%" stop-color="#a8fffa" stop-opacity="0.45"/>
+      <stop offset="52%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rimShade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="45%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.7"/>
+    </linearGradient>
+    <!-- 极细火焰色内沿：自上而下渐暖，底部承接火光，不抢原青色外框 -->
+    <linearGradient id="flameRim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffe3a3" stop-opacity="0.16"/>
+      <stop offset="42%" stop-color="#ffb347" stop-opacity="0.1"/>
+      <stop offset="72%" stop-color="#ffb347" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#ff8a2a" stop-opacity="0.68"/>
+    </linearGradient>
+    <radialGradient id="tileSheen" cx="26%" cy="12%" r="82%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="34%" stop-color="#8bfff7" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tileVignette" cx="50%" cy="48%" r="72%">
+      <stop offset="60%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.55"/>
+    </radialGradient>
+    <filter id="rimGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+    <filter id="softBlur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3.5"/>
+    </filter>
+    <filter id="flameHalo" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+    <!-- 玻璃底层轻微高斯模糊：柔化环境光斑与反射带，形成磨砂景深 -->
+    <filter id="glassBlur" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur stdDeviation="7.5"/>
+    </filter>
+    <filter id="glowCyan" x="-80%" y="-80%" width="260%" height="260%">
       <feGaussianBlur stdDeviation="26" result="blur"/>
-      <feColorMatrix in="blur" type="matrix" values="0 0 0 0 0.10  0 0 0 0 0.95  0 0 0 0 0.90  0 0 0 1 0"/>
+      <feColorMatrix in="blur" type="matrix" values="0 0 0 0 0.10  0 0 0 0 0.95  0 0 0 0 0.90  0 0 0 1 0" result="glow"/>
+      <!-- 第二层大半径柔光：制造轻微光晕弥散 -->
+      <feGaussianBlur in="SourceGraphic" stdDeviation="42" result="diffuseBlur"/>
+      <feColorMatrix in="diffuseBlur" type="matrix" values="0 0 0 0 0.35  0 0 0 0 0.98  0 0 0 0 0.94  0 0 0 0.2 0" result="diffuse"/>
       <feMerge>
-        <feMergeNode/>
+        <feMergeNode in="diffuse"/>
+        <feMergeNode in="glow"/>
         <feMergeNode in="SourceGraphic"/>
       </feMerge>
     </filter>
@@ -57,20 +183,57 @@
         <feMergeNode in="SourceGraphic"/>
       </feMerge>
     </filter>
+    <!-- 火焰大半径暖光弥散 -->
+    <filter id="warmDiffuse" x="-70%" y="-70%" width="240%" height="240%">
+      <feGaussianBlur stdDeviation="42"/>
+    </filter>
     <clipPath id="tile">
       <rect width="1024" height="1024" rx="200"/>
     </clipPath>
   </defs>
   <g clip-path="url(#tile)">
-    <!-- 深空青黑底 + 中心青色光晕 -->
+    <!-- 深空青黑底 -->
     <rect width="1024" height="1024" fill="url(#bgGrad)"/>
-    <ellipse cx="510" cy="540" rx="360" ry="420" fill="url(#haloCyan)"/>
+    <!-- 暗角 + 左上柔光：拉开底面层次 -->
+    <rect width="1024" height="1024" fill="url(#tileVignette)"/>
+    <rect width="1024" height="1024" fill="url(#tileSheen)"/>
 
-    <!-- 内嵌细边框 -->
-    <rect x="44" y="44" width="936" height="936" rx="176" fill="none" stroke="url(#rimGrad)" stroke-width="6"/>
-    <rect x="58" y="58" width="908" height="908" rx="164" fill="none" stroke="#0a3b44" stroke-width="2.5" opacity="0.85"/>
+    <!-- 玻璃底层（轻微高斯模糊）：环境光斑、左上泛光、对角反射带与底部折射亮带 -->
+    <g filter="url(#glassBlur)">
+      <ellipse cx="510" cy="540" rx="360" ry="420" fill="url(#haloCyan)"/>
+      <ellipse cx="350" cy="686" rx="220" ry="262" fill="url(#warmAmbient)"/>
+      <ellipse cx="690" cy="716" rx="212" ry="232" fill="url(#warmAmbient)"/>
+      <ellipse cx="250" cy="150" rx="310" ry="240" fill="url(#glassBloom)"/>
+      <path d="M -120 -120 H 800 L 430 1144 H -120 Z" fill="url(#glassBand)"/>
+      <rect x="70" y="900" width="884" height="80" rx="40" fill="url(#glassRefract)" opacity="0.4"/>
+      <path d="M 170 964 C 300 980 724 980 854 964" fill="none" stroke="#d8fffc" stroke-width="6" stroke-linecap="round" opacity="0.3"/>
+    </g>
+    <!-- 玻璃板边缘厚度：外沿内阴影 + 顶部受光细边 -->
+    <rect x="8" y="8" width="1008" height="1008" rx="193" fill="none" stroke="#000000" stroke-width="16" opacity="0.3" filter="url(#softBlur)"/>
+    <rect x="12" y="12" width="1000" height="1000" rx="190" fill="none" stroke="url(#glassEdgeTop)" stroke-width="3" opacity="0.55"/>
 
-    <!-- 橙金火焰（S 形火舌沿音符两侧卷起，尖端收细带亮芯，避免孤立水滴形） -->
+    <!-- 外框轮廓：柔光外晕 + 受光主描边 + 柔和内沿 + 虚化内阴影（弱化硬边贴纸感） -->
+    <rect x="43" y="43" width="938" height="938" rx="177" fill="none" stroke="#3ff0e8" stroke-width="18" opacity="0.18" filter="url(#rimGlow)"/>
+    <rect x="44" y="44" width="936" height="936" rx="176" fill="none" stroke="url(#rimGrad)" stroke-width="7"/>
+    <rect x="55" y="55" width="914" height="914" rx="167" fill="none" stroke="url(#rimLight)" stroke-width="2.5" opacity="0.7"/>
+    <rect x="66" y="66" width="892" height="892" rx="156" fill="none" stroke="url(#rimShade)" stroke-width="10" opacity="0.55" filter="url(#softBlur)"/>
+    <!-- 极细火焰色点缀线：沿用原圆角边框比例内缩，独立一条细线不影响原边框 -->
+    <rect x="80" y="80" width="864" height="864" rx="143" fill="none" stroke="url(#flameRim)" stroke-width="2.2"/>
+    <path d="M 78 196 C 84 122 126 78 200 64" fill="none" stroke="url(#rimLight)" stroke-width="4.5" stroke-linecap="round" opacity="0.45" filter="url(#softBlur)"/>
+
+    <!-- 火焰外圈大半径暖光弥散 -->
+    <g filter="url(#warmDiffuse)" opacity="0.08">
+      <ellipse cx="410" cy="684" rx="190" ry="210" fill="#ff9a3c"/>
+      <ellipse cx="690" cy="704" rx="180" ry="190" fill="#ff9a3c"/>
+    </g>
+
+    <!-- 火焰环境柔光：先让暖光渗入背景，再叠主火舌 -->
+    <g filter="url(#flameHalo)" opacity="0.55">
+      <path d="M 426 812 C 338 804 286 738 298 664 C 306 604 356 562 350 500 C 346 468 362 438 384 424 C 366 462 366 494 378 524 C 392 566 348 612 334 668 C 320 730 356 778 426 812 Z" fill="#ff9a3c"/>
+      <path d="M 578 784 C 582 806 600 818 626 818 C 678 818 728 784 740 736 C 750 694 736 662 730 632 C 724 602 724 578 728 554 C 732 534 746 516 762 504 C 742 526 728 552 722 584 C 716 624 724 664 718 704 C 712 746 686 778 652 792 C 624 802 594 800 578 784 Z" fill="#ff9a3c"/>
+    </g>
+
+    <!-- 橙金火焰（S 形火舌沿音符两侧卷起，半透明渐隐尖端 + 柔化内芯） -->
     <g filter="url(#glowAmber)">
       <!-- 左侧主火舌：自左下向上绕过符头，S 形卷向符干 -->
       <path d="M 426 812
@@ -79,26 +242,31 @@
                C 346 468 362 438 384 424
                C 366 462 366 494 378 524
                C 392 566 348 612 334 668
-               C 320 730 356 778 426 812 Z" fill="url(#amberGrad)" opacity="0.9"/>
+               C 320 730 356 778 426 812 Z" fill="url(#flameGrad)" opacity="0.88"/>
       <path d="M 336 664 C 344 608 380 570 374 514"
-            fill="none" stroke="#ffe3a3" stroke-width="4.5" stroke-linecap="round" opacity="0.6"/>
+            fill="none" stroke="#ffe9b8" stroke-width="3.5" stroke-linecap="round" opacity="0.4" filter="url(#softBlur)"/>
 
-      <!-- 右侧主火舌：自右下翻卷向上，尖端指向符尾 -->
-      <path d="M 598 808
-               C 672 820 738 780 746 714
-               C 752 660 722 616 730 566
-               C 734 540 748 520 764 506
-               C 740 528 728 552 724 584
-               C 720 630 736 668 724 714
-               C 710 766 662 800 598 808 Z" fill="url(#amberGrad)" opacity="0.88"/>
+      <!-- 右侧主火舌：自右下翻卷向上，底部收成贴符头的卷尾，再顺势扫向符尾 -->
+      <path d="M 578 784
+               C 582 806 600 818 626 818
+               C 678 818 728 784 740 736
+               C 750 694 736 662 730 632
+               C 724 602 724 578 728 554
+               C 732 534 746 516 762 504
+               C 742 526 728 552 722 584
+               C 716 624 724 664 718 704
+               C 712 746 686 778 652 792
+               C 624 802 594 800 578 784 Z" fill="url(#flameGrad)" opacity="0.86"/>
       <path d="M 730 650 C 730 606 740 572 758 540"
-            fill="none" stroke="#ffe3a3" stroke-width="4.5" stroke-linecap="round" opacity="0.55"/>
+            fill="none" stroke="#ffe9b8" stroke-width="3.5" stroke-linecap="round" opacity="0.38" filter="url(#softBlur)"/>
+      <path d="M 603 802 C 628 810 656 806 682 790"
+            fill="none" stroke="#ffe9b8" stroke-width="3" stroke-linecap="round" opacity="0.34" filter="url(#softBlur)"/>
 
       <!-- 符尾右下贴边火丝 -->
       <path d="M 704 342
                C 742 352 768 380 774 418
                C 758 392 736 374 708 362
-               C 706 354 704 348 704 342 Z" fill="url(#amberGrad)" opacity="0.62"/>
+               C 706 354 704 348 704 342 Z" fill="url(#flameGrad)" opacity="0.52"/>
     </g>
 
     <!-- 火星 -->
@@ -113,20 +281,59 @@
     <circle cx="520" cy="250" r="3" opacity="0.4" fill="#7bfff5"/>
     <circle cx="350" cy="584" r="3" opacity="0.5" fill="#7bfff5"/>
 
-    <!-- 发光青色单音符（符干 + 符尾 + 符头） -->
+    <!-- 暖橙火光反射放在音符背后：只在边缘形成光晕，不冲淡符头实体 -->
+    <path d="M 356 764 C 394 818 460 842 526 832" fill="none" stroke="#ff9a3c" stroke-width="16" stroke-linecap="round" opacity="0.24" filter="url(#softBlur)"/>
+    <path d="M 584 790 C 610 808 642 806 668 786" fill="none" stroke="#ffb347" stroke-width="12" stroke-linecap="round" opacity="0.18" filter="url(#softBlur)"/>
+
+    <!-- 发光青色单音符：符干+符尾合并为一条连续剪影，连接处圆滑过渡 -->
     <g filter="url(#glowCyan)">
-      <rect x="512" y="196" width="76" height="520" rx="38" fill="url(#noteGrad)"/>
-      <path d="M 536 196 C 610 212 682 246 744 294 C 756 303 760 317 760 332 L 760 366 C 760 382 744 390 730 383 C 670 352 610 333 548 326 Z" fill="url(#noteGrad)"/>
-      <circle cx="470" cy="704" r="136" fill="url(#noteGrad)"/>
+      <path d="M 512 234
+               C 512 212 526 196 550 196
+               C 622 206 692 242 748 290
+               C 756 297 760 309 760 322
+               L 760 354
+               C 760 370 746 380 730 374
+               C 676 350 590 326 588 344
+               C 588 420 588 580 588 684
+               C 588 702 578 716 560 716
+               L 540 716
+               C 522 716 512 702 512 684
+               Z" fill="url(#noteGrad)"/>
+      <path d="M 512 234
+               C 512 212 526 196 550 196
+               C 622 206 692 242 748 290
+               C 756 297 760 309 760 322
+               L 760 354
+               C 760 370 746 380 730 374
+               C 676 350 590 326 588 344
+               C 588 420 588 580 588 684
+               C 588 702 578 716 560 716
+               L 540 716
+               C 522 716 512 702 512 684
+               Z" fill="url(#noteShade)"/>
+      <!-- 符头叠在符干之上，明暗只作用于各自本体，避免交界出现硬阴影钩 -->
+      <circle cx="470" cy="704" r="136" fill="url(#headGrad)"/>
+      <circle cx="470" cy="704" r="136" fill="url(#noteShade)" opacity="0.85"/>
     </g>
 
-    <!-- 符头高光 + 暖橙余烬 -->
-    <ellipse cx="436" cy="634" rx="64" ry="42" fill="#ffffff" opacity="0.24" transform="rotate(-24 436 634)"/>
+    <!-- 符干/符头颈部融合柔光：弱化圆形边界与竖干的硬切 -->
+    <ellipse cx="548" cy="604" rx="76" ry="56" fill="url(#neckBlend)" opacity="0.5" filter="url(#softBlur)"/>
+
+    <!-- 符头柔光高光 + 暖橙余烬（收敛高光面积与余烬范围，保持实体感） -->
+    <circle cx="470" cy="704" r="136" fill="url(#headBottomShade)"/>
     <circle cx="470" cy="704" r="136" fill="url(#headEmber)"/>
-    <path d="M 606 704 A 136 136 0 0 1 388 806" fill="none" stroke="#02a5ad" stroke-width="10" stroke-linecap="round" opacity="0.35"/>
+    <ellipse cx="440" cy="646" rx="70" ry="46" fill="url(#glossGrad)" transform="rotate(-24 440 646)"/>
+
+    <!-- 音符玻璃质感：符干/符尾/符头内侧受光边缘 -->
+    <rect x="522" y="210" width="10" height="430" rx="5" fill="url(#noteEdge)" opacity="0.42"/>
+    <path d="M 550 207 C 616 223 682 254 736 296" fill="none" stroke="url(#noteEdgeH)" stroke-width="6" stroke-linecap="round" opacity="0.42"/>
+    <path d="M 368 650 A 136 136 0 0 1 520 572" fill="none" stroke="url(#noteEdgeH)" stroke-width="5" stroke-linecap="round" opacity="0.25" filter="url(#softBlur)"/>
 
     <!-- 外围青色微光点 -->
     <circle cx="656" cy="712" r="5" fill="#a7fff8" opacity="0.55"/>
     <circle cx="368" cy="446" r="4" fill="#a7fff8" opacity="0.45"/>
+
+    <!-- 整体极轻弥散柔光：只在中心形成光雾，不盖住清晰度 -->
+    <ellipse cx="512" cy="620" rx="330" ry="310" fill="url(#ambientHaze)"/>
   </g>
 </svg>
