@@ -69,7 +69,7 @@ function stageRuntimeBinaries(projectRoot, options = {}) {
   const platform = options.platform || 'win'
   const nodePlatform = NODE_PLATFORM[platform]
   if (!nodePlatform) throw new Error(`不支持的打包平台：${platform}（期望 win|mac|linux）`)
-  const arch = options.arch || 'x64'
+  const arch = options.arch || process.arch
   const runtimeDir = options.runtimeDir || path.join(projectRoot, 'runtime')
   // CI 结构验证：不随包 mpv/ffmpeg（大二进制无法入库），正式包必须带运行时
   if (options.skip) {

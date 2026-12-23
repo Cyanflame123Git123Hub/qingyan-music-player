@@ -10,7 +10,14 @@ const buildDirName = process.argv[2] || (() => {
   return dirs[0]
 })()
 console.log('验证构建目录:', buildDirName)
-const asarPath = path.join(projectRoot, buildDirName, 'win-unpacked', 'resources', 'app.asar')
+const { locateResourcesDir } = require('./lib/locate-resources.cjs')
+const resourcesDir = locateResourcesDir(path.join(projectRoot, buildDirName))
+if (!resourcesDir) {
+  console.error(`ERROR: 在 ${buildDirName} 下找不到含 app.asar 的 resources 目录`)
+  process.exit(1)
+}
+const asarPath = path.join(resourcesDir, 'app.asar')
+console.log('验证 asar:', path.relative(projectRoot, asarPath))
 const buf = fs.readFileSync(asarPath)
 
 // asar 格式: [4-byte size][4-byte jsonSize padding]["header" 字符串前缀][JSON]

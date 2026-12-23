@@ -170,6 +170,18 @@ describe('scripts/lib/runtime-binaries.cjs 暂存逻辑', () => {
     expect(lib.findFfmpegSource(root2, 'linux', 'x64')).toBeNull()
   })
 
+  it('未显式指定 arch 时跟随宿主架构（保证 mac arm64 CI 取 darwin-arm64）', () => {
+    const root = makeTempDir()
+    mkdirSync(join(root, 'tools', 'mpv'), { recursive: true })
+    writeFileSync(join(root, 'tools', 'mpv', 'mpv'), Buffer.alloc(2048, 1))
+    const pkgDir = join(root, 'node_modules', '@ffmpeg-installer', `darwin-${process.arch}`)
+    mkdirSync(pkgDir, { recursive: true })
+    writeFileSync(join(pkgDir, 'ffmpeg'), Buffer.alloc(1024, 3))
+    const result = lib.stageRuntimeBinaries(root, { platform: 'mac' })
+    expect(existsSync(join(result.runtimeDir, 'mpv', 'mpv'))).toBe(true)
+    expect(existsSync(join(result.runtimeDir, 'ffmpeg', 'ffmpeg'))).toBe(true)
+  })
+
   it('stageRuntimeBinaries 复制 mpv 与 ffmpeg 并统计体积', () => {
     const root = makeTempDir()
     mkdirSync(join(root, 'tools', 'mpv'), { recursive: true })

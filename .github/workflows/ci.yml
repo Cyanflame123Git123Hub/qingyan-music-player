@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, master]
   pull_request:
@@ -50,23 +51,25 @@ jobs:
       - name: 曲库完整性校验
         run: pnpm verify:library-integrity
 
-  # 跨平台打包构建验证：确保 electron-builder 在三大平台均能正常打包
-  # 构建耗时较长（各约 5~15 分钟），仅在 push 到主分支时触发，避免 PR 等待过久
+  # 跨平台打包构建验证：确认公开 build:* 脚本在三大平台均能带随包运行时出包
+  # 构建耗时较长（各约数分钟），仅在 push 主分支或手动触发时运行，避免 PR 等待过久
   build:
     name: 跨平台构建 (${{ matrix.os }})
     needs: verify
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
         include:
           - os: ubuntu-latest
             target: linux
+            arch: x64
           - os: macos-latest
             target: mac
+            arch: arm64
           - os: windows-latest
             target: win
+            arch: x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: 检出代码
@@ -85,46 +88,97 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
-      # 先产出 dist/（electron-builder 不会运行 vite build；package.json main 与
-      # build.files 均依赖 dist，缺失会导致干净 CI 打包失败或产出空壳应用）。
-      - name: 构建应用产物
-        run: pnpm exec vite build
+      # 运行时依赖：mpv 二进制不入库（.gitignore 的 /tools/mpv/），
+      # 按平台拉取固定版本 mpv 放入 tools/mpv/，供 stageRuntimeBinaries 暂存随包
+      - name: 准备 mpv 运行时（Windows）
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z'
+          $archive = Join-Path $env:RUNNER_TEMP 'mpv.7z'
+          New-Item -ItemType Directory -Force 'tools/mpv' | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $sevenZip = @('C:\Program Files\7-Zip\7z.exe', 'C:\Program Files (x86)\7-Zip\7z.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $sevenZip) {
+            $cmd = Get-Command 7z -ErrorAction SilentlyContinue
+            if ($cmd) { $sevenZip = $cmd.Source }
+          }
+          if (-not $sevenZip) { throw '未找到 7-Zip，无法解压 mpv 归档' }
+          & $sevenZip x $archive '-otools\mpv' -y | Out-Null
+          if (-not (Test-Path 'tools/mpv/mpv.exe')) { throw 'mpv.exe 未解压到 tools/mpv' }
+          Get-Item 'tools/mpv/mpv.exe' | Select-Object Name, Length
 
-      - name: 产物完整性检查
-        run: node scripts/verify-dist.cjs
-
-      # electron-builder 按目标平台调用 --win / --mac / --linux
-      # 未配置签名凭据时 signExecutable=false，产物仍可生成（未签名）
-      - name: 构建（${{ matrix.target }}）
-        # 三平台统一用 bash（Windows runner 的默认 shell 是 pwsh，
-        # 直接执行 bash 语法的 if/elif 会报 ParserError）
+      - name: 准备 mpv 运行时（macOS）
+        if: matrix.target == 'mac'
         shell: bash
         run: |
-          if [ "${{ matrix.target }}" = "win" ]; then
-            npx electron-builder --win \
-              --config.directories.output=build-ci \
-              --config.win.signExecutable=false \
-              --publish=never
-          elif [ "${{ matrix.target }}" = "mac" ]; then
-            npx electron-builder --mac \
-              --config.directories.output=build-ci \
-              --publish=never
-          else
-            npx electron-builder --linux \
-              --config.directories.output=build-ci \
-              --publish=never
+          set -euo pipefail
+          mkdir -p tools/mpv /tmp/mpv-download /tmp/mpv-extract
+          curl -fsSL --retry 3 -o /tmp/mpv-download/mpv.zip \
+            'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-macos-15-arm.zip'
+          unzip -q /tmp/mpv-download/mpv.zip -d /tmp/mpv-download/unzip
+          TARBALL=$(find /tmp/mpv-download/unzip -maxdepth 3 -type f -name '*.tar.gz' | head -1)
+          tar -xzf "$TARBALL" -C /tmp/mpv-extract
+          BIN=$(find /tmp/mpv-extract -type f -path '*/Contents/MacOS/mpv' | head -1)
+          if [ -z "$BIN" ]; then
+            BIN=$(find /tmp/mpv-extract -type f -name mpv -size +20M | head -1)
           fi
+          if [ -z "$BIN" ]; then
+            echo 'ERROR: 未在官方 macOS mpv 归档中找到 mpv 二进制'
+            find /tmp/mpv-extract -maxdepth 5 -ls
+            exit 1
+          fi
+          cp "$BIN" tools/mpv/mpv
+          chmod +x tools/mpv/mpv
+          ls -lh tools/mpv/mpv
+          file tools/mpv/mpv || true
+          shasum -a 256 tools/mpv/mpv
+
+      - name: 准备 mpv 运行时（Linux）
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p tools/mpv
+          curl -fsSL --retry 3 -o /tmp/mpv.AppImage \
+            'https://github.com/pkgforge-dev/mpv-AppImage/releases/download/v0.42.0%402026-12-11_1797008334/mpv-v0.42.0-anylinux-x86_64.AppImage'
+          chmod +x /tmp/mpv.AppImage
+          (cd /tmp && ./mpv.AppImage --appimage-extract >/dev/null)
+          BIN=$(find /tmp/squashfs-root -type f -name mpv -printf '%s %p\n' | sort -nr | head -1 | cut -d' ' -f2-)
+          if [ -z "$BIN" ]; then
+            echo 'ERROR: 未在 AppImage 中找到 mpv 二进制'
+            find /tmp/squashfs-root -maxdepth 4 -name 'mpv*' -ls | head -20
+            exit 1
+          fi
+          cp "$BIN" tools/mpv/mpv
+          chmod +x tools/mpv/mpv
+          ls -lh tools/mpv/mpv
+          file tools/mpv/mpv || true
+          sha256sum tools/mpv/mpv
+
+      - name: 构建（${{ matrix.target }} · 公开 build:* 脚本 + 随包运行时验收）
+        shell: bash
+        run: pnpm build:${{ matrix.target }} -- --arch=${{ matrix.arch }}
         env:
-          # CI 只做跨平台打包结构验证：mpv/ffmpeg 大二进制不入库，跳过随包（正式包本地构建）
-          QY_SKIP_RUNTIME: '1'
-          # CI 不注入任何签名凭据（Windows 已显式 signExecutable=false）；
-          # macOS 关闭身份自动发现，避免把「存在但为空」的 CSC_* 当成证书路径报 not a file
+          # mac 关闭身份自动发现，避免把「存在但为空」的 CSC_* 当成证书路径报 not a file
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
-      - name: 上传构建产物（供下载验证）
-        if: matrix.target != 'linux'
+      - name: 汇总构建产物
+        shell: bash
+        run: |
+          echo '=== release 产物 ==='
+          find release -maxdepth 1 -type f -printf '%f\t%s bytes\n' | sort
+
+      - name: 上传构建产物（安装包）
         uses: actions/upload-artifact@v4
         with:
           name: build-${{ matrix.target }}
-          path: build-ci/*
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml
+            release/*.dmg
+            release/*.dmg.blockmap
+            release/*.AppImage
           retention-days: 7
+          if-no-files-found: error

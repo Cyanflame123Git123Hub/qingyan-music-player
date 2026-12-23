@@ -23,36 +23,7 @@ if (!fs.existsSync(buildDir)) {
   process.exit(1)
 }
 
-/** 定位解析后的 resources 目录（win-unpacked / mac .app / linux-unpacked 或递归兜底） */
-function locateResourcesDir(root) {
-  const direct = [
-    path.join(root, 'win-unpacked', 'resources'),
-    path.join(root, 'linux-unpacked', 'resources'),
-  ]
-  for (const dir of direct) {
-    if (fs.existsSync(path.join(dir, 'app.asar'))) return dir
-  }
-  // macOS：<build>/mac/<name>.app/Contents/Resources 或 <build>/mac-*/...
-  const stack = [{ dir: root, depth: 0 }]
-  while (stack.length > 0) {
-    const { dir, depth } = stack.pop()
-    let entries = []
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue
-      const full = path.join(dir, entry.name)
-      if ((entry.name === 'resources' || entry.name === 'Resources') && depth >= 1) {
-        if (fs.existsSync(path.join(full, 'app.asar'))) return full
-      }
-      if (depth < 5) stack.push({ dir: full, depth: depth + 1 })
-    }
-  }
-  return null
-}
+const { locateResourcesDir } = require('./lib/locate-resources.cjs')
 
 const resourcesDir = locateResourcesDir(buildDir)
 if (!resourcesDir) {

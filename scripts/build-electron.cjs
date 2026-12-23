@@ -23,22 +23,21 @@ const { isVersionString } = require('./lib/version.cjs')
 const electronPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'node_modules/electron/package.json'), 'utf8'))
 const electronVersion = electronPkg.version
 
-// A3（AUD-018）：构建平台（win/mac/linux）由 --platform 指定，缺省 win。
-// 此前脚本把 --win 写死，build:mac / build:linux 实际仍产出 Windows 包；
-// 现按平台映射 electron 缓存 zip 名 + builder 平台旗标，非法目标立即失败。
-const PLATFORMS = ['win', 'mac', 'linux']
-const platformArg = (process.argv.slice(2).find((a) => a.startsWith('--platform=')) || '').split('=')[1] || 'win'
-if (!PLATFORMS.includes(platformArg)) {
-  console.error(`\n✗ 非法构建平台：${platformArg}（期望 win|mac|linux）`)
+// A3（AUD-018）：平台与输出形态解析集中到 lib/build-target.cjs（纯函数，可单测）。
+// 规则：--platform 显式优先；否则 --target=win|mac|linux 充当平台选择器
+//（package.json build:mac/build:linux 即此用法）；缺省 win；非法平台立即失败。
+// 修复回归：曾因 --platform 缺省 win 且优先于 --target，build:mac/linux 仍走 win。
+const { resolveBuildTarget, electronDistZipName } = require('./lib/build-target.cjs')
+const buildPlan = resolveBuildTarget(process.argv.slice(2))
+if (!buildPlan.ok) {
+  console.error(`\n✗ ${buildPlan.error}`)
   process.exit(1)
 }
-const platform = platformArg
-// electron 缓存 zip 文件名按平台映射（离线 electronDist 与 builder 平台旗标同源口径）
-const ELECTRON_DIST_NAME = {
-  win: `electron-v${electronVersion}-win32-x64.zip`,
-  mac: `electron-v${electronVersion}-darwin-x64.zip`,
-  linux: `electron-v${electronVersion}-linux-x64.zip`,
-}[platform]
+const { buildPlatform, outputForm, builderArgs, arch: targetArchArg } = buildPlan
+// 目标架构：显式 --arch 优先，否则跟随当前宿主架构（保证暂存的 mpv/ffmpeg 与产物一致）
+const targetArch = targetArchArg || process.arch
+// electron 缓存 zip 文件名按平台/架构映射（离线 electronDist 与 builder 平台旗标同源口径）
+const ELECTRON_DIST_NAME = electronDistZipName(electronVersion, buildPlatform, targetArch)
 
 // 定位本地 electron zip（用于 --config.electronDist 离线构建）
 // 优先从 .electron-cache/mirror/{version}/ 取，其次从 AppData 缓存目录（仅 Windows 本机有）
@@ -66,7 +65,7 @@ if (fs.existsSync(mirrorZipPath)) {
 
 if (!electronDist) {
   // CI / 新机器没有离线 zip：不阻断构建，交给 electron-builder 走默认 Electron 下载
-  console.log(`\n⚠ 未找到本地 Electron ${electronVersion} ${platform} zip（${ELECTRON_DIST_NAME}）`)
+  console.log(`\n⚠ 未找到本地 Electron ${electronVersion} ${buildPlatform} zip（${ELECTRON_DIST_NAME}）`)
   console.log(`  已尝试: ${mirrorZipPath}`)
   console.log('  本次改为在线获取 Electron（electron-builder 默认行为）')
 } else {
@@ -160,35 +159,12 @@ for (const icon of requiredIcons) {
   }
 }
 
-// 构建目标解析（A3）：
-// - --target=win|mac|linux → 平台选择器（package.json build:mac/build:linux 即此用法），
-//   切 electron 平台旗标与缓存 zip 名；
-// - --target=portable|dir|nsis → Windows 输出形态（nsis 默认 / portable 单文件 / dir win-unpacked）；
-// - 显式 --platform 优先于 --target 的平台语义；mac 默认 dmg、linux 默认 AppImage。
-const targetArg = process.argv.slice(2).find((a) => a.startsWith('--target='))
-const rawTarget = targetArg ? targetArg.split('=')[1] : 'nsis'
-let buildTarget = PLATFORMS.includes(rawTarget) ? 'nsis' : rawTarget
-// 平台：--platform 优先；否则若 --target 是平台名则沿用，缺省 win
-const buildPlatform = PLATFORMS.includes(platformArg) ? platformArg : (PLATFORMS.includes(rawTarget) ? rawTarget : 'win')
-// 平台默认输出形态：win=nsis / mac=dmg / linux=AppImage（未显式指定 portable/dir 时）
-const PLATFORM_DEFAULT_TARGET = { win: 'nsis', mac: 'dmg', linux: 'AppImage' }
-const outputForm = ['nsis', 'portable', 'dir'].includes(buildTarget) ? buildTarget : PLATFORM_DEFAULT_TARGET[buildPlatform]
-// builder 平台旗标（不再写死 --win）与平台专属 target 形态
-const PLATFORM_FLAG = { win: '--win', mac: '--mac', linux: '--linux' }
-if (['portable', 'dir'].includes(outputForm) && buildPlatform !== 'win') {
-  console.error(`\n✗ 输出形态 ${outputForm} 仅支持 Windows，与平台 ${buildPlatform} 不匹配`)
-  process.exit(1)
-}
-let extraBuilderArgs = PLATFORM_FLAG[buildPlatform]
-if (buildPlatform === 'win' && outputForm === 'portable') {
-  extraBuilderArgs += ' --config.win.target=portable'
-} else if (buildPlatform === 'win' && outputForm === 'dir') {
-  extraBuilderArgs += ' --dir'
-} else if (buildPlatform === 'mac') {
-  extraBuilderArgs += ' --config.mac.target=dmg'
-} else if (buildPlatform === 'linux') {
-  extraBuilderArgs += ' --config.linux.target=AppImage'
-}
+// 构建目标解析（A3）：见 scripts/lib/build-target.cjs
+// - --target=win|mac|linux → 平台选择器（package.json build:mac/build:linux 即此用法）；
+// - --platform 显式优先于 --target；缺省 win；
+// - --target=portable|dir|nsis → Windows 输出形态；mac=dmg / linux=AppImage；
+// - 非法平台或非 Windows 使用 portable/dir 已在 resolveBuildTarget 中直接失败。
+let extraBuilderArgs = builderArgs
 
 // 安装前可选自定义：--app-name="自定义名称" --app-icon=path\to\icon.ico
 // 通过 --config.productName / --config.icon 注入本次构建（不改动 package.json），
@@ -233,7 +209,7 @@ console.log('\n🎵 准备运行时二进制 (mpv / ffmpeg)...')
 const skipRuntime = process.env.QY_SKIP_RUNTIME === '1'
 let stagedRuntime
 try {
-  stagedRuntime = stageRuntimeBinaries(projectRoot, { platform: buildPlatform, skip: skipRuntime })
+  stagedRuntime = stageRuntimeBinaries(projectRoot, { platform: buildPlatform, arch: targetArch, skip: skipRuntime })
   if (stagedRuntime.skipped) {
     console.log('  ⚠ QY_SKIP_RUNTIME=1：CI 结构验证构建，不随包 mpv / ffmpeg')
   } else {
@@ -262,9 +238,14 @@ const signingConfigured = Boolean(
     process.env.WIN_CSC_KEY_PASSWORD ||
     process.env.AZURE_TENANT_ID
 )
-const signingArgs = signingConfigured
-  ? '--config.win.signExecutable=true --config.win.verifyUpdateCodeSignature=true'
-  : '--config.win.signExecutable=false'
+// 签名参数仅作用于 Windows 目标（win.signExecutable / verifyUpdateCodeSignature 是 win 专属配置；
+// mac/linux 非 win 目标不追加，避免向其他平台构建传入无关选项）
+const signingArgs =
+  buildPlatform !== 'win'
+    ? ''
+    : signingConfigured
+      ? '--config.win.signExecutable=true --config.win.verifyUpdateCodeSignature=true'
+      : '--config.win.signExecutable=false'
 if (signingConfigured) {
   console.log('\n🔐 检测到签名凭据：启用代码签名（安装包 + 主程序）')
   console.log('   证书来源：CSC_LINK / WIN_CSC_LINK / Azure Trusted Signing')
@@ -288,7 +269,7 @@ try {
   })
   convertEsmToCjs()
 
-  // 平台旗标已并入 extraBuilderArgs（见上方 PLATFORM_FLAG），此处不能再写死 --win，
+  // 平台旗标已并入 extraBuilderArgs（见 lib/build-target.cjs），此处不能再写死 --win，
   // 否则会拼出 `--win--win` 被 electron-builder 判为未知参数（平台化改造遗留）
   const cmd = `npx electron-builder ${extraBuilderArgs} --config.directories.output=${outputDir} ${electronDist ? `--config.electronDist="${electronDist}" ` : ''}${signingArgs} --publish=never`
   console.log(`\n🔨 Building to: ${path.join(projectRoot, outputDir)}`)
