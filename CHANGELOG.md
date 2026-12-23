@@ -18,6 +18,19 @@
 
 ---
 
+## [2.5.7] - 2026-12-24
+
+### Added
+- **文档站首页改版**：品牌 Hero 与主按钮「下载最新版」、带图标与链接的特性卡、支持平台与版本号徽章（版本由构建期自动注入）；新增 Windows / macOS / Linux 三张平台界面预览卡，各配对应平台下载按钮
+- **文档站 SEO 与基础体验**：新增站点 logo、favicon 与 Open Graph 分享图，每页 canonical / og:url，构建后自动生成 `sitemap.xml`；搜索、404 与主题开关等界面文案中文化
+- **三平台发布流水线**：`release.yml` 改为 Windows x64 / macOS arm64 / Linux x64 矩阵构建，自动拉取各平台 mpv 运行时，Release 同时上传 `.exe`、`.dmg`、`.AppImage`
+
+### Improved
+- **工作流升级 Node.js 24**：CI / 文档 / 发布工作流统一 Node.js 24；`electron-builder` 改经 `pnpm exec` 调用，修复 Node 24 下 `npx` 无法解析本地 CLI 的问题
+- **公开文档门禁**：放行文档站自定义主题与静态资源目录，构建产物继续排除
+
+---
+
 ## [2.5.6] - 2026-12-24
 
 > 提交：[`24005ca`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/24005caec452301b7b1f789c452fb3bffba4b8e1) · 标签 `v2.5.6`

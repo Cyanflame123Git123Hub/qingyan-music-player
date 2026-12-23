@@ -18,6 +18,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.7',
+    date: '2026-12',
+    added: [
+      '文档站首页改版：品牌 Hero、主按钮「下载最新版」、带图标与链接的特性卡、支持平台与版本号徽章；新增 Windows / macOS / Linux 三张平台界面预览卡，各配对应平台下载按钮',
+      '文档站 SEO 与基础体验：站点 logo / favicon / Open Graph 分享图、每页 canonical 与 og:url、构建后生成 sitemap.xml，界面文案中文化',
+      '三平台发布流水线：支持 Windows x64 / macOS arm64 / Linux x64 矩阵构建，Release 同步上传 .exe、.dmg、.AppImage',
+    ],
+    improved: [
+      'CI / 文档 / 发布工作流升级至 Node.js 24，electron-builder 改经 pnpm exec 调用以兼容 Node 24',
+      '公开文档门禁放行文档站自定义主题与静态资源目录',
+    ],
+    fixed: [],
+  },
+  {
     version: '2.5.6',
     date: '2026-12',
     added: [
