@@ -171,6 +171,11 @@ const productionChecks = [
   ['音频同源链路保留 readAudioFile', mainBundleText.includes('readAudioFile') || sharedChunkText.includes('readAudioFile')],
   ['音频同源链路保留 fs:read-audio-file', mainBundleText.includes('fs:read-audio-file') || sharedChunkText.includes('fs:read-audio-file')],
   ['asar 不含 docs/ 内部文档', !header.files.docs],
+  ['asar 不含 node_modules（构建期依赖不应随包）', !header.files.node_modules],
+  [
+    'app.asar.unpacked 不含 node_modules（构建期依赖不应随包）',
+    !fs.existsSync(path.join(resourcesDir, 'app.asar.unpacked', 'node_modules')),
+  ],
 ]
 
 console.log('\n--- 生产 unpacked/asar 可视化验收 ---')
