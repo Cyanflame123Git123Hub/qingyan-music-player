@@ -169,6 +169,33 @@
 
 **一键恢复契约**：`resetBranding()` → 清理图标副本 → 写 `{}` → `applyBranding({})`（标题/托盘/窗口图标回落 `getDefaultAppName()` 与构建图标）→ 无条件 `updateShortcuts(getDefaultAppName(), undefined)`（清理所有本应用旧名/固定项并重建默认入口）→ Explorer 缓存刷新。恢复后 `branding.json` 为 `{}`、图标目录无残留、`.lnk` 无 `icon`/`iconIndex` 字段。
 
+> 注（2.5.4）：内置推荐图标已扩展为「3 枚双音符青焰图片预设 + 8 枚经典 emoji 预设」，详见 3.9。
+
+### 3.9 默认图标焕新、推荐图标重绘与体积优化（2.5.4）
+
+**默认品牌图标焕新（2.5.4）**：
+- 设计源统一为「深空青黑玻璃圆角底 + 发光青色单音符 + 暖橙余烬/柔化 S 形火舌 + 受光阴影描边 + 轻微弥散」：[logo.svg](../assets/build/logo.svg)（>48px 完整版）、[logo-sm.svg](../assets/build/logo-sm.svg)（≤48px 小尺寸）、[tray/icon.svg](../assets/tray/icon.svg)、[tray/icon-playing.svg](../assets/tray/icon-playing.svg)、[favicon.svg](../src/renderer/favicon.svg)
+- 生成脚本：`pnpm icons`（`generate-icons.cjs` → `generate-ico.cjs` → `generate-tray-icons.cjs`）统一产出 `assets/build/icon-*.png` / `icon.ico`、`assets/tray/*`、`src/renderer/favicon.*` / `apple-touch-icon.png` / `icon-192x192.png` / `icon-512x512.png`；有 sharp 时托盘 fallback 自动跳过，避免 canvas 结果覆盖 SVG 渲染
+- 安装 / 卸载向导侧栏：[generate-installer-sidebar.cjs](../scripts/generate-installer-sidebar.cjs) 同步青色音符与配色，竖排名称改为在音符下方与底部标语之间垂直居中（首字与符头保留安全间距，短名称「卸载」不再挤在顶部）
+- 体积优化：移除 `logo.svg` 中高熵 `feTurbulence` 霜面颗粒，并在 `generate-icons.cjs` / `generate-ico.cjs` 启用最高无损 PNG 压缩（`compressionLevel: 9` / `adaptiveFiltering` / `effort: 10`）；`icon-1024x1024.png` 约 1.66MB → 约 304KB，`icon.ico` 约 208KB → 约 42KB；`generate-ico.cjs` 日志由 `stat.length` 修正为 `stat.size`（不再输出 `NaN KB`）
+
+**系统推荐图标（2.5.4）**：
+- 列表 = 3 枚图片型预设 + 8 枚经典 emoji 预设（保持既有 `presetId` 兼容）：
+  - `duo-flame-amber` 双音符·橙焰：双梁青色双音符 + 两侧橙金 S 形火舌
+  - `duo-flame-cyan` 双音符·青焰：单梁青色双音符 + 青绿冷焰 + 少量暖橙余烬
+  - `duo-flame-ring` 双音符·流光：两枚错落八分音符 + 青蓝→暖金流光带
+  - 三枚均与主图标统一深青玻璃底、受光边框与柔化火焰语言，去除原径向碎片火环，38px 推荐位仍可区分
+- 资源链路：母稿 [assets/preset-icons](../assets/preset-icons) → `generate-icons.cjs` 输出 256×256 PNG 至 `src/renderer/assets/preset-icons/` → [presetBrandIcons.ts](../src/renderer/utils/presetBrandIcons.ts) 以 `imageUrl` 引用 → [ThemeView.tsx](../src/renderer/components/views/ThemeView.tsx)「个性主题 → 应用品牌 → 系统推荐图标」渲染图片缩略图
+- 交互：`renderPresetIconDataUrl` 改为异步（图片预设加载后按 256×256 重绘为 PNG dataURL，emoji 预设保留 canvas 绘制），加载失败就地提示；点击仍走 `branding:set({ iconDataUrl, presetId })` → 主进程统一转 `custom-icon.ico` / `custom-icon-tray.png` 并同步托盘与快捷方式；「一键恢复默认」回到 `assets/build/icon.ico`
+- 回归：单测 [presetBrandIcons.test.ts](../tests/unit/presetBrandIcons.test.ts)（3 枚图片预设清单 + emoji 保留 + id 唯一）；E2E [branding-icons.spec.ts](../tests/e2e/electron/branding-icons.spec.ts) 新增「系统推荐图标包含三枚双音符青焰预设，点击即应用并可一键恢复默认」（校验图片真实加载、应用落盘 ICO/托盘、恢复默认）
+
+**2.5.4 验证记录**：
+- `pnpm icons`：全部图标 / 侧栏 / 推荐图标生成成功；`icon.ico` 输出 `42.4 KB`，`icon-1024x1024.png` `303.8 KB`
+- `pnpm run type-check`、`pnpm run lint`：通过
+- 单测：`presetBrandIcons.test.ts` 2/2、`brandBuild.test.ts` 23/23、`aboutViewChangelog.test.ts` 4/4 通过
+- E2E：`branding-icons.spec.ts` **5/5** 通过
+- `pnpm exec vite build`、`node scripts/verify-version.cjs`（2.5.4）、`node scripts/verify-dist.cjs`：通过
+
 ## 四、验证
 
 - `pnpm type-check`：0 error；`pnpm exec vite build`：三入口全绿；`pnpm test`：64/64 文件、725/725 通过
