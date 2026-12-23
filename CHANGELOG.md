@@ -7,14 +7,22 @@
 
 > 版本单一真源：`package.json` 的 `version` 字段。发布辅助：`pnpm release ...`（见 `scripts/release.cjs`）；
 > 一致性校验：`pnpm verify:version`。
+>
+> 提交反查：每个版本条目下标注对应的发布提交短哈希（链接指向完整哈希），未发版改动记在 `[Unreleased]`。
 
 ---
 
 ## [Unreleased]
 
+> 待发布提交：
+> - [`55988e5`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/55988e59daedc9c677a84cad079d1f9a6c13f41c) feat(about): 新增只读更新检查并统一关于/主题/设置页宽度
+> - [`58fd873`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/58fd8735a7bb173137e263ea5b0362c952632050) chore(pkg): 生产依赖归零，构建期依赖移入 devDependencies
+
 ---
 
 ## [2.5.5] - 2026-12-24
+
+> 提交：[`20cfe3d`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/20cfe3d688bb1aa78e2bdfe2a9025e060965dd04) · 标签 `v2.5.5`
 
 ### Added
 - **封面图库管理内关联歌曲**：封面网格卡片与时间轴「管理」页均支持搜索并多选歌曲，把已有封面共享关联到多首歌曲（不复制文件，反馈关联 / 重复 / 缺失统计）
@@ -34,6 +42,8 @@
 
 ## [2.5.4] - 2026-12-23
 
+> 提交：[`fb83309`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/fb8330962f791785772b20a7cf3a8002aae1b67c)
+
 ### Added
 - **系统推荐图标新增双音符青焰系列**：新增 3 枚图片预设（双音符·橙焰 / 双音符·青焰 / 双音符·流光），母稿与 256×256 PNG 纳入 `pnpm icons` 统一生成，点击后经统一 PNG → ICO / 托盘转码链路应用，保留原有 emoji 预设
 
@@ -44,12 +54,16 @@
 
 ## [2.5.3] - 2026-12-23
 
+> 提交：[`be617f4`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/be617f40004ef1e4416e150c4707183c84163f7d)
+
 ### Improved
 - **关于页版本记录支持折叠**：最新版本常驻展开并标注「最新」，历史版本默认折叠；支持单条展开/收起与一键「展开全部 / 收起全部」，折叠标题右侧显示该版本新增 / 优化 / 修复的条目数量摘要（`aria-expanded` / `aria-controls` 同步无障碍状态）
 
 ---
 
 ## [2.5.2] - 2026-12-23
+
+> 提交：[`d83870e`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/d83870e18ec93838dac8c8188a4a4909493ad325) · 标签 `v2.5.2`
 
 ### Added
 - **关于页项目仓库入口**：版本信息卡片展示仓库地址，点击经 `shell.openExternal`（仅放行 http/https）用系统浏览器打开
@@ -64,6 +78,8 @@
 ---
 
 ## [2.5.1] - 2026-12-23
+
+> 提交：[`63baed3`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/63baed3d43db62d3a8993e1f638edc1e0bd9215f) · 标签 `v2.5.1`
 
 ### Added
 - **个人中心**：锁定艺术家主页、专属歌曲目录（目录内歌曲自动把艺术家名修正为锁定名称）、独家信息与数据汇总（仅汇总锁定艺术家），含主页展示设置
@@ -87,6 +103,8 @@
 
 ## [2.5.0] - 2026-12-23
 
+> 提交：[`131ea15`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/131ea15a46f37fece262a929892b3bd34725655d) · 标签 `v2.5.0`
+
 ### Added
 - 版本基线 2.5.0：按更新后的改进计划推进 libmpv 播放引擎升级（P0）与发布可信门禁
 - **mpv 播放层**：独立 mpv 进程（JSON IPC）承接解码与输出，EQ 关闭真旁路，WASAPI 独占失败自动回退共享；`IAudioService` 双引擎契约并保留旧 Web Audio 回退开关
@@ -96,6 +114,8 @@
 ---
 
 ## [2.4.0] - 2026-12-23
+
+> 提交：[`30faac0`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/30faac0f85a6fc2e3e60f52973645220e69644a7) · 标签 `v2.4.0`
 
 ### Added
 - **歌词卡记录页**：歌词页新增「歌词卡」分段，记录每次生成的金句卡片（只存元数据），
@@ -138,6 +158,8 @@
 
 ## [2.3.0] - 2026-12-22
 
+> 提交：[`cf0e9e4`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/cf0e9e4b17993bd12b5762fcc35cc663c2c8eeca) · 标签 `v2.3.0`
+
 ### Added
 - **可视化 10 种效果**：新增「经典频谱柱 / 镜像波形 / 圆环频谱」三种重建引擎，与 7 种 FX
   特效注册表统一管理；可视化页新增「设置聚合」（经典频谱列密度可调）与「可视化帮助」弹窗。
@@ -154,6 +176,8 @@
 ---
 
 ## [2.2.0-alpha] - 2026-12-21
+
+> 提交：[`0f79f4b`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/0f79f4bdab725fdd4e389529888bbd339f2b4cd0) · 标签 `v2.2.0-alpha`
 
 ### Added
 - **歌曲倒计时时钟**：可视化 `clock` 模式移除粒子拼字，改为彩色大字直接绘制——
@@ -193,6 +217,8 @@
 ---
 
 ## [2.1.0-alpha] - 2026-12-19
+
+> 提交：[`c594fa8`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/c594fa8aa2de57eea5f9ca7f01ed21a63b6b1e45)
 
 ### Added
 - **封面图库**：新增「封面图库」导航页——网格查看/管理 `covers` 目录全部封面
@@ -250,6 +276,8 @@
 
 ## [2.0.0-alpha] - 2026-12-18
 
+> 提交：[`1e32fe0`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/1e32fe09bcf38023e5d00a3853bf79a1e7a60bbe)
+
 > 首个版本基线于 2026-10-19 建立（`7d14a81`）。本节汇总 alpha 期全部显著变更。
 
 ### Added
@@ -291,6 +319,9 @@
 
 <!-- 模板：
 ## [X.Y.Z] - YYYY-MM-DD
+
+> 提交：[`<shorthash>`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/<fullhash>) · 标签 `vX.Y.Z`（无标签时省略）
+
 ### Added / Changed / Fixed / Removed / Deprecated
 - ...
 -->
