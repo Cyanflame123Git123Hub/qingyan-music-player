@@ -39,13 +39,15 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
 }) {
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(item.baseName)
+  /** 关联歌曲面板是否展开（默认收起，避免每张卡片常驻搜索/歌曲列表造成臃肿） */
+  const [assocOpen, setAssocOpen] = useState(false)
   /** 手动关联目标（多选）：可一次把同一张封面关联到多首歌曲 */
   const [assocTargets, setAssocTargets] = useState<string[]>([])
   /** 手动关联搜索词（输入即过滤，替代 <select>） */
   const [assocQuery, setAssocQuery] = useState('')
+  /** 关联结果提示（成功 / 已关联 / 失败） */
+  const [assocNotice, setAssocNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  /** 手动关联后主进程回报的共享引用歌曲数（>0 时在卡片下方提示） */
-  const [sharedCount, setSharedCount] = useState<number | null>(null)
   const updateSong = useLibraryStore((s) => s.updateSong)
 
   /** 歌曲 id → 歌曲（展示已关联歌曲名、判断是否已关联） */
@@ -66,27 +68,55 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
 
   const applyError = (e: unknown, fallback: string) => console.warn('[CoverGallery]', fallback, e)
 
-  /** 批量关联：逐首复制专有副本 + 登记关联 + 设主封面；已关联过的歌曲跳过 */
+  const openAssocPanel = () => {
+    setAssocOpen(true)
+    setAssocQuery('')
+    setAssocTargets([])
+    setAssocNotice(null)
+  }
+  const closeAssocPanel = () => {
+    setAssocOpen(false)
+    setAssocQuery('')
+    setAssocTargets([])
+  }
+
+  /** 批量关联：与歌曲详情「从图库选择」同一链路（共享引用不复制文件，原卡片即刻显示已关联） */
   const handleApplyAssociate = async () => {
     const targets = assocTargets.filter((id) => !item.refSongIds.includes(id))
     if (targets.length === 0 || busy) return
     setBusy(true)
+    setAssocNotice(null)
+    let linked = 0
+    let duplicates = 0
+    let missing = 0
     let shared = 0
-    let done = 0
     try {
       for (const targetId of targets) {
-        const res = await galleryApi.associateCover(item.path, targetId)
+        const res = await galleryApi.linkCoversToSong(targetId, [item.name])
         if (!res) continue
-        const target = songById.get(targetId)
-        // primaryPath 需回写 song.cover（含播放中同步）
-        if (target) await updateSongCover(target.id, res.primaryPath, updateSong)
-        shared += res.sharedWith.reduce((n, e) => n + e.songIds.length, 0)
-        done++
+        duplicates += res.duplicates.length
+        missing += res.missing.length
+        if (res.added.length > 0) {
+          linked += res.added.length
+          // primaryPath 需回写 song.cover（含播放中同步）
+          if (res.primaryPath) await updateSongCover(targetId, res.primaryPath, updateSong)
+          shared += res.sharedWith.reduce((n, e) => n + e.songIds.length, 0)
+        }
       }
-      setSharedCount(shared > 0 ? shared : null)
-      if (done > 0) onRefresh()
+      if (linked > 0) {
+        onRefresh()
+        setAssocNotice(`已关联 ${linked} 首歌曲${shared > 0 ? `（${shared} 处共享引用）` : ''}`)
+        closeAssocPanel()
+      } else if (duplicates > 0) {
+        setAssocNotice('所选歌曲均已关联此封面')
+      } else if (missing > 0) {
+        setAssocNotice('封面文件已不存在，请刷新图库后重试')
+      } else {
+        setAssocNotice('关联失败，请稍后重试')
+      }
     } catch (e) {
       applyError(e, '关联失败')
+      setAssocNotice('关联失败，请稍后重试')
     } finally {
       setBusy(false)
       setAssocTargets([])
@@ -204,77 +234,102 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
           </div>
         )}
 
-        {/* 手动关联后的共享提示 */}
-        {sharedCount !== null && (
-          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>
-            该图同时被 {sharedCount} 首歌曲引用
+        {/* 关联结果提示 */}
+        {assocNotice && (
+          <div style={{ fontSize: 'var(--fs-xs)', color: /失败|不存在/.test(assocNotice) ? 'var(--danger)' : 'var(--accent)' }}>
+            {assocNotice}
           </div>
         )}
 
-        {/* 手动关联：输入框 + 过滤结果（替代 <select>：歌曲多时原生下拉渲染上千 option
-            是首帧卡顿主因之一；改为输入即过滤，只渲染匹配项，无默认展开开销） */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ display: 'flex', gap: 4 }}>
-            <input
-              value={assocQuery}
-              onChange={(e) => setAssocQuery(e.target.value)}
-              placeholder="输入歌名/歌手手动关联…"
-              aria-label="手动关联歌曲搜索"
-              style={{
-                flex: 1, minWidth: 0, background: 'var(--glass-strong)',
-                border: '1px solid var(--border-subtle)', borderRadius: 6,
-                color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', padding: '3px 6px', outline: 'none',
-              }}
-            />
-            <button
-              onClick={() => void handleApplyAssociate()}
-              disabled={assocTargets.length === 0 || busy}
-              style={{ ...btnS, opacity: assocTargets.length === 0 || busy ? 0.5 : 1 }}
-              title="把该封面关联到所选歌曲（已关联的自动跳过）"
-            >
-              应用{assocTargets.length > 0 ? `（${assocTargets.length}）` : ''}
-            </button>
-          </div>
-          {assocResults.length > 0 && (
-            <div style={{
-              display: 'flex', flexDirection: 'column', maxHeight: 140, overflowY: 'auto',
-              border: '1px solid var(--border-subtle)', borderRadius: 6, background: 'var(--glass-base)',
-            }}>
-              {assocResults.map((s) => {
-                const linked = item.refSongIds.includes(s.id)
-                const selected = assocTargets.includes(s.id)
-                return (
-                  <button
-                    key={s.id}
-                    disabled={linked}
-                    aria-pressed={selected}
-                    title={linked ? '该歌曲已关联此封面' : '点击选择（可多选）'}
-                    onClick={() => {
-                      if (linked) return
-                      setAssocTargets((prev) => selected ? prev.filter((id) => id !== s.id) : [...prev, s.id])
-                    }}
-                    style={{
-                      display: 'flex', gap: 6, alignItems: 'center',
-                      background: selected ? 'var(--accent-light)' : 'transparent',
-                      border: 'none', borderLeft: selected ? '2px solid var(--accent)' : '2px solid transparent',
-                      color: selected ? 'var(--accent)' : linked ? 'var(--text-muted)' : 'var(--text-secondary)',
-                      opacity: linked ? 0.65 : 1,
-                      cursor: linked ? 'default' : 'pointer', padding: '4px 8px', fontSize: 'var(--fs-xs)', textAlign: 'left',
-                      width: '100%',
-                    }}
-                  >
-                    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {s.title} - {s.artist}
-                    </span>
-                    {linked
-                      ? <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)' }}>已关联</span>
-                      : selected && <Icon name="Check" size={11} />}
-                  </button>
-                )
-              })}
+        {/* 关联歌曲：显式入口 + 可折叠面板（搜索、多选、批量关联；默认收起避免卡片臃肿） */}
+        <button
+          type="button"
+          onClick={() => (assocOpen ? closeAssocPanel() : openAssocPanel())}
+          aria-expanded={assocOpen}
+          title={assocOpen ? '收起关联歌曲面板' : '把该封面关联到歌曲（共享引用，不复制文件；可多选）'}
+          style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4, alignSelf: 'flex-start' }}
+        >
+          <Icon name="Link" size="xs" /> {assocOpen ? '收起关联' : '关联歌曲'}
+        </button>
+        {assocOpen && (
+          <div style={{
+            display: 'flex', flexDirection: 'column', gap: 4, padding: 6, borderRadius: 8,
+            background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
+          }}>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <input
+                value={assocQuery}
+                onChange={(e) => setAssocQuery(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') closeAssocPanel() }}
+                placeholder="搜索歌名 / 歌手…"
+                aria-label={`关联歌曲搜索：${item.baseName}`}
+                autoFocus
+                style={{
+                  flex: 1, minWidth: 0, background: 'var(--glass-strong)',
+                  border: '1px solid var(--border-subtle)', borderRadius: 6,
+                  color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', padding: '3px 6px', outline: 'none',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => void handleApplyAssociate()}
+                disabled={assocTargets.length === 0 || busy}
+                style={{ ...btnS, opacity: assocTargets.length === 0 || busy ? 0.5 : 1, whiteSpace: 'nowrap' }}
+                title="把该封面关联到所选歌曲（已关联的自动跳过）"
+              >
+                关联{assocTargets.length > 0 ? `（${assocTargets.length}）` : ''}
+              </button>
             </div>
-          )}
-        </div>
+            {assocResults.length > 0 ? (
+              <div style={{
+                display: 'flex', flexDirection: 'column', maxHeight: 140, overflowY: 'auto',
+                border: '1px solid var(--border-subtle)', borderRadius: 6, background: 'var(--glass-base)',
+              }}>
+                {assocResults.map((s) => {
+                  const linked = item.refSongIds.includes(s.id)
+                  const selected = assocTargets.includes(s.id)
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      disabled={linked}
+                      aria-pressed={selected}
+                      title={linked ? '该歌曲已关联此封面' : '点击选择（可多选）'}
+                      onClick={() => {
+                        if (linked) return
+                        setAssocTargets((prev) => selected ? prev.filter((id) => id !== s.id) : [...prev, s.id])
+                      }}
+                      style={{
+                        display: 'flex', gap: 6, alignItems: 'center',
+                        background: selected ? 'var(--accent-light)' : 'transparent',
+                        border: 'none', borderLeft: selected ? '2px solid var(--accent)' : '2px solid transparent',
+                        color: selected ? 'var(--accent)' : linked ? 'var(--text-muted)' : 'var(--text-secondary)',
+                        opacity: linked ? 0.65 : 1,
+                        cursor: linked ? 'default' : 'pointer', padding: '4px 8px', fontSize: 'var(--fs-xs)', textAlign: 'left',
+                        width: '100%',
+                      }}
+                    >
+                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {s.title} - {s.artist}
+                      </span>
+                      {linked
+                        ? <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)' }}>已关联</span>
+                        : selected && <Icon name="Check" size={11} />}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <div style={{ padding: '6px 4px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                {songs.length === 0 ? '曲库暂无歌曲，请先添加音乐' : '没有匹配的歌曲'}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              <span>已选 {assocTargets.length} 首</span>
+              <button type="button" onClick={closeAssocPanel} style={btnS}>取消</button>
+            </div>
+          </div>
+        )}
 
         <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
           {(item.size / 1024).toFixed(0)} KB · {item.ext.slice(1).toUpperCase()}
@@ -440,7 +495,7 @@ function SongTimelineGroup({ group, onOpenViewer, onManage }: {
   )
 }
 
-export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverViewer }) {
+export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: OpenCoverViewer; onClose: () => void }) {
   const updateSong = useLibraryStore((s) => s.updateSong)
   const songsMap = useLibraryStore((s) => s.songs)
   const [uploading, setUploading] = useState(false)
@@ -654,7 +709,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 'var(--player-bar-height)' }}>
       {/* 工具栏 */}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0, fontSize: 'var(--fs-lg)' }}>封面图库</h2>
         <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
           {songFilter ? `${songCovers.length} 张` : `${items.length} 张`}
@@ -674,15 +729,15 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
             maxWidth: 200, width: 160,
           }}
         />
-        {/* 单歌曲管理模式：显式退出入口（清空输入框 / 点「退出管理」均可返回图库总览） */}
+        {/* 单歌曲管理模式：显式退出入口（清空输入框 / 点「返回图库总览」均可退回图库模式） */}
         {songFilter && filterSong && (
           <button
             onClick={() => { setSongFilter(''); setSongFilterLabel(''); setPreviewName(null); setNotice(null); void refresh() }}
-            title="退出该歌曲管理，返回图库总览"
+            title={`退出「${filterSong.title}」的封面管理，返回图库总览`}
             style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4 }}
           >
             <Icon name="ArrowLeft" size="xs" />
-            退出管理：{filterSong.title}
+            返回图库总览
           </button>
         )}
         <button
@@ -749,6 +804,15 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
             </button>
           </div>
         )}
+        {/* 关闭退出封面图库管理页：返回进入管理页前的上一视图 */}
+        <button
+          type="button"
+          onClick={onClose}
+          title="关闭封面图库管理页，返回上一视图"
+          style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', flexShrink: 0 }}
+        >
+          <Icon name="X" size="xs" /> 退出管理页
+        </button>
       </div>
 
       {/* 页面内提示条（共享引用 / 重复跳过） */}
@@ -876,7 +940,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
               <div>图库为空</div>
               <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>
-                点击「上传封面」添加图片；文件名与歌曲同名会自动关联，也可手动关联
+                点击「上传封面」添加图片；文件名与歌曲同名会自动关联，也可在卡片中点击「关联歌曲」手动关联
               </div>
             </div>
           ) : (
@@ -910,7 +974,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
               <div>暂无已关联歌曲的封面</div>
               <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>
-                上传封面并关联到歌曲后，此处将按歌曲聚合、时间轴列出其全部封面
+                上传封面并在「网格」视图卡片中点击「关联歌曲」后，此处将按歌曲聚合、时间轴列出其全部封面
               </div>
             </div>
           ) : (

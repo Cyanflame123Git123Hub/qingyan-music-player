@@ -1,13 +1,11 @@
 /**
  * ThemeView - 个性主题页（独立导航）
  *
- * T21：从设置页迁出并聚合两块内容：
- * - 外观：主题模式 / 主题预设 / 强调色 / 字体大小 / 动态背景 / 频谱背景 /
- *   桌面背景 / 减少动态效果 / 主题导入导出（原「设置 → 外观」）
- * - 应用品牌：应用名称 / 图标自定义（原「设置 → 应用品牌」；
- *   名称与图标自定义统一在此管理，安装前自定义仍在构建侧）
- *
- * 独立组件订阅各 store，避免把大列表的重渲染传播到其它视图。
+ * 页面结构（按使用频率与语义分区，避免单一长卡片堆叠）：
+ * - 页头：标题 + 主题配置导入 / 导出（首屏直达，不再埋在设置项中间）
+ * - 主题外观：主题模式 / 主题预设 / 强调色
+ * - 字体与显示 / 背景与动效：双栏自适应布局
+ * - 应用品牌：应用名称 / 推荐图标 / 上传图标 / 一键恢复默认
  */
 
 import { useEffect, useState } from 'react'
@@ -55,6 +53,8 @@ export function ThemeView() {
   const [brandNameDraft, setBrandNameDraft] = useState('')
   const [brandMsg, setBrandMsg] = useState<string | null>(null)
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
+  /** 正在应用的推荐图标 id：异步渲染/写盘期间禁用重复点击，避免状态竞态与画面抖动 */
+  const [presetBusyId, setPresetBusyId] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -98,21 +98,29 @@ export function ThemeView() {
 
   const handlePickPresetIcon = async (preset: PresetBrandIcon) => {
     if (!desktopOnly(setBrandMsg)) return
+    if (presetBusyId) return
     setBrandMsg(null)
-    let dataUrl: string
+    setPresetBusyId(preset.id)
     try {
-      dataUrl = await renderPresetIconDataUrl(preset)
+      let dataUrl: string
+      try {
+        dataUrl = await renderPresetIconDataUrl(preset)
+      } catch {
+        setBrandMsg(`「${preset.label}」图标加载失败，请稍后重试`)
+        return
+      }
+      if (!dataUrl) {
+        setBrandMsg('预设图标渲染失败')
+        return
+      }
+      const res = await window.electronAPI.setBranding({ iconDataUrl: dataUrl, presetId: preset.id })
+      setBrandingState(res)
+      setBrandMsg(formatBrandResult(res, `已应用「${preset.label}」图标：通知栏、任务栏与快捷方式已同步`))
     } catch {
-      setBrandMsg(`「${preset.label}」图标加载失败，请稍后重试`)
-      return
+      setBrandMsg('图标应用失败，请稍后重试')
+    } finally {
+      setPresetBusyId(null)
     }
-    if (!dataUrl) {
-      setBrandMsg('预设图标渲染失败')
-      return
-    }
-    const res = await window.electronAPI.setBranding({ iconDataUrl: dataUrl, presetId: preset.id })
-    setBrandingState(res)
-    setBrandMsg(formatBrandResult(res, `已应用「${preset.label}」图标：通知栏、任务栏与快捷方式已同步`))
   }
 
   const handlePickBrandIcon = async () => {
@@ -211,22 +219,69 @@ export function ThemeView() {
   const rowStyle: React.CSSProperties = {
     display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer',
   }
+  const checkboxStyle: React.CSSProperties = {
+    width: 16, height: 16, accentColor: 'var(--accent)', flexShrink: 0,
+  }
+  const actionBtnStyle: React.CSSProperties = {
+    display: 'inline-flex', alignItems: 'center', gap: 5,
+  }
+
+  const activePreset = PRESET_BRAND_ICONS.find((p) => p.id === branding?.presetId) ?? null
+  const brandMsgIsError = !!brandMsg && /失败|未能更新|仅支持|过长|不能包含|保留名|点号结尾/.test(brandMsg)
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: '4px 8px 24px', display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760, margin: '0 auto', width: '100%' }}>
-      <h2 style={{ fontSize: 'var(--fs-2xl)', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-        个性主题
-      </h2>
+    <div style={{ height: '100%', overflowY: 'auto', padding: '4px 8px 24px', display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 960, margin: '0 auto', width: '100%' }}>
+      {/* 页头：标题 + 主题配置导入导出（提升到首屏顶部，避免埋在一堆设置项中间） */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <h2 aria-label="个性主题" style={{ fontSize: 'var(--fs-2xl)', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Icon name="Palette" size="md" style={{ color: 'var(--accent)' }} />
+          个性主题
+        </h2>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleImportTheme}
+            className="glass-btn glass-btn--sm"
+            style={actionBtnStyle}
+            title="从 JSON 文件导入主题配置"
+          >
+            <Icon name="Upload" size="xs" /> 导入主题
+          </button>
+          <button
+            type="button"
+            onClick={handleExportTheme}
+            className="glass-btn glass-btn--sm"
+            style={actionBtnStyle}
+            title="导出当前主题配置为 JSON"
+          >
+            <Icon name="Download" size="xs" /> 导出主题
+          </button>
+        </div>
+      </div>
+      {themeImportMsg && (
+        <div
+          role="status"
+          style={{
+            display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', borderRadius: 8,
+            background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
+            fontSize: 'var(--fs-xs)',
+            color: themeImportMsg.includes('失败') || themeImportMsg.includes('非法') ? 'var(--danger)' : 'var(--accent)',
+          }}
+        >
+          <Icon name="Info" size="xs" style={{ flexShrink: 0 }} />
+          {themeImportMsg}
+        </div>
+      )}
 
-      {/* 外观（原「设置 → 外观」） */}
+      {/* 主题外观：颜色与明暗模式集中呈现 */}
       <section style={cardStyle}>
         <h3 style={h3Style}>
-          <Icon name="Palette" size="sm" style={{ color: 'var(--accent)' }} /> 外观
+          <Icon name="Palette" size="sm" style={{ color: 'var(--accent)' }} /> 主题外观
         </h3>
 
         {/* 主题模式三态 */}
         <div style={subLabelStyle}>主题模式</div>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
           <button onClick={() => setTheme('dark')} className={theme === 'dark' ? 'glass-btn glass-btn--accent' : 'glass-btn'}>暗色</button>
           <button onClick={() => setTheme('light')} className={theme === 'light' ? 'glass-btn glass-btn--accent' : 'glass-btn'}>亮色</button>
           <button onClick={() => setTheme('system')} className={theme === 'system' ? 'glass-btn glass-btn--accent' : 'glass-btn'}>跟随系统</button>
@@ -253,7 +308,7 @@ export function ThemeView() {
 
         {/* 强调色板 */}
         <div style={subLabelStyle}>强调色</div>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           {ACCENT_SWATCHES.map((c) => (
             <button
               key={c}
@@ -280,157 +335,170 @@ export function ThemeView() {
             自定义
           </label>
         </div>
-
-        {/* 导入 / 导出 */}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-          <button onClick={handleExportTheme} className="glass-btn glass-btn--sm">导出主题</button>
-          <button onClick={handleImportTheme} className="glass-btn glass-btn--sm">导入主题</button>
-        </div>
-        {themeImportMsg && (
-          <div style={{ fontSize: 'var(--fs-xs)', color: themeImportMsg.includes('失败') || themeImportMsg.includes('非法') ? 'var(--danger)' : 'var(--accent)', marginBottom: 16 }}>
-            {themeImportMsg}
-          </div>
-        )}
-
-        {/* 字体大小 */}
-        <div style={{ marginBottom: 16 }}>
-          <div style={subLabelStyle}>字体大小（{FONT_MIN}–{FONT_MAX}px，基准 {FONT_BASE}px）</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <input
-              type="range" min={FONT_MIN} max={FONT_MAX} step={1}
-              value={baseFontSize}
-              aria-label="字体大小"
-              onChange={(e) => updateSetting('baseFontSize', Number(e.target.value))}
-              style={{ flex: 1, accentColor: 'var(--accent)' }}
-            />
-            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', minWidth: 40, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-              {baseFontSize}px
-            </span>
-            <button
-              onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize - FONT_STEP))}
-              disabled={baseFontSize <= FONT_MIN}
-              className="glass-btn glass-btn--sm"
-              title={`减小 ${FONT_STEP}px`}
-              aria-label="减小字体"
-            >−{FONT_STEP}</button>
-            <button
-              onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize + FONT_STEP))}
-              disabled={baseFontSize >= FONT_MAX}
-              className="glass-btn glass-btn--sm"
-              title={`增大 ${FONT_STEP}px`}
-              aria-label="增大字体"
-            >+{FONT_STEP}</button>
-            <button
-              onClick={() => updateSetting('baseFontSize', FONT_BASE)}
-              disabled={baseFontSize === FONT_BASE}
-              className="glass-btn glass-btn--sm"
-              title={`恢复默认 ${FONT_BASE}px`}
-            >重置</button>
-          </div>
-          {/* 实时预览样张：正文 / 辅助 / 标题三档随调节即时缩放 */}
-          <div style={{
-            marginTop: 8, padding: '8px 12px', borderRadius: 6,
-            background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
-          }}>
-            <span style={{ fontSize: 'var(--fs-md)', color: 'var(--text-primary)' }}>正文预览 青焰音乐日记</span>
-            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginLeft: 12 }}>辅助文本 11px 基准</span>
-            <span style={{ fontSize: 'var(--fs-xl)', color: 'var(--accent)', marginLeft: 12, fontWeight: 600 }}>标题 18px 基准</span>
-          </div>
-        </div>
-
-        {/* 背景与动效开关 */}
-        <label style={rowStyle}>
-          <input type="checkbox" checked={dynamicBackgroundEnabled}
-            onChange={(e) => updateSetting('dynamicBackgroundEnabled', e.target.checked)}
-            style={{ width: 16, height: 16, accentColor: 'var(--accent)' }} />
-          <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
-            动态背景（播放时将当前歌曲封面作为应用背景）
-          </span>
-        </label>
-        <label style={rowStyle}>
-          <input type="checkbox" checked={spectrumBackgroundEnabled}
-            onChange={(e) => updateSetting('spectrumBackgroundEnabled', e.target.checked)}
-            style={{ width: 16, height: 16, accentColor: 'var(--accent)' }} />
-          <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
-            频谱背景（将实时频谱作为任意页面半透明背景，效果在「可视化」页管理）
-          </span>
-        </label>
-        <label style={rowStyle}>
-          <input type="checkbox" checked={reduceMotion}
-            onChange={(e) => updateSetting('reduceMotion', e.target.checked)}
-            style={{ width: 16, height: 16, accentColor: 'var(--accent)' }} />
-          <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
-            减少动态效果（关闭界面动画与律动；默认跟随系统「动画效果」设置）
-          </span>
-        </label>
-        <label style={{ ...rowStyle, opacity: window.electronAPI ? 1 : 0.55 }}>
-          <input
-            type="checkbox" checked={desktopBackgroundEnabled} disabled={!window.electronAPI}
-            onChange={(e) => {
-              updateSetting('desktopBackgroundEnabled', e.target.checked)
-              window.electronAPI?.setDesktopBackgroundEnabled(e.target.checked)
-            }}
-            style={{ width: 16, height: 16, accentColor: 'var(--accent)' }} />
-          <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>
-            桌面背景插件（独立透明窗口，把实时频谱作为系统级桌面背景；需在「音质与输出」开启实时频谱分析）
-          </span>
-        </label>
-
-        {/* 动态背景参数（仅在启用时展开） */}
-        {dynamicBackgroundEnabled && (
-          <div style={{
-            display: 'flex', flexDirection: 'column', gap: 10,
-            padding: '10px 12px', borderRadius: 6,
-            background: 'var(--glass-base)', border: '1px solid var(--border-subtle)', marginTop: 4,
-          }}>
-            <div>
-              <div style={subLabelStyle}>效果模式</div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {([
-                  { id: 'blur', label: '模糊' },
-                  { id: 'clear', label: '清晰压暗' },
-                  { id: 'gradient', label: '渐变' },
-                ] as const).map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => updateSetting('dynBgEffect', m.id)}
-                    className={dynBgEffect === m.id ? 'glass-btn glass-btn--sm glass-btn--accent' : 'glass-btn glass-btn--sm'}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>模糊量</span>
-              <input type="range" min={0} max={60} step={2} value={dynBgBlur}
-                onChange={(e) => updateSetting('dynBgBlur', parseInt(e.target.value))}
-                style={{ flex: 1, accentColor: 'var(--accent)' }} />
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{dynBgBlur}px</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>亮度</span>
-              <input type="range" min={0.3} max={1.2} step={0.05} value={dynBgBrightness}
-                onChange={(e) => updateSetting('dynBgBrightness', parseFloat(e.target.value))}
-                style={{ flex: 1, accentColor: 'var(--accent)' }} />
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{Math.round(dynBgBrightness * 100)}%</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>过渡时长</span>
-              <input type="range" min={400} max={1500} step={100} value={dynBgTransitionMs}
-                onChange={(e) => updateSetting('dynBgTransitionMs', parseInt(e.target.value))}
-                style={{ flex: 1, accentColor: 'var(--accent)' }} />
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{dynBgTransitionMs}ms</span>
-            </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-              <input type="checkbox" checked={dynBgPulse}
-                onChange={(e) => updateSetting('dynBgPulse', e.target.checked)}
-                style={{ width: 16, height: 16, accentColor: 'var(--accent)' }} />
-              <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)' }}>音频律动（低频驱动呼吸缩放）</span>
-            </label>
-          </div>
-        )}
       </section>
+
+      {/* 字体与显示 / 背景与动效：双栏自适应布局，窄屏自动回落单栏 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, alignItems: 'start' }}>
+        <section style={cardStyle}>
+          <h3 style={h3Style}>
+            <Icon name="Type" size="sm" style={{ color: 'var(--accent)' }} /> 字体与显示
+          </h3>
+
+          {/* 字体大小 */}
+          <div style={{ marginBottom: 12 }}>
+            <div style={subLabelStyle}>字体大小（{FONT_MIN}–{FONT_MAX}px，基准 {FONT_BASE}px）</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                type="range" min={FONT_MIN} max={FONT_MAX} step={1}
+                value={baseFontSize}
+                aria-label="字体大小"
+                onChange={(e) => updateSetting('baseFontSize', Number(e.target.value))}
+                style={{ flex: '1 1 120px', minWidth: 100, accentColor: 'var(--accent)' }}
+              />
+              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', minWidth: 40, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                {baseFontSize}px
+              </span>
+              <button
+                onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize - FONT_STEP))}
+                disabled={baseFontSize <= FONT_MIN}
+                className="glass-btn glass-btn--sm"
+                title={`减小 ${FONT_STEP}px`}
+                aria-label="减小字体"
+              >−{FONT_STEP}</button>
+              <button
+                onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize + FONT_STEP))}
+                disabled={baseFontSize >= FONT_MAX}
+                className="glass-btn glass-btn--sm"
+                title={`增大 ${FONT_STEP}px`}
+                aria-label="增大字体"
+              >+{FONT_STEP}</button>
+              <button
+                onClick={() => updateSetting('baseFontSize', FONT_BASE)}
+                disabled={baseFontSize === FONT_BASE}
+                className="glass-btn glass-btn--sm"
+                title={`恢复默认 ${FONT_BASE}px`}
+              >重置</button>
+            </div>
+            {/* 实时预览样张：正文 / 辅助 / 标题三档随调节即时缩放 */}
+            <div style={{
+              marginTop: 8, padding: '8px 12px', borderRadius: 6,
+              background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
+              display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8,
+            }}>
+              <span style={{ fontSize: 'var(--fs-md)', color: 'var(--text-primary)' }}>正文预览 青焰音乐日记</span>
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>辅助文本 11px 基准</span>
+              <span style={{ fontSize: 'var(--fs-xl)', color: 'var(--accent)', fontWeight: 600 }}>标题 18px 基准</span>
+            </div>
+          </div>
+
+          <label style={{ ...rowStyle, marginBottom: 0 }}>
+            <input
+              type="checkbox" checked={reduceMotion}
+              onChange={(e) => updateSetting('reduceMotion', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
+              减少动态效果（关闭界面动画与律动；默认跟随系统「动画效果」设置）
+            </span>
+          </label>
+        </section>
+
+        <section style={cardStyle}>
+          <h3 style={h3Style}>
+            <Icon name="Sparkles" size="sm" style={{ color: 'var(--accent)' }} /> 背景与动效
+          </h3>
+
+          <label style={rowStyle}>
+            <input
+              type="checkbox" checked={dynamicBackgroundEnabled}
+              onChange={(e) => updateSetting('dynamicBackgroundEnabled', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
+              动态背景（播放时将当前歌曲封面作为应用背景）
+            </span>
+          </label>
+
+          {/* 动态背景参数（仅在启用时展开） */}
+          {dynamicBackgroundEnabled && (
+            <div style={{
+              display: 'flex', flexDirection: 'column', gap: 10,
+              padding: '10px 12px', borderRadius: 6,
+              background: 'var(--glass-base)', border: '1px solid var(--border-subtle)', marginBottom: 12,
+            }}>
+              <div>
+                <div style={subLabelStyle}>效果模式</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {([
+                    { id: 'blur', label: '模糊' },
+                    { id: 'clear', label: '清晰压暗' },
+                    { id: 'gradient', label: '渐变' },
+                  ] as const).map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => updateSetting('dynBgEffect', m.id)}
+                      className={dynBgEffect === m.id ? 'glass-btn glass-btn--sm glass-btn--accent' : 'glass-btn glass-btn--sm'}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>模糊量</span>
+                <input type="range" min={0} max={60} step={2} value={dynBgBlur}
+                  onChange={(e) => updateSetting('dynBgBlur', parseInt(e.target.value))}
+                  style={{ flex: 1, minWidth: 80, accentColor: 'var(--accent)' }} />
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{dynBgBlur}px</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>亮度</span>
+                <input type="range" min={0.3} max={1.2} step={0.05} value={dynBgBrightness}
+                  onChange={(e) => updateSetting('dynBgBrightness', parseFloat(e.target.value))}
+                  style={{ flex: 1, minWidth: 80, accentColor: 'var(--accent)' }} />
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{Math.round(dynBgBrightness * 100)}%</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 48 }}>过渡时长</span>
+                <input type="range" min={400} max={1500} step={100} value={dynBgTransitionMs}
+                  onChange={(e) => updateSetting('dynBgTransitionMs', parseInt(e.target.value))}
+                  style={{ flex: 1, minWidth: 80, accentColor: 'var(--accent)' }} />
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', minWidth: 28, textAlign: 'right' }}>{dynBgTransitionMs}ms</span>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={dynBgPulse}
+                  onChange={(e) => updateSetting('dynBgPulse', e.target.checked)}
+                  style={checkboxStyle} />
+                <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>音频律动（低频驱动呼吸缩放）</span>
+              </label>
+            </div>
+          )}
+
+          <label style={rowStyle}>
+            <input
+              type="checkbox" checked={spectrumBackgroundEnabled}
+              onChange={(e) => updateSetting('spectrumBackgroundEnabled', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
+              频谱背景（将实时频谱作为任意页面半透明背景，效果在「可视化」页管理）
+            </span>
+          </label>
+          <label style={{ ...rowStyle, marginBottom: 0, opacity: window.electronAPI ? 1 : 0.55 }}>
+            <input
+              type="checkbox" checked={desktopBackgroundEnabled} disabled={!window.electronAPI}
+              onChange={(e) => {
+                updateSetting('desktopBackgroundEnabled', e.target.checked)
+                window.electronAPI?.setDesktopBackgroundEnabled(e.target.checked)
+              }}
+              style={checkboxStyle}
+            />
+            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
+              桌面背景插件（独立透明窗口，把实时频谱作为系统级桌面背景；需在「音质与输出」开启实时频谱分析）
+            </span>
+          </label>
+        </section>
+      </div>
 
       {/* 应用品牌（原「设置 → 应用品牌」） */}
       <section style={cardStyle}>
@@ -466,19 +534,21 @@ export function ThemeView() {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>系统推荐图标（点击即应用）</div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               {PRESET_BRAND_ICONS.map((p) => {
                 const active = branding?.presetId === p.id
                 const isImagePreset = Boolean(p.imageUrl)
                 return (
                   <button
                     key={p.id}
+                    type="button"
                     onClick={() => void handlePickPresetIcon(p)}
+                    disabled={presetBusyId !== null}
                     title={`应用${p.label}图标`}
                     aria-label={`应用${p.label}图标`}
                     aria-pressed={active}
                     style={{
-                      width: 38, height: 38, borderRadius: 9, cursor: 'pointer',
+                      width: 38, height: 38, borderRadius: 9, cursor: presetBusyId ? 'wait' : 'pointer',
                       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                       fontSize: 'var(--fs-xl)', lineHeight: 1, color: '#fff',
                       padding: isImagePreset ? 0 : undefined,
@@ -486,8 +556,13 @@ export function ThemeView() {
                       background: isImagePreset
                         ? 'transparent'
                         : `linear-gradient(135deg, ${p.bgFrom}, ${p.bgTo})`,
-                      border: active ? '2px solid var(--accent)' : '1px solid var(--border-subtle)',
-                      boxShadow: active ? '0 0 0 2px var(--accent-light)' : 'none',
+                      // 固定 1px 边框宽度：激活态改用外扩 ring（不影响布局），避免切换时图标内容 1px 抖动
+                      border: '1px solid var(--border-subtle)',
+                      boxShadow: active
+                        ? '0 0 0 2px var(--accent), 0 0 0 4px var(--accent-light)'
+                        : '0 0 0 1px transparent',
+                      opacity: presetBusyId && presetBusyId !== p.id ? 0.6 : 1,
+                      transition: 'box-shadow var(--transition-fast), opacity var(--transition-fast)',
                     }}
                   >
                     {isImagePreset ? (
@@ -502,6 +577,12 @@ export function ThemeView() {
                 )
               })}
             </div>
+            {/* 当前图标状态固定占位：切换前后高度不变，避免状态文字出现/消失造成跳动 */}
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minHeight: 18, lineHeight: '18px' }}>
+              {branding?.iconPath
+                ? (activePreset ? `当前：系统推荐图标「${activePreset.label}」` : '当前：上传的自定义图标')
+                : '当前：默认图标'}
+            </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <button onClick={() => void handlePickBrandIcon()} className="glass-btn">
                 上传自定义图标（.ico / .png）
@@ -509,19 +590,13 @@ export function ThemeView() {
               <button onClick={() => void handleResetBranding()} className="glass-btn">
                 一键恢复默认
               </button>
-              {branding?.iconPath && (
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-                  {branding.presetId ? '当前：系统推荐图标' : '当前：上传的自定义图标'}
-                </span>
-              )}
             </div>
           </div>
 
-          {brandMsg && (
-            <div style={{ fontSize: 'var(--fs-xs)', color: /失败|未能更新|仅支持|过长|不能包含|保留名|点号结尾/.test(brandMsg) ? 'var(--danger)' : 'var(--accent)' }}>
-              {brandMsg}
-            </div>
-          )}
+          {/* 品牌结果区预留固定行高，提示出现/消失不推动下方说明文本 */}
+          <div style={{ fontSize: 'var(--fs-xs)', minHeight: 18, lineHeight: '18px', color: brandMsgIsError ? 'var(--danger)' : 'var(--accent)' }}>
+            {brandMsg ?? ''}
+          </div>
 
           <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6 }}>
             · 名称生效范围：标题栏、主窗口 OS 标题、通知栏（托盘）提示、桌面与开始菜单快捷方式（含安装器子目录，旧名入口同步清理）<br />

@@ -14,7 +14,7 @@ import {
   enterApp,
   expectNoPageError,
 } from './fixtures/appHelpers'
-import { MUSIC_DIR } from './fixtures/testMusic'
+import { injectMusic, MUSIC_DIR } from './fixtures/testMusic'
 import { writeFileSync } from 'fs'
 import { join } from 'path'
 
@@ -82,6 +82,61 @@ test.describe('封面图库拆分（管理 + 阅览）', () => {
     await mainPage.keyboard.press('Escape')
     await expect(viewer).toHaveCount(0)
     await expect(mainPage.getByText('2 张')).toBeVisible()
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('「退出管理页」按钮关闭封面图库管理页并返回进入前视图', async ({ mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+
+    // 从播放页进入封面图库，再点「退出管理页」应回到播放页
+    await clickNav(mainPage, '播放')
+    await expect(mainPage.locator('#search-input')).toBeVisible()
+    await clickNav(mainPage, '封面图库')
+    await expect(mainPage.getByRole('heading', { name: '封面图库', level: 2 })).toBeVisible()
+    await mainPage.getByRole('button', { name: '退出管理页', exact: true }).click()
+    await expect(mainPage.locator('#search-input')).toBeVisible()
+
+    expectNoPageError(pageErrors)
+  })
+
+  test('卡片「关联歌曲」：搜索多选关联为共享引用（原卡片已关联且不复制封面）', async ({ electronApp, mainPage }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+
+    const pngPath = join(MUSIC_DIR, 'gallery-assoc-cover.png')
+    writeFileSync(pngPath, PNG_BYTES)
+    await stubOpenDialog(electronApp, [pngPath])
+
+    await clickNav(mainPage, '封面图库')
+    await mainPage.getByRole('button', { name: '上传封面' }).click()
+    await expect(mainPage.getByText('1 张')).toBeVisible({ timeout: 10000 })
+    await mainPage.getByRole('button', { name: /网格/ }).click()
+
+    // 显式入口：默认收起，点击「关联歌曲」后才展开搜索/歌曲列表
+    const linkBtn = mainPage.getByRole('button', { name: '关联歌曲', exact: true }).first()
+    await expect(linkBtn).toBeVisible()
+    await linkBtn.click()
+    const search = mainPage.getByLabel('关联歌曲搜索：gallery-assoc-cover')
+    await expect(search).toBeVisible()
+    await search.fill('e2e-song-a')
+    await mainPage.getByRole('button', { name: /e2e-song-a/ }).first().click()
+    await mainPage.getByRole('button', { name: /^关联（1）$/ }).click()
+
+    // 关联成功后原封面卡片立即显示已关联歌曲
+    await expect(mainPage.getByText(/已关联：e2e-song-a/)).toBeVisible({ timeout: 10000 })
+
+    // 共享引用（不复制文件）：covers 目录仍只有原封面一张，关联索引直接引用该文件名
+    const state = await mainPage.evaluate(async () => {
+      const covers = await window.electronAPI.listCovers()
+      const assoc = await window.electronAPI.getCoverAssociations()
+      return { coverNames: covers.map((c) => c.name), assoc }
+    })
+    expect(state.coverNames).toEqual(['gallery-assoc-cover.png'])
+    const linkedEntry = Object.values(state.assoc).find((e) => e.order.includes('gallery-assoc-cover.png'))
+    expect(linkedEntry, '关联索引应登记该封面文件').toBeTruthy()
 
     expectNoPageError(pageErrors)
   })

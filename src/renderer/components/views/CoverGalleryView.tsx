@@ -15,18 +15,22 @@
  */
 
 import { useState } from 'react'
+import { useUIStore } from '@/stores/uiStore'
 import { ManageGalleryPanel, type OpenCoverViewer } from '../cover-gallery/ManageGalleryPanel'
 import { CoverViewer, type ViewerImage } from '../cover-gallery/CoverViewer'
 
-export function CoverGalleryView() {
+export function CoverGalleryView({ onClose }: { onClose?: () => void }) {
   /** 阅览会话：纯数据图片列表 + 初始索引（null = 关闭，管理面板保持挂载不丢状态） */
   const [viewer, setViewer] = useState<{ images: ViewerImage[]; index: number } | null>(null)
+  const setTab = useUIStore((s) => s.setTab)
 
   const openViewer: OpenCoverViewer = (images, index) => setViewer({ images, index })
+  // 未传入 onClose 时（独立嵌入 / 单测）兜底回播放页
+  const handleClose = onClose ?? (() => setTab('player'))
 
   return (
     <div style={{ position: 'relative', height: '100%' }}>
-      <ManageGalleryPanel onOpenViewer={openViewer} />
+      <ManageGalleryPanel onOpenViewer={openViewer} onClose={handleClose} />
       {viewer && (
         <CoverViewer
           images={viewer.images}

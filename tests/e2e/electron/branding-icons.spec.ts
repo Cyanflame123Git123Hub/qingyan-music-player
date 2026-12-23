@@ -174,6 +174,15 @@ test.describe('品牌自定义图标（桌面快捷方式 + 托盘）', () => {
       await clickNav(mainPage, '个性主题')
       await expect(mainPage.getByRole('heading', { name: '个性主题', level: 2 })).toBeVisible()
 
+      // 布局整理：主题导入/导出提升到页头，位于各设置卡片之前
+      const importBtn = mainPage.getByRole('button', { name: /导入主题/ })
+      const exportBtn = mainPage.getByRole('button', { name: /导出主题/ })
+      await expect(importBtn).toBeVisible()
+      await expect(exportBtn).toBeVisible()
+      const appearanceHeading = mainPage.getByRole('heading', { name: '主题外观' })
+      await expect(appearanceHeading).toBeVisible()
+      expect((await importBtn.boundingBox())!.y).toBeLessThan((await appearanceHeading.boundingBox())!.y)
+
       const labels = ['双音符·橙焰', '双音符·青焰', '双音符·流光']
       for (const label of labels) {
         const btn = mainPage.getByRole('button', { name: `应用${label}图标`, exact: true })
@@ -189,9 +198,20 @@ test.describe('品牌自定义图标（桌面快捷方式 + 托盘）', () => {
       }
 
       const amberBtn = mainPage.getByRole('button', { name: '应用双音符·橙焰图标', exact: true })
+      const brandCard = mainPage.getByRole('heading', { name: '应用品牌' }).locator('xpath=ancestor::section')
+      await brandCard.scrollIntoViewIfNeeded()
+      await amberBtn.scrollIntoViewIfNeeded()
+      const boxBefore = await amberBtn.boundingBox()
+      const cardBefore = await brandCard.boundingBox()
       await amberBtn.click()
       await expect(mainPage.getByText(/已应用「双音符·橙焰」图标/)).toBeVisible({ timeout: 8000 })
       await expect(amberBtn).toHaveAttribute('aria-pressed', 'true')
+      // 切换推荐图标不产生布局抖动：图标按钮位置与品牌卡片高度保持不变
+      const boxAfter = await amberBtn.boundingBox()
+      const cardAfter = await brandCard.boundingBox()
+      expect(Math.abs(boxAfter!.x - boxBefore!.x), '图标按钮横向位置应稳定').toBeLessThanOrEqual(1)
+      expect(Math.abs(boxAfter!.y - boxBefore!.y), '图标按钮纵向位置应稳定').toBeLessThanOrEqual(1)
+      expect(Math.abs(cardAfter!.height - cardBefore!.height), '应用品牌卡片高度应稳定').toBeLessThanOrEqual(1)
 
       // 转码落盘：iconDataUrl 通道仍产出 custom-icon.ico + 24px 托盘 PNG
       const iconDir = await electronApp.evaluate(({ app }) => app.getPath('userData') + '\\branding-icons')

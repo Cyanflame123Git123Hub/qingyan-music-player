@@ -118,6 +118,8 @@ export const galleryApi = {
   renameCover: (path: string, next: string) => window.electronAPI.renameCover('gallery', path, next),
   deleteCover: (path: string) => window.electronAPI.deleteCover(path),
   associateCover: (path: string, songId: string) => window.electronAPI.associateCover(path, songId),
+  /** 图库 → 歌曲：关联已有封面文件（共享引用，不复制；与歌曲编辑「从图库选择」同一链路） */
+  linkCoversToSong: (songId: string, files: string[]) => window.electronAPI.linkCoversToSong(songId, files),
   setPrimary: (songId: string, file: string) => window.electronAPI.setPrimaryCover(songId, file),
   reorder: (songId: string, names: string[]) => window.electronAPI.reorderSongCovers(songId, names),
   removeFromSong: (songId: string, file: string) => window.electronAPI.removeCoverFromSong(songId, file),
