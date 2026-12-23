@@ -82,7 +82,7 @@ jobs:
           - os: ubuntu-latest
             target: linux
             arch: x64
-          - os: macos-latest
+          - os: macos-15
             target: mac
             arch: arm64
           - os: windows-latest
