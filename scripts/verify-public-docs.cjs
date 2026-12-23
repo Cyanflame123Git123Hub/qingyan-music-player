@@ -15,11 +15,12 @@ const path = require('path')
 
 const projectRoot = path.resolve(__dirname, '..')
 
-// docs/ 下允许公开跟踪的文件（新增用户文档统一放 docs/user/）
+// docs/ 下允许公开跟踪的文件（新增用户文档统一放 docs/user/；VitePress 站点配置单独放行）
 const ALLOWED_DOC_PATTERNS = [
   /^docs\/README\.md$/,
   /^docs\/architecture\.md$/,
   /^docs\/user\/.+\.md$/,
+  /^docs\/\.vitepress\/config\.[cm]?[jt]s$/,
 ]
 
 // 始终扫描的根文档
@@ -80,7 +81,7 @@ function main() {
   if (disallowed.length > 0) {
     console.error('\nERROR: 以下内部文档不应被公开仓库跟踪（请移至 .workbuddy/private-docs/ 或私有仓库）：')
     for (const f of disallowed) console.error(`  - ${f}`)
-    console.error('允许范围：docs/README.md、docs/architecture.md、docs/user/**.md')
+    console.error('允许范围：docs/README.md、docs/architecture.md、docs/user/**.md、docs/.vitepress/config.*')
     process.exit(1)
   }
 
@@ -95,6 +96,7 @@ function main() {
 
   console.log(`\n✓ docs/ 跟踪文件 ${trackedDocs.length} 个，均在允许范围`)
   console.log(`✓ 已扫描 ${scanTargets.length} 个公开文件（${scanTargets.join(', ')}），未发现本机路径/凭据特征`)
+  console.log('  （docs/.vitepress 除 config.* 外的主题/脚本/产物均不在允许范围）')
 }
 
 main()

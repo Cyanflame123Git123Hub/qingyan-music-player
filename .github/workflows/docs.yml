@@ -1,0 +1,72 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/docs.yml'
+      - 'CHANGELOG.md'
+  workflow_dispatch:
+
+# GitHub Pages 部署权限（最小权限：读取仓库、写入 Pages、OIDC）
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时间只保留一个 Pages 部署；不取消进行中的部署，避免站点处于半发布状态
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建文档站
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        # 版本由 package.json 的 packageManager 字段唯一决定（pnpm@11.7.0）
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      # 公开文档门禁：docs/ 仅允许 README / architecture / user 文档 / VitePress config，
+      # 并扫描本机路径与凭据特征。站点构建前先拦截，避免内部文档被发布到 Pages
+      - name: 公开文档与凭据泄漏门禁
+        run: pnpm verify:public-docs
+
+      - name: 构建 VitePress 站点
+        run: pnpm docs:build
+
+      - name: 配置 Pages
+        uses: actions/configure-pages@v5
+
+      - name: 上传站点产物
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/.vitepress/dist
+
+  deploy:
+    name: 部署到 GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 部署
+        id: deployment
+        uses: actions/deploy-pages@v4

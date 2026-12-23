@@ -130,3 +130,7 @@ index.html
 
 # E3 运行时二进制暂存（mpv / ffmpeg，由构建脚本复制，不入库）
 /runtime/
+
+# VitePress 文档站构建产物与缓存（pnpm docs:build 生成，不入库）
+docs/.vitepress/cache/
+docs/.vitepress/dist/

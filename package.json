@@ -35,6 +35,9 @@
     "icons": "node scripts/generate-icons.cjs && node scripts/generate-ico.cjs && node scripts/generate-tray-icons.cjs",
     "preview": "vite preview",
     "verify:public-docs": "node scripts/verify-public-docs.cjs",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs",
     "verify:version": "node scripts/verify-version.cjs",
     "release": "node scripts/release.cjs"
   },
@@ -69,6 +72,7 @@
     "vite": "^6.4.4",
     "vite-plugin-electron": "^1.2.0",
     "vite-plugin-electron-renderer": "^1.0.0",
+    "vitepress": "1.6.4",
     "vitest": "^4.1.11"
   },
   "build": {
