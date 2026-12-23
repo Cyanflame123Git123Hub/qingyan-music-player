@@ -495,7 +495,7 @@ function SongTimelineGroup({ group, onOpenViewer, onManage }: {
   )
 }
 
-export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: OpenCoverViewer; onClose: () => void }) {
+export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverViewer }) {
   const updateSong = useLibraryStore((s) => s.updateSong)
   const songsMap = useLibraryStore((s) => s.songs)
   const [uploading, setUploading] = useState(false)
@@ -512,6 +512,11 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
   const [notice, setNotice] = useState<string | null>(null)
   /** 单歌曲模式操作互斥 */
   const [busy, setBusy] = useState(false)
+  /** 单歌曲模式：当前预览封面的「关联歌曲」面板状态 */
+  const [assocOpen, setAssocOpen] = useState(false)
+  const [assocTargets, setAssocTargets] = useState<string[]>([])
+  const [assocQuery, setAssocQuery] = useState('')
+  const [assocNotice, setAssocNotice] = useState<string | null>(null)
 
   const {
     items, associations, loading, refresh,
@@ -520,6 +525,51 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
   } = useGalleryData(updateSong, filterUnlinked)
 
   const songs = useMemo(() => Array.from(songsMap.values()), [songsMap])
+
+  /** 单歌曲模式默认预览：优先上次选择；无效或未选择时回落到第一张（进入管理即可直接查看与关联） */
+  const effectivePreviewName = previewName && songCovers.some((c) => c.name === previewName)
+    ? previewName
+    : songCovers[0]?.name ?? null
+  const previewItem = songCovers.find((c) => c.name === effectivePreviewName) ?? null
+  const previewUrl = previewItem ? resolveCoverUrl(previewItem.path) : null
+  const previewIsPrimary = previewItem ? previewItem.name === associations[songFilter]?.primary : false
+
+  /** 当前预览封面已被哪些歌曲引用（关联面板据此标记已关联并避免重复提交） */
+  const previewLinkedIds = useMemo(() => {
+    const name = previewItem?.name
+    if (!name) return [] as string[]
+    return Object.entries(associations)
+      .filter(([, entry]) => entry.order.includes(name))
+      .map(([id]) => id)
+  }, [associations, previewItem?.name])
+
+  /** 关联面板歌曲候选：未关联歌曲优先；支持搜索过滤并限制渲染数量 */
+  const previewAssocResults = useMemo(() => {
+    const linked = new Set(previewLinkedIds)
+    const ordered = [...songs].sort((a, b) => Number(linked.has(a.id)) - Number(linked.has(b.id)))
+    const q = assocQuery.trim().toLowerCase()
+    const filtered = q
+      ? ordered.filter((s) => s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q))
+      : ordered
+    return filtered.slice(0, q ? 30 : 12)
+  }, [songs, assocQuery, previewLinkedIds])
+
+  const closeAssocPanel = () => {
+    setAssocOpen(false)
+    setAssocQuery('')
+    setAssocTargets([])
+  }
+  const resetAssocState = () => {
+    closeAssocPanel()
+    setAssocNotice(null)
+  }
+  const openAssocPanel = () => {
+    if (!previewItem) return
+    setAssocOpen(true)
+    setAssocQuery('')
+    setAssocTargets([])
+    setAssocNotice(null)
+  }
 
   // 单歌曲模式下同步输入框显示文本为「歌名 - 歌手」，退出则清空
   // setTimeout 宏任务延迟：避免在 effect 体内同步 setState（react-hooks/set-state-in-effect）
@@ -540,7 +590,7 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
   const handleSongFilterInput = (raw: string) => {
     setSongFilterLabel(raw)
     if (raw.trim() === '') {
-      if (songFilter) { setSongFilter(''); setPreviewName(null); setNotice(null); void refresh() }
+      if (songFilter) { setSongFilter(''); setPreviewName(null); setNotice(null); resetAssocState(); void refresh() }
       return
     }
     // 精确命中当前筛选歌曲的显示标签 → 已选中，不重复处理
@@ -553,11 +603,13 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
       setSongFilter(exact.id)
       setPreviewName(null)
       setNotice(null)
+      resetAssocState()
     } else if (songFilter) {
       // 文本被改写但未命中任何歌曲：退回图库模式，保留输入文本以便继续搜索
       setSongFilter('')
       setPreviewName(null)
       setNotice(null)
+      resetAssocState()
     }
   }
 
@@ -623,7 +675,10 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
     try {
       const ok = await galleryApi.removeFromSong(songFilter, file)
       if (ok) {
-        if (previewName === file) setPreviewName(null)
+        if (previewItem?.name === file) {
+          setPreviewName(null)
+          resetAssocState()
+        }
         await reloadSongMode()
       }
     } catch (e) {
@@ -661,7 +716,7 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
   /** 删除当前预览的封面文件（主进程级联清理全部关联引用与零引用专有副本） */
   const handleDeletePreview = async () => {
     if (!songFilter || busy) return
-    const item = songCovers.find((c) => c.name === previewName)
+    const item = previewItem
     if (!item) return
     setBusy(true)
     try {
@@ -669,12 +724,60 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
       if (ok) {
         await convergeOwnersAfterDelete(item.path, updateSong)
         setPreviewName(null)
+        resetAssocState()
         await reloadSongMode()
       }
     } catch (e) {
       console.warn('[CoverGallery]', '删除封面失败', e)
     } finally {
       setBusy(false)
+    }
+  }
+
+  /** 单歌曲模式：把当前预览封面关联到所选的其他歌曲（共享引用，不复制文件，原预览保持不切走） */
+  const handleApplyAssocToSongs = async () => {
+    if (!previewItem || busy) return
+    const coverName = previewItem.name
+    const coverBaseName = coverName.replace(/\.[^.]+$/, '')
+    const targets = assocTargets.filter((id) => !previewLinkedIds.includes(id))
+    if (targets.length === 0) return
+    setBusy(true)
+    setAssocNotice(null)
+    let linked = 0
+    let duplicates = 0
+    let missing = 0
+    let shared = 0
+    try {
+      for (const targetId of targets) {
+        const res = await galleryApi.linkCoversToSong(targetId, [coverName])
+        if (!res) continue
+        duplicates += res.duplicates.length
+        missing += res.missing.length
+        if (res.added.length > 0) {
+          linked += res.added.length
+          // primaryPath 需回写 song.cover（含播放中同步）
+          if (res.primaryPath) await updateSongCover(targetId, res.primaryPath, updateSong)
+          shared += res.sharedWith.reduce((n, e) => n + e.songIds.length, 0)
+        }
+      }
+      if (linked > 0) {
+        await refresh()
+        await reloadSongMode()
+        setNotice(`已将「${coverBaseName}」关联到 ${linked} 首歌曲${shared > 0 ? `（${shared} 处共享引用）` : ''}`)
+        closeAssocPanel()
+      } else if (duplicates > 0) {
+        setAssocNotice('所选歌曲均已关联此封面')
+      } else if (missing > 0) {
+        setAssocNotice('封面文件已不存在，请刷新图库后重试')
+      } else {
+        setAssocNotice('关联失败，请稍后重试')
+      }
+    } catch (e) {
+      console.warn('[CoverGallery]', '关联歌曲失败', e)
+      setAssocNotice('关联失败，请稍后重试')
+    } finally {
+      setBusy(false)
+      setAssocTargets([])
     }
   }
 
@@ -694,9 +797,6 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
   // ===== 单歌曲模式派生数据 =====
 
   const filterSong = songFilter ? songsMap.get(songFilter) ?? null : null
-  const previewItem = songCovers.find((c) => c.name === previewName) ?? null
-  const previewUrl = previewItem ? resolveCoverUrl(previewItem.path) : null
-  const previewIsPrimary = previewItem ? previewItem.name === associations[songFilter]?.primary : false
 
   /** 缩略图/卡片 → 阅览模块：图片列表 = 展示顺序全量列表，定位到被点击项 */
   const openViewerAt = (list: CoverFileInfo[], clicked: CoverFileInfo) => {
@@ -729,15 +829,16 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
             maxWidth: 200, width: 160,
           }}
         />
-        {/* 单歌曲管理模式：显式退出入口（清空输入框 / 点「返回图库总览」均可退回图库模式） */}
-        {songFilter && filterSong && (
+        {/* 管理页（时间轴 → 管理）：退出入口归属当前管理层级，返回封面图库总览（保留原时间轴/网格视图） */}
+        {songFilter && (
           <button
-            onClick={() => { setSongFilter(''); setSongFilterLabel(''); setPreviewName(null); setNotice(null); void refresh() }}
-            title={`退出「${filterSong.title}」的封面管理，返回图库总览`}
+            type="button"
+            onClick={() => { setSongFilter(''); setSongFilterLabel(''); setPreviewName(null); setNotice(null); resetAssocState(); void refresh() }}
+            title={filterSong ? `退出「${filterSong.title}」的封面管理，返回封面图库` : '退出当前歌曲封面管理，返回封面图库'}
             style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4 }}
           >
             <Icon name="ArrowLeft" size="xs" />
-            返回图库总览
+            退出管理页
           </button>
         )}
         <button
@@ -769,7 +870,7 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
         </button>
         {/* 视图切换：时间轴（默认，按歌曲聚合多封面）/ 网格（全量封面）；单歌曲管理时隐藏 */}
         {!songFilter && (
-          <div style={{ display: 'flex', gap: 4, marginLeft: 'auto' }} role="group" aria-label="视图切换">
+          <div style={{ display: 'flex', gap: 4 }} role="group" aria-label="视图切换">
             <button
               onClick={() => setViewMode('timeline')}
               aria-pressed={viewMode === 'timeline'}
@@ -804,15 +905,6 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
             </button>
           </div>
         )}
-        {/* 关闭退出封面图库管理页：返回进入管理页前的上一视图 */}
-        <button
-          type="button"
-          onClick={onClose}
-          title="关闭封面图库管理页，返回上一视图"
-          style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', flexShrink: 0 }}
-        >
-          <Icon name="X" size="xs" /> 退出管理页
-        </button>
       </div>
 
       {/* 页面内提示条（共享引用 / 重复跳过） */}
@@ -902,15 +994,133 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
                       <Icon name="Star" size="xs" /> 当前主封面
                     </div>
                   )}
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  {previewItem && previewLinkedIds.length > 0 && (
+                    <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', lineHeight: 1.5 }}>
+                      已关联：
+                      {previewLinkedIds
+                        .map((id) => songsMap.get(id)?.title)
+                        .filter((t): t is string => Boolean(t))
+                        .slice(0, 3)
+                        .join('、')}
+                      {previewLinkedIds.length > 3 ? ` 等 ${previewLinkedIds.length} 首` : ''}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => (assocOpen ? closeAssocPanel() : openAssocPanel())}
+                      disabled={busy || !previewItem}
+                      aria-expanded={assocOpen && !!previewItem}
+                      style={{
+                        ...btnS, display: 'flex', alignItems: 'center', gap: 4,
+                        opacity: busy || !previewItem ? 0.5 : 1,
+                        cursor: busy || !previewItem ? 'not-allowed' : 'pointer',
+                      }}
+                      title={previewItem ? '把当前预览封面关联到其他歌曲（共享引用，不复制文件；可多选）' : '请先点击下方缩略图选择封面'}
+                    >
+                      <Icon name="Link" size="xs" /> {assocOpen ? '收起关联' : '关联歌曲'}
+                    </button>
                     <button onClick={() => void handleDeletePreview()} disabled={busy || !previewItem}
                       style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4, opacity: busy || !previewItem ? 0.5 : 1 }}
                       title="物理删除该封面文件（主进程级联清理全部关联引用）">
                       <Icon name="Trash2" size="xs" /> 删除文件
                     </button>
                   </div>
+                  {assocNotice && (
+                    <div style={{ fontSize: 'var(--fs-xs)', color: /失败|不存在/.test(assocNotice) ? 'var(--danger)' : 'var(--accent)' }}>
+                      {assocNotice}
+                    </div>
+                  )}
                 </div>
               </div>
+
+              {/* 单歌曲模式「关联歌曲」面板：把当前预览的图库封面共享关联到其他歌曲 */}
+              {assocOpen && previewItem && (
+                <div style={{
+                  display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 10,
+                  background: 'var(--glass-subtle)', border: '1px solid var(--border-accent)',
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+                    <Icon name="Link" size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      将「<span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{previewItem.name}</span>」关联到其他歌曲（共享引用，不复制文件）
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <input
+                      value={assocQuery}
+                      onChange={(e) => setAssocQuery(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Escape') closeAssocPanel() }}
+                      placeholder="搜索歌名 / 歌手…"
+                      aria-label={`关联歌曲搜索：${previewItem.name.replace(/\.[^.]+$/, '')}`}
+                      autoFocus
+                      style={{
+                        flex: '1 1 180px', minWidth: 0, maxWidth: 360, background: 'var(--glass-strong)',
+                        border: '1px solid var(--border-subtle)', borderRadius: 6,
+                        color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', padding: '5px 8px', outline: 'none',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleApplyAssocToSongs()}
+                      disabled={assocTargets.length === 0 || busy}
+                      style={{ ...btnS, padding: '5px 10px', opacity: assocTargets.length === 0 || busy ? 0.5 : 1, whiteSpace: 'nowrap' }}
+                      title="把该封面关联到所选歌曲（已关联的自动跳过）"
+                    >
+                      关联{assocTargets.length > 0 ? `（${assocTargets.length}）` : ''}
+                    </button>
+                    <button type="button" onClick={closeAssocPanel} style={btnS}>取消</button>
+                  </div>
+                  {previewAssocResults.length > 0 ? (
+                    <div style={{
+                      display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))',
+                      gap: 4, maxHeight: 180, overflowY: 'auto', padding: 4,
+                      border: '1px solid var(--border-subtle)', borderRadius: 6, background: 'var(--glass-base)',
+                    }}>
+                      {previewAssocResults.map((s) => {
+                        const linked = previewLinkedIds.includes(s.id)
+                        const selected = assocTargets.includes(s.id)
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            disabled={linked}
+                            aria-pressed={selected}
+                            title={linked ? '该歌曲已关联此封面' : '点击选择（可多选）'}
+                            onClick={() => {
+                              if (linked) return
+                              setAssocTargets((prev) => selected ? prev.filter((id) => id !== s.id) : [...prev, s.id])
+                            }}
+                            style={{
+                              display: 'flex', gap: 6, alignItems: 'center',
+                              background: selected ? 'var(--accent-light)' : 'transparent',
+                              border: 'none', borderLeft: selected ? '2px solid var(--accent)' : '2px solid transparent',
+                              color: selected ? 'var(--accent)' : linked ? 'var(--text-muted)' : 'var(--text-secondary)',
+                              opacity: linked ? 0.65 : 1,
+                              cursor: linked ? 'default' : 'pointer', padding: '4px 8px', fontSize: 'var(--fs-xs)', textAlign: 'left',
+                              width: '100%',
+                            }}
+                          >
+                            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {s.title} - {s.artist}
+                            </span>
+                            {linked
+                              ? <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)' }}>已关联</span>
+                              : selected && <Icon name="Check" size={11} />}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div style={{ padding: '6px 4px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                      {songs.length === 0 ? '曲库暂无歌曲，请先添加音乐' : '没有匹配的歌曲'}
+                    </div>
+                  )}
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                    已选 {assocTargets.length} 首 · 已关联歌曲自动跳过
+                  </div>
+                </div>
+              )}
 
               {/* 缩略图横排 */}
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -919,11 +1129,11 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
                     key={c.path}
                     item={c}
                     isPrimary={c.name === associations[songFilter]?.primary}
-                    active={c.name === previewName}
+                    active={c.name === effectivePreviewName}
                     isFirst={i === 0}
                     isLast={i === songCovers.length - 1}
                     busy={busy}
-                    onSelect={() => setPreviewName(c.name)}
+                    onSelect={() => { setPreviewName(c.name); resetAssocState() }}
                     onSetPrimary={() => void handleSetPrimary(c.name)}
                     onMove={(dir) => void handleMove(c.name, dir)}
                     onRemove={() => void handleRemoveFromSong(c.name)}
@@ -984,7 +1194,7 @@ export function ManageGalleryPanel({ onOpenViewer, onClose }: { onOpenViewer: Op
                   key={g.songId}
                   group={g}
                   onOpenViewer={onOpenViewer}
-                  onManage={(songId) => { setSongFilter(songId); setPreviewName(null); setNotice(null) }}
+                  onManage={(songId) => { setSongFilter(songId); setPreviewName(null); setNotice(null); resetAssocState() }}
                 />
               ))}
             </div>

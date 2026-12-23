@@ -13,7 +13,7 @@
  *    （src/renderer/hooks/useAppEventListeners.ts）
  */
 
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect } from 'react'
 import { fontScaleOf } from '@/theme/fontScale'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
@@ -49,12 +49,6 @@ export function App() {
 
   // 当前视图直接派生自 uiStore.activeTab，不再维护一份与 store 重复的本地副本
   const currentView: ViewKey = activeTab ?? 'player'
-
-  // 记录进入封面图库前的上一视图：供管理页「退出管理页」返回（不影响其他视图）
-  const prevViewRef = useRef<ViewKey>('player')
-  useEffect(() => {
-    if (activeTab && activeTab !== 'covers') prevViewRef.current = activeTab
-  }, [activeTab])
 
   /** 切换视图（写入 uiStore，渲染视图由其派生） */
   const navigate = useCallback((view: ViewKey) => {
@@ -300,7 +294,7 @@ export function App() {
       case 'library': return <LibraryView />
       case 'settings': return <SettingsView />
       case 'lyrics': return <LyricsView />
-      case 'covers': return <CoverGalleryView onClose={() => navigate(prevViewRef.current)} />
+      case 'covers': return <CoverGalleryView />
       case 'visualizer': return <VisualizerView />
       case 'about': return <AboutView />
       case 'theme': return <ThemeView />
