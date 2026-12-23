@@ -20,6 +20,8 @@
 
 ## [2.5.7] - 2026-12-24
 
+> 提交：[`d3ed241`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/d3ed2417bd4461ac107f6784cb24fae883f0d12a) · 标签 `v2.5.7`
+
 ### Added
 - **文档站首页改版**：品牌 Hero 与主按钮「下载最新版」、带图标与链接的特性卡、支持平台与版本号徽章（版本由构建期自动注入）；新增 Windows / macOS / Linux 三张平台界面预览卡，各配对应平台下载按钮
 - **文档站 SEO 与基础体验**：新增站点 logo、favicon 与 Open Graph 分享图，每页 canonical / og:url，构建后自动生成 `sitemap.xml`；搜索、404 与主题开关等界面文案中文化
