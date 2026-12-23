@@ -18,6 +18,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.2',
+    date: '2026-12',
+    added: [
+      '关于页新增项目仓库入口：展示仓库地址，点击经系统浏览器打开',
+    ],
+    improved: [
+      '技术栈文档与关于页描述同步到实际依赖（Electron 44 / Vite 6 / electron-builder 26 / Dexie 4 / mpv + ffmpeg）',
+    ],
+    fixed: [
+      '修复日记「正在听」状态与收听时长重复计数，镜像窗口改为只读取持久化数据',
+    ],
+  },
+  {
     version: '2.5.1',
     date: '2026-12',
     added: [

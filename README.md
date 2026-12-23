@@ -1,22 +1,25 @@
-# 青焰音乐日记 v2.0
+# 青焰音乐日记 v2.5.1
 
 基于插件架构的桌面音乐播放器
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-blue.svg)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-18-green.svg)](https://react.dev/)
-[![Electron](https://img.shields.io/badge/Electron-31-black.svg)](https://www.electronjs.org/)
+[![Electron](https://img.shields.io/badge/Electron-44-black.svg)](https://www.electronjs.org/)
+[![Vite](https://img.shields.io/badge/Vite-6-purple.svg)](https://vite.dev/)
 
 ## 技术栈
 
 | 层次 | 技术 |
 |------|------|
-| 框架 | React 18 + TypeScript 5.5 |
-| 构建 | Vite 5 + electron-builder 25 |
-| 状态管理 | Zustand 4 |
-| 数据库 | Dexie.js (IndexedDB) |
-| 测试 | Vitest + Playwright |
-| 音频 | Web Audio API |
+| 框架 | Electron 44 + React 18 + TypeScript 5.5 |
+| 构建 | Vite 6 + electron-builder 26 |
+| 状态管理 | Zustand 4（persist 持久化） |
+| 数据库 | Dexie.js 4 (IndexedDB) |
+| 测试 | Vitest 4（单元）+ Playwright（Electron E2E） |
+| 音频引擎 | mpv（随包内置子进程）+ ffmpeg（时长探测 / 转码） |
+| 频谱分析 | Web Audio API（AnalyserNode） |
+| 图标 | lucide-react |
 | 插件系统 | 自研沙盒架构 |
 
 ## 目录结构

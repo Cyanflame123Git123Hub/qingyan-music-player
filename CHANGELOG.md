@@ -14,6 +14,20 @@
 
 ---
 
+## [2.5.2] - 2026-12-23
+
+### Added
+- **关于页项目仓库入口**：版本信息卡片展示仓库地址，点击经 `shell.openExternal`（仅放行 http/https）用系统浏览器打开
+
+### Improved
+- 技术栈文档同步到实际依赖：README 徽章与表格更新为 Electron 44 / React 18 / TypeScript 5.5 / Vite 6 / electron-builder 26 / Zustand 4 / Dexie 4 / Vitest 4 + Playwright，音频链路更正为 mpv（随包内置）+ ffmpeg
+- 关于页描述补充真实音频链路（内置 mpv / ffmpeg 运行时），致谢列表补入 mpv、ffmpeg
+
+### Fixed
+- 修复日记「正在听」状态与收听时长重复计数：自动累积以播放态为唯一触发源，镜像窗口只读取持久化数据、不再写回
+
+---
+
 ## [2.5.1] - 2026-12-23
 
 ### Added

@@ -114,7 +114,7 @@ export function AboutView() {
           <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>版本信息获取中…</div>
         )}
         <p style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', margin: '10px 0 0' }}>
-          基于 Electron + React + TypeScript 构建
+          基于 Electron + React + TypeScript 构建，音频由内置 mpv / ffmpeg 运行时驱动
         </p>
         {/* 项目仓库：点击用系统浏览器打开（经 openExternal，仅放行 http/https） */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 'var(--fs-sm)', minWidth: 0 }}>
@@ -176,8 +176,8 @@ export function AboutView() {
           致谢
         </h3>
         <p style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.7, margin: 0 }}>
-          本应用基于开源技术构建：Electron、React、Zustand、Dexie、Vite 与 electron-builder。
-          界面图标来自 lucide（ISC 协议）。感谢所有为本地音乐体验付出的开源项目。
+          本应用基于开源技术构建：Electron、React、Zustand、Dexie、Vite、electron-builder、
+          mpv 与 ffmpeg。界面图标来自 lucide（ISC 协议）。感谢所有为本地音乐体验付出的开源项目。
         </p>
       </section>
     </div>
