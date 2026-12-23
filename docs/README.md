@@ -10,6 +10,7 @@
 
 ## 用户文档站
 
+- 在线站点：<https://cyanflame123git123hub.github.io/qingyan-music-player/>
 - 本地预览：`pnpm docs:dev`
 - 本地构建：`pnpm docs:build`（产物在 `docs/.vitepress/dist/`，已被 `.gitignore` 忽略）
 - 本地预览构建产物：`pnpm docs:preview`

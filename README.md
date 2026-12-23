@@ -127,9 +127,10 @@ import { PluginManager } from '@/plugins/PluginManager'
 pm.register(new MyPlugin())
 ```
 
-## 架构设计
+## 文档
 
-详见 [docs/architecture.md](./docs/architecture.md)
+- 用户文档（使用指南 / 常见问题 / 隐私声明 / 版本记录）：[打开文档站](https://cyanflame123git123hub.github.io/qingyan-music-player/)
+- 架构设计：[docs/architecture.md](./docs/architecture.md)
 
 ## 许可证
 

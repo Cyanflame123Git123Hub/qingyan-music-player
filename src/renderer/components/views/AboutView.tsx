@@ -39,6 +39,9 @@ const FEATURES = [
 /** 项目仓库地址（关于页展示，点击经 shell.openExternal 用系统浏览器打开） */
 const REPO_URL = 'https://github.com/Cyanflame123Git123Hub/qingyan-music-player'
 
+/** 用户文档站（GitHub Pages，源目录 docs/user，由 Docs 工作流发布） */
+const DOCS_URL = 'https://cyanflame123git123hub.github.io/qingyan-music-player/'
+
 export function AboutView() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [runtimeVersion, setRuntimeVersion] = useState<string | null>(null)
@@ -151,6 +154,24 @@ export function AboutView() {
             }}
           >
             {REPO_URL.replace(/^https?:\/\//, '')}
+          </button>
+        </div>
+        {/* 用户文档站：使用指南、常见问题、隐私声明与版本记录 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 'var(--fs-sm)', minWidth: 0 }}>
+          <Icon name="BookOpen" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <span style={{ color: 'var(--text-secondary)', flexShrink: 0 }}>使用指南</span>
+          <button
+            type="button"
+            onClick={() => void window.electronAPI?.openExternal?.(DOCS_URL)}
+            title={DOCS_URL}
+            aria-label="在浏览器打开使用指南与帮助文档"
+            style={{
+              border: 'none', background: 'none', padding: 0, cursor: 'pointer',
+              color: 'var(--accent)', fontSize: 'inherit', textDecoration: 'underline',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0,
+            }}
+          >
+            {DOCS_URL.replace(/^https?:\/\//, '')}
           </button>
         </div>
       </section>
