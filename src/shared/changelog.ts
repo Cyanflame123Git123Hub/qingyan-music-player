@@ -18,6 +18,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.6',
+    date: '2026-12',
+    added: [
+      '关于页新增「检查更新」：点击后由主进程查询 GitHub Releases 最新正式版（8 秒超时，仅接受本仓库发布页链接），只读检测、不下载不安装不后台轮询；发现新版本时显示版本号与「前往下载」入口，失败时给出明确提示',
+    ],
+    improved: [
+      '关于 / 个性主题 / 设置三页宽度统一：统一为 960px 版心并移除嵌套滚动条，滚动交由外层容器处理',
+      '安装包依赖精简：5 个仅构建期使用或已由 Vite 打进产物的依赖移入 devDependencies，dependencies 归零；app.asar 27.34 MB → 3.76 MB，Windows 安装包 183.19 MB → 165.08 MB（-9.9%），verify-asar 新增断言防止 node_modules 混入',
+      'FAQ 与隐私声明补充手动检查更新的联网行为说明',
+    ],
+    fixed: [],
+  },
+  {
     version: '2.5.5',
     date: '2026-12',
     added: [

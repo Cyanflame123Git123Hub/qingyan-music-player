@@ -14,9 +14,20 @@
 
 ## [Unreleased]
 
-> 待发布提交：
-> - [`55988e5`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/55988e59daedc9c677a84cad079d1f9a6c13f41c) feat(about): 新增只读更新检查并统一关于/主题/设置页宽度
-> - [`58fd873`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/58fd8735a7bb173137e263ea5b0362c952632050) chore(pkg): 生产依赖归零，构建期依赖移入 devDependencies
+> 暂无待发布改动。
+
+---
+
+## [2.5.6] - 2026-12-24
+
+### Added
+- **关于页新增「检查更新」**：点击后由主进程查询 GitHub Releases 最新正式版（8 秒超时，仅接受本仓库发布页链接），只读检测、不下载不安装不后台轮询；发现新版本时显示版本号与「前往下载」入口，失败时给出明确提示
+
+### Improved
+- **关于 / 个性主题 / 设置三页宽度统一**：统一为 960px 版心并移除嵌套滚动条，滚动交由外层容器处理，三页观感一致
+- **安装包依赖精简**：`@ffmpeg-installer/ffmpeg`、`chokidar`、`dexie`、`lucide-react`、`zustand` 均仅构建期使用或已由 Vite 打进产物，移入 `devDependencies`，`dependencies` 归零；`app.asar` 27.34 MB → 3.76 MB，`app.asar.unpacked` 61.52 MB → 0.05 MB，Windows 安装包 183.19 MB → 165.08 MB（-17.27 MB / -9.9%）
+- **打包验收防回归**：`verify-asar` 新增断言，确保 `node_modules` 不再混入 `app.asar` 与 `app.asar.unpacked`
+- **文档同步**：FAQ 与隐私声明补充手动检查更新的联网行为说明
 
 ---
 
