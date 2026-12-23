@@ -20,6 +20,8 @@
 
 ## [2.5.6] - 2026-12-24
 
+> 提交：[`24005ca`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/24005caec452301b7b1f789c452fb3bffba4b8e1) · 标签 `v2.5.6`
+
 ### Added
 - **关于页新增「检查更新」**：点击后由主进程查询 GitHub Releases 最新正式版（8 秒超时，仅接受本仓库发布页链接），只读检测、不下载不安装不后台轮询；发现新版本时显示版本号与「前往下载」入口，失败时给出明确提示
 
