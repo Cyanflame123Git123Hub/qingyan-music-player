@@ -97,7 +97,7 @@ try {
   if (files.length > 0) {
     console.log(`\n📦 检测到 NSIS 中间产物，重新打包安装程序...`)
     execSync(
-      `npx electron-builder --win --config.directories.output=${buildDirName} ` +
+      `pnpm exec electron-builder --win --config.directories.output=${buildDirName} ` +
       `--config.electronDist="${path.join(projectRoot, '.electron-cache', 'mirror', '44.9.0', 'electron-v44.9.0-win32-x64.zip')} ` +
       `--config.win.signExecutable=false --publish=never`,
       { cwd: projectRoot, stdio: 'inherit', timeout: 300000, env: { ...process.env, ELECTRON_BUILDER_CACHE: path.join(projectRoot, '.electron-builder-cache') } }

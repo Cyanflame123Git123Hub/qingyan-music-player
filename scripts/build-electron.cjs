@@ -271,7 +271,7 @@ try {
 
   // 平台旗标已并入 extraBuilderArgs（见 lib/build-target.cjs），此处不能再写死 --win，
   // 否则会拼出 `--win--win` 被 electron-builder 判为未知参数（平台化改造遗留）
-  const cmd = `npx electron-builder ${extraBuilderArgs} --config.directories.output=${outputDir} ${electronDist ? `--config.electronDist="${electronDist}" ` : ''}${signingArgs} --publish=never`
+  const cmd = `pnpm exec electron-builder ${extraBuilderArgs} --config.directories.output=${outputDir} ${electronDist ? `--config.electronDist="${electronDist}" ` : ''}${signingArgs} --publish=never`
   console.log(`\n🔨 Building to: ${path.join(projectRoot, outputDir)}`)
   execSync(cmd, {
     cwd: projectRoot,
