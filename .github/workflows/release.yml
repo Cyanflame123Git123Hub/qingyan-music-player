@@ -82,7 +82,7 @@ jobs:
           - os: ubuntu-latest
             target: linux
             arch: x64
-          - os: macos-15
+          - os: macos-15-intel
             target: mac
             arch: arm64
           - os: windows-latest
@@ -107,6 +107,19 @@ jobs:
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
+
+      # Intel runner 交叉构建 arm64 安装包：pnpm 只安装宿主架构的可选依赖，
+      # 需手动补取 darwin-arm64 ffmpeg，否则 stageRuntimeBinaries 找不到随包 ffmpeg
+      - name: 补取 macOS arm64 ffmpeg（交叉打包）
+        if: matrix.target == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p node_modules/@ffmpeg-installer/darwin-arm64
+          curl -fsSL --retry 3 -o /tmp/ffmpeg-darwin-arm64.tgz \
+            'https://registry.npmjs.org/@ffmpeg-installer/darwin-arm64/-/darwin-arm64-4.1.5.tgz'
+          tar -xzf /tmp/ffmpeg-darwin-arm64.tgz -C node_modules/@ffmpeg-installer/darwin-arm64 --strip-components=1
+          ls -lh node_modules/@ffmpeg-installer/darwin-arm64/ffmpeg
 
       # 运行时依赖：mpv 二进制不入库（.gitignore 的 /tools/mpv/），
       # 按平台拉取固定版本 mpv 放入 tools/mpv/，供 stageRuntimeBinaries 暂存随包运行时
