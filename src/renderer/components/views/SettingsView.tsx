@@ -13,7 +13,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useGovernanceStore } from '@/stores/governanceStore'
 import { CLEANUP_RULE_META, SYNC_HARD_BUDGET_MS } from '@/services/governance/config'
-import { Icon } from '@/components/Icon'
+import { Icon, type IconName } from '@/components/Icon'
 import { AudioQualitySection } from './AudioQualitySection'
 import { PluginManager } from '@/plugins/PluginManager'
 import { PluginStatus } from '@/plugins/interfaces'
@@ -311,20 +311,32 @@ export function SettingsView() {
               type="checkbox"
               checked={showWelcome}
               onChange={(e) => updateSetting('showWelcome', e.target.checked)}
-              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+              style={checkboxStyle}
             />
             <span style={{ flex: 1 }}>启动时显示欢迎页（关闭后启动直接进入应用）</span>
           </label>
         </>
       ),
-    },    {
+    },
+    {
       title: '音乐文件夹',
       content: (
         <>
+          {musicFolders.length === 0 && !pendingDir && (
+            <div style={emptyHintStyle}>尚未添加音乐文件夹，添加后会扫描本地曲目并自动入库。</div>
+          )}
           {musicFolders.map((folder, i) => (
             <div key={i} style={folderStyle}>
+              <Icon name="FolderOpen" size="xs" style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
               <span style={{ flex: 1, fontSize: 'var(--fs-sm)', wordBreak: 'break-all' }}>{folder}</span>
-              <button onClick={() => handleRemoveFolder(i)} className="glass-btn glass-btn--danger glass-btn--sm"><Icon name="Trash2" size="xs" /></button>
+              <button
+                onClick={() => handleRemoveFolder(i)}
+                className="glass-btn glass-btn--danger glass-btn--sm"
+                title="移除文件夹"
+                aria-label="移除文件夹"
+              >
+                <Icon name="Trash2" size="xs" />
+              </button>
             </div>
           ))}
           {/* P3：分区提示（重复添加 / 授权失败） */}
@@ -356,7 +368,7 @@ export function SettingsView() {
               </div>
             </div>
           )}
-          <button onClick={handleAddFolder} style={addBtn} disabled={isLoading || !!pendingDir}>
+          <button onClick={handleAddFolder} className="glass-btn" style={{ marginTop: 4 }} disabled={isLoading || !!pendingDir}>
             {isLoading ? '扫描中...' : '+ 添加文件夹'}
           </button>
         </>
@@ -367,8 +379,13 @@ export function SettingsView() {
       content: (
         <>
           <label style={labelStyle}>
-            <input type="checkbox" checked={rememberLastPosition} onChange={(e) => updateSetting('rememberLastPosition', e.target.checked)} />
-            记住最后播放位置
+            <input
+              type="checkbox"
+              checked={rememberLastPosition}
+              onChange={(e) => updateSetting('rememberLastPosition', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ flex: 1 }}>记住最后播放位置</span>
           </label>
         </>
       ),
@@ -381,47 +398,55 @@ export function SettingsView() {
       title: '插件',
       content: (
         <>
+          {pluginList.length === 0 && <div style={emptyHintStyle}>暂无已安装插件</div>}
           {pluginList.map((p) => {
             const isError = p.status === PluginStatus.ERROR
             return (
-              <div key={p.id} style={labelStyle}>
-                <input
-                  type="checkbox"
-                  id={`plugin-toggle-${p.id}`}
-                  checked={p.status === PluginStatus.ENABLED}
-                  onChange={(e) => handleTogglePlugin(p.id, e.target.checked)}
-                />
-                <span style={{ fontSize: 'var(--fs-md)', flex: 1 }}>
-                  {p.name}（{p.version}）
-                </span>
-                {/* P1-#2: 启用失败 → 红色徽标 + 失败原因 + 重试按钮 */}
-                {isError && (
-                  <>
-                    <span style={{
-                      fontSize: 'var(--fs-xs)', padding: '1px 6px', borderRadius: 4,
-                      background: 'var(--danger-bg-strong)', color: 'var(--danger)',
-                      border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)',
-                    }}>
-                      启用失败
-                    </span>
-                    <button
-                      onClick={() => handleRetryPlugin(p.id)}
-                      title="重新启用该插件"
-                      style={{
-                        background: 'transparent', border: '1px solid var(--border-accent)',
-                        borderRadius: 4, color: 'var(--accent)', fontSize: 'var(--fs-xs)',
-                        padding: '2px 8px', cursor: 'pointer',
-                      }}
-                    >
-                      重试
-                    </button>
-                  </>
-                )}
-                {/* 失败原因：仅 ERROR 时展示，避免遮挡正常行 */}
+              <div key={p.id} style={{ padding: '6px 0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    id={`plugin-toggle-${p.id}`}
+                    checked={p.status === PluginStatus.ENABLED}
+                    onChange={(e) => handleTogglePlugin(p.id, e.target.checked)}
+                    style={checkboxStyle}
+                  />
+                  <label
+                    htmlFor={`plugin-toggle-${p.id}`}
+                    style={{ fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, cursor: 'pointer', color: 'var(--text-primary)' }}
+                  >
+                    {p.name}（{p.version}）
+                  </label>
+                  {/* P1-#2: 启用失败 → 红色徽标 + 重试按钮，失败原因换行展示 */}
+                  {isError && (
+                    <>
+                      <span style={{
+                        fontSize: 'var(--fs-xs)', padding: '1px 6px', borderRadius: 4,
+                        background: 'var(--danger-bg-strong)', color: 'var(--danger)',
+                        border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)',
+                        flexShrink: 0,
+                      }}>
+                        启用失败
+                      </span>
+                      <button
+                        onClick={() => handleRetryPlugin(p.id)}
+                        title="重新启用该插件"
+                        style={{
+                          background: 'transparent', border: '1px solid var(--border-accent)',
+                          borderRadius: 4, color: 'var(--accent)', fontSize: 'var(--fs-xs)',
+                          padding: '2px 8px', cursor: 'pointer', flexShrink: 0,
+                        }}
+                      >
+                        重试
+                      </button>
+                    </>
+                  )}
+                </div>
                 {isError && p.error && (
                   <div style={{
+                    marginTop: 6, marginLeft: 24,
                     fontSize: 'var(--fs-xs)', color: 'var(--danger)', background: 'var(--danger-bg)',
-                    borderRadius: 4, padding: '4px 8px', marginBottom: 4,
+                    borderRadius: 4, padding: '4px 8px',
                     border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)', wordBreak: 'break-all',
                   }}
                   title={p.error}
@@ -438,25 +463,25 @@ export function SettingsView() {
     {
       title: '数据治理',
       content: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {/* 实时同步指标（SLA 100ms） */}
-          <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* 实时同步指标（SLA 100ms）：随可用宽度自动换列，窄窗不挤压 */}
+          <div style={govMetricGridStyle}>
             <div style={govMetricStyle}>
               <div style={govMetricLabelStyle}>同步 P95</div>
-              <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>
+              <div style={govMetricValueStyle}>
                 {govMetrics.p95LatencyMs.toFixed(1)}ms
               </div>
             </div>
             <div style={govMetricStyle}>
               <div style={govMetricLabelStyle}>最大延迟</div>
-              <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>
+              <div style={govMetricValueStyle}>
                 {govMetrics.maxLatencyMs.toFixed(1)}ms
               </div>
             </div>
             <div style={govMetricStyle}>
               <div style={govMetricLabelStyle}>超时次数</div>
               <div style={{
-                fontSize: 'var(--fs-xl)', fontWeight: 600,
+                ...govMetricValueStyle,
                 color: govMetrics.violations > 0 ? 'var(--danger)' : 'var(--success)',
               }}>
                 {govMetrics.violations}/{govMetrics.total}
@@ -464,7 +489,7 @@ export function SettingsView() {
             </div>
             <div style={govMetricStyle}>
               <div style={govMetricLabelStyle}>清理切片峰值</div>
-              <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 600 }}>
+              <div style={govMetricValueStyle}>
                 {(govReport?.maxSliceMs ?? 0).toFixed(1)}ms
               </div>
             </div>
@@ -474,185 +499,202 @@ export function SettingsView() {
             单次清理切片 ≤ {govConfig.performance.taskBudgetMs}ms（上限 50ms）。
           </div>
 
-          {/* 实时同步配置 */}
-          <div>
-            <div style={govSubTitleStyle}>实时数据更新</div>
-            <label style={labelStyle}>
-              <input
-                type="checkbox"
-                checked={govConfig.realtime.enabled}
-                onChange={(e) => updateRealtime({ enabled: e.target.checked })}
-              />
-              启用文件系统实时同步（chokidar）
-            </label>
-            <div style={govRowStyle}>
-              <span style={govRowLabelStyle}>事件去抖</span>
-              <GovSlider
-                value={govConfig.realtime.debounceMs}
-                min={0} max={80} step={5}
-                onCommit={(v) => updateRealtime({ debounceMs: v })}
-              />
-              <span style={govValueStyle}>{govConfig.realtime.debounceMs}ms</span>
-            </div>
-            <div style={govRowStyle}>
-              <span style={govRowLabelStyle}>写入稳定阈值</span>
-              <GovSlider
-                value={govConfig.realtime.stabilityThresholdMs}
-                min={0} max={80} step={5}
-                onCommit={(v) => updateRealtime({ stabilityThresholdMs: v })}
-              />
-              <span style={govValueStyle}>{govConfig.realtime.stabilityThresholdMs}ms</span>
-            </div>
-            <div style={govRowStyle}>
-              <span style={govRowLabelStyle}>同步硬时限</span>
-              <GovSlider
-                value={govConfig.realtime.latencyBudgetMs}
-                min={50} max={SYNC_HARD_BUDGET_MS} step={1}
-                onCommit={(v) => updateRealtime({ latencyBudgetMs: v })}
-              />
-              <span style={govValueStyle}>{govConfig.realtime.latencyBudgetMs}ms</span>
-            </div>
-            <label style={labelStyle}>
-              <input
-                type="checkbox"
-                checked={govConfig.realtime.onFsChangeCleanup}
-                onChange={(e) => updateRealtime({ onFsChangeCleanup: e.target.checked })}
-              />
-              文件变更后触发校验清理
-            </label>
-            <label style={labelStyle}>
-              <input
-                type="checkbox"
-                checked={govConfig.realtime.onMutationCleanup}
-                onChange={(e) => updateRealtime({ onMutationCleanup: e.target.checked })}
-              />
-              用户操作（歌单 / 编辑）后触发校验清理
-            </label>
-            <label style={labelStyle}>
-              <input
-                type="checkbox"
-                checked={govConfig.realtime.onStartupCleanup}
-                onChange={(e) => updateRealtime({ onStartupCleanup: e.target.checked })}
-              />
-              启动后执行一次清理
-            </label>
-          </div>
+          {/* 双栏：左列行为策略 / 右列规则与阈值；窄窗自动回落单栏 */}
+          <div style={govColumnsStyle}>
+            <div style={govColumnStyle}>
+              {/* 实时同步配置 */}
+              <div>
+                <div style={blockTitleStyle}>实时数据更新</div>
+                <label style={labelStyle}>
+                  <input
+                    type="checkbox"
+                    checked={govConfig.realtime.enabled}
+                    onChange={(e) => updateRealtime({ enabled: e.target.checked })}
+                    style={checkboxStyle}
+                  />
+                  <span style={{ flex: 1 }}>启用文件系统实时同步（chokidar）</span>
+                </label>
+                <div style={govRowStyle}>
+                  <span style={govRowLabelStyle}>事件去抖</span>
+                  <GovSlider
+                    value={govConfig.realtime.debounceMs}
+                    min={0} max={80} step={5}
+                    onCommit={(v) => updateRealtime({ debounceMs: v })}
+                  />
+                  <span style={govValueStyle}>{govConfig.realtime.debounceMs}ms</span>
+                </div>
+                <div style={govRowStyle}>
+                  <span style={govRowLabelStyle}>写入稳定阈值</span>
+                  <GovSlider
+                    value={govConfig.realtime.stabilityThresholdMs}
+                    min={0} max={80} step={5}
+                    onCommit={(v) => updateRealtime({ stabilityThresholdMs: v })}
+                  />
+                  <span style={govValueStyle}>{govConfig.realtime.stabilityThresholdMs}ms</span>
+                </div>
+                <div style={govRowStyle}>
+                  <span style={govRowLabelStyle}>同步硬时限</span>
+                  <GovSlider
+                    value={govConfig.realtime.latencyBudgetMs}
+                    min={50} max={SYNC_HARD_BUDGET_MS} step={1}
+                    onCommit={(v) => updateRealtime({ latencyBudgetMs: v })}
+                  />
+                  <span style={govValueStyle}>{govConfig.realtime.latencyBudgetMs}ms</span>
+                </div>
+                <label style={labelStyle}>
+                  <input
+                    type="checkbox"
+                    checked={govConfig.realtime.onFsChangeCleanup}
+                    onChange={(e) => updateRealtime({ onFsChangeCleanup: e.target.checked })}
+                    style={checkboxStyle}
+                  />
+                  <span style={{ flex: 1 }}>文件变更后触发校验清理</span>
+                </label>
+                <label style={labelStyle}>
+                  <input
+                    type="checkbox"
+                    checked={govConfig.realtime.onMutationCleanup}
+                    onChange={(e) => updateRealtime({ onMutationCleanup: e.target.checked })}
+                    style={checkboxStyle}
+                  />
+                  <span style={{ flex: 1 }}>用户操作（歌单 / 编辑）后触发校验清理</span>
+                </label>
+                <label style={labelStyle}>
+                  <input
+                    type="checkbox"
+                    checked={govConfig.realtime.onStartupCleanup}
+                    onChange={(e) => updateRealtime({ onStartupCleanup: e.target.checked })}
+                    style={checkboxStyle}
+                  />
+                  <span style={{ flex: 1 }}>启动后执行一次清理</span>
+                </label>
+              </div>
 
-          {/* 周期检测 */}
-          <div>
-            <div style={govSubTitleStyle}>周期检测</div>
-            <label style={labelStyle}>
-              <input
-                type="checkbox"
-                checked={govConfig.schedule.enabled}
-                onChange={(e) => updateSchedule({ enabled: e.target.checked })}
-              />
-              启用定时清理（与变更触发构成双重机制）
-            </label>
-            <div style={govRowStyle}>
-              <span style={govRowLabelStyle}>检测间隔</span>
-              <select
-                value={govConfig.schedule.intervalMs}
-                onChange={(e) => updateSchedule({ intervalMs: parseInt(e.target.value) })}
-                style={govSelectStyle}
-              >
-                {[5, 15, 30, 60, 180].map((min) => (
-                  <option key={min} value={min * 60 * 1000}>{min} 分钟</option>
+              {/* 周期检测 */}
+              <div>
+                <div style={blockTitleStyle}>周期检测</div>
+                <label style={labelStyle}>
+                  <input
+                    type="checkbox"
+                    checked={govConfig.schedule.enabled}
+                    onChange={(e) => updateSchedule({ enabled: e.target.checked })}
+                    style={checkboxStyle}
+                  />
+                  <span style={{ flex: 1 }}>启用定时清理（与变更触发构成双重机制）</span>
+                </label>
+                <div style={govRowStyle}>
+                  <span style={govRowLabelStyle}>检测间隔</span>
+                  <select
+                    value={govConfig.schedule.intervalMs}
+                    onChange={(e) => updateSchedule({ intervalMs: parseInt(e.target.value) })}
+                    style={govSelectStyle}
+                  >
+                    {[5, 15, 30, 60, 180].map((min) => (
+                      <option key={min} value={min * 60 * 1000}>{min} 分钟</option>
+                    ))}
+                  </select>
+                </div>
+                <div style={govRowStyle}>
+                  <span style={govRowLabelStyle}>变更合并窗口</span>
+                  <GovSlider
+                    value={Math.round(govConfig.schedule.changeCooldownMs / 1000)}
+                    min={1} max={120} step={1}
+                    onCommit={(s) => updateSchedule({ changeCooldownMs: s * 1000 })}
+                  />
+                  <span style={govValueStyle}>{Math.round(govConfig.schedule.changeCooldownMs / 1000)}s</span>
+                </div>
+              </div>
+
+              {/* 性能预算 */}
+              <div>
+                <div style={blockTitleStyle}>非阻塞性能</div>
+                <div style={govRowStyle}>
+                  <span style={govRowLabelStyle}>单切片预算</span>
+                  <GovSlider
+                    value={govConfig.performance.taskBudgetMs}
+                    min={5} max={50} step={1}
+                    onCommit={(v) => updatePerformance({ taskBudgetMs: v })}
+                  />
+                  <span style={govValueStyle}>{govConfig.performance.taskBudgetMs}ms</span>
+                </div>
+                <div style={govRowStyle}>
+                  <span style={govRowLabelStyle}>批处理条数</span>
+                  <GovSlider
+                    value={govConfig.performance.chunkSize}
+                    min={10} max={500} step={10}
+                    onCommit={(v) => updatePerformance({ chunkSize: v })}
+                  />
+                  <span style={govValueStyle}>{govConfig.performance.chunkSize}</span>
+                </div>
+              </div>
+            </div>
+
+            <div style={govColumnStyle}>
+              {/* 清理规则：说明文字置于规则名下方，避免右侧远端对齐造成阅读断层 */}
+              <div>
+                <div style={blockTitleStyle}>清理规则</div>
+                {(Object.keys(CLEANUP_RULE_META) as CleanupRuleId[]).map((ruleId) => (
+                  <label key={ruleId} style={govRuleStyle} title={CLEANUP_RULE_META[ruleId].description}>
+                    <input
+                      type="checkbox"
+                      checked={govConfig.rules[ruleId].enabled}
+                      onChange={(e) => toggleRule(ruleId, e.target.checked)}
+                      style={{ ...checkboxStyle, marginTop: 2 }}
+                    />
+                    <span style={govRuleTextStyle}>
+                      <span style={{ fontSize: 'var(--fs-md)', color: 'var(--text-primary)' }}>
+                        {CLEANUP_RULE_META[ruleId].label}
+                      </span>
+                      <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                        {CLEANUP_RULE_META[ruleId].description}
+                      </span>
+                    </span>
+                  </label>
                 ))}
-              </select>
-            </div>
-            <div style={govRowStyle}>
-              <span style={govRowLabelStyle}>变更合并窗口</span>
-              <GovSlider
-                value={Math.round(govConfig.schedule.changeCooldownMs / 1000)}
-                min={1} max={120} step={1}
-                onCommit={(s) => updateSchedule({ changeCooldownMs: s * 1000 })}
-              />
-              <span style={govValueStyle}>{Math.round(govConfig.schedule.changeCooldownMs / 1000)}s</span>
-            </div>
-          </div>
+              </div>
 
-          {/* 清理规则 */}
-          <div>
-            <div style={govSubTitleStyle}>清理规则</div>
-            {(Object.keys(CLEANUP_RULE_META) as CleanupRuleId[]).map((ruleId) => (
-              <label key={ruleId} style={labelStyle} title={CLEANUP_RULE_META[ruleId].description}>
-                <input
-                  type="checkbox"
-                  checked={govConfig.rules[ruleId].enabled}
-                  onChange={(e) => toggleRule(ruleId, e.target.checked)}
-                />
-                <span style={{ flex: 1 }}>{CLEANUP_RULE_META[ruleId].label}</span>
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', maxWidth: 260 }}>
-                  {CLEANUP_RULE_META[ruleId].description}
-                </span>
-              </label>
-            ))}
-          </div>
-
-          {/* 保留期 */}
-          <div>
-            <div style={govSubTitleStyle}>数据过期阈值</div>
-            <div style={govNumberGridStyle}>
-              <label style={govNumberStyle}>
-                <span>播放统计（天）</span>
-                <input
-                  type="number" min={1} max={3650}
-                  value={govConfig.retention.playbackStatsDays}
-                  onChange={(e) => updateRetentionClamped('playbackStatsDays', e.target.value)}
-                  style={govNumberInputStyle}
-                />
-              </label>
-              <label style={govNumberStyle}>
-                <span>续播记录（天）</span>
-                <input
-                  type="number" min={1} max={3650}
-                  value={govConfig.retention.resumeRecordDays}
-                  onChange={(e) => updateRetentionClamped('resumeRecordDays', e.target.value)}
-                  style={govNumberInputStyle}
-                />
-              </label>
-              <label style={govNumberStyle}>
-                <span>审计日志（天）</span>
-                <input
-                  type="number" min={1} max={3650}
-                  value={govConfig.retention.auditLogDays}
-                  onChange={(e) => updateRetentionClamped('auditLogDays', e.target.value)}
-                  style={govNumberInputStyle}
-                />
-              </label>
-              <label style={govNumberStyle}>
-                <span>审计日志上限（条）</span>
-                <input
-                  type="number" min={20} max={2000}
-                  value={govConfig.retention.auditLogMaxEntries}
-                  onChange={(e) => updateAuditMaxEntries(e.target.value)}
-                  style={govNumberInputStyle}
-                />
-              </label>
-            </div>
-          </div>
-
-          {/* 性能预算 */}
-          <div>
-            <div style={govSubTitleStyle}>非阻塞性能</div>
-            <div style={govRowStyle}>
-              <span style={govRowLabelStyle}>单切片预算</span>
-              <GovSlider
-                value={govConfig.performance.taskBudgetMs}
-                min={5} max={50} step={1}
-                onCommit={(v) => updatePerformance({ taskBudgetMs: v })}
-              />
-              <span style={govValueStyle}>{govConfig.performance.taskBudgetMs}ms</span>
-            </div>
-            <div style={govRowStyle}>
-              <span style={govRowLabelStyle}>批处理条数</span>
-              <GovSlider
-                value={govConfig.performance.chunkSize}
-                min={10} max={500} step={10}
-                onCommit={(v) => updatePerformance({ chunkSize: v })}
-              />
-              <span style={govValueStyle}>{govConfig.performance.chunkSize}</span>
+              {/* 保留期 */}
+              <div>
+                <div style={blockTitleStyle}>数据过期阈值</div>
+                <div style={govNumberGridStyle}>
+                  <label style={govNumberStyle}>
+                    <span>播放统计（天）</span>
+                    <input
+                      type="number" min={1} max={3650}
+                      value={govConfig.retention.playbackStatsDays}
+                      onChange={(e) => updateRetentionClamped('playbackStatsDays', e.target.value)}
+                      style={govNumberInputStyle}
+                    />
+                  </label>
+                  <label style={govNumberStyle}>
+                    <span>续播记录（天）</span>
+                    <input
+                      type="number" min={1} max={3650}
+                      value={govConfig.retention.resumeRecordDays}
+                      onChange={(e) => updateRetentionClamped('resumeRecordDays', e.target.value)}
+                      style={govNumberInputStyle}
+                    />
+                  </label>
+                  <label style={govNumberStyle}>
+                    <span>审计日志（天）</span>
+                    <input
+                      type="number" min={1} max={3650}
+                      value={govConfig.retention.auditLogDays}
+                      onChange={(e) => updateRetentionClamped('auditLogDays', e.target.value)}
+                      style={govNumberInputStyle}
+                    />
+                  </label>
+                  <label style={govNumberStyle}>
+                    <span>审计日志上限（条）</span>
+                    <input
+                      type="number" min={20} max={2000}
+                      value={govConfig.retention.auditLogMaxEntries}
+                      onChange={(e) => updateAuditMaxEntries(e.target.value)}
+                      style={govNumberInputStyle}
+                    />
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -661,30 +703,33 @@ export function SettingsView() {
             <button
               onClick={() => void handleRunCleanup('manual')}
               disabled={govRunning}
-              className="glass-btn glass-btn--accent glass-btn--sm"
+              className="glass-btn glass-btn--accent"
             >
               {govRunning ? '清理中…' : '立即执行清理'}
             </button>
-            <button onClick={resetGovConfig} className="glass-btn glass-btn--sm">
+            <button onClick={resetGovConfig} className="glass-btn">
               恢复默认配置
             </button>
           </div>
           {(govMsg || govError) && (
-            <div style={{
-              fontSize: 'var(--fs-xs)',
-              color: govError ? 'var(--danger)' : 'var(--text-secondary)',
-              wordBreak: 'break-all',
-            }}>
+            <div
+              role="status"
+              style={{
+                fontSize: 'var(--fs-xs)',
+                color: govError ? 'var(--danger)' : 'var(--text-secondary)',
+                wordBreak: 'break-all',
+              }}
+            >
               {govError ?? govMsg}
             </div>
           )}
 
           {govLogs.length > 0 && (
             <div>
-              <div style={govSubTitleStyle}>最近清理日志（可回滚）</div>
+              <div style={blockTitleStyle}>最近清理日志（可回滚）</div>
               {govLogs.slice(0, 3).map((log) => (
                 <div key={log.id} style={govLogRowStyle}>
-                  <span style={{ flex: 1, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+                  <span style={{ flex: 1, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                     {new Date(log.startedAt).toLocaleString()} · {log.trigger} ·{' '}
                     删除 {log.counts.removedSongs} · 歌单 {log.counts.playlistsUpdated} · 切片{' '}
                     {log.maxSliceMs.toFixed(1)}ms
@@ -708,118 +753,123 @@ export function SettingsView() {
     {
       title: '数据维护',
       content: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {/* 统一数据备份/导入 */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 'var(--fs-xs)', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 2 }}>
-              数据备份
-            </div>
-            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+        <div style={maintenanceGridStyle}>
+          {/* 数据备份（含自动备份）：左侧主卡片 */}
+          <div style={subCardStyle}>
+            <div style={blockTitleStyle}>数据备份</div>
+            <div style={hintStyle}>
               备份包含曲库、歌单、设置、播放偏好与日记，可跨设备迁移。导入采用安全合并，不删除本地独有数据。
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button onClick={handleExportBackup} style={addBtn}>
+              <button onClick={handleExportBackup} className="glass-btn glass-btn--accent">
                 导出备份（{songs.size} 首 / {playlistCount} 歌单）
               </button>
-              <button onClick={handleImportBackup} style={addBtn}>
+              <button onClick={handleImportBackup} className="glass-btn">
                 导入备份
               </button>
             </div>
             {backupMsg && (
-              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+              <div role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', wordBreak: 'break-all', lineHeight: 1.5 }}>
                 {backupMsg}
               </div>
             )}
+
+            {/* 自动备份 */}
+            <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <label style={{ ...labelStyle, padding: 0, alignItems: 'flex-start' }}>
+                <input
+                  type="checkbox"
+                  checked={autoBackupEnabled}
+                  onChange={(e) => updateSetting('autoBackupEnabled', e.target.checked)}
+                  style={{ ...checkboxStyle, marginTop: 2 }}
+                />
+                <span style={{ flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  自动备份（启动时过期即备份到 userData/backups，保留 10 份）
+                </span>
+              </label>
+              {autoBackupEnabled && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', paddingLeft: 24 }}>
+                  <span>间隔</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={autoBackupIntervalDays}
+                    onChange={(e) => {
+                      const v = Math.max(1, Math.min(30, Number(e.target.value) || 7))
+                      updateSetting('autoBackupIntervalDays', v)
+                    }}
+                    style={{ ...govNumberInputStyle, width: 64 }}
+                  />
+                  <span>天</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', paddingLeft: 24 }}>
+                <button onClick={handleRunBackupNow} className="glass-btn">
+                  立即备份
+                </button>
+                {lastAutoBackupMs && (
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                    最近自动备份：{new Date(lastAutoBackupMs).toLocaleString()}
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
 
-          {/* 自动备份 */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <label style={{ ...labelStyle, justifyContent: 'space-between' }}>
-              <span>自动备份（启动时过期即备份到 userData/backups，保留 10 份）</span>
-              <input
-                type="checkbox"
-                checked={autoBackupEnabled}
-                onChange={(e) => updateSetting('autoBackupEnabled', e.target.checked)}
-                style={{ accentColor: 'var(--accent)' }}
-              />
-            </label>
-            {autoBackupEnabled && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)' }}>
-                <span>间隔</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={autoBackupIntervalDays}
-                  onChange={(e) => {
-                    const v = Math.max(1, Math.min(30, Number(e.target.value) || 7))
-                    updateSetting('autoBackupIntervalDays', v)
-                  }}
-                  style={{
-                    width: 60,
-                    padding: '4px 8px',
-                    borderRadius: 6,
-                    background: 'var(--glass-base)',
-                    border: '1px solid var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                    fontSize: 'var(--fs-sm)',
-                  }}
-                />
-                <span>天</span>
+          {/* 右侧两张工具卡：窄窗自动落到主卡片下方 */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* D7 曲库快照（离线校验） */}
+            <div style={subCardStyle}>
+              <div style={blockTitleStyle}>曲库快照（离线校验）</div>
+              <div style={hintStyle}>
+                导出曲库快照为 JSON，可用 scripts/verify-library-integrity.cjs 离线校验数据完整性。
               </div>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <button onClick={handleRunBackupNow} style={addBtn}>
-                立即备份
+              <button
+                onClick={handleExportSnapshot}
+                className="glass-btn"
+                style={{ alignSelf: 'flex-start' }}
+                disabled={songs.size === 0}
+              >
+                导出曲库快照（{songs.size} 首）
               </button>
-              {lastAutoBackupMs && (
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-                  最近自动备份：{new Date(lastAutoBackupMs).toLocaleString()}
-                </span>
+              {exportMsg && (
+                <div role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', wordBreak: 'break-all', lineHeight: 1.5 }}>
+                  {exportMsg}
+                </div>
               )}
             </div>
-          </div>
 
-          {/* D7 曲库快照（离线校验） */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 'var(--fs-xs)', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 2 }}>
-              曲库快照（离线校验）
-            </div>
-            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              导出曲库快照为 JSON，可用 scripts/verify-library-integrity.cjs 离线校验数据完整性。
-            </div>
-            <button onClick={handleExportSnapshot} style={addBtn} disabled={songs.size === 0}>
-              导出曲库快照（{songs.size} 首）
-            </button>
-            {exportMsg && (
-              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
-                {exportMsg}
+            {/* 清除旧缓存（可再生项：Chromium 磁盘缓存 / 崩溃转储 / 轮转旧日志 / 歌词内存缓存）
+                明确不碰封面 / 曲库 / 设置 / 备份 / 授权白名单 */}
+            <div style={subCardStyle}>
+              <div style={blockTitleStyle}>清除旧缓存</div>
+              <div style={hintStyle}>
+                清除应用运行中产生的可再生缓存：Chromium 磁盘缓存、崩溃转储、轮转旧日志与歌词内存缓存。
+                不删除封面、曲库、设置、备份与已授权目录。磁盘缓存重启后自动重建。
               </div>
-            )}
-          </div>
-
-          {/* 清除旧缓存（可再生项：Chromium 磁盘缓存 / 崩溃转储 / 轮转旧日志 / 歌词内存缓存）
-              明确不碰封面 / 曲库 / 设置 / 备份 / 授权白名单 */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 'var(--fs-xs)', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 2 }}>
-              清除旧缓存
+              <button
+                onClick={handleClearOldCache}
+                className="glass-btn"
+                style={{ alignSelf: 'flex-start' }}
+                disabled={clearingCache}
+              >
+                {clearingCache ? '清除中…' : '清除旧缓存'}
+              </button>
+              {cacheMsg && (
+                <div
+                  role="status"
+                  style={{
+                    fontSize: 'var(--fs-xs)',
+                    color: cacheMsg.includes('失败') ? 'var(--danger)' : 'var(--text-muted)',
+                    wordBreak: 'break-all',
+                    lineHeight: 1.5,
+                  }}
+                >
+                  {cacheMsg}
+                </div>
+              )}
             </div>
-            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              清除应用运行中产生的可再生缓存：Chromium 磁盘缓存、崩溃转储、轮转旧日志与歌词内存缓存。
-              不删除封面、曲库、设置、备份与已授权目录。磁盘缓存重启后自动重建。
-            </div>
-            <button
-              onClick={handleClearOldCache}
-              style={{ ...addBtn, borderColor: 'var(--border-accent)', color: 'var(--accent)' }}
-              disabled={clearingCache}
-            >
-              {clearingCache ? '清除中…' : '清除旧缓存'}
-            </button>
-            {cacheMsg && (
-              <div style={{ fontSize: 'var(--fs-xs)', color: cacheMsg.includes('失败') ? 'var(--danger)' : 'var(--text-muted)', wordBreak: 'break-all' }}>
-                {cacheMsg}
-              </div>
-            )}
           </div>
         </div>
       ),
@@ -827,46 +877,49 @@ export function SettingsView() {
   ]
 
   return (
-    <div style={{ height: '100%', maxWidth: 1040, paddingBottom: 'var(--player-bar-height)' }}>
-      <h2 style={{ marginBottom: 24 }}>设置</h2>
-      {/* 分组渲染（T-设置降噪）：按主题分 3 组，组间小标题分隔，组内 2 栏网格；
-          长区块（数据治理/数据维护）跨整行，短区块并排。section 卡片本体与 h3 标题不变，
-          保持既有 E2E 断言（h2 设置 + h3 通用/音乐文件夹/播放设置/数据治理）兼容 */}
+    <div style={pageStyle}>
+      {/* 页头：标题 + 一句话说明（与个性主题页同一套视觉层级） */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <h2 style={pageTitleStyle}>
+          <Icon name="Settings" size="md" style={{ color: 'var(--accent)' }} />
+          设置
+        </h2>
+        <p style={{ margin: 0, fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
+          管理启动行为、播放输出与本地数据
+        </p>
+      </div>
+      {/* 分组渲染：按主题分 3 组，组内自适应 2 栏网格；
+          长区块（音质与输出/数据治理/数据维护）跨整行。h3 section 标题保持不变，
+          兼容既有 E2E 断言（h2 设置 + h3 通用/音乐文件夹/播放设置/数据治理） */}
       {SETTINGS_GROUPS.map((group) => {
         const groupSections = group.items
           .map((t) => sections.find((s) => s.title === t))
           .filter((s): s is typeof sections[number] => Boolean(s))
         if (groupSections.length === 0) return null
         return (
-          <div key={group.title} style={{ marginBottom: 28 }}>
-            <div style={{
-              fontSize: 'var(--fs-xs)',
-              color: 'var(--text-muted)',
-              letterSpacing: '0.08em',
-              textTransform: 'uppercase',
-              fontWeight: 600,
-              marginBottom: 14,
-              paddingBottom: 6,
-              borderBottom: '1px solid var(--border-subtle)',
-            }}>
-              {group.title}
+          <div key={group.title} style={{ display: 'flex', flexDirection: 'column' }}>
+            <div style={groupHeaderStyle}>
+              <span style={groupTitleStyle}>{group.title}</span>
+              <span style={{ flex: 1, height: 1, background: 'var(--border-subtle)' }} />
             </div>
-            {/* 双栏网格：长区块跨整行；P4：min(480px,100%) 防窄视口列宽撑破容器产生横向溢出 */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(480px, 100%), 1fr))', gap: '0 24px', alignItems: 'start' }}>
+            {/* 双栏网格：min(420px,100%) 保证窄视口列宽不撑破容器（P4 回归） */}
+            <div style={sectionGridStyle}>
               {groupSections.map((section) => {
                 const isLong = LONG_SECTION_TITLES.has(section.title)
                 return (
                   <section
                     key={section.title}
-                    style={{
-                      marginBottom: 24,
-                      gridColumn: isLong ? '1 / -1' : undefined,
-                    }}
+                    style={{ minWidth: 0, gridColumn: isLong ? '1 / -1' : undefined }}
                   >
-                    <h3 style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 12 }}>
-                      {section.title}
-                    </h3>
-                    <div style={{ padding: '12px 16px', background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+                    <div style={cardStyle}>
+                      <h3 style={sectionTitleStyle}>
+                        <Icon
+                          name={SECTION_ICONS[section.title] ?? 'Settings'}
+                          size="sm"
+                          style={{ color: 'var(--accent)', flexShrink: 0 }}
+                        />
+                        {section.title}
+                      </h3>
                       {section.content}
                     </div>
                   </section>
@@ -880,14 +933,24 @@ export function SettingsView() {
   )
 }
 
-/** 长内容区块独占整行；其余区块双栏并排（T-设置降噪：播放设置已降为短卡，与插件并排） */
-const LONG_SECTION_TITLES = new Set(['数据治理', '数据维护', '音质与输出'])
+/** 长内容区块独占整行；其余区块双栏并排 */
+const LONG_SECTION_TITLES = new Set(['音质与输出', '数据治理', '数据维护'])
 
-/** 设置页分组（视觉降噪：按主题归组，组间小标题分隔；组内卡片仍为 2 栏网格，
-    长区块跨整行。h3 section 标题不变，保持既有 E2E 断言兼容） */
+/** h3 分区标题图标（与个性主题页一致的语义图标） */
+const SECTION_ICONS: Record<string, IconName> = {
+  '通用': 'SlidersHorizontal',
+  '音乐文件夹': 'FolderOpen',
+  '播放设置': 'PlayCircle',
+  '音质与输出': 'Volume2',
+  '插件': 'Puzzle',
+  '数据治理': 'Shield',
+  '数据维护': 'HardDrive',
+}
+
+/** 设置页分组：基础（两个单开关 + 文件夹/插件 2×2 平衡排布） / 音频输出 / 数据管理 */
 const SETTINGS_GROUPS: Array<{ title: string; items: string[] }> = [
-  { title: '基本设置', items: ['通用', '音乐文件夹'] },
-  { title: '播放与插件', items: ['播放设置', '音质与输出', '插件'] },
+  { title: '基本设置', items: ['通用', '播放设置', '音乐文件夹', '插件'] },
+  { title: '音频输出', items: ['音质与输出'] },
   { title: '数据管理', items: ['数据治理', '数据维护'] },
 ]
 
@@ -924,16 +987,117 @@ function GovSlider({ value, min, max, step, onCommit }: {
   )
 }
 
+// ===== 页面 / 分组 / 卡片 =====
+
+const pageStyle: React.CSSProperties = {
+  minHeight: '100%',
+  maxWidth: 1040,
+  width: '100%',
+  margin: '0 auto',
+  padding: '4px 8px 24px',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 20,
+}
+
+const pageTitleStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-2xl)',
+  fontWeight: 700,
+  color: 'var(--text-primary)',
+  margin: 0,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+}
+
+const groupHeaderStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
+  marginBottom: 12,
+}
+
+const groupTitleStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-sm)',
+  fontWeight: 600,
+  color: 'var(--text-secondary)',
+  whiteSpace: 'nowrap',
+}
+
+const sectionGridStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))',
+  gap: 16,
+  alignItems: 'start',
+}
+
+const cardStyle: React.CSSProperties = {
+  padding: 14,
+  background: 'var(--glass-base)',
+  borderRadius: 10,
+  border: '1px solid var(--border-subtle)',
+}
+
+const sectionTitleStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  margin: '0 0 12px',
+  fontSize: 'var(--fs-lg)',
+  fontWeight: 600,
+  color: 'var(--text-primary)',
+}
+
+const emptyHintStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-sm)',
+  color: 'var(--text-muted)',
+  lineHeight: 1.6,
+  marginBottom: 8,
+}
+
+const checkboxStyle: React.CSSProperties = {
+  width: 16,
+  height: 16,
+  accentColor: 'var(--accent)',
+  flexShrink: 0,
+}
+
+const blockTitleStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-md)',
+  fontWeight: 600,
+  color: 'var(--text-primary)',
+  marginBottom: 8,
+}
+
+const hintStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-sm)',
+  color: 'var(--text-secondary)',
+  lineHeight: 1.6,
+}
+
+const subCardStyle: React.CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 10,
+  minWidth: 0,
+  padding: '12px 14px',
+  borderRadius: 8,
+  border: '1px solid var(--border-subtle)',
+  background: 'var(--glass-base)',
+}
+
+const maintenanceGridStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))',
+  gap: 12,
+  alignItems: 'start',
+}
+
 const folderStyle: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 8,
   padding: '6px 8px', background: 'var(--glass-base)',
-  borderRadius: 4, marginBottom: 4,
-}
-
-const addBtn: React.CSSProperties = {
-  padding: '6px 14px', borderRadius: 6,
-  border: '1px dashed var(--border-glass)', background: 'transparent',
-  color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 'var(--fs-sm)', marginTop: 4,
+  borderRadius: 6, marginBottom: 4,
+  border: '1px solid var(--border-subtle)',
 }
 
 // C3：授权确认条样式
@@ -951,9 +1115,15 @@ const labelStyle: React.CSSProperties = {
 
 // ===== 数据治理面板样式 =====
 
+const govMetricGridStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(140px, 100%), 1fr))',
+  gap: 10,
+}
+
 const govMetricStyle: React.CSSProperties = {
-  flex: 1,
-  padding: '8px 10px',
+  minWidth: 0,
+  padding: '10px 12px',
   background: 'var(--glass-base)',
   borderRadius: 6,
   border: '1px solid var(--border-subtle)',
@@ -965,12 +1135,40 @@ const govMetricLabelStyle: React.CSSProperties = {
   marginBottom: 2,
 }
 
-const govSubTitleStyle: React.CSSProperties = {
-  fontSize: 'var(--fs-xs)',
-  color: 'var(--text-muted)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.06em',
-  marginBottom: 6,
+const govMetricValueStyle: React.CSSProperties = {
+  fontSize: 'var(--fs-xl)',
+  fontWeight: 600,
+  fontVariantNumeric: 'tabular-nums',
+}
+
+const govColumnsStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(340px, 100%), 1fr))',
+  gap: 20,
+  alignItems: 'start',
+}
+
+const govColumnStyle: React.CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 16,
+  minWidth: 0,
+}
+
+const govRuleStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 8,
+  padding: '5px 0',
+  cursor: 'pointer',
+}
+
+const govRuleTextStyle: React.CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 2,
+  flex: 1,
+  minWidth: 0,
 }
 
 const govRowStyle: React.CSSProperties = {
@@ -988,6 +1186,7 @@ const govRowLabelStyle: React.CSSProperties = {
 
 const govSliderStyle: React.CSSProperties = {
   flex: 1,
+  minWidth: 0,
   accentColor: 'var(--accent)',
 }
 
@@ -996,6 +1195,7 @@ const govValueStyle: React.CSSProperties = {
   color: 'var(--text-secondary)',
   minWidth: 48,
   textAlign: 'right',
+  fontVariantNumeric: 'tabular-nums',
 }
 
 const govSelectStyle: React.CSSProperties = {
@@ -1009,7 +1209,7 @@ const govSelectStyle: React.CSSProperties = {
 
 const govNumberGridStyle: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: '1fr 1fr',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))',
   gap: 8,
 }
 
@@ -1024,6 +1224,7 @@ const govNumberStyle: React.CSSProperties = {
 
 const govNumberInputStyle: React.CSSProperties = {
   width: 80,
+  flexShrink: 0,
   padding: '4px 6px',
   borderRadius: 6,
   border: '1px solid var(--border-subtle)',

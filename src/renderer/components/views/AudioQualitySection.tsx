@@ -18,7 +18,8 @@ import type { MpvAudioDevice } from '@/types/api'
 const selectStyle: React.CSSProperties = {
   padding: '4px 8px', borderRadius: 6, fontSize: 'var(--fs-sm)',
   background: 'var(--glass-base)', color: 'var(--text-primary)',
-  border: '1px solid var(--border-subtle)', maxWidth: 240,
+  border: '1px solid var(--border-subtle)',
+  minWidth: 0, maxWidth: '100%',
 }
 
 const rowStyle: React.CSSProperties = {
@@ -29,6 +30,34 @@ const rowStyle: React.CSSProperties = {
 const hintStyle: React.CSSProperties = {
   fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6,
   padding: '6px 0',
+}
+
+const checkboxStyle: React.CSSProperties = {
+  width: 16, height: 16, accentColor: 'var(--accent)', flexShrink: 0,
+}
+
+/** 输出参数双列网格：宽屏两列两行、窄窗自动堆叠 */
+const fieldGridStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(380px, 100%), 1fr))',
+  gap: '0 20px',
+  alignItems: 'center',
+}
+
+const fieldRowStyle: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 8,
+  padding: '6px 0', fontSize: 'var(--fs-md)', color: 'var(--text-primary)',
+  minWidth: 0,
+}
+
+const fieldLabelStyle: React.CSSProperties = {
+  flex: '0 0 84px',
+}
+
+const fieldSelectStyle: React.CSSProperties = {
+  ...selectStyle,
+  flex: 1,
+  width: '100%',
 }
 
 export function AudioQualitySection() {
@@ -114,7 +143,7 @@ export function AudioQualitySection() {
           aria-label="播放引擎"
           value={audioEngine}
           onChange={(e) => updateSetting('audioEngine', e.target.value === 'legacy' ? 'legacy' : 'mpv')}
-          style={selectStyle}
+          style={{ ...selectStyle, flex: '0 1 380px', width: 380 }}
         >
           <option value="mpv">mpv 独立播放进程（推荐 · 真旁路 / WASAPI 独占）</option>
           <option value="legacy">旧 Web Audio（兼容回退）</option>
@@ -132,7 +161,7 @@ export function AudioQualitySection() {
                 updateSetting('mpvDirectMode', e.target.checked)
                 setNotice(null)
               }}
-              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+              style={checkboxStyle}
             />
             <span style={{ flex: 1 }}>直通档（关 EQ + WASAPI 独占，与跨淡出互斥）</span>
           </label>
@@ -146,77 +175,80 @@ export function AudioQualitySection() {
                 patchOutput({ exclusive: e.target.checked })
                 setNotice(null)
               }}
-              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+              style={checkboxStyle}
             />
             <span style={{ flex: 1 }}>WASAPI 独占输出（设备不支持时自动回退共享）</span>
           </label>
 
-          <label style={rowStyle}>
-            <span style={{ flex: 1 }}>输出设备</span>
-            <select
-              aria-label="输出设备"
-              value={mpvAudioOutput.device ?? 'auto'}
-              onChange={(e) => patchOutput({ device: e.target.value })}
-              style={selectStyle}
-            >
-              <option value="auto">自动选择</option>
-              {devices.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-          </label>
+          {/* 输出参数：宽屏双列并排，减少纵向拉长；窄窗（≤520px 内容宽）自动单列 */}
+          <div style={fieldGridStyle}>
+            <label style={fieldRowStyle}>
+              <span style={fieldLabelStyle}>输出设备</span>
+              <select
+                aria-label="输出设备"
+                value={mpvAudioOutput.device ?? 'auto'}
+                onChange={(e) => patchOutput({ device: e.target.value })}
+                style={fieldSelectStyle}
+              >
+                <option value="auto">自动选择</option>
+                {devices.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </label>
 
-          <label style={rowStyle}>
-            <span style={{ flex: 1 }}>输出驱动</span>
-            <select
-              aria-label="输出驱动"
-              value={mpvAudioOutput.ao ?? 'auto'}
-              onChange={(e) => patchOutput({ ao: e.target.value })}
-              style={selectStyle}
-            >
-              <option value="auto">自动</option>
-              <option value="wasapi">WASAPI</option>
-            </select>
-          </label>
+            <label style={fieldRowStyle}>
+              <span style={fieldLabelStyle}>输出驱动</span>
+              <select
+                aria-label="输出驱动"
+                value={mpvAudioOutput.ao ?? 'auto'}
+                onChange={(e) => patchOutput({ ao: e.target.value })}
+                style={fieldSelectStyle}
+              >
+                <option value="auto">自动</option>
+                <option value="wasapi">WASAPI</option>
+              </select>
+            </label>
 
-          <label style={rowStyle}>
-            <span style={{ flex: 1 }}>输出位深</span>
-            <select
-              aria-label="输出位深"
-              value={mpvAudioOutput.format ?? ''}
-              onChange={(e) => patchOutput({ format: e.target.value })}
-              style={selectStyle}
-            >
-              <option value="">跟随源（不转换）</option>
-              <option value="s16">16 bit integer</option>
-              <option value="s24">24 bit integer</option>
-              <option value="s32">32 bit integer</option>
-              <option value="float">32 bit float</option>
-            </select>
-          </label>
+            <label style={fieldRowStyle}>
+              <span style={fieldLabelStyle}>输出位深</span>
+              <select
+                aria-label="输出位深"
+                value={mpvAudioOutput.format ?? ''}
+                onChange={(e) => patchOutput({ format: e.target.value })}
+                style={fieldSelectStyle}
+              >
+                <option value="">跟随源（不转换）</option>
+                <option value="s16">16 bit integer</option>
+                <option value="s24">24 bit integer</option>
+                <option value="s32">32 bit integer</option>
+                <option value="float">32 bit float</option>
+              </select>
+            </label>
 
-          <label style={rowStyle}>
-            <span style={{ flex: 1 }}>输出采样率</span>
-            <select
-              aria-label="输出采样率"
-              value={String(mpvAudioOutput.samplerate ?? 0)}
-              onChange={(e) => patchOutput({ samplerate: Number(e.target.value) })}
-              style={selectStyle}
-            >
-              <option value="0">跟随源（不重采样）</option>
-              <option value="44100">44100 Hz</option>
-              <option value="48000">48000 Hz</option>
-              <option value="96000">96000 Hz</option>
-              <option value="192000">192000 Hz</option>
-            </select>
-          </label>
+            <label style={fieldRowStyle}>
+              <span style={fieldLabelStyle}>输出采样率</span>
+              <select
+                aria-label="输出采样率"
+                value={String(mpvAudioOutput.samplerate ?? 0)}
+                onChange={(e) => patchOutput({ samplerate: Number(e.target.value) })}
+                style={fieldSelectStyle}
+              >
+                <option value="0">跟随源（不重采样）</option>
+                <option value="44100">44100 Hz</option>
+                <option value="48000">48000 Hz</option>
+                <option value="96000">96000 Hz</option>
+                <option value="192000">192000 Hz</option>
+              </select>
+            </label>
+          </div>
 
           <label style={rowStyle}>
             <input
               type="checkbox"
               checked={mpvSpectrumEnabled}
               onChange={(e) => updateSetting('mpvSpectrumEnabled', e.target.checked)}
-              style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
+              style={checkboxStyle}
             />
             <span style={{ flex: 1 }}>实时频谱分析（可视化与桌面背景；关闭后零开销）</span>
           </label>
@@ -229,7 +261,7 @@ export function AudioQualitySection() {
           <div style={hintStyle}>
             独占/直通档开启时自动关闭 EQ 并禁用跨淡出；EQ 关闭且输出参数跟随源时 <code>af</code> 完全清空，实现真旁路基带直通。
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingTop: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
             <button onClick={() => void refreshDiagnostics()} className="glass-btn glass-btn--sm">
               刷新输出诊断
             </button>
