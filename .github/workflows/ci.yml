@@ -32,6 +32,10 @@ jobs:
       - name: 代码检查
         run: pnpm lint
 
+      # 公开仓库 docs 仅允许用户文档与架构文档；内部审计/计划/签名说明不得入库
+      - name: 公开文档与凭据泄漏门禁
+        run: pnpm verify:public-docs
+
       - name: 类型检查
         run: pnpm type-check
 

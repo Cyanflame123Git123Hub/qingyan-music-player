@@ -170,6 +170,7 @@ const productionChecks = [
   ['可视化 chunk 保留 hasAudioSignal', visualizerText.includes('hasAudioSignal')],
   ['音频同源链路保留 readAudioFile', mainBundleText.includes('readAudioFile') || sharedChunkText.includes('readAudioFile')],
   ['音频同源链路保留 fs:read-audio-file', mainBundleText.includes('fs:read-audio-file') || sharedChunkText.includes('fs:read-audio-file')],
+  ['asar 不含 docs/ 内部文档', !header.files.docs],
 ]
 
 console.log('\n--- 生产 unpacked/asar 可视化验收 ---')
