@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-label="Linux 版频谱可视化界面预览">
+<g font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif">
+<defs><radialGradient id="g" cx="50%" cy="44%" r="72%"><stop offset="0" stop-color="#0b2d39"/><stop offset="0.55" stop-color="#04171f"/><stop offset="1" stop-color="#020a0f"/></radialGradient></defs>
+<rect width="960" height="600" rx="20" fill="url(#g)"/><rect x="0.5" y="0.5" width="959" height="599" rx="19.5" fill="none" stroke="#7efbf3" stroke-opacity="0.14"/>
+<text x="480" y="64" text-anchor="middle" font-size="22" font-weight="700" fill="#e6fffd">频谱可视化</text><text x="480" y="88" text-anchor="middle" font-size="13" fill="#7fa7ad">随音乐律动的实时频谱 · 10 种效果可选</text>
+<g>
+<line x1="542.0" y1="256.0" x2="582.0" y2="256.0" stroke="#fb923c" stroke-width="5" stroke-linecap="round" stroke-opacity="0.65"/>
+<line x1="541.8" y1="261.4" x2="602.5" y2="266.7" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.78"/>
+<line x1="541.1" y1="266.8" x2="613.2" y2="279.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.86"/>
+<line x1="539.9" y1="272.0" x2="612.9" y2="291.6" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.87"/>
+<line x1="538.3" y1="277.2" x2="603.5" y2="301.0" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.83"/>
+<line x1="536.2" y1="282.2" x2="588.9" y2="306.8" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.76"/>
+<line x1="533.7" y1="287.0" x2="573.7" y2="310.1" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.69"/>
+<line x1="530.8" y1="291.6" x2="565.0" y2="315.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.66"/>
+<line x1="527.5" y1="295.9" x2="560.1" y2="323.2" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.67"/>
+<line x1="523.8" y1="299.8" x2="555.5" y2="331.5" stroke="#fb923c" stroke-width="5" stroke-linecap="round" stroke-opacity="0.68"/>
+<line x1="519.9" y1="303.5" x2="557.8" y2="348.7" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.77"/>
+<line x1="515.6" y1="306.8" x2="559.5" y2="369.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.88"/>
+<line x1="511.0" y1="309.7" x2="557.3" y2="390.0" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.98"/>
+<line x1="506.2" y1="312.2" x2="549.5" y2="405.1" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="1.04"/>
+<line x1="501.2" y1="314.3" x2="536.2" y2="410.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="1.04"/>
+<line x1="496.0" y1="315.9" x2="519.5" y2="403.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.97"/>
+<line x1="490.8" y1="317.1" x2="502.7" y2="384.6" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.83"/>
+<line x1="485.4" y1="317.8" x2="488.9" y2="358.2" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.65"/>
+<line x1="480.0" y1="318.0" x2="480.0" y2="389.5" stroke="#fb923c" stroke-width="5" stroke-linecap="round" stroke-opacity="0.85"/>
+<line x1="474.6" y1="317.8" x2="466.0" y2="415.8" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.01"/>
+<line x1="469.2" y1="317.1" x2="449.0" y2="431.6" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.13"/>
+<line x1="464.0" y1="315.9" x2="432.3" y2="433.9" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.16"/>
+<line x1="458.8" y1="314.3" x2="419.3" y2="422.7" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.12"/>
+<line x1="453.8" y1="312.2" x2="412.3" y2="401.1" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.01"/>
+<line x1="449.0" y1="309.7" x2="411.7" y2="374.4" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.87"/>
+<line x1="444.4" y1="306.8" x2="415.6" y2="348.0" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.71"/>
+<line x1="440.1" y1="303.5" x2="408.1" y2="341.7" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.71"/>
+<line x1="436.2" y1="299.8" x2="392.2" y2="343.8" stroke="#fb923c" stroke-width="5" stroke-linecap="round" stroke-opacity="0.79"/>
+<line x1="432.5" y1="295.9" x2="382.6" y2="337.7" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.81"/>
+<line x1="429.2" y1="291.6" x2="380.1" y2="325.9" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.77"/>
+<line x1="426.3" y1="287.0" x2="383.4" y2="311.8" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.71"/>
+<line x1="423.8" y1="282.2" x2="386.3" y2="299.7" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.66"/>
+<line x1="421.7" y1="277.2" x2="376.3" y2="293.8" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.70"/>
+<line x1="420.1" y1="272.0" x2="373.5" y2="284.5" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.70"/>
+<line x1="418.9" y1="266.8" x2="379.1" y2="273.8" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.65"/>
+<line x1="418.2" y1="261.4" x2="362.0" y2="266.3" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.75"/>
+<line x1="418.0" y1="256.0" x2="341.6" y2="256.0" stroke="#fb923c" stroke-width="5" stroke-linecap="round" stroke-opacity="0.88"/>
+<line x1="418.2" y1="250.6" x2="323.1" y2="242.3" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.00"/>
+<line x1="418.9" y1="245.2" x2="312.0" y2="226.4" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.08"/>
+<line x1="420.1" y1="240.0" x2="312.2" y2="211.0" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.10"/>
+<line x1="421.7" y1="234.8" x2="325.1" y2="199.6" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.04"/>
+<line x1="423.8" y1="229.8" x2="348.9" y2="194.9" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.92"/>
+<line x1="426.3" y1="225.0" x2="379.3" y2="197.9" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.74"/>
+<line x1="429.2" y1="220.4" x2="382.3" y2="187.6" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.76"/>
+<line x1="432.5" y1="216.1" x2="366.5" y2="160.8" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.94"/>
+<line x1="436.2" y1="212.2" x2="360.4" y2="136.4" stroke="#fb923c" stroke-width="5" stroke-linecap="round" stroke-opacity="1.07"/>
+<line x1="440.1" y1="208.5" x2="365.1" y2="119.1" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.13"/>
+<line x1="444.4" y1="205.2" x2="379.1" y2="111.9" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.11"/>
+<line x1="449.0" y1="202.3" x2="398.8" y2="115.4" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="1.03"/>
+<line x1="453.8" y1="199.8" x2="420.0" y2="127.3" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.90"/>
+<line x1="458.8" y1="197.7" x2="439.0" y2="143.3" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.76"/>
+<line x1="464.0" y1="196.1" x2="453.4" y2="156.6" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.66"/>
+<line x1="469.2" y1="194.9" x2="460.1" y2="143.2" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.73"/>
+<line x1="474.6" y1="194.2" x2="469.8" y2="139.0" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.75"/>
+<line x1="480.0" y1="194.0" x2="480.0" y2="143.6" stroke="#fb923c" stroke-width="5" stroke-linecap="round" stroke-opacity="0.71"/>
+<line x1="485.4" y1="194.2" x2="488.9" y2="154.0" stroke="#2ff2e7" stroke-width="5" stroke-linecap="round" stroke-opacity="0.65"/>
+<line x1="490.8" y1="194.9" x2="499.5" y2="145.4" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.71"/>
+<line x1="496.0" y1="196.1" x2="510.8" y2="141.0" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.76"/>
+<line x1="501.2" y1="197.7" x2="520.5" y2="144.7" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.75"/>
+<line x1="506.2" y1="199.8" x2="526.0" y2="157.4" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.69"/>
+<line x1="511.0" y1="202.3" x2="536.4" y2="158.4" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.72"/>
+<line x1="515.6" y1="205.2" x2="557.4" y2="145.5" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.86"/>
+<line x1="519.9" y1="208.5" x2="580.9" y2="135.7" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.99"/>
+<line x1="523.8" y1="212.2" x2="602.8" y2="133.2" stroke="#fb923c" stroke-width="5" stroke-linecap="round" stroke-opacity="1.10"/>
+<line x1="527.5" y1="216.1" x2="618.3" y2="140.0" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="1.14"/>
+<line x1="530.8" y1="220.4" x2="623.4" y2="155.6" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="1.11"/>
+<line x1="533.7" y1="225.0" x2="616.5" y2="177.2" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="1.00"/>
+<line x1="536.2" y1="229.8" x2="598.6" y2="200.7" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.83"/>
+<line x1="538.3" y1="234.8" x2="578.0" y2="220.3" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.66"/>
+<line x1="539.9" y1="240.0" x2="609.7" y2="221.2" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="0.85"/>
+<line x1="541.1" y1="245.2" x2="635.2" y2="228.6" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="1.00"/>
+<line x1="541.8" y1="250.6" x2="649.6" y2="241.2" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" stroke-opacity="1.08"/>
+</g>
+<circle cx="480" cy="256" r="48" fill="#06222c" stroke="#2ff2e7" stroke-opacity="0.55" stroke-width="2"/><path d="M470 238l28 18-28 18z" fill="#a5f3fc"/>
+<rect x="64" y="520" width="72" height="30" rx="15" fill="#0e3b47" stroke="#2ff2e7" stroke-opacity="0.5"/><text x="100" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#a5f3fc">星环</text>
+<rect x="148" y="520" width="72" height="30" rx="15" fill="#08212a" stroke="#7efbf3" stroke-opacity="0.14"/><text x="184" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#7fa7ad">粒子</text>
+<rect x="232" y="520" width="72" height="30" rx="15" fill="#08212a" stroke="#7efbf3" stroke-opacity="0.14"/><text x="268" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#7fa7ad">瀑布</text>
+<rect x="316" y="520" width="72" height="30" rx="15" fill="#08212a" stroke="#7efbf3" stroke-opacity="0.14"/><text x="352" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#7fa7ad">星球</text>
+<rect x="400" y="520" width="72" height="30" rx="15" fill="#08212a" stroke="#7efbf3" stroke-opacity="0.14"/><text x="436" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#7fa7ad">火焰</text>
+<rect x="484" y="520" width="72" height="30" rx="15" fill="#08212a" stroke="#7efbf3" stroke-opacity="0.14"/><text x="520" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#7fa7ad">蝴蝶</text>
+<rect x="568" y="520" width="72" height="30" rx="15" fill="#08212a" stroke="#7efbf3" stroke-opacity="0.14"/><text x="604" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#7fa7ad">雷达</text>
+<rect x="652" y="520" width="72" height="30" rx="15" fill="#08212a" stroke="#7efbf3" stroke-opacity="0.14"/><text x="688" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#7fa7ad">时钟</text>
+<rect x="736" y="520" width="72" height="30" rx="15" fill="#08212a" stroke="#7efbf3" stroke-opacity="0.14"/><text x="772" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#7fa7ad">极光</text>
+<rect x="820" y="520" width="72" height="30" rx="15" fill="#08212a" stroke="#7efbf3" stroke-opacity="0.14"/><text x="856" y="540" text-anchor="middle" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="12" fill="#7fa7ad">脉冲</text>
+<text x="64" y="572" font-size="12" fill="#5f8a90">可视化页支持背景层、全屏沉浸与桌面背景窗口</text>
+</g></svg>

@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-label="macOS 版听歌日记与金句卡片界面预览">
+  <style>
+    .t { font-family: "PingFang SC", "Helvetica Neue", sans-serif; font-size: 13px; fill: #d7f3f2; }
+    .m { font-family: "PingFang SC", "Helvetica Neue", sans-serif; font-size: 12px; fill: #7fa7ad; }
+    .h { font-family: "PingFang SC", "Helvetica Neue", sans-serif; font-size: 22px; font-weight: 700; fill: #e6fffd; }
+  </style>
+  <defs>
+    <linearGradient id="dw" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#07212b"/><stop offset="1" stop-color="#03121a"/></linearGradient>
+    <linearGradient id="ds" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#051a22"/><stop offset="1" stop-color="#031218"/></linearGradient>
+    <linearGradient id="dcard" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a2c38"/><stop offset="1" stop-color="#051a22"/></linearGradient>
+    <linearGradient id="dlyric" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#134e4a"/><stop offset="0.6" stop-color="#0e3b47"/><stop offset="1" stop-color="#3b1d0c"/></linearGradient>
+    <radialGradient id="dglow" cx="30%" cy="25%" r="70%"><stop offset="0" stop-color="#2ff2e7" stop-opacity="0.28"/><stop offset="1" stop-color="#2ff2e7" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="960" height="600" rx="20" fill="url(#dw)"/>
+  <rect x="0.5" y="0.5" width="959" height="599" rx="19.5" fill="none" stroke="#7efbf3" stroke-opacity="0.14"/>
+  <path d="M0 20a20 20 0 0 1 20-20h920a20 20 0 0 1 20 20v24H0z" fill="#06202a"/>
+  <circle cx="24" cy="22" r="6" fill="#f87171" fill-opacity="0.8"/>
+  <circle cx="46" cy="22" r="6" fill="#fbbf24" fill-opacity="0.8"/>
+  <circle cx="68" cy="22" r="6" fill="#34d399" fill-opacity="0.8"/>
+  <text x="480" y="27" text-anchor="middle" font-family="'PingFang SC', 'Helvetica Neue', sans-serif" font-size="13" fill="#9fd6d6">青焰音乐日记</text>
+  <line x1="0" y1="44" x2="960" y2="44" stroke="#7efbf3" stroke-opacity="0.1"/>
+  <rect x="0" y="44" width="176" height="556" fill="url(#ds)"/>
+  <line x1="176" y1="44" x2="176" y2="600" stroke="#7efbf3" stroke-opacity="0.08"/>
+  <circle cx="30" cy="78" r="4" fill="#477078"/>
+  <text x="46" y="83" class="m">音乐库</text>
+  <circle cx="30" cy="114" r="4" fill="#477078"/>
+  <text x="46" y="119" class="m">歌词</text>
+  <circle cx="30" cy="150" r="4" fill="#477078"/>
+  <text x="46" y="155" class="m">封面图库</text>
+  <rect x="12" y="168" width="152" height="32" rx="9" fill="#0e3b47" stroke="#2ff2e7" stroke-opacity="0.3"/>
+  <circle cx="30" cy="184" r="4" fill="#2ff2e7"/>
+  <text x="46" y="189" class="t">听歌日记</text>
+  <circle cx="30" cy="222" r="4" fill="#477078"/>
+  <text x="46" y="227" class="m">可视化</text>
+  <circle cx="30" cy="258" r="4" fill="#477078"/>
+  <text x="46" y="263" class="m">个性主题</text>
+  <text x="204" y="86" class="h">听歌日记</text>
+  <text x="204" y="108" class="m">写下一段心情，回看每天的聆听足迹</text>
+  <rect x="782" y="66" width="132" height="34" rx="17" fill="#123d3a" stroke="#2ff2e7" stroke-opacity="0.4"/>
+  <text x="848" y="88" text-anchor="middle" class="t">写听歌日记</text>
+  <rect x="204" y="132" width="356" height="300" rx="16" fill="url(#dcard)" stroke="#7efbf3" stroke-opacity="0.14"/>
+  <text x="228" y="170" class="t">12 月 24 日 · 星期四</text>
+  <rect x="228" y="184" width="54" height="24" rx="12" fill="#3b2410" stroke="#fb923c" stroke-opacity="0.4"/>
+  <text x="255" y="200" text-anchor="middle" class="m">平静</text>
+  <rect x="290" y="184" width="54" height="24" rx="12" fill="#0e3b47" stroke="#2ff2e7" stroke-opacity="0.3"/>
+  <text x="317" y="200" text-anchor="middle" class="m">夜晚</text>
+  <text x="228" y="240" class="t">循环了一整晚「晚风与青焰」，</text>
+  <text x="228" y="264" class="t">青色的音符像把房间点亮了一角。</text>
+  <text x="228" y="288" class="t">今天也把喜欢的歌词，做成了一张卡片。</text>
+  <rect x="228" y="322" width="308" height="84" rx="12" fill="#08202a" stroke="#7efbf3" stroke-opacity="0.12"/>
+  <rect x="244" y="338" width="52" height="52" rx="10" fill="#0e7490"/>
+  <text x="312" y="358" class="t">晚风与青焰</text>
+  <text x="312" y="378" class="m">林间信 · 夜行手记</text>
+  <text x="312" y="396" class="m">已听 03:42 · 点开回看歌词</text>
+  <rect x="204" y="452" width="356" height="118" rx="16" fill="url(#dcard)" stroke="#7efbf3" stroke-opacity="0.14"/>
+  <text x="228" y="482" class="t">音乐日历</text>
+  <text x="536" y="482" text-anchor="end" class="m">本月 142 首 · 9 天记录</text>
+  <rect x="228" y="500" width="26" height="26" rx="6" fill="#0e3b47"/><rect x="262" y="500" width="26" height="26" rx="6" fill="#115e59"/>
+  <rect x="296" y="500" width="26" height="26" rx="6" fill="#0e4f5c"/><rect x="330" y="500" width="26" height="26" rx="6" fill="#134e4a"/>
+  <rect x="364" y="500" width="26" height="26" rx="6" fill="#0e3b47"/><rect x="398" y="500" width="26" height="26" rx="6" fill="#155e63"/>
+  <rect x="432" y="500" width="26" height="26" rx="6" fill="#2ff2e7" fill-opacity="0.55"/><rect x="466" y="500" width="26" height="26" rx="6" fill="#0e3b47"/>
+  <rect x="500" y="500" width="26" height="26" rx="6" fill="#134e4a"/><rect x="534" y="500" width="26" height="26" rx="6" fill="#1f5c5a"/>
+  <text x="228" y="552" class="m">同日同事件只保留最后一条记录</text>
+  <rect x="584" y="132" width="348" height="438" rx="18" fill="url(#dlyric)"/>
+  <rect x="584" y="132" width="348" height="438" rx="18" fill="url(#dglow)"/>
+  <rect x="584.5" y="132.5" width="347" height="437" rx="17.5" fill="none" stroke="#7efbf3" stroke-opacity="0.22"/>
+  <text x="614" y="176" class="m">歌词金句 · 分享卡片</text>
+  <text x="614" y="246" font-family="'PingFang SC', 'Helvetica Neue', sans-serif" font-size="27" font-weight="700" fill="#e6fffd">晚风把心事吹成歌，</text>
+  <text x="614" y="290" font-family="'PingFang SC', 'Helvetica Neue', sans-serif" font-size="27" font-weight="700" fill="#a5f3fc">青焰在夜里轻轻亮着。</text>
+  <line x1="614" y1="330" x2="902" y2="330" stroke="#7efbf3" stroke-opacity="0.18"/>
+  <text x="614" y="360" class="m">林间信 · 夜行手记 · 晚风与青焰</text>
+  <rect x="614" y="486" width="130" height="40" rx="20" fill="#0b3440" stroke="#2ff2e7" stroke-opacity="0.45"/>
+  <text x="679" y="512" text-anchor="middle" class="t">导出 PNG</text>
+  <rect x="756" y="486" width="146" height="40" rx="20" fill="#3b2410" stroke="#fb923c" stroke-opacity="0.45"/>
+  <text x="829" y="512" text-anchor="middle" class="t">导出 GIF 动图</text>
+  <text x="614" y="552" class="m">青焰音乐日记 · 静态 / 动图卡片</text>
+</svg>

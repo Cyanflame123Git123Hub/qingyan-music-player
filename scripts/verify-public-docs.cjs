@@ -21,6 +21,8 @@ const ALLOWED_DOC_PATTERNS = [
   /^docs\/architecture\.md$/,
   /^docs\/user\/.+\.md$/,
   /^docs\/\.vitepress\/config\.[cm]?[jt]s$/,
+  /^docs\/\.vitepress\/theme\/.+$/,
+  /^docs\/user\/public\/.+$/,
 ]
 
 // 始终扫描的根文档
@@ -55,6 +57,8 @@ function isAllowedDoc(file) {
 function scanFile(file) {
   const full = path.join(projectRoot, file)
   if (!fs.existsSync(full)) return []
+  // 二进制图片不做文本特征扫描
+  if (/\.(?:png|jpe?g|webp|gif|ico|bmp)$/i.test(file)) return []
   const text = fs.readFileSync(full, 'utf8')
   const hits = []
   for (const { label, re } of SENSITIVE_PATTERNS) {
@@ -81,7 +85,7 @@ function main() {
   if (disallowed.length > 0) {
     console.error('\nERROR: 以下内部文档不应被公开仓库跟踪（请移至 .workbuddy/private-docs/ 或私有仓库）：')
     for (const f of disallowed) console.error(`  - ${f}`)
-    console.error('允许范围：docs/README.md、docs/architecture.md、docs/user/**.md、docs/.vitepress/config.*')
+    console.error('允许范围：docs/README.md、docs/architecture.md、docs/user/**.md、docs/user/public/**、docs/.vitepress/config.*、docs/.vitepress/theme/**')
     process.exit(1)
   }
 
@@ -96,7 +100,7 @@ function main() {
 
   console.log(`\n✓ docs/ 跟踪文件 ${trackedDocs.length} 个，均在允许范围`)
   console.log(`✓ 已扫描 ${scanTargets.length} 个公开文件（${scanTargets.join(', ')}），未发现本机路径/凭据特征`)
-  console.log('  （docs/.vitepress 除 config.* 外的主题/脚本/产物均不在允许范围）')
+  console.log('  （docs/.vitepress/dist 等构建产物不在允许范围）')
 }
 
 main()

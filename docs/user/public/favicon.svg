@@ -1,0 +1,45 @@
+<!--
+  青焰音乐日记 - 系统托盘图标（统一小尺寸造型）
+  ============================================================
+  与 logo-sm.svg 同一设计：深空青黑圆角底 + 发光青色单音符 + 暖橙余烬。
+  圆角更圆（rx ≈ 20.8%）以适应托盘小尺寸观感。
+  渲染尺寸：16 / 20 / 24 / 32 / 48 / 64 px（见 scripts/generate-icons.cjs）
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="trayBgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a343d"/>
+      <stop offset="100%" stop-color="#03151b"/>
+    </linearGradient>
+    <linearGradient id="trayNoteGrad" x1="15%" y1="10%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#c8fffb"/>
+      <stop offset="30%" stop-color="#7bfff5"/>
+      <stop offset="65%" stop-color="#2ff2e7"/>
+      <stop offset="100%" stop-color="#03bcbb"/>
+    </linearGradient>
+    <radialGradient id="trayEmber" cx="35%" cy="68%" r="55%">
+      <stop offset="0%" stop-color="#ffb143" stop-opacity="0.92"/>
+      <stop offset="60%" stop-color="#ff8a2a" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#ff8a2a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="trayRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f0fffe" stop-opacity="0.95"/>
+      <stop offset="20%" stop-color="#7efbf3" stop-opacity="0.75"/>
+      <stop offset="58%" stop-color="#0d6b73" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#031c22" stop-opacity="0.85"/>
+    </linearGradient>
+    <clipPath id="trayClip">
+      <rect width="24" height="24" rx="5"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#trayClip)">
+    <rect width="24" height="24" fill="url(#trayBgGrad)"/>
+    <rect x="1" y="1" width="22" height="22" rx="4.2" fill="none" stroke="url(#trayRim)" stroke-width="0.65"/>
+    <path d="M 2.7 6.6 C 2.9 4.2 4.5 2.9 6.8 2.7" fill="none" stroke="#ffffff" stroke-width="0.5" stroke-linecap="round" opacity="0.7"/>
+    <rect x="11.6" y="4.6" width="2.4" height="10.6" rx="1.2" fill="url(#trayNoteGrad)"/>
+    <path d="M 12.2 4.6 C 14.7 5.1 16.8 6.2 18.4 7.5 C 18.8 7.8 18.9 8.2 18.9 8.6 L 18.9 9.9 C 18.9 10.3 18.5 10.5 18.2 10.3 C 16.5 9.4 14.8 8.9 12.9 8.7 Z" fill="url(#trayNoteGrad)"/>
+    <circle cx="10.1" cy="16.8" r="3.9" fill="url(#trayNoteGrad)"/>
+    <circle cx="10.1" cy="16.8" r="3.9" fill="url(#trayEmber)"/>
+    <ellipse cx="8.9" cy="15.5" rx="1.3" ry="0.9" fill="#ffffff" opacity="0.24" transform="rotate(-24 8.9 15.5)"/>
+  </g>
+</svg>

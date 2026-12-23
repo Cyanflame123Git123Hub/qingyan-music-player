@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-label="Windows 版音乐库与播放界面预览">
+  <style>
+    .t { font-family: "Microsoft YaHei", sans-serif; font-size: 13px; fill: #d7f3f2; }
+    .m { font-family: "Microsoft YaHei", sans-serif; font-size: 13px; fill: #7fa7ad; }
+  </style>
+  <defs>
+    <linearGradient id="w" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#07212b"/><stop offset="1" stop-color="#03121a"/></linearGradient>
+    <linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#051a22"/><stop offset="1" stop-color="#031218"/></linearGradient>
+    <linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b2a35"/><stop offset="1" stop-color="#061820"/></linearGradient>
+    <linearGradient id="c1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0e7490"/><stop offset="1" stop-color="#164e63"/></linearGradient>
+    <linearGradient id="c2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9a3412"/><stop offset="1" stop-color="#431407"/></linearGradient>
+    <linearGradient id="c3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e40af"/><stop offset="1" stop-color="#0f172a"/></linearGradient>
+    <linearGradient id="c4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#115e59"/><stop offset="1" stop-color="#042f2e"/></linearGradient>
+    <linearGradient id="c5" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b21a8"/><stop offset="1" stop-color="#1e1b4b"/></linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2ff2e7"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
+  </defs>
+  <rect width="960" height="600" rx="20" fill="url(#w)"/>
+  <rect x="0.5" y="0.5" width="959" height="599" rx="19.5" fill="none" stroke="#7efbf3" stroke-opacity="0.14"/>
+  <path d="M0 20a20 20 0 0 1 20-20h920a20 20 0 0 1 20 20v24H0z" fill="#06202a"/>
+  <rect x="14" y="13" width="18" height="18" rx="5" fill="#0e3b47" stroke="#2ff2e7" stroke-opacity="0.4"/>
+  <path d="M22 24v-5.5l4-1v4.5" fill="none" stroke="#2ff2e7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="20.6" cy="24" r="1.4" fill="#2ff2e7"/>
+  <text x="40" y="27" font-family="Microsoft YaHei, sans-serif" font-size="13" font-weight="500" fill="#9fd6d6">青焰音乐日记</text>
+  <line x1="826" y1="22" x2="840" y2="22" stroke="#9fd6d6" stroke-width="1.4" stroke-linecap="round"/>
+  <rect x="871" y="17" width="10" height="10" rx="1" fill="none" stroke="#9fd6d6" stroke-width="1.4"/>
+  <path d="M916 17l10 10M926 17l-10 10" stroke="#9fd6d6" stroke-width="1.4" stroke-linecap="round"/>
+  <line x1="0" y1="44" x2="960" y2="44" stroke="#7efbf3" stroke-opacity="0.1"/>
+  <rect x="0" y="44" width="176" height="468" fill="url(#s)"/>
+  <line x1="176" y1="44" x2="176" y2="512" stroke="#7efbf3" stroke-opacity="0.08"/>
+  <rect x="12" y="62" width="152" height="32" rx="9" fill="#0e3b47" stroke="#2ff2e7" stroke-opacity="0.3"/>
+  <circle cx="30" cy="78" r="4" fill="#2ff2e7"/>
+  <text x="46" y="83" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#a5f3fc">音乐库</text>
+  <circle cx="30" cy="114" r="4" fill="#477078"/>
+  <text x="46" y="119" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#7fa7ad">歌词</text>
+  <circle cx="30" cy="150" r="4" fill="#477078"/>
+  <text x="46" y="155" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#7fa7ad">封面图库</text>
+  <circle cx="30" cy="186" r="4" fill="#477078"/>
+  <text x="46" y="191" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#7fa7ad">听歌日记</text>
+  <circle cx="30" cy="222" r="4" fill="#477078"/>
+  <text x="46" y="227" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#7fa7ad">可视化</text>
+  <circle cx="30" cy="258" r="4" fill="#477078"/>
+  <text x="46" y="263" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#7fa7ad">个性主题</text>
+  <text x="204" y="88" font-family="Microsoft YaHei, sans-serif" font-size="24" font-weight="700" fill="#e6fffd">音乐库</text>
+  <text x="204" y="112" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#7fa7ad">共 128 首歌曲 · 本地优先索引</text>
+  <rect x="742" y="68" width="190" height="34" rx="17" fill="#0b2832" stroke="#7efbf3" stroke-opacity="0.16"/>
+  <text x="760" y="90" font-family="Microsoft YaHei, sans-serif" font-size="13" fill="#7fa7ad">搜索歌曲、歌手、专辑</text>
+  <rect x="204" y="132" width="728" height="36" rx="8" fill="#0a2530" fill-opacity="0.7"/>
+  <text x="226" y="155" font-family="Microsoft YaHei, sans-serif" font-size="12" fill="#6f959b">#</text>
+  <text x="260" y="155" font-family="Microsoft YaHei, sans-serif" font-size="12" fill="#6f959b">标题</text>
+  <text x="520" y="155" font-family="Microsoft YaHei, sans-serif" font-size="12" fill="#6f959b">歌手</text>
+  <text x="700" y="155" font-family="Microsoft YaHei, sans-serif" font-size="12" fill="#6f959b">专辑</text>
+  <text x="868" y="155" font-family="Microsoft YaHei, sans-serif" font-size="12" fill="#6f959b">时长</text>
+  <rect x="204" y="174" width="728" height="44" rx="10" fill="#0e3b47" fill-opacity="0.55"/>
+  <rect x="240" y="183" width="26" height="26" rx="6" fill="url(#c1)"/>
+  <text x="280" y="201" class="t">晚风与青焰</text>
+  <text x="520" y="201" class="m">林间信</text>
+  <text x="700" y="201" class="m">夜行手记</text>
+  <text x="880" y="201" class="m">03:42</text>
+  <rect x="240" y="229" width="26" height="26" rx="6" fill="url(#c2)"/>
+  <text x="280" y="247" class="t">余烬 (Live)</text>
+  <text x="520" y="247" class="m">顾城南</text>
+  <text x="700" y="247" class="m">城市回声</text>
+  <text x="880" y="247" class="m">04:08</text>
+  <rect x="240" y="275" width="26" height="26" rx="6" fill="url(#c3)"/>
+  <text x="280" y="293" class="t">七月的海</text>
+  <text x="520" y="293" class="m">白昼乐队</text>
+  <text x="700" y="293" class="m">蓝色潮汐</text>
+  <text x="880" y="293" class="m">03:26</text>
+  <rect x="240" y="321" width="26" height="26" rx="6" fill="url(#c4)"/>
+  <text x="280" y="339" class="t">星河漫游</text>
+  <text x="520" y="339" class="m">小野</text>
+  <text x="700" y="339" class="m">微光</text>
+  <text x="880" y="339" class="m">05:12</text>
+  <rect x="240" y="367" width="26" height="26" rx="6" fill="url(#c5)"/>
+  <text x="280" y="385" class="t">旧信笺</text>
+  <text x="520" y="385" class="m">苏晚</text>
+  <text x="700" y="385" class="m">慢递</text>
+  <text x="880" y="385" class="m">02:58</text>
+  <rect x="240" y="413" width="26" height="26" rx="6" fill="url(#c1)"/>
+  <text x="280" y="431" class="t">潮汐之后</text>
+  <text x="520" y="431" class="m">雾岛</text>
+  <text x="700" y="431" class="m">海岸线</text>
+  <text x="880" y="431" class="m">04:31</text>
+  <path d="M0 512h960v68a20 20 0 0 1-20 20H20a20 20 0 0 1-20-20z" fill="url(#p)"/>
+  <line x1="0" y1="512" x2="960" y2="512" stroke="#7efbf3" stroke-opacity="0.14"/>
+  <rect x="24" y="528" width="56" height="56" rx="10" fill="url(#c1)"/>
+  <text x="96" y="546" class="t">晚风与青焰</text>
+  <text x="96" y="566" class="m">林间信 · 夜行手记</text>
+  <circle cx="466" cy="544" r="11" fill="none" stroke="#9fd6d6" stroke-width="1.6"/>
+  <circle cx="498" cy="544" r="20" fill="#22d3ee" fill-opacity="0.18" stroke="#2ff2e7" stroke-width="1.6"/>
+  <path d="M493 535l14 9-14 9z" fill="#a5f3fc"/>
+  <circle cx="530" cy="544" r="11" fill="none" stroke="#9fd6d6" stroke-width="1.6"/>
+  <rect x="352" y="574" width="300" height="4" rx="2" fill="#143642"/>
+  <rect x="352" y="574" width="122" height="4" rx="2" fill="url(#bar)"/>
+  <circle cx="474" cy="576" r="4" fill="#a5f3fc"/>
+  <text x="846" y="548" class="m">音量 72%</text>
+  <text x="846" y="570" class="m">mpv · 独占输出</text>
+</svg>
