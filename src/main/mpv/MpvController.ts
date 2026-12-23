@@ -35,7 +35,17 @@ export function resolveMpvBinary(explicit?: string, deps: ResolveBinaryDeps = {}
   const platform = deps.platform ?? process.platform
   const exists = deps.exists ?? existsSync
   const name = platform === 'win32' ? 'mpv.exe' : 'mpv'
+  // macOS 官方构建为 mpv.app（主程序 + Frameworks 动态库，需整包随包）；
+  // 兼容旧的单文件 tools/mpv/mpv 布局
+  const darwinBundleCandidates =
+    platform === 'darwin'
+      ? [
+          join(deps.cwd ?? process.cwd(), 'tools', 'mpv', 'mpv.app', 'Contents', 'MacOS', 'mpv'),
+          join(deps.resourcesPath ?? process.resourcesPath ?? '', 'mpv', 'mpv.app', 'Contents', 'MacOS', 'mpv'),
+        ]
+      : []
   const candidates = [
+    ...darwinBundleCandidates,
     join(deps.cwd ?? process.cwd(), 'tools', 'mpv', name),
     join(deps.resourcesPath ?? process.resourcesPath ?? '', 'mpv', name),
   ]

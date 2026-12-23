@@ -15,6 +15,7 @@ interface RuntimeBinariesLib {
   mpvBinaryName: (platform: string) => string
   ffmpegBinaryName: (platform: string) => string
   findMpvSources: (root: string, nodePlatform: string) => string[]
+  findMpvAppBundle: (root: string, nodePlatform: string) => string | null
   findFfmpegSource: (root: string, nodePlatform: string, arch: string) => string | null
   stageRuntimeBinaries: (
     root: string,
@@ -96,6 +97,18 @@ describe('二进制路径解析优先级', () => {
       exists: () => false,
     })
     expect(linux).toBe('mpv')
+  })
+
+  it('mpv：macOS 优先解析随包 mpv.app 内的可执行文件', () => {
+    const bundleExe = join('/Applications/App.app/Contents/Resources', 'mpv', 'mpv.app', 'Contents', 'MacOS', 'mpv')
+    const resolved = resolveMpvBinary(undefined, {
+      env: {},
+      platform: 'darwin',
+      cwd: '/project',
+      resourcesPath: '/Applications/App.app/Contents/Resources',
+      exists: (p) => p === bundleExe,
+    })
+    expect(resolved).toBe(bundleExe)
   })
 
   it('ffmpeg：显式与环境变量优先，缺失时回落到 PATH', () => {
@@ -180,6 +193,25 @@ describe('scripts/lib/runtime-binaries.cjs 暂存逻辑', () => {
     const result = lib.stageRuntimeBinaries(root, { platform: 'mac' })
     expect(existsSync(join(result.runtimeDir, 'mpv', 'mpv'))).toBe(true)
     expect(existsSync(join(result.runtimeDir, 'ffmpeg', 'ffmpeg'))).toBe(true)
+  })
+
+  it('macOS mpv.app 整包暂存（含 Frameworks），不拆散动态库', () => {
+    const root = makeTempDir()
+    const appDir = join(root, 'tools', 'mpv', 'mpv.app', 'Contents')
+    mkdirSync(join(appDir, 'MacOS'), { recursive: true })
+    mkdirSync(join(appDir, 'Frameworks'), { recursive: true })
+    writeFileSync(join(appDir, 'MacOS', 'mpv'), Buffer.alloc(2048, 1))
+    writeFileSync(join(appDir, 'Frameworks', 'libmpv.dylib'), Buffer.alloc(4096, 2))
+    const pkgDir = join(root, 'node_modules', '@ffmpeg-installer', 'darwin-arm64')
+    mkdirSync(pkgDir, { recursive: true })
+    writeFileSync(join(pkgDir, 'ffmpeg'), Buffer.alloc(1024, 3))
+
+    expect(lib.findMpvAppBundle(root, 'darwin')).toBe(join(root, 'tools', 'mpv', 'mpv.app'))
+    const result = lib.stageRuntimeBinaries(root, { platform: 'mac', arch: 'arm64' })
+    expect(existsSync(join(result.runtimeDir, 'mpv', 'mpv.app', 'Contents', 'MacOS', 'mpv'))).toBe(true)
+    expect(existsSync(join(result.runtimeDir, 'mpv', 'mpv.app', 'Contents', 'Frameworks', 'libmpv.dylib'))).toBe(true)
+    expect(result.totalBytes).toBe(2048 + 4096 + 1024)
+    expect(result.mpv[0]).toContain('mpv.app')
   })
 
   it('stageRuntimeBinaries 复制 mpv 与 ffmpeg 并统计体积', () => {

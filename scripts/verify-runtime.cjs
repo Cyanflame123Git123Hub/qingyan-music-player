@@ -38,16 +38,32 @@ const sizeOf = (p) => fs.statSync(p).size
 
 const checks = []
 
-// 1. mpv 可执行文件（>= 20MB 防止空壳/坏拷贝）
-const mpvPath = firstExisting([
+// 1. mpv 可执行文件：
+//    - Windows / Linux：单文件 resources/mpv/mpv(.exe)
+//    - macOS：官方构建为 mpv.app（主程序仅 ~5MB，依赖 Contents/Frameworks 动态库），
+//      按整包目录体积校验（>= 20MB 防止空壳/坏拷贝）
+const mpvBundleDir = path.join(resourcesDir, 'mpv', 'mpv.app')
+const mpvBundleExe = path.join(mpvBundleDir, 'Contents', 'MacOS', 'mpv')
+const mpvPlainPath = firstExisting([
   path.join(resourcesDir, 'mpv', 'mpv.exe'),
   path.join(resourcesDir, 'mpv', 'mpv'),
 ])
+const mpvPath = fs.existsSync(mpvBundleExe) ? mpvBundleExe : mpvPlainPath
+function dirSize(dir) {
+  let total = 0
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) total += dirSize(full)
+    else if (entry.isFile()) total += fs.statSync(full).size
+  }
+  return total
+}
+const mpvSize = mpvPath ? (mpvPath === mpvBundleExe ? dirSize(mpvBundleDir) : sizeOf(mpvPath)) : 0
 checks.push(['resources/mpv 可执行文件存在', Boolean(mpvPath)])
 if (mpvPath) {
-  const size = sizeOf(mpvPath)
-  checks.push([`mpv 体积合理（${(size / MB).toFixed(1)} MB >= 20 MB）`, size >= 20 * MB])
-  if (size >= 20 * MB && process.platform === 'win32') {
+  const label = mpvPath === mpvBundleExe ? 'mpv.app 整包体积合理' : 'mpv 体积合理'
+  checks.push([`${label}（${(mpvSize / MB).toFixed(1)} MB >= 20 MB）`, mpvSize >= 20 * MB])
+  if (mpvSize >= 20 * MB && process.platform === 'win32') {
     const head = Buffer.alloc(2)
     const fd = fs.openSync(mpvPath, 'r')
     fs.readSync(fd, head, 0, 2, 0)
@@ -79,8 +95,8 @@ for (const [label, pass] of checks) {
   console.log(`${pass ? '✓' : '✗'} ${label}`)
 }
 if (mpvPath && ffmpegPath) {
-  const added = sizeOf(mpvPath) + sizeOf(ffmpegPath)
-  console.log(`\n随包二进制合计：${(added / MB).toFixed(1)} MB（mpv ${(sizeOf(mpvPath) / MB).toFixed(1)} MB + ffmpeg ${(sizeOf(ffmpegPath) / MB).toFixed(1)} MB）`)
+  const added = mpvSize + sizeOf(ffmpegPath)
+  console.log(`\n随包二进制合计：${(added / MB).toFixed(1)} MB（mpv ${(mpvSize / MB).toFixed(1)} MB + ffmpeg ${(sizeOf(ffmpegPath) / MB).toFixed(1)} MB）`)
 }
 if (!ok) {
   console.error('\nERROR: 随包运行时二进制验收未通过')

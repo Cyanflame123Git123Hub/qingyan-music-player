@@ -34,6 +34,27 @@ function findMpvSources(projectRoot, nodePlatform) {
   return sources
 }
 
+/**
+ * macOS 官方 mpv 为 app bundle（主程序 5MB，动态框架在 Contents/Frameworks）：
+ * 仅复制主程序无法独立运行，必须整包复制。
+ */
+function findMpvAppBundle(projectRoot, nodePlatform) {
+  if (nodePlatform !== 'darwin') return null
+  const appDir = path.join(projectRoot, 'tools', 'mpv', 'mpv.app')
+  return fs.existsSync(path.join(appDir, 'Contents', 'MacOS', 'mpv')) ? appDir : null
+}
+
+/** 递归统计目录字节数（macOS mpv.app 整包体积校验） */
+function dirSize(dir) {
+  let total = 0
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) total += dirSize(full)
+    else if (entry.isFile()) total += fs.statSync(full).size
+  }
+  return total
+}
+
 /** 查找 @ffmpeg-installer 的平台二进制（兼容 npm 提升布局与 pnpm .pnpm 布局） */
 function findFfmpegSource(projectRoot, nodePlatform, arch) {
   const name = ffmpegBinaryName(nodePlatform)
@@ -80,21 +101,31 @@ function stageRuntimeBinaries(projectRoot, options = {}) {
   fs.mkdirSync(mpvOut, { recursive: true })
   fs.mkdirSync(ffmpegOut, { recursive: true })
 
-  const mpvSources = findMpvSources(projectRoot, nodePlatform)
-  if (mpvSources.length === 0) {
-    throw new Error(
-      `未找到 ${nodePlatform} 版 mpv 二进制（期望 tools/mpv/${mpvBinaryName(nodePlatform)}）。\n` +
-      '  请从 https://mpv.io/installation/ 获取对应平台构建放入 tools/mpv/ 后重试。'
-    )
-  }
   const mpvFiles = []
   let totalBytes = 0
-  for (const src of mpvSources) {
-    const dest = path.join(mpvOut, path.basename(src))
-    fs.copyFileSync(src, dest)
-    const size = fs.statSync(dest).size
-    totalBytes += size
-    mpvFiles.push(`${path.basename(dest)} (${formatMb(size)})`)
+  const mpvBundleSrc = findMpvAppBundle(projectRoot, nodePlatform)
+  if (mpvBundleSrc) {
+    const dest = path.join(mpvOut, 'mpv.app')
+    fs.cpSync(mpvBundleSrc, dest, { recursive: true })
+    const bundleSize = dirSize(dest)
+    totalBytes += bundleSize
+    mpvFiles.push(`mpv.app (${formatMb(bundleSize)})`)
+  } else {
+    const mpvSources = findMpvSources(projectRoot, nodePlatform)
+    if (mpvSources.length === 0) {
+      throw new Error(
+        `未找到 ${nodePlatform} 版 mpv 二进制（期望 tools/mpv/${mpvBinaryName(nodePlatform)}` +
+        `${nodePlatform === 'darwin' ? ' 或 tools/mpv/mpv.app' : ''}）。\n` +
+        '  请从 https://mpv.io/installation/ 获取对应平台构建放入 tools/mpv/ 后重试。'
+      )
+    }
+    for (const src of mpvSources) {
+      const dest = path.join(mpvOut, path.basename(src))
+      fs.copyFileSync(src, dest)
+      const size = fs.statSync(dest).size
+      totalBytes += size
+      mpvFiles.push(`${path.basename(dest)} (${formatMb(size)})`)
+    }
   }
 
   const ffmpegSrc = findFfmpegSource(projectRoot, nodePlatform, arch)
@@ -122,6 +153,7 @@ module.exports = {
   mpvBinaryName,
   ffmpegBinaryName,
   findMpvSources,
+  findMpvAppBundle,
   findFfmpegSource,
   stageRuntimeBinaries,
 }

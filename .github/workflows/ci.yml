@@ -117,22 +117,21 @@ jobs:
           curl -fsSL --retry 3 -o /tmp/mpv-download/mpv.zip \
             'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-macos-15-arm.zip'
           unzip -q /tmp/mpv-download/mpv.zip -d /tmp/mpv-download/unzip
+          # 官方包：zip 内为 mpv.tar.gz，解压后是 mpv.app（主程序仅 ~5MB，动态库在 Frameworks）
           TARBALL=$(find /tmp/mpv-download/unzip -maxdepth 3 -type f -name '*.tar.gz' | head -1)
           tar -xzf "$TARBALL" -C /tmp/mpv-extract
-          BIN=$(find /tmp/mpv-extract -type f -path '*/Contents/MacOS/mpv' | head -1)
-          if [ -z "$BIN" ]; then
-            BIN=$(find /tmp/mpv-extract -type f -name mpv -size +20M | head -1)
-          fi
-          if [ -z "$BIN" ]; then
-            echo 'ERROR: 未在官方 macOS mpv 归档中找到 mpv 二进制'
+          APP=$(find /tmp/mpv-extract -maxdepth 4 -type d -name 'mpv.app' | head -1)
+          if [ -z "$APP" ]; then
+            echo 'ERROR: 未在官方 macOS mpv 归档中找到 mpv.app'
             find /tmp/mpv-extract -maxdepth 5 -ls
             exit 1
           fi
-          cp "$BIN" tools/mpv/mpv
-          chmod +x tools/mpv/mpv
-          ls -lh tools/mpv/mpv
-          file tools/mpv/mpv || true
-          shasum -a 256 tools/mpv/mpv
+          rm -rf tools/mpv/mpv.app
+          ditto "$APP" tools/mpv/mpv.app
+          chmod +x tools/mpv/mpv.app/Contents/MacOS/mpv
+          ls -lh tools/mpv/mpv.app/Contents/MacOS/mpv
+          du -sh tools/mpv/mpv.app
+          file tools/mpv/mpv.app/Contents/MacOS/mpv || true
 
       - name: 准备 mpv 运行时（Linux）
         if: matrix.target == 'linux'
@@ -140,21 +139,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p tools/mpv
-          curl -fsSL --retry 3 -o /tmp/mpv.AppImage \
+          # pkgforge anylinux AppImage 自带全部动态库，作为自包含 mpv 可执行文件随包
+          curl -fsSL --retry 3 -o tools/mpv/mpv \
             'https://github.com/pkgforge-dev/mpv-AppImage/releases/download/v0.42.0%402026-12-11_1797008334/mpv-v0.42.0-anylinux-x86_64.AppImage'
-          chmod +x /tmp/mpv.AppImage
-          (cd /tmp && ./mpv.AppImage --appimage-extract >/dev/null)
-          BIN=$(find /tmp/squashfs-root -type f -name mpv -printf '%s %p\n' | sort -nr | head -1 | cut -d' ' -f2-)
-          if [ -z "$BIN" ]; then
-            echo 'ERROR: 未在 AppImage 中找到 mpv 二进制'
-            find /tmp/squashfs-root -maxdepth 4 -name 'mpv*' -ls | head -20
-            exit 1
-          fi
-          cp "$BIN" tools/mpv/mpv
           chmod +x tools/mpv/mpv
           ls -lh tools/mpv/mpv
           file tools/mpv/mpv || true
           sha256sum tools/mpv/mpv
+          timeout 20 ./tools/mpv/mpv --version | head -n 2 || true
 
       - name: 构建（${{ matrix.target }} · 公开 build:* 脚本 + 随包运行时验收）
         shell: bash
