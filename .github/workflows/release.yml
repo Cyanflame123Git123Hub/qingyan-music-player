@@ -4,8 +4,10 @@
 # 触发：推送 v* 标签（如 v2.0.0-alpha）。
 # 流程：
 #   1. verify-version：tag 与 package.json 版本一致性 + 版本合法性 + 静态检查（lint/type/test）
-#   2. build：构建便携版（与本地 build:portable 口径一致）+ 构建后 embedded 版本校验
-#   3. publish：把产物作为附件发布到 GitHub Release（附 CHANGELOG 摘要）
+#   2. build：Windows / macOS / Linux 三平台矩阵构建（与本地 build:win|mac|linux 同口径）
+#      + 构建后 embedded 版本校验
+#   3. publish：把三平台产物（.exe / .dmg / .AppImage 及更新元数据）作为附件发布到 GitHub Release
+#      （附 CHANGELOG 摘要）
 #
 # 版本单一真源：package.json version。
 #   - tag 形态 vX.Y.Z[-prerelease]，去前导 v 后必须等于 package.json version（gate 1 校验）
@@ -67,16 +69,25 @@ jobs:
         run: pnpm lint && pnpm type-check && pnpm test
 
   # ------------------------------------------------------------------
-  # 2. 构建便携版（与本地 build:portable 同口径，规避损坏的 NSIS 卸载器提取）
+  # 2. 三平台构建（与 ci.yml 跨平台构建矩阵同口径）
+  #    Windows → NSIS .exe；macOS(arm64) → .dmg；Linux(x64) → .AppImage
   # ------------------------------------------------------------------
   build:
-    name: 构建便携版 (${{ matrix.os }})
+    name: 构建安装包 (${{ matrix.target }})
     needs: verify-version
     strategy:
       fail-fast: false
       matrix:
-        # 便携版 / 目录版主要面向 Windows；如需多平台可在此扩展
-        os: [windows-latest]
+        include:
+          - os: ubuntu-latest
+            target: linux
+            arch: x64
+          - os: macos-latest
+            target: mac
+            arch: arm64
+          - os: windows-latest
+            target: win
+            arch: x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: 检出代码（到 tag 对应提交）
@@ -98,9 +109,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # 运行时依赖：mpv 二进制不入库（.gitignore 的 /tools/mpv/），
-      # 干净 runner 需按固定版本拉取 shinchiro Windows 构建并解压到 tools/mpv/，
-      # 否则 build-electron.cjs 的 stageRuntimeBinaries 会因找不到 mpv.exe 失败
+      # 按平台拉取固定版本 mpv 放入 tools/mpv/，供 stageRuntimeBinaries 暂存随包运行时
       - name: 准备 mpv 运行时（Windows）
+        if: matrix.target == 'win'
         shell: pwsh
         run: |
           $url = 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z'
@@ -117,10 +128,52 @@ jobs:
           if (-not (Test-Path 'tools/mpv/mpv.exe')) { throw 'mpv.exe 未解压到 tools/mpv' }
           Get-Item 'tools/mpv/mpv.exe' | Select-Object Name, Length
 
-      - name: 构建正式安装包（含 tsc + vite 内嵌版本 + 随包运行时 + electron-builder）
-        # 与本地 pnpm build:win 同口径：mpv 由上一步下载，ffmpeg 来自 @ffmpeg-installer/win32-x64；
-        # 构建脚本会暂存 runtime/，并完成随包运行时与 app.asar 验收
-        run: pnpm build:win
+      - name: 准备 mpv 运行时（macOS）
+        if: matrix.target == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p tools/mpv /tmp/mpv-download /tmp/mpv-extract
+          curl -fsSL --retry 3 -o /tmp/mpv-download/mpv.zip \
+            'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-macos-15-arm.zip'
+          unzip -q /tmp/mpv-download/mpv.zip -d /tmp/mpv-download/unzip
+          # 官方包：zip 内为 mpv.tar.gz，解压后是 mpv.app（主程序仅 ~5MB，动态库在 Frameworks）
+          TARBALL=$(find /tmp/mpv-download/unzip -maxdepth 3 -type f -name '*.tar.gz' | head -1)
+          tar -xzf "$TARBALL" -C /tmp/mpv-extract
+          APP=$(find /tmp/mpv-extract -maxdepth 4 -type d -name 'mpv.app' | head -1)
+          if [ -z "$APP" ]; then
+            echo 'ERROR: 未在官方 macOS mpv 归档中找到 mpv.app'
+            find /tmp/mpv-extract -maxdepth 5 -ls
+            exit 1
+          fi
+          rm -rf tools/mpv/mpv.app
+          ditto "$APP" tools/mpv/mpv.app
+          chmod +x tools/mpv/mpv.app/Contents/MacOS/mpv
+          ls -lh tools/mpv/mpv.app/Contents/MacOS/mpv
+          du -sh tools/mpv/mpv.app
+          file tools/mpv/mpv.app/Contents/MacOS/mpv || true
+
+      - name: 准备 mpv 运行时（Linux）
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p tools/mpv
+          # pkgforge anylinux AppImage 自带全部动态库，作为自包含 mpv 可执行文件随包
+          curl -fsSL --retry 3 -o tools/mpv/mpv \
+            'https://github.com/pkgforge-dev/mpv-AppImage/releases/download/v0.42.0%402026-12-11_1797008334/mpv-v0.42.0-anylinux-x86_64.AppImage'
+          chmod +x tools/mpv/mpv
+          ls -lh tools/mpv/mpv
+          file tools/mpv/mpv || true
+          sha256sum tools/mpv/mpv
+          timeout 20 ./tools/mpv/mpv --version | head -n 2 || true
+
+      - name: 构建正式安装包（${{ matrix.target }} · 随包运行时 + embedded 版本校验）
+        shell: bash
+        run: pnpm build:${{ matrix.target }} -- --arch=${{ matrix.arch }}
+        env:
+          # mac 关闭身份自动发现，避免把「存在但为空」的 CSC_* 当成证书路径报 not a file
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       # 构建产物带版本号：dist 已构建，embedded 版本校验此时生效（与 package.json 一致）
       - name: 构建后版本一致性校验（embedded）
@@ -129,12 +182,16 @@ jobs:
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: installer-${{ matrix.os }}
+          name: installer-${{ matrix.target }}
           path: |
             release/*.exe
             release/*.exe.blockmap
-            release/latest.yml
+            release/*.dmg
+            release/*.dmg.blockmap
+            release/*.AppImage
+            release/*.yml
           retention-days: 14
+          if-no-files-found: error
 
   # ------------------------------------------------------------------
   # 3. 发布到 GitHub Release（附产物 + CHANGELOG）
@@ -166,6 +223,12 @@ jobs:
             echo
             echo "构建时间：$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
             echo
+            echo "### 下载"
+            echo
+            echo "- Windows x64：\`qingyan-music-player-setup-${VER}.exe\`"
+            echo "- macOS arm64：\`qingyan-music-player-setup-${VER}.dmg\`"
+            echo "- Linux x64：\`qingyan-music-player-setup-${VER}.AppImage\`"
+            echo
             # 抽取 CHANGELOG 中该版本节（若存在），否则提示查看 git log
             awk -v v="[${VER}]" '
               capture && (/^## / || /^---/) && !index($0, v) { exit }
@@ -191,4 +254,6 @@ jobs:
           files: |
             artifacts/**/*.exe
             artifacts/**/*.blockmap
+            artifacts/**/*.dmg
+            artifacts/**/*.AppImage
             artifacts/**/*.yml
