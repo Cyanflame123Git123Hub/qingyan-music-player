@@ -404,6 +404,30 @@ describe('MpvController 音质输出（E2.1）', () => {
     await h.controller.stop()
   })
 
+  it('切换输出参数后自动重载原曲目并恢复进度（避免切换设备后卡停）', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    const t = h.transports[0]
+    expect(await h.controller.load('/allowed/a.mp3')).toBe(true)
+    t.pushLine({ event: 'property-change', name: 'duration', data: 180 })
+    t.pushLine({ event: 'property-change', name: 'time-pos', data: 42 })
+    expect(h.controller.getState().isPlaying).toBe(true)
+
+    const pending = h.controller.setAudioOutput({ ao: 'wasapi', device: 'wasapi/{dev}' })
+    // FakeChild 不会自行响应 quit：提前模拟退出，加速 stop() 的优雅退出等待
+    setTimeout(() => h.children[0].emit('exit', 0, null), 5)
+    await pending
+
+    // 重启一次并按新参数启动
+    expect(h.spawn).toHaveBeenCalledTimes(2)
+    expect(h.spawn.mock.calls[1][1] as string[]).toContain('--audio-device=wasapi/{dev}')
+    // 原曲目自动重载并 seek 回原进度（不恢复则界面「正在播放」但无声）
+    const writes = h.transports[1].written.map((s) => JSON.parse(s) as { command: unknown[] })
+    expect(writes.find((w) => w.command[0] === 'loadfile')?.command[1]).toBe('/allowed/a.mp3')
+    expect(writes.find((w) => w.command[0] === 'seek')?.command[1]).toBe(42)
+    await h.controller.stop()
+  })
+
   it('WASAPI 独占被设备拒绝时自动回退共享模式并广播提示', async () => {
     const errors: string[] = []
     const h = createHarness({ audioOutput: { ao: 'wasapi', exclusive: true } })

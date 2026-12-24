@@ -16,6 +16,7 @@ import type { ViewKey } from '@/stores/uiStore'
 import { requestChangeCleanup } from '@/services/governance/triggers'
 import { invalidateLyricText } from '@/services/LyricCache'
 import { audioCandidatesForLyric } from '@/utils/inferLyricPath'
+import { pushAudioMirrorSnapshot } from '@/utils/audioMirror'
 import { err } from '@/utils/helpers'
 
 /** 统一的播放控制回调，避免重复代码 */
@@ -118,6 +119,12 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
 
     // 监听迷你窗口转发来的播放控制（迷你窗口自身不持有 AudioService）
     const cleanupMiniControl = window.electronAPI.onAudioControl((action, value) => {
+      // 迷你窗口刚打开 / 重新显示时请求一次完整快照：它的镜像状态来自持久化的
+      // 「上次播放」，若不主动纠正会停在旧曲目与旧进度上（无曲在播却显示上次的歌）
+      if (action === 'request-state') {
+        pushAudioMirrorSnapshot()
+        return
+      }
       handleTrayOrShortcut(action, value)
     })
 
@@ -241,6 +248,18 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       )
     })
 
+    // B-5：无可用音频输出设备 / 音频设备初始化失败 → 全局主界面提示。
+    // 设备被拔出、切换设备后独占失败、无声卡等场景都经 mpv:error 上报，
+    // 此前只有打开设置页才看得到；现在任一入口（主界面/迷你/托盘）触发都提示一次。
+    const cleanupMpvError = window.electronAPI?.mpv?.onError?.((message) => {
+      // 独占被拒的「已自动回退共享模式」属可控降级（设置页已有专门提示），不归为设备不可用
+      if (/已自动回退/.test(message)) return
+      // 只匹配「输出设备不可用」这一类：避免把普通解码/文件错误也弹成设备故障
+      if (/initialize audio (device|driver)|no audio device|could not open.*audio|audio output failed|ao\/wasapi|音频设备/i.test(message)) {
+        useUIStore.getState().pushAudioError(`音频输出设备不可用：${message}`)
+      }
+    })
+
     // 全部监听注册完成后向主进程报到：投递冷启动阶段暂存的音频 / .lrc 文件
     window.electronAPI.notifyRendererReady?.()
 
@@ -256,6 +275,7 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       cleanupFsChanged()
       cleanupInspectRun()
       cleanupInspectAlert()
+      cleanupMpvError?.()
     }
   }, [navigate])
 }

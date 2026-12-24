@@ -285,10 +285,30 @@ export class MpvController {
     return { ...this.audioOutput }
   }
 
-  /** 更新输出配置；已连接时先停止进程，下次播放按新参数重启 */
+  /**
+   * 更新输出配置；已连接时必须重启进程（--ao / 设备 / 采样率都是启动参数）。
+   *
+   * 重启后按新参数恢复原曲目与进度：旧实现只 stop() 不恢复，渲染层仍显示
+   * 「正在播放」而 mpv 已退出——表现为切换输出设备后播放卡停、且点播放无反应。
+   */
   async setAudioOutput(options: MpvAudioOutputOptions): Promise<void> {
     this.audioOutput = { ...options }
-    if (this.state.connected) await this.stop()
+    if (!this.state.connected) return
+    // stop() 会清空影子状态的 connected/path，但不会改 lastPath/lastTime
+    const wasPlaying = this.state.isPlaying
+    const resumePath = this.lastPath
+    const resumeTime = this.lastTime
+    await this.stop()
+    if (!resumePath || !this.isPathAllowed(resumePath)) return
+    try {
+      await this.start()
+      const loaded = await this.load(resumePath, { preservePaused: true })
+      if (!loaded) return
+      if (resumeTime > 0) await this.seek(resumeTime)
+      if (!wasPlaying) await this.pause()
+    } catch (err) {
+      this.emitError(`切换音频输出失败: ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   /** 独占模式被设备拒绝时自动回退共享模式并保留播放进度 */

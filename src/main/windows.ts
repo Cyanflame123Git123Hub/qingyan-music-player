@@ -231,7 +231,8 @@ export function createMiniWindow(): BrowserWindow {
 
 /**
  * 桌面背景窗口：透明、无边框、非置顶、不显示任务栏，铺满主显示器工作区。
- * 作为「壁纸层」渲染实时频谱动画；不拦截指针事件，桌面图标与常规窗口仍可交互。
+ * 作为「壁纸层」渲染实时频谱 + 歌词；作为桌面层不接收焦点、不拦截指针事件，
+ * 桌面图标与常规窗口仍可正常交互（区别于主窗口内的「全屏沉浸模式」覆盖层）。
  *
  * 与迷你窗口共用同一套 webPreferences（preload / contextIsolation / sandbox）。
  * 窗口创建后初始为隐藏态，由 IPC 控制 show/hide；销毁时同步 state 与广播。
@@ -249,6 +250,8 @@ export function createDesktopBackgroundWindow(): BrowserWindow {
     transparent: true,
     alwaysOnTop: DESKTOP_BG_ALWAYS_ON_TOP,
     skipTaskbar: DESKTOP_BG_SKIP_TASKBAR,
+    // 桌面层语义：不抢焦点（点击桌面/切换窗口时不会把它顶到最前），也不进任务栏
+    focusable: false,
     resizable: false,
     movable: false,
     minimizable: false,
@@ -264,6 +267,13 @@ export function createDesktopBackgroundWindow(): BrowserWindow {
     },
   })
   state.desktopBackgroundWindow = win
+
+  // 鼠标完全穿透：窗口铺满工作区，若不穿透会把桌面图标与其他软件一起挡住
+  // （用户反馈「开启后遮挡其他软件」的根因），forward 仅转发移动事件用于悬停样式。
+  win.setIgnoreMouseEvents(true, { forward: true })
+  // 显式压到底层并禁止置顶（防止从其他窗口继承的置顶状态把它盖在常规窗口之上）
+  win.setAlwaysOnTop(false)
+  win.setFocusable(false)
 
   // 与迷你窗口一致的导航加固：阻止页面自发导航与弹出
   hardenNavigation(win)
@@ -303,11 +313,14 @@ export function broadcastDesktopBackgroundState(): void {
 export function showDesktopBackgroundWindow(): void {
   const win = state.desktopBackgroundWindow
   if (win && !win.isDestroyed()) {
-    win.show()
+    // showInactive：显示但不抢焦点（桌面层不能把用户当前窗口的焦点抢走）
+    win.showInactive()
+    win.setIgnoreMouseEvents(true, { forward: true })
+    win.setAlwaysOnTop(false)
   } else {
     createDesktopBackgroundWindow()
     const w = state.desktopBackgroundWindow
-    if (w) w.show()
+    if (w) w.showInactive()
   }
   state.desktopBackground.enabled = true
   broadcastDesktopBackgroundState()

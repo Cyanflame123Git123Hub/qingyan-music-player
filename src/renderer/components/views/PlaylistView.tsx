@@ -23,6 +23,7 @@ import { deriveSmartSongs, buildRecentOrder, toRecentOrderById } from '@/service
 import { Icon } from '@/components/Icon'
 import { PlaylistSidebar } from './playlist/PlaylistSidebar'
 import { SongRow } from './playlist/SongRow'
+import { SongContextMenu } from '@/components/SongContextMenu'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
 import { requestNextPlay } from '@/utils/requestNextPlay'
 
@@ -49,6 +50,8 @@ export function PlaylistView() {
   const finishEdit = usePlaylistStore((s) => s.finishEdit)
   const setEditingName = usePlaylistStore((s) => s.setEditingName)
   const createSmartPlaylist = usePlaylistStore((s) => s.createSmartPlaylist)
+  /** 行右键菜单（与音乐库/播放页同一套歌曲操作） */
+  const [songMenu, setSongMenu] = useState<{ song: Song; x: number; y: number } | null>(null)
 
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
@@ -166,6 +169,7 @@ export function PlaylistView() {
   const totalDuration = activeSongs.reduce((sum, s) => sum + (s.duration || 0), 0)
 
   return (
+    <>
     <div style={{ height: '100%', display: 'flex', gap: 0 }}>
       {/* 左侧：歌单列表 */}
       <PlaylistSidebar
@@ -314,6 +318,7 @@ export function PlaylistView() {
                             setDragIdx(null)
                           }}
                           rowHeight={ROW_HEIGHT}
+                          onContextMenu={(target, x, y) => setSongMenu({ song: target, x, y })}
                         />
                       )
                     })}
@@ -330,6 +335,15 @@ export function PlaylistView() {
         )}
       </div>
     </div>
+    {songMenu && (
+      <SongContextMenu
+        song={songMenu.song}
+        x={songMenu.x}
+        y={songMenu.y}
+        onClose={() => setSongMenu(null)}
+      />
+    )}
+    </>
   )
 }
 

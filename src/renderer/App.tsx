@@ -25,6 +25,7 @@ import { useAppEventListeners } from '@/hooks/useAppEventListeners'
 import { useMpvAudioOutputSync } from '@/hooks/useMpvAudioOutputSync'
 import { useDiaryAutoLog } from '@/hooks/useDiaryAutoLog'
 import { useMusicCalendarLog } from '@/hooks/useMusicCalendarLog'
+import { pushAudioMirrorSnapshot } from '@/utils/audioMirror'
 import { DiaryView } from '@/components/views/DiaryView'
 import { ArtistCenterView } from '@/components/views/ArtistCenterView'
 import type { ViewKey } from '@/stores/uiStore'
@@ -46,6 +47,7 @@ export function App() {
   const activeTab = useUIStore((s) => s.activeTab)
   const setTab = useUIStore((s) => s.setTab)
   const destroyAudio = useAudioStore((s) => s.destroy)
+  const simpleMode = useSettingsStore((s) => s.simpleMode)
 
   // 当前视图直接派生自 uiStore.activeTab，不再维护一份与 store 重复的本地副本
   const currentView: ViewKey = activeTab ?? 'player'
@@ -227,18 +229,9 @@ export function App() {
     const THROTTLE = 250
     const pushState = () => {
       lastSent = Date.now()
-      const { currentTime, duration, isPlaying, volume, isMuted, currentSong } = useAudioStore.getState()
-      // 浏览器模式无迷你窗口：可选链守卫（Electron 内恒存在，此处仅防御无桥环境）
-      window.electronAPI?.sendToMiniWindow('audio-state:update', {
-        currentTime,
-        duration,
-        isPlaying,
-        // 音量也要同步：迷你窗口不再持有 AudioService，其音量条完全依赖这份广播
-        volume,
-        isMuted,
-        // 广播完整歌曲元数据（而非仅 songId），否则迷你窗口只能拿到空字段
-        song: currentSong,
-      })
+      // 快照内容（曲目 / 进度 / 邻曲）统一由 utils/audioMirror 生成：
+      // 迷你窗口主动请求快照时走同一口径，不会出现两份不同的序列化逻辑
+      pushAudioMirrorSnapshot()
     }
     // 尾沿补发：窗口期内的变更只推迟不丢弃。
     // 关键修复：isPlaying 状态翻转（false→true 或 true→false）必须立即广播、绕过 250ms 去抖，
@@ -287,6 +280,8 @@ export function App() {
   }, [])
 
   const renderView = () => {
+    // 极简模式：主界面固定为歌曲列表（隐藏侧边栏导航后不再有其它视图入口）
+    if (simpleMode) return <LibraryView simple />
     switch (currentView) {
       case 'center': return <ArtistCenterView />
       case 'diary': return <DiaryView />

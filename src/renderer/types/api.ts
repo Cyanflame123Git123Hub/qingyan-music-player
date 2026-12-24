@@ -81,6 +81,23 @@ export type ThemePreset = 'default' | 'midnight' | 'forest' | 'sunset'
 /** 动态背景效果模式：blur 模糊 / clear 清晰压暗 / gradient 模糊+径向渐变 */
 export type DynBgEffect = 'blur' | 'clear' | 'gradient'
 
+/**
+ * 音乐库列表可选列（序号 / 标题 / 时长 / 操作固定显示，不在此列）。
+ * 定义与取值见 utils/libraryColumns.ts。
+ */
+export type LibraryColumnKey =
+  | 'artist'
+  | 'album'
+  | 'year'
+  | 'genre'
+  | 'bitrate'
+  | 'sampleRate'
+  | 'fileSize'
+  | 'addedAt'
+  | 'releaseDate'
+  | 'releaseCompany'
+  | 'copyright'
+
 export interface AppSettings {
   theme: ThemeMode
   /** 主题预设，默认 default（紫夜空） */
@@ -125,6 +142,20 @@ export interface AppSettings {
   mpvDirectMode: boolean
   /** E2 · 实时频谱分析支路开关（关闭时主进程零开销） */
   mpvSpectrumEnabled: boolean
+  /** 音乐库列表自定义列（默认仅艺术家 + 专辑；年份 / 流派默认隐藏） */
+  libraryColumns: LibraryColumnKey[]
+  /**
+   * 极简模式：主界面只保留歌曲列表与底部播放栏，
+   * 隐藏侧边栏 / 统计 / 筛选条 / 背景动效等装饰性内容
+   */
+  simpleMode: boolean
+}
+
+/** 迷你窗口邻曲条目：只保留展示所需字段（整首 Song 跨进程传输过重） */
+export interface MiniQueuePeekItem {
+  id: string
+  title: string
+  artist: string
 }
 
 /**
@@ -368,6 +399,11 @@ export interface ElectronAPI {
   /** 清除全部自定义，名称/图标/快捷方式回落默认 */
   resetBranding: () => Promise<BrandingMutationResult>
   /**
+   * 手动重建桌面 / 开始菜单 / 任务栏固定入口：按当前品牌名与图标删除旧名快捷方式并补写新入口。
+   * 返回逐项目标结果，供 UI 展示「桌面 ✅ / 开始菜单 ⚠ 原因」。
+   */
+  rebuildBrandingShortcuts: () => Promise<BrandingShortcutResult>
+  /**
    * 订阅品牌变更广播（T19 被动刷新）：主进程 branding:set/reset/启动应用后广播，
    * 页面内展示点（Titlebar 应用名等）据此即时跟随，无需手动重载。
    * @param callback 接收当前生效应用名（自定义优先，回落默认「青焰音乐日记」）
@@ -378,6 +414,9 @@ export interface ElectronAPI {
   // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
   /** 打开外链（系统浏览器）。仅放行 http/https；非法 URL / 协议返回 false */
   openExternal: (url: string) => Promise<boolean>
+
+  /** 在系统文件管理器中定位文件（右键菜单「打开文件所在位置」）；路径未授权或不存在返回 false */
+  showItemInFolder: (filePath: string) => Promise<boolean>
 
   // ===== 曲库快照导出（D7）=====
   /**
@@ -414,7 +453,17 @@ export interface ElectronAPI {
   sendToMiniWindow: (channel: string, data: unknown) => void
   /** 监听音频状态广播（迷你窗口使用） */
   onAudioStateUpdate: (
-    callback: (data: { currentTime: number; duration: number; isPlaying: boolean; volume: number; isMuted: boolean; song: Song | null }) => void
+    callback: (data: {
+      currentTime: number
+      duration: number
+      isPlaying: boolean
+      volume: number
+      isMuted: boolean
+      song: Song | null
+      /** 队列邻曲（仅展示字段）：迷你窗口三首临时列表用 */
+      prev?: MiniQueuePeekItem | null
+      next?: MiniQueuePeekItem | null
+    }) => void
   ) => () => void
   /** 迷你窗口 → 主窗口：转发播放控制（seek/volume 需携带数值） */
   sendAudioControl: (action: string, value?: number) => void
@@ -458,6 +507,8 @@ export interface BrandingShortcutResult {
   updated: string[]
   removed: string[]
   failed: Array<{ label: string; path: string; reason: string }>
+  /** 逐目标摘要（桌面 / 开始菜单 / 任务栏固定 / 公共入口），设置页逐项展示 */
+  targets?: Array<{ label: string; ok: boolean; detail: string }>
 }
 
 export interface BrandingMutationResult {

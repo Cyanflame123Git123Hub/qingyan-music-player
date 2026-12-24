@@ -8,6 +8,7 @@ import type { Song, Artist, Album, ValidationResult, FileStatEntry } from '@/typ
 import { MusicLibrary, generateSearchKey } from '@/services/MusicLibrary'
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { err } from '@/utils/helpers'
 import { syncMonitor } from '@/services/governance/realtime'
 import { entityVersion, VersionConflictError } from '@/services/governance/versioning'
@@ -69,6 +70,32 @@ const AUDIO_FILE_RE = /\.(mp3|flac|wav|ogg|m4a|aac|wma|opus)$/i
 function normalizePath(path: string): string {
   const normalized = path.replace(/\\/g, '/')
   return /^[a-zA-Z]:\//.test(normalized) ? normalized.toLowerCase() : normalized
+}
+
+/**
+ * 为「不在音乐库文件夹内」的导入文件授权所在目录（持久化）。
+ *
+ * 主进程对 mpv 加载与 local-media 协议都做路径白名单校验，只有被用户
+ * 显式授权（添加音乐文件夹）或本次会话由系统转交的路径才可读。导入一首
+ * 其他文件夹的歌属于用户显式操作，但其目录此前不在白名单里：不授权的话
+ * 重启后从队列恢复这些歌会加载失败（界面显示在播但无声/无反应）。
+ */
+async function authorizeExternalDirs(songs: Song[]): Promise<void> {
+  const api = window.electronAPI
+  if (!api?.authorizeDirectory) return
+  const folders = useSettingsStore.getState().musicFolders.map((f) => normalizePath(f).replace(/\/+$/, ''))
+  const dirs = new Set<string>()
+  for (const song of songs) {
+    const dir = normalizePath(song.path).replace(/\/[^/]*$/, '')
+    if (folders.some((f) => dir === f || dir.startsWith(f + '/'))) continue
+    dirs.add(dir)
+  }
+  if (dirs.size === 0) return
+  try {
+    await Promise.all([...dirs].map((dir) => api.authorizeDirectory(dir)))
+  } catch {
+    // 授权失败不阻断导入：本次会话内仍可按原路径播放（主进程会话授权兜底）
+  }
 }
 
 // ============================================================================
@@ -872,6 +899,10 @@ export const useLibraryStore = create<LibraryStore>()(
         for (const song of songs) applyLockedArtistToSong(song)
         await library.upsertSongs(songs)
         get().addSongs(songs)
+        // 库外音频（文件关联 / 导入的其他文件夹）必须授权其所在目录：
+        // mpv 加载与 local-media 协议都做白名单校验，未授权时播放会被拒绝
+        // （重启后从播放队列恢复这些歌时表现为「点了没反应 / 卡住不播」）。
+        void authorizeExternalDirs(songs)
         // 异步补全 duration
         void enrichDurations(songs, library)
         // F3：导入完成后同步 artists/albums 表

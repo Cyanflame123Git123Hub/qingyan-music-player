@@ -68,11 +68,14 @@ export function AudioQualitySection() {
   const updateSetting = useSettingsStore((s) => s.updateSetting)
   const eqEnabled = useAudioStore((s) => s.eqEnabled)
   const crossfadeDuration = useAudioStore((s) => s.crossfadeDuration)
+  const isPlaying = useAudioStore((s) => s.isPlaying)
 
   const [devices, setDevices] = React.useState<MpvAudioDevice[]>([])
   const [params, setParams] = React.useState<Record<string, unknown> | null>(null)
   const [notice, setNotice] = React.useState<string | null>(null)
   const [paramsLoaded, setParamsLoaded] = React.useState(false)
+  /** 播放中切换输出参数：mpv 需重启进程，期间播放短暂中断 */
+  const [switching, setSwitching] = React.useState(false)
 
   const isMpv = audioEngine === 'mpv'
   const policy = resolveAudioOutputPolicy({
@@ -130,10 +133,24 @@ export function AudioQualitySection() {
 
   const patchOutput = (patch: Partial<typeof mpvAudioOutput>) => {
     updateSetting('mpvAudioOutput', { ...mpvAudioOutput, ...patch })
+    // 播放中修改输出参数会重启 mpv 进程（主进程按新参数重载原曲目并恢复进度）：
+    // 明确提示「短暂中断后自动恢复」，避免被误判为切换设备后卡停
+    if (isPlaying && Object.keys(patch).length > 0) {
+      setSwitching(true)
+    }
   }
+
+  // 切换提示自动消失：主进程重启 + 重载恢复通常在 1s 内完成
+  React.useEffect(() => {
+    if (!switching) return
+    const timer = setTimeout(() => setSwitching(false), 4000)
+    return () => clearTimeout(timer)
+  }, [switching])
 
   const effectiveExclusive = Boolean(policy.output.exclusive)
   const displayNotice = policy.notice ?? notice
+  // 设备列表里只有「自动选择」时视为没有可用输出设备（无声卡/耳机未连接）
+  const hasOutputDevice = devices.some((d) => d.id !== 'auto')
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -252,6 +269,24 @@ export function AudioQualitySection() {
             />
             <span style={{ flex: 1 }}>实时频谱分析（可视化与桌面背景；关闭后零开销）</span>
           </label>
+
+          {switching && (
+            <div
+              role="status"
+              style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', lineHeight: 1.6, padding: '4px 0' }}
+            >
+              正在重启输出并按新参数恢复播放，约 1 秒内自动继续…
+            </div>
+          )}
+
+          {paramsLoaded && !hasOutputDevice && (
+            <div
+              role="alert"
+              style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger, var(--accent))', lineHeight: 1.6, padding: '4px 0' }}
+            >
+              未检测到可用的音频输出设备：请检查系统声音输出或耳机/音箱连接，否则播放将无声。
+            </div>
+          )}
 
           {displayNotice && (
             <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger, var(--accent))', lineHeight: 1.6, padding: '4px 0' }}>

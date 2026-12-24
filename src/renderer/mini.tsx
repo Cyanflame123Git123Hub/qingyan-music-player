@@ -41,6 +41,19 @@ window.addEventListener('storage', (e) => {
   if (e.key === 'qingyan-settings') applyThemeFromStorage()
 })
 
+// 系统主题变化：theme=system 时主题应实时跟随（此前只在启动/storage 事件时重算，
+// 系统切换深浅色后迷你窗口会与主窗口、系统背景不一致）
+if (typeof window.matchMedia === 'function') {
+  const media = window.matchMedia('(prefers-color-scheme: dark)')
+  const onSchemeChange = () => applyThemeFromStorage()
+  if (typeof media.addEventListener === 'function') {
+    media.addEventListener('change', onSchemeChange)
+  } else {
+    // 旧版 Chromium 仅支持 addListener
+    media.addListener?.(onSchemeChange)
+  }
+}
+
 /**
  * 迷你窗口专用错误边界（紧凑版）。
  *

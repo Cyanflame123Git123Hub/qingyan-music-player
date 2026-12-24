@@ -6,6 +6,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AppSettings, ThemeMode } from '@/types'
 import { clampFontSize } from '@/theme/fontScale'
+import { DEFAULT_LIBRARY_COLUMNS, normalizeLibraryColumns } from '@/utils/libraryColumns'
 
 interface SettingsStore extends AppSettings {
   // Actions
@@ -50,6 +51,8 @@ const defaultSettings: AppSettings = {
   mpvAudioOutput: {},
   mpvDirectMode: false,
   mpvSpectrumEnabled: true,
+  libraryColumns: [...DEFAULT_LIBRARY_COLUMNS],
+  simpleMode: false,
 }
 
 export const useSettingsStore = create<SettingsStore>()(
@@ -97,6 +100,8 @@ export const useSettingsStore = create<SettingsStore>()(
         mpvAudioOutput: s.mpvAudioOutput,
         mpvDirectMode: s.mpvDirectMode,
         mpvSpectrumEnabled: s.mpvSpectrumEnabled,
+        libraryColumns: s.libraryColumns,
+        simpleMode: s.simpleMode,
       }),
       // 旧持久化数据缺少 autoBackup*/baseFontSize 字段：rehydrate 时补齐默认值，避免 undefined 污染
       merge: (persisted, current) => {
@@ -128,6 +133,9 @@ export const useSettingsStore = create<SettingsStore>()(
           mpvDirectMode: typeof saved.mpvDirectMode === 'boolean' ? saved.mpvDirectMode : current.mpvDirectMode,
           mpvSpectrumEnabled: typeof saved.mpvSpectrumEnabled === 'boolean'
             ? saved.mpvSpectrumEnabled : current.mpvSpectrumEnabled,
+          // B-3：旧数据无列配置时用默认列；有则以清洗结果为准（非法键/重复项在此收敛）
+          libraryColumns: normalizeLibraryColumns(saved.libraryColumns),
+          simpleMode: typeof saved.simpleMode === 'boolean' ? saved.simpleMode : current.simpleMode,
         }
       },
     }

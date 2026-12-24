@@ -15,7 +15,7 @@
  *       拖拽逻辑见 @/hooks/useMiniWindowDrag，音频同步见 @/hooks/useMiniAudioSync。
  */
 
-import { useState, useRef, useCallback, useEffect } from 'react'
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
 import { useUIStore } from '@/stores/uiStore'
 import { Icon } from '@/components/Icon'
@@ -23,7 +23,7 @@ import { resolveCoverUrl } from '@/utils/coverUrl'
 import { ProgressStrip, VolumeStrip } from '@/components/mini/MiniStrips'
 import { MiniDragOverlay } from '@/components/mini/MiniDragOverlay'
 import { useMiniWindowDrag } from '@/hooks/useMiniWindowDrag'
-import { useMiniAudioSync } from '@/hooks/useMiniAudioSync'
+import { useMiniAudioSync, type MiniNeighbors } from '@/hooks/useMiniAudioSync'
 import {
   MINI_CARD_WIDTH,
   MINI_CARD_H_COLLAPSED,
@@ -120,7 +120,31 @@ export function MiniPlayerApp() {
   } = useMiniWindowDrag()
 
   // ── 音频状态同步（IPC 广播 + 兜底进度轮播） ──
-  useMiniAudioSync(isPlaying, duration)
+  // 邻曲用于展开态的三首临时列表（上一首 / 正在播 / 下一首），随广播更新
+  const [neighbors, setNeighbors] = useState<MiniNeighbors>({ prev: null, next: null })
+  useMiniAudioSync(isPlaying, duration, setNeighbors)
+
+  // ── 启动 / 重新显示时主动拉取快照 ──
+  // 迷你窗口的镜像状态来自共享 localStorage 里「上次播放」的曲目，主窗口若已停止
+  // 或清空队列不会再推送，窗口会一直停在旧状态；这里主动请求主窗口广播真实状态。
+  useEffect(() => {
+    window.electronAPI.sendAudioControl('request-state')
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        window.electronAPI.sendAudioControl('request-state')
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
+
+  // ── 无歌曲 / 播放结束的显式状态：避免把「上次播放」误读为仍在播放 ──
+  const playbackStatus = useMemo<'idle' | 'ended' | 'paused' | 'playing'>(() => {
+    if (!currentSong) return 'idle'
+    if (isPlaying) return 'playing'
+    if (duration > 0 && currentTime >= duration - 0.5) return 'ended'
+    return 'paused'
+  }, [currentSong, isPlaying, duration, currentTime])
 
   // ── 窗口高度同步：展开立即撑开；收起延后到高度过渡结束，避免过渡期顶部被裁 ──
   useEffect(() => {
@@ -335,7 +359,7 @@ export function MiniPlayerApp() {
               textOverflow: 'ellipsis',
               transition: 'color var(--transition-fast)',
             }}>
-              {currentSong?.artist ?? ''}
+              {currentSong?.artist ?? (currentSong ? '' : '从音乐库选择歌曲开始播放')}
             </div>
           </div>
 
@@ -474,6 +498,48 @@ export function MiniPlayerApp() {
               expanded={expanded}
             />
           </div>
+
+          {/* 三首临时列表：上一首 / 正在播 / 下一首（只读镜像，不持有队列） */}
+          <div
+            style={{
+              padding: expanded ? '0 12px 8px' : '0 12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+              opacity: expanded ? 1 : 0,
+              maxHeight: expanded ? 62 : 0,
+              overflow: 'hidden',
+              transition: 'opacity var(--transition-fast), max-height var(--transition-fast)',
+            }}
+          >
+            <TempRow
+              label="上一首"
+              title={neighbors.prev?.title ?? '—'}
+              onClick={neighbors.prev ? handlePrev : undefined}
+              actionHint="播放上一首"
+            />
+            <TempRow
+              label="正在播放"
+              title={currentSong?.title ?? '未播放'}
+              artist={currentSong?.artist}
+              active
+              statusText={
+                playbackStatus === 'idle'
+                  ? '未播放'
+                  : playbackStatus === 'ended'
+                    ? '播放结束'
+                    : playbackStatus === 'paused'
+                      ? '已暂停'
+                      : ''
+              }
+            />
+            <TempRow
+              label="下一首"
+              title={neighbors.next?.title ?? '—'}
+              onClick={neighbors.next ? handleNext : undefined}
+              actionHint="播放下一首"
+            />
+          </div>
         </div>
       </div>
     </>
@@ -490,4 +556,94 @@ const ctrlBtn: React.CSSProperties = {
   padding: '2px 10px',
   lineHeight: 1,
   transition: 'all var(--transition-fast)',
+}
+
+/**
+ * 三首临时列表中的一行。
+ *
+ * 迷你窗口只有镜像状态：上一首/下一首行可点击（转发切歌指令），
+ * 正在播行只做展示——避免把镜像当成可编辑队列。
+ */
+function TempRow({
+  label,
+  title,
+  artist,
+  active,
+  statusText,
+  onClick,
+  actionHint,
+}: {
+  label: string
+  title: string
+  artist?: string
+  active?: boolean
+  statusText?: string
+  onClick?: () => void
+  actionHint?: string
+}) {
+  const clickable = typeof onClick === 'function'
+  return (
+    <div
+      role={clickable ? 'button' : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      title={clickable ? actionHint : undefined}
+      onClick={onClick}
+      onKeyDown={(e) => {
+        if (!clickable) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick?.()
+        }
+      }}
+      onMouseEnter={(e) => {
+        if (clickable) (e.currentTarget as HTMLElement).style.background = 'var(--glass-hover)'
+      }}
+      onMouseLeave={(e) => {
+        if (clickable) (e.currentTarget as HTMLElement).style.background = 'transparent'
+      }}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        height: 18,
+        padding: '0 4px',
+        borderRadius: 4,
+        cursor: clickable ? 'pointer' : 'default',
+        background: active ? 'var(--accent-light)' : 'transparent',
+        transition: 'background var(--transition-fast)',
+        ...webkitNoDrag,
+      }}
+    >
+      <span
+        style={{
+          width: 52,
+          flexShrink: 0,
+          fontSize: 'var(--fs-xs)',
+          color: active ? 'var(--accent)' : 'var(--text-muted)',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {label}
+      </span>
+      <span
+        className="u-truncate"
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: 'var(--fs-xs)',
+          fontWeight: active ? 600 : 400,
+          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
+      >
+        {title}
+        {artist ? <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> · {artist}</span> : null}
+      </span>
+      {statusText ? (
+        <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{statusText}</span>
+      ) : null}
+    </div>
+  )
 }

@@ -146,6 +146,8 @@ export interface LyricCardRecord {
   size?: string
   /** 是否为动图卡记录 */
   animated?: boolean
+  /** 卡片类型（静态 PNG / 动图 GIF / 实况图 / 短视频）；旧记录缺省时按 animated 推断 */
+  kind?: 'static' | 'animated' | 'live' | 'video'
   /** 生成时的强调色（十六进制） */
   accent: string
   /** 生成时解析后的主题（dark / light），保证重绘与生成时一致 */

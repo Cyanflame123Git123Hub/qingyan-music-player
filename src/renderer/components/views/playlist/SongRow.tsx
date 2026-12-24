@@ -20,9 +20,11 @@ interface SongRowProps {
   onDrop: (dropIdx: number) => void
   /** 虚拟滚动固定行高；不传则自适应 */
   rowHeight?: number
+  /** 行右键：交给外层弹出统用的歌曲操作菜单（下一首播放 / 歌单 / 信息 / 歌词 / 定位文件） */
+  onContextMenu?: (song: Song, x: number, y: number) => void
 }
 
-export const SongRow = React.memo(function SongRow({ song, index, isActive, onPlay, onPlayNext, onRemove, onDragStart, onDrop, rowHeight }: SongRowProps) {
+export const SongRow = React.memo(function SongRow({ song, index, isActive, onPlay, onPlayNext, onRemove, onDragStart, onDrop, rowHeight, onContextMenu }: SongRowProps) {
   const [isHovered, setIsHovered] = useState(false)
   return (
     <tr
@@ -31,6 +33,11 @@ export const SongRow = React.memo(function SongRow({ song, index, isActive, onPl
         background: isActive ? 'var(--accent-light)' : isHovered ? 'var(--glass-hover)' : 'transparent',
         transition: 'background var(--transition-fast)',
         cursor: 'default',
+      }}
+      onContextMenu={(event) => {
+        if (!onContextMenu) return
+        event.preventDefault()
+        onContextMenu(song, event.clientX, event.clientY)
       }}
       onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move' }}
       onDrop={() => onDrop(index)}

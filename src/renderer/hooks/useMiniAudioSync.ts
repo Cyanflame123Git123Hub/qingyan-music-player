@@ -10,6 +10,13 @@
 
 import { useEffect, useRef } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
+import type { MiniQueuePeekItem } from '@/types'
+
+/** 迷你窗口三首临时列表的邻曲（上一首 / 下一首） */
+export interface MiniNeighbors {
+  prev: MiniQueuePeekItem | null
+  next: MiniQueuePeekItem | null
+}
 
 /** IPC 推送超过此时长视为停摆，启动本地轮播推进进度（P2-11：窗口收紧） */
 export const STALE_AFTER_MS = 1200
@@ -31,16 +38,27 @@ export function projectProgress(anchor: { time: number; at: number }, now: numbe
   return duration > 0 ? Math.min(projected, duration) : projected
 }
 
-export function useMiniAudioSync(isPlaying: boolean, duration: number): void {
+export function useMiniAudioSync(
+  isPlaying: boolean,
+  duration: number,
+  onNeighbors?: (neighbors: MiniNeighbors) => void,
+): void {
   // ── 监听主窗口广播的音频状态更新（替代伪造的 setInterval） ──
   const lastIPCUpdateRef = useRef(0)
   const anchorRef = useRef({ time: 0, at: 0 })
+  // 回调存 ref：避免父组件每次渲染传入新函数导致 IPC 监听反复重建（漏事件）
+  const neighborsRef = useRef(onNeighbors)
+  useEffect(() => {
+    neighborsRef.current = onNeighbors
+  }, [onNeighbors])
   useEffect(() => {
     const cleanup = window.electronAPI.onAudioStateUpdate((data) => {
       const now = Date.now()
       lastIPCUpdateRef.current = now
       const { currentTime: curTime, duration: curDur, isPlaying: curPlay, volume: curVol, isMuted: curMuted, song } = data
       const store = useAudioStore.getState()
+      // 三首临时列表的邻曲随每次广播更新（无字段时按空处理，兼容旧主窗口）
+      neighborsRef.current?.({ prev: data.prev ?? null, next: data.next ?? null })
       // 音量/静音以主窗口为准（无论是否有曲目都先对齐）
       if (curVol !== store.volume || curMuted !== store.isMuted) {
         useAudioStore.setState({ volume: curVol, isMuted: curMuted })

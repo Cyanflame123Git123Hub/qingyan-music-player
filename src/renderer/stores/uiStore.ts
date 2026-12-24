@@ -7,6 +7,7 @@ import { persist } from 'zustand/middleware'
 import type { LibraryFilter } from '@/utils/libraryFilter'
 import { EMPTY_FILTER } from '@/utils/libraryFilter'
 import { createStoreStorage } from '@/utils/storeStorage'
+import type { Song } from '@/types'
 
 export type ViewKey = 'center' | 'diary' | 'player' | 'playlist' | 'library' | 'settings' | 'lyrics' | 'covers' | 'visualizer' | 'about' | 'theme'
 /**
@@ -46,6 +47,11 @@ interface UIStore {
   libraryFilter: LibraryFilter
   /** 双击 .lrc 但无同名音频时，歌词页的只读预览路径（纯运行时，不持久化） */
   previewLyricPath: string | null
+  /**
+   * 歌词页临时聚焦的歌曲：右键菜单「查看歌词」设定，仅影响歌词页展示，不改变播放。
+   * null = 跟随当前播放曲目。
+   */
+  lyricFocusSong: Song | null
 
   // Actions
   setTab: (tab: ViewKey) => void
@@ -72,6 +78,7 @@ interface UIStore {
   setLibraryFilter: (patch: Partial<LibraryFilter>) => void
   resetLibraryFilter: () => void
   setPreviewLyricPath: (path: string | null) => void
+  setLyricFocusSong: (song: Song | null) => void
 }
 
 const SPECTRUM_MODES: SpectrumMode[] = ['particles', 'waterfall', 'planet', 'fire', 'butterfly', 'radar', 'clock', 'bars', 'wave', 'circle']
@@ -102,6 +109,7 @@ export const useUIStore = create<UIStore>()(
       infoMessage: null,
       libraryFilter: EMPTY_FILTER,
       previewLyricPath: null,
+      lyricFocusSong: null,
 
       setTab: (tab) => set({ activeTab: tab }),
 
@@ -153,6 +161,8 @@ export const useUIStore = create<UIStore>()(
       resetLibraryFilter: () => set({ libraryFilter: EMPTY_FILTER }),
 
       setPreviewLyricPath: (previewLyricPath) => set({ previewLyricPath }),
+
+      setLyricFocusSong: (lyricFocusSong) => set({ lyricFocusSong }),
     }),
     {
       name: 'qingyan-ui',

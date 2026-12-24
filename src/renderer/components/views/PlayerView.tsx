@@ -20,6 +20,8 @@ import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
 import { requestNextPlay } from '@/utils/requestNextPlay'
 import { PlayerStatsPanel, readPlayerOverviewStats } from './PlayerStatsPanel'
 import { Icon } from '@/components/Icon'
+import { SongContextMenu } from '@/components/SongContextMenu'
+import type { Song } from '@/types'
 
 // 封面图懒加载组件（IntersectionObserver）
 const LazyCover = React.memo(function LazyCover({ src, alt }: { src: string; alt: string }) {
@@ -71,6 +73,8 @@ export function PlayerView() {
   const loadLibrary = useLibraryStore((s) => s.loadLibrary)
   const searchQuery = useUIStore((s) => s.searchQuery)
   const setSearchQuery = useUIStore((s) => s.setSearchQuery)
+  /** 歌曲右键菜单（与音乐库同一套动作）：null 表示关闭 */
+  const [songMenu, setSongMenu] = useState<{ song: Song; x: number; y: number } | null>(null)
 
   // 挂载时加载音乐库（空状态由 store 的 isLoading 驱动，无需额外的挂载标志）
   useEffect(() => {
@@ -143,6 +147,7 @@ export function PlayerView() {
   }
 
   return (
+    <>
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* 歌曲相关数据速览（T1：从日记页迁移） */}
       <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
@@ -278,6 +283,11 @@ export function PlayerView() {
                     onMouseLeave={(e) => {
                       if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent'
                     }}
+                    onContextMenu={(event) => {
+                      // 右键：与音乐库同一套歌曲操作菜单（下一首播放 / 歌单 / 信息 / 歌词 / 定位文件）
+                      event.preventDefault()
+                      setSongMenu({ song, x: event.clientX, y: event.clientY })
+                    }}
                   >
                     <td className="col-muted" style={{ ...tdStyle, width: 32, textAlign: 'center' }}>
                       {isActive && isPlaying ? (
@@ -342,6 +352,15 @@ export function PlayerView() {
       </div>
       </div>
     </div>
+    {songMenu && (
+      <SongContextMenu
+        song={songMenu.song}
+        x={songMenu.x}
+        y={songMenu.y}
+        onClose={() => setSongMenu(null)}
+      />
+    )}
+    </>
   )
 }
 

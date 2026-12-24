@@ -14,6 +14,7 @@ import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
 import { FONT_BASE, FONT_MIN, FONT_MAX, FONT_STEP, clampFontSize } from '@/theme/fontScale'
 import { sanitizeImportedTheme } from '@/theme/themeImport'
 import { PRESET_BRAND_ICONS, renderPresetIconDataUrl, type PresetBrandIcon } from '@/utils/presetBrandIcons'
+import type { BrandingShortcutResult } from '@/types/api'
 import { Icon } from '@/components/Icon'
 import { pageContainerStyle } from '@/components/layout/pageLayout'
 
@@ -46,6 +47,8 @@ export function ThemeView() {
   const spectrumBackgroundEnabled = useSettingsStore((s) => s.spectrumBackgroundEnabled)
   const reduceMotion = useSettingsStore((s) => s.reduceMotion)
   const desktopBackgroundEnabled = useSettingsStore((s) => s.desktopBackgroundEnabled)
+  // 极简模式（与标题栏按钮同源，设置页提供同等入口）
+  const simpleMode = useSettingsStore((s) => s.simpleMode)
   const baseFontSize = useSettingsStore((s) => s.baseFontSize)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
 
@@ -56,6 +59,11 @@ export function ThemeView() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   /** 正在应用的推荐图标 id：异步渲染/写盘期间禁用重复点击，避免状态竞态与画面抖动 */
   const [presetBusyId, setPresetBusyId] = useState<string | null>(null)
+  /** 手动重建快捷方式：忙态 + 逐目标结果（桌面 / 开始菜单 / 任务栏固定） */
+  const [shortcutRebuild, setShortcutRebuild] = useState<{ busy: boolean; result: BrandingShortcutResult | null }>({
+    busy: false,
+    result: null,
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -142,6 +150,24 @@ export function ThemeView() {
     setBrandNameDraft('')
     setBrandMsg(formatBrandResult(res, '已恢复默认名称与图标，快捷方式已还原'))
     refreshAppInfo()
+  }
+
+  /**
+   * 手动重建桌面 / 开始菜单 / 任务栏固定入口。
+   * 主进程会先删除旧名 .lnk 再按当前品牌名与图标补写新入口，并逐目标回报结果，
+   * 避免出现「旧入口被删掉、新入口没创建成功」却没有任何提示的情况。
+   */
+  const handleRebuildShortcuts = async () => {
+    if (!desktopOnly(setBrandMsg)) return
+    if (shortcutRebuild.busy) return
+    setShortcutRebuild({ busy: true, result: null })
+    try {
+      const result = await window.electronAPI.rebuildBrandingShortcuts()
+      setShortcutRebuild({ busy: false, result })
+    } catch {
+      setShortcutRebuild({ busy: false, result: { ok: false, updated: [], removed: [], failed: [], targets: [] } })
+      setBrandMsg('重建快捷方式失败，请稍后重试')
+    }
   }
 
   // ── 主题预设 & accent ──
@@ -402,6 +428,17 @@ export function ThemeView() {
               减少动态效果（关闭界面动画与律动；默认跟随系统「动画效果」设置）
             </span>
           </label>
+
+          <label style={{ ...rowStyle, marginBottom: 0, marginTop: 10 }}>
+            <input
+              type="checkbox" checked={simpleMode}
+              onChange={(e) => updateSetting('simpleMode', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
+              极简模式（主界面只保留歌曲列表与底部播放栏，隐藏侧边栏 / 筛选条 / 背景动效；也可在标题栏一键切换）
+            </span>
+          </label>
         </section>
 
         <section style={cardStyle}>
@@ -495,7 +532,7 @@ export function ThemeView() {
               style={checkboxStyle}
             />
             <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
-              桌面背景插件（独立透明窗口，把实时频谱作为系统级桌面背景；需在「音质与输出」开启实时频谱分析）
+              桌面背景插件（系统级桌面层：频谱 + 歌词铺在壁纸层，鼠标完全穿透、不抢焦点，不遮挡其他软件；需在「音质与输出」开启实时频谱分析）
             </span>
           </label>
         </section>
@@ -538,18 +575,22 @@ export function ThemeView() {
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               {PRESET_BRAND_ICONS.map((p) => {
                 const active = branding?.presetId === p.id
+                // 只有正在应用的那一个进入忙态：此前把整组图标一起 disabled + opacity 0.6，
+                // 点任意一个都会让其它图标同时变暗再恢复，看起来就是「点了另一个也跟着闪」
+                const busy = presetBusyId === p.id
                 const isImagePreset = Boolean(p.imageUrl)
                 return (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() => void handlePickPresetIcon(p)}
-                    disabled={presetBusyId !== null}
+                    disabled={busy}
+                    aria-busy={busy}
                     title={`应用${p.label}图标`}
                     aria-label={`应用${p.label}图标`}
                     aria-pressed={active}
                     style={{
-                      width: 38, height: 38, borderRadius: 9, cursor: presetBusyId ? 'wait' : 'pointer',
+                      width: 38, height: 38, borderRadius: 9, cursor: busy ? 'wait' : 'pointer',
                       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                       fontSize: 'var(--fs-xl)', lineHeight: 1, color: '#fff',
                       padding: isImagePreset ? 0 : undefined,
@@ -561,9 +602,10 @@ export function ThemeView() {
                       border: '1px solid var(--border-subtle)',
                       boxShadow: active
                         ? '0 0 0 2px var(--accent), 0 0 0 4px var(--accent-light)'
-                        : '0 0 0 1px transparent',
-                      opacity: presetBusyId && presetBusyId !== p.id ? 0.6 : 1,
-                      transition: 'box-shadow var(--transition-fast), opacity var(--transition-fast)',
+                        : busy
+                          ? '0 0 0 2px var(--accent-light)'
+                          : '0 0 0 1px transparent',
+                      transition: 'box-shadow var(--transition-fast)',
                     }}
                   >
                     {isImagePreset ? (
@@ -592,6 +634,42 @@ export function ThemeView() {
                 一键恢复默认
               </button>
             </div>
+          </div>
+
+          {/* 快捷方式入口：显式重建（删除旧名入口 → 按当前品牌名与图标补写新入口） */}
+          <div style={{
+            display: 'flex', flexDirection: 'column', gap: 6,
+            paddingTop: 10, borderTop: '1px solid var(--border-subtle)',
+          }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>桌面与开始菜单快捷方式</div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                onClick={() => void handleRebuildShortcuts()}
+                className="glass-btn"
+                disabled={shortcutRebuild.busy}
+                title="先删除旧名称的桌面/开始菜单入口，再按当前应用名与图标创建新入口"
+              >
+                {shortcutRebuild.busy ? '重建中…' : '重建快捷方式'}
+              </button>
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                保存名称或图标后若入口未出现，可点此显式重建（逐项显示桌面/开始菜单结果）
+              </span>
+            </div>
+            {shortcutRebuild.result && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 'var(--fs-xs)' }}>
+                {shortcutRebuild.result.targets && shortcutRebuild.result.targets.length > 0 ? (
+                  shortcutRebuild.result.targets.map((t) => (
+                    <div key={t.label} style={{ color: t.ok ? 'var(--text-secondary)' : 'var(--danger)' }}>
+                      {t.ok ? '✅' : '⚠️'} {t.label}：{t.detail}
+                    </div>
+                  ))
+                ) : (
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    已处理 {shortcutRebuild.result.updated.length} 个入口
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 品牌结果区预留固定行高，提示出现/消失不推动下方说明文本 */}

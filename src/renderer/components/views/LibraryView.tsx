@@ -8,17 +8,19 @@ import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
+import { DEFAULT_LIBRARY_COLUMNS, LIBRARY_COLUMN_DEFS, resolveLibraryColumns, toggleLibraryColumn } from '@/utils/libraryColumns'
 import { filterSongs, deriveFilterOptions, activeFilterCount, matchSongQuery } from '@/utils/libraryFilter'
 import type { LibraryFilter } from '@/utils/libraryFilter'
 import { formatDuration } from '@/utils/helpers'
 import { ROW_HEIGHT, OVERSCAN, computeVirtualWindow } from '@/utils/virtualScroll'
-import { requestNextPlay } from '@/utils/requestNextPlay'
 // 保留导出：兼容既有测试与外部引用
 export { ROW_HEIGHT, OVERSCAN, computeVirtualWindow }
 import type { Song } from '@/types'
 import { SongDetailView } from './SongDetailView'
 import { SongDetailPanel } from './SongDetailPanel'
 import { LibrarySettingsPanel } from './LibrarySettingsPanel'
+import { SongContextMenu } from '@/components/SongContextMenu'
+import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { Icon } from '@/components/Icon'
 import { LazyCover } from '@/components/LazyCover'
 
@@ -42,7 +44,7 @@ export function playFromLibrary(songs: Song[], index: number): void {
   void useAudioStore.getState().play()
 }
 
-export function LibraryView() {
+export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const songs = useLibraryStore((s) => s.songs)
   const isLoading = useLibraryStore((s) => s.isLoading)
   const loadLibrary = useLibraryStore((s) => s.loadLibrary)
@@ -50,6 +52,15 @@ export function LibraryView() {
   const scanProgress = useLibraryStore((s) => s.scanProgress)
   const error = useLibraryStore((s) => s.error)
   const musicFolders = useSettingsStore((s) => s.musicFolders)
+  // B-3：自定义显示列（序号 / 标题 / 时长 / 操作固定；年份、流派默认隐藏）
+  const libraryColumns = useSettingsStore((s) => s.libraryColumns)
+  const updateSetting = useSettingsStore((s) => s.updateSetting)
+  const columnDefs = useMemo(() => resolveLibraryColumns(libraryColumns), [libraryColumns])
+  /** 列数：序号 + 标题 + 自选列 + 时长 + 操作（虚拟滚动占位行 colSpan 必须同步） */
+  const totalColumns = 4 + columnDefs.length
+  const [showColumnMenu, setShowColumnMenu] = useState(false)
+  // 与歌曲右键菜单同口径：Esc 可关闭浮层（未打开时不注册回调）
+  useEscapeClose(showColumnMenu ? () => setShowColumnMenu(false) : null)
   // 正在播放的歌曲信息（用于音乐库快速定位 + 播放按钮同步状态）
   const currentSong = useAudioStore((s) => s.currentSong)
   const isPlaying = useAudioStore((s) => s.isPlaying)
@@ -60,6 +71,8 @@ export function LibraryView() {
   const rowRefs = useRef(new Map<string, HTMLElement | null>())
   const [detailSong, setDetailSong] = useState<Song | null>(null)
   const [editingSong, setEditingSong] = useState<Song | null>(null)
+  /** 歌曲操作菜单（竖三点 / 鼠标右键共用）：null 表示关闭 */
+  const [songMenu, setSongMenu] = useState<{ song: Song; x: number; y: number } | null>(null)
   // T16：音乐库专属设置面板开关（重扫/清理失效/去重/重探时长/重置筛选）
   const [showSettings, setShowSettings] = useState(false)
   const [scanning, setScanning] = useState(false)
@@ -127,7 +140,12 @@ export function LibraryView() {
   const searchQuery = useUIStore((s) => s.searchQuery)
   const setSearchQuery = useUIStore((s) => s.setSearchQuery)
   const deferredQuery = useDeferredValue(searchQuery)
-  const filteredList = useMemo(() => filterSongs(songList, libraryFilter), [songList, libraryFilter])
+  // 极简模式忽略详细筛选：筛选条被隐藏后用户无清除入口，若沿用上次筛选会看到
+  // 「缺了一批歌且无法恢复」的列表；极简模式固定展示完整曲库
+  const filteredList = useMemo(
+    () => filterSongs(songList, simple ? {} : libraryFilter),
+    [songList, libraryFilter, simple],
+  )
   const visibleList = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase()
     if (!q) return filteredList
@@ -303,7 +321,8 @@ export function LibraryView() {
   }
 
   // T15：全库非空但筛选/搜索后无结果 → 提示 + 一键清除（区分搜索与筛选来源）
-  const filterActiveCount = activeFilterCount(libraryFilter)
+  // 极简模式不应用详细筛选，计数按 0 处理，不显示无意义的「已筛选 N 项」
+  const filterActiveCount = simple ? 0 : activeFilterCount(libraryFilter)
   const hasSearch = searchQuery.trim().length > 0
   const showNoFilterMatch = visibleList.length === 0
 
@@ -328,16 +347,18 @@ export function LibraryView() {
               清除搜索
             </button>
           )}
-          <button
-            onClick={() => resetLibraryFilter()}
-            style={{
-              padding: '6px 16px', fontSize: 'var(--fs-md)',
-              color: 'var(--text-primary)', background: 'var(--glass-subtle)',
-              border: '1px solid var(--border-accent)', borderRadius: 6, cursor: 'pointer',
-            }}
-          >
-            清除筛选
-          </button>
+          {filterActiveCount > 0 && (
+            <button
+              onClick={() => resetLibraryFilter()}
+              style={{
+                padding: '6px 16px', fontSize: 'var(--fs-md)',
+                color: 'var(--text-primary)', background: 'var(--glass-subtle)',
+                border: '1px solid var(--border-accent)', borderRadius: 6, cursor: 'pointer',
+              }}
+            >
+              清除筛选
+            </button>
+          )}
         </div>
       </div>
     )
@@ -439,6 +460,8 @@ export function LibraryView() {
           >
             <Icon name="Play" size="xs" />全部播放
           </button>
+          {!simple && (
+          <>
           <button
             onClick={handleRescan}
             disabled={scanning}
@@ -457,6 +480,95 @@ export function LibraryView() {
             <Icon name={scanning ? 'Loader' : 'RefreshCw'} size="xs" />
             {scanning ? (scanProgress ? `扫描中 ${scanProgress.done}/${scanProgress.total}` : '扫描中…') : '重新扫描'}
           </button>
+          {/* B-3：自定义显示列（列显隐持久化到设置） */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => setShowColumnMenu((v) => !v)}
+              title="自定义显示的列"
+              aria-label="自定义显示的列"
+              aria-haspopup="menu"
+              aria-expanded={showColumnMenu}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 5,
+                padding: '5px 12px', borderRadius: 6,
+                border: '1px solid var(--border-glass)',
+                background: showColumnMenu ? 'var(--glass-hover)' : 'transparent',
+                color: 'var(--text-secondary)',
+                cursor: 'pointer', fontSize: 'var(--fs-sm)',
+                transition: 'all var(--transition-fast)',
+              }}
+              onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)' }}
+              onMouseLeave={(e) => {
+                if (!showColumnMenu) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'
+              }}
+            >
+              <Icon name="SlidersHorizontal" size="xs" />
+              列
+            </button>
+            {showColumnMenu && (
+              <>
+                <div
+                  style={{ position: 'fixed', inset: 0, zIndex: 40 }}
+                  onClick={() => setShowColumnMenu(false)}
+                />
+                <div
+                  role="menu"
+                  aria-label="自定义显示的列"
+                  style={{
+                    position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 41,
+                    width: 190, maxHeight: 340, overflow: 'auto',
+                    // 与歌曲右键菜单同款浮层外观（面板色 + md 模糊 + deep 阴影）
+                    padding: 6, borderRadius: 10,
+                    border: '1px solid var(--border-glass, var(--border-subtle))',
+                    background: 'var(--glass-panel, var(--bg-secondary))',
+                    backdropFilter: 'blur(var(--blur-md, 12px))',
+                    WebkitBackdropFilter: 'blur(var(--blur-md, 12px))',
+                    boxShadow: '0 12px 32px var(--shadow-deep)',
+                    display: 'flex', flexDirection: 'column', gap: 1,
+                  }}
+                >
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', padding: '2px 6px 6px' }}>
+                    标题 / 时长 / 操作固定显示
+                  </div>
+                  {LIBRARY_COLUMN_DEFS.map((def) => {
+                    const on = libraryColumns.includes(def.key)
+                    return (
+                      <label
+                        key={def.key}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 7,
+                          padding: '4px 6px', borderRadius: 6,
+                          fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)',
+                          cursor: 'pointer',
+                        }}
+                        onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--glass-hover)' }}
+                        onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'transparent' }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          onChange={() => updateSetting('libraryColumns', toggleLibraryColumn(libraryColumns, def.key))}
+                          style={{ width: 13, height: 13, accentColor: 'var(--accent)' }}
+                        />
+                        {def.label}
+                      </label>
+                    )
+                  })}
+                  <button
+                    onClick={() => updateSetting('libraryColumns', [...DEFAULT_LIBRARY_COLUMNS])}
+                    style={{
+                      marginTop: 4, padding: '4px 6px', borderRadius: 6,
+                      border: 'none', background: 'transparent',
+                      color: 'var(--text-muted)', fontSize: 'var(--fs-xs)',
+                      textAlign: 'left', cursor: 'pointer',
+                    }}
+                  >
+                    恢复默认（艺术家 + 专辑）
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
           {/* T16：音乐库专属设置（重扫/清理/去重/重探时长/重置筛选） */}
           <button
             onClick={() => setShowSettings(true)}
@@ -476,17 +588,20 @@ export function LibraryView() {
             <Icon name="Settings" size="xs" />
             设置
           </button>
+          </>
+          )}
         </div>
-        {/* T15：详细筛选条（格式/时长/年份/歌词/发行信息/流派/艺术家） */}
-        <LibraryFilterBar
-          filter={libraryFilter}
-          options={filterOptions}
-          activeCount={filterActiveCount}
-          onPatch={setLibraryFilter}
-          onReset={resetLibraryFilter}
-        />
-        {/* P1-#8: 部分文件夹扫描失败 → 内联可关闭横幅（非阻塞，不遮挡列表） */}
-        {rescanErrors.length > 0 && (
+        {/* T15：详细筛选条（格式/时长/年份/歌词/发行信息/流派/艺术家）；极简模式隐藏 */}
+        {!simple && (
+          <LibraryFilterBar
+            filter={libraryFilter}
+            options={filterOptions}
+            activeCount={filterActiveCount}
+            onPatch={setLibraryFilter}
+            onReset={resetLibraryFilter}
+          />
+        )}        {/* P1-#8: 部分文件夹扫描失败 → 内联可关闭横幅（非阻塞，不遮挡列表） */}
+        {!simple && rescanErrors.length > 0 && (
           <div
             role="alert"
             style={{
@@ -520,7 +635,7 @@ export function LibraryView() {
           </div>
         )}
         {/* P2-#6: 扫描结果反馈（已扫过 N 首 / 本次新增 M 首） */}
-        {scanResult && !scanResultDismissed && (
+        {!simple && scanResult && !scanResultDismissed && (
           <div
             role="status"
             style={{
@@ -558,7 +673,7 @@ export function LibraryView() {
           </div>
         )}
         {/* P2-#4: ID3 标签降级横幅（部分歌曲只能用文件名推断元数据） */}
-        {id3Fallback > 0 && !id3FallbackDismissed && (
+        {!simple && id3Fallback > 0 && !id3FallbackDismissed && (
           <div
             role="status"
             style={{
@@ -595,18 +710,27 @@ export function LibraryView() {
               <tr style={{ position: 'sticky', top: 0, background: 'var(--bg-secondary)', zIndex: 1 }}>
                 <th style={{ ...thStyle, width: 36, textAlign: 'center' }}></th>
                 <th style={{ ...thStyle, minWidth: 160 }}>标题</th>
-                <th style={{ ...thStyle, minWidth: 100 }}>艺术家</th>
-                <th style={{ ...thStyle, minWidth: 100 }}>专辑</th>
-                <th style={{ ...thStyle, width: 52 }}>年份</th>
-                <th style={{ ...thStyle, width: 80 }}>流派</th>
+                {columnDefs.map((def) => (
+                  <th
+                    key={def.key}
+                    style={{
+                      ...thStyle,
+                      width: def.width,
+                      minWidth: def.minWidth,
+                      textAlign: def.align ?? 'left',
+                    }}
+                  >
+                    {def.label}
+                  </th>
+                ))}
                 <th style={{ ...thStyle, width: 60, textAlign: 'right' }}>时长</th>
-                <th style={{ ...thStyle, width: 128, textAlign: 'center' }}>操作</th>
+                <th style={{ ...thStyle, width: 56, textAlign: 'center' }}>操作</th>
               </tr>
             </thead>
             <tbody>
               {topPad > 0 && (
                 <tr style={{ height: topPad }}>
-                  <td colSpan={8} style={spacerCellStyle} />
+                  <td colSpan={totalColumns} style={spacerCellStyle} />
                 </tr>
               )}
               {visibleList.slice(start, end).map((song, i) => {
@@ -626,6 +750,11 @@ export function LibraryView() {
                     ...trStyle, height: ROW_HEIGHT,
                     background: isCurrent ? 'var(--accent-light)' : undefined,
                     boxShadow: isCurrent ? 'inset 3px 0 0 var(--accent)' : undefined,
+                  }}
+                  onContextMenu={(event) => {
+                    // 行级右键：与竖三点菜单同一套动作，锚定在鼠标位置
+                    event.preventDefault()
+                    setSongMenu({ song, x: event.clientX, y: event.clientY })
                   }}
                 >
                   <td style={{ ...tdStyle, textAlign: 'center', width: 36 }}>
@@ -681,61 +810,65 @@ export function LibraryView() {
                       <span style={{ color: isCurrent ? 'var(--accent)' : undefined }}>{song.title}</span>
                     )}
                   </td>
-                  <td style={{ ...tdStyle, color: isCurrent ? 'var(--text-primary)' : 'var(--text-secondary)', maxWidth: 140 }}>{song.artist}</td>
-                  <td style={{ ...tdStyle, color: 'var(--text-secondary)', maxWidth: 140 }}>{song.album}</td>
-                  <td className="col-muted" style={{ ...tdStyle, width: 52 }}>{song.year ?? '—'}</td>
-                  <td className="col-muted" style={{ ...tdStyle, width: 80 }}>{song.genre ?? '—'}</td>
+                  {columnDefs.map((def) => (
+                    <td
+                      key={def.key}
+                      className={def.width ? 'col-muted' : undefined}
+                      style={{
+                        ...tdStyle,
+                        width: def.width,
+                        minWidth: def.minWidth,
+                        maxWidth: def.minWidth ? 160 : undefined,
+                        textAlign: def.align ?? 'left',
+                        // 与原先「艺术家/专辑为次要信息」的口径一致：文本列用次要色，
+                        // 正在播放那首的艺术家仍高亮为主色
+                        color: def.minWidth
+                          ? (def.key === 'artist' && isCurrent ? 'var(--text-primary)' : 'var(--text-secondary)')
+                          : undefined,
+                      }}
+                      title={def.text(song) ?? undefined}
+                    >
+                      {def.text(song) ?? '—'}
+                    </td>
+                  ))}
                   <td className="col-muted" style={{ ...tdStyle, textAlign: 'right', width: 56 }}>
                     {formatDuration(song.duration)}
                   </td>
-                  <td style={{ ...tdStyle, textAlign: 'center', width: 128 }}>
+                  <td style={{ ...tdStyle, textAlign: 'center', width: 56 }}>
                     <button
-                      onClick={() => requestNextPlay(song)}
-                      title="下一首播放"
-                      aria-label={`下一首播放 ${song.title}`}
+                      onClick={(event) => {
+                        // 菜单锚定在按钮右下角，靠近屏幕边缘时由菜单自身夹紧
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        setSongMenu({ song, x: rect.right - 196, y: rect.bottom + 4 })
+                      }}
+                      title="更多操作"
+                      aria-label={`更多操作 ${song.title}`}
+                      aria-haspopup="menu"
                       style={{
                         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                        verticalAlign: 'middle', marginRight: 4, padding: '4px',
-                        background: 'none', border: 'none', borderRadius: 4,
+                        width: 26, height: 26, padding: 0,
+                        background: 'none', border: 'none', borderRadius: 6,
                         color: 'var(--text-muted)', cursor: 'pointer',
-                      }}
-                    ><Icon name="ListPlus" size="xs" /></button>
-                    <button
-                      onClick={() => setDetailSong(song)}
-                      title="查看歌曲详情"
-                      aria-label="查看歌曲详情"
-                      style={{
-                        background: 'none',
-                        border: '1px solid var(--border-subtle)',
-                        borderRadius: 6,
-                        color: 'var(--text-muted)',
-                        cursor: 'pointer',
-                        padding: '3px 8px',
-                        fontSize: 'var(--fs-xs)',
-                        transition: 'all var(--transition-fast)',
+                        transition: 'background var(--transition-fast), color var(--transition-fast)',
                       }}
                       onMouseEnter={(e) => {
                         const el = e.currentTarget as HTMLButtonElement
                         el.style.background = 'var(--glass-hover)'
                         el.style.color = 'var(--text-primary)'
-                        el.style.borderColor = 'var(--border-highlight)'
                       }}
                       onMouseLeave={(e) => {
                         const el = e.currentTarget as HTMLButtonElement
                         el.style.background = 'none'
                         el.style.color = 'var(--text-muted)'
-                        el.style.borderColor = 'var(--border-subtle)'
                       }}
-                    >
-                      详情
-                    </button>
+                    ><Icon name="MoreVertical" size="sm" /></button>
                   </td>
                 </tr>
                 )
               })}
               {bottomPad > 0 && (
                 <tr style={{ height: bottomPad }}>
-                  <td colSpan={8} style={spacerCellStyle} />
+                  <td colSpan={totalColumns} style={spacerCellStyle} />
                 </tr>
               )}
             </tbody>
@@ -744,6 +877,16 @@ export function LibraryView() {
       </div>
       </div>
 
+      {songMenu && (
+        <SongContextMenu
+          song={songMenu.song}
+          x={songMenu.x}
+          y={songMenu.y}
+          onClose={() => setSongMenu(null)}
+          onEdit={setEditingSong}
+          onPlay={playSongFromDetail}
+        />
+      )}
       {detailSong && (
         <SongDetailView
           song={detailSong}
@@ -753,7 +896,8 @@ export function LibraryView() {
         />
       )}
       {editingSong && <SongDetailPanel song={editingSong} onClose={closeEditor} />}
-      {showSettings && <LibrarySettingsPanel onClose={() => setShowSettings(false)} />}
+      {/* 音乐库设置面板：极简模式下入口隐藏，面板一并不渲染（避免开着面板切到极简后残留） */}
+      {showSettings && !simple && <LibrarySettingsPanel onClose={() => setShowSettings(false)} />}
     </>
   )
 }

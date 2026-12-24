@@ -319,6 +319,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     presetId?: string | null
   }) => ipcRenderer.invoke('branding:set', patch),
   resetBranding: () => ipcRenderer.invoke('branding:reset'),
+  /** 重新删除旧名入口并创建当前品牌名/图标的桌面与开始菜单快捷方式 */
+  rebuildBrandingShortcuts: () => ipcRenderer.invoke('branding:rebuild-shortcuts'),
 
   /**
    * T19 被动刷新：订阅品牌变更广播。主进程在 branding:set / reset / 启动应用品牌后
@@ -333,6 +335,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url) as Promise<boolean>,
+
+  /** 在系统文件管理器中定位文件；路径不在授权曲库内或文件不存在时返回 false */
+  showItemInFolder: (filePath: string) =>
+    ipcRenderer.invoke('shell:show-item-in-folder', filePath) as Promise<boolean>,
 
   // ===== 曲库快照导出（D7）=====
   /** 导出曲库快照为 JSON（保存对话框由主进程弹出），返回写入路径或 null */

@@ -27,6 +27,12 @@ import {
 } from '@/utils/lyricCard'
 import { analyzeQuoteLines } from '@/utils/lyricQuoteAnalysis'
 import { buildLyricCardGif } from '@/utils/lyricCardGif'
+import {
+  LIVE_PHOTO_DURATION_MS,
+  QUOTE_VIDEO_DURATION_MS,
+  buildLyricCardWebm,
+  resolveQuoteStartSeconds,
+} from '@/utils/lyricCardVideo'
 import { resolveTheme } from '@/theme/themeInk'
 import { getLyricCardService } from '@/services/LyricCardService'
 import { err } from '@/utils/helpers'
@@ -51,10 +57,19 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
   const [fxMode, setFxMode] = useState<FxMode>(spectrumMode)
   /** 卡片比例（9:16 / 3:4 / 4:3 / 16:9 / 1:1） */
   const [size, setSize] = useState<LyricCardSizeId>('1:1')
-  /** 卡片类型：静态 PNG / 动图卡（GIF，复用可视化效果逐帧） */
-  const [cardKind, setCardKind] = useState<'static' | 'animated'>('static')
-  /** 动图生成进度（0-95，编码阶段完成后直接落盘） */
-  const [gifProgress, setGifProgress] = useState<number | null>(null)
+  /**
+   * 卡片类型：
+   * - static：静态 PNG（全部比例，原行为不变）
+   * - animated：动图 GIF（仅 1:1 大字卡；其他比例不提供）
+   * - live：实况图（3 秒无声循环 WebM，支持全部常用比例）
+   * - video：短视频（10 秒，带金句原始音频，需高精度歌词时间）
+   */
+  const [cardKindState, setCardKind] = useState<'static' | 'animated' | 'live' | 'video'>('static')
+  /** 动图 / 视频编码进度（0-95，编码阶段完成后直接落盘） */
+  const [encodeProgress, setEncodeProgress] = useState<number | null>(null)
+  /** GIF 动图仅支持 1:1：其他比例直接按静态卡处理（派生而非 effect 回写，避免级联渲染） */
+  const gifAllowed = size === '1:1'
+  const cardKind = cardKindState === 'animated' && !gifAllowed ? 'static' : cardKindState
 
   // 金句分析：按情感浓度 / 意象打分挑句；分析不出任何句子时随机抽样（不固定开头几行）
   const analysis = useMemo(() => analyzeQuoteLines(lines, 4), [lines])
@@ -87,11 +102,11 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
     [cardOpts, quoteLines.length],
   )
 
-  // 动图卡实时预览：canvas 直接绘制可视化帧，复用同一份 fxState 并单调推进时间，
+  // 动图 / 实况图 / 短视频实时预览：canvas 直接绘制可视化帧，复用同一份 fxState 并单调推进时间，
   // 保证粒子/火焰/瀑布等有状态效果连贯运动（旧版每帧新建状态 + 每次生成完整 PNG，闪烁且卡顿）
   const animPreviewRef = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
-    if (cardKind !== 'animated' || quoteLines.length === 0) return
+    if (cardKind === 'static' || quoteLines.length === 0) return
     const canvas = animPreviewRef.current
     if (!canvas) return
     const dims = getLyricCardDimensions(size)
@@ -141,7 +156,8 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       random: analysis.random,
       fxMode: fxEnabled ? fxMode : undefined,
       size,
-      animated: cardKind === 'animated',
+      animated: cardKind !== 'static',
+      kind: cardKind,
       accent: accentColor,
       theme: resolveTheme(theme),
       createdAt: Date.now(),
@@ -159,18 +175,18 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
         setSavedMsg('保存不可用（非桌面环境）')
         return
       }
+      // 与静态卡同口径：未勾选「用可视化效果做背景」时不叠加背景效果
+      const fx = fxEnabled ? fxMode : undefined
       let url = dataUrl
       if (cardKind === 'animated') {
-        // 与静态卡同口径：未勾选「用可视化效果做背景」时不叠加背景效果
-        const fx = fxEnabled ? fxMode : undefined
-        setGifProgress(0)
+        setEncodeProgress(0)
         url = await buildLyricCardGif(
           (now, fxState) => renderLyricCardCanvas(
             { ...cardOpts, backgroundFx: fx },
             { fxState, maxWidth: 400, animatedMs: now },
           ),
           {
-            onProgress: (done, total) => setGifProgress(
+            onProgress: (done, total) => setEncodeProgress(
               Math.min(95, Math.round((done / Math.max(1, total)) * 95)),
             ),
           },
@@ -179,14 +195,51 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
           setSavedMsg('动图卡生成失败')
           return
         }
+      } else if (cardKind === 'live' || cardKind === 'video') {
+        setEncodeProgress(0)
+        const isVideo = cardKind === 'video'
+        // 短视频需要原声：读取原始文件字节，从金句所在时间点开始混入音轨
+        let audio: { bytes: ArrayBuffer; startSec: number } | undefined
+        if (isVideo) {
+          const bytes = await window.electronAPI.readAudioFile?.(song.path)
+          if (!bytes) {
+            setSavedMsg('读取原始音频失败，无法生成带原声的短视频')
+            return
+          }
+          audio = { bytes, startSec: resolveQuoteStartSeconds(lines, analysis.indexes) }
+        }
+        const frameDims = getLyricCardDimensions(size)
+        const fxState = createFxState()
+        const opts = { ...cardOpts, backgroundFx: fx }
+        const generated = await buildLyricCardWebm({
+          width: frameDims.width,
+          height: frameDims.height,
+          durationMs: isVideo ? QUOTE_VIDEO_DURATION_MS : LIVE_PHOTO_DURATION_MS,
+          fps: 30,
+          audio,
+          draw: (ctx, elapsed) => {
+            const frame = renderLyricCardCanvas(opts, {
+              fxState,
+              maxWidth: frameDims.width,
+              animatedMs: 1000 + elapsed,
+            })
+            if (frame) ctx.drawImage(frame, 0, 0, frameDims.width, frameDims.height)
+          },
+          onProgress: (ratio) => setEncodeProgress(Math.min(95, Math.round(ratio * 95))),
+        })
+        if (!generated) {
+          setSavedMsg('视频导出不可用（当前环境不支持 MediaRecorder 编码）')
+          return
+        }
+        url = generated
       }
       const path = await window.electronAPI.saveLyricCard(url, { label: size })
       setSavedMsg(path ? `已保存：${path}` : '已取消保存')
     } finally {
       setSaving(false)
-      setGifProgress(null)
+      setEncodeProgress(null)
     }
-  }, [dataUrl, saving, cardKind, cardOpts, fxEnabled, fxMode, size])
+  }, [dataUrl, saving, cardKind, cardOpts, fxEnabled, fxMode, size, song.path, lines, analysis.indexes])
 
   // Escape 关闭（复用全局 useEscapeClose；onClose 经 ref 始终取最新，无需依赖数组）
   useEscapeClose(onClose)
@@ -254,11 +307,11 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
 
         {/* 卡片预览（按所选比例等比缩放，竖图限高、横图限宽） */}
         <div style={{ padding: 14, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-          {cardKind === 'animated' ? (
+          {cardKind !== 'static' ? (
             <canvas
               ref={animPreviewRef}
               role="img"
-              aria-label={`${song.title} 歌词卡片动图预览`}
+              aria-label={`${song.title} 歌词卡片动效预览`}
               style={previewStyle}
             />
           ) : (
@@ -297,7 +350,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
           </span>
         </div>
 
-        {/* 静态图片 / 动图卡（GIF）切换：动图卡复用可视化效果逐帧渲染 */}
+        {/* 静态图片 / 动图卡 / 实况图 / 短视频切换：全部复用可视化效果逐帧渲染 */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
           padding: '0 16px 10px',
@@ -305,25 +358,45 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
           <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>类型</span>
           {([
             { id: 'static', label: '静态卡片（PNG）' },
-            { id: 'animated', label: '动图卡（GIF）' },
-          ] as const).map((k) => (
-            <button
-              key={k.id}
-              onClick={() => setCardKind(k.id)}
-              aria-pressed={cardKind === k.id}
-              style={{
-                padding: '4px 10px', borderRadius: 6, cursor: 'pointer',
-                fontSize: 'var(--fs-xs)',
-                background: cardKind === k.id ? 'var(--accent)' : 'var(--glass-subtle)',
-                color: cardKind === k.id ? 'var(--text-on-accent, #fff)' : 'var(--text-secondary)',
-                border: `1px solid ${cardKind === k.id ? 'var(--accent)' : 'var(--border-subtle)'}`,
-                fontWeight: cardKind === k.id ? 600 : 400,
-              }}
-            >{k.label}</button>
-          ))}
+            { id: 'animated', label: '动图卡（GIF）· 仅 1:1' },
+            { id: 'live', label: '实况图（3s 无声）' },
+            { id: 'video', label: '短视频（10s 原声）' },
+          ] as const).map((k) => {
+            const disabled = k.id === 'animated' && !gifAllowed
+            const on = cardKind === k.id
+            return (
+              <button
+                key={k.id}
+                onClick={() => { if (!disabled) setCardKind(k.id) }}
+                aria-pressed={on}
+                disabled={disabled}
+                title={disabled ? '动图卡仅支持 1:1 大字卡片，其他比例请选静态卡 / 实况图 / 短视频' : undefined}
+                style={{
+                  padding: '4px 10px', borderRadius: 6,
+                  cursor: disabled ? 'not-allowed' : 'pointer',
+                  fontSize: 'var(--fs-xs)',
+                  opacity: disabled ? 0.45 : 1,
+                  background: on ? 'var(--accent)' : 'var(--glass-subtle)',
+                  color: on ? 'var(--text-on-accent, #fff)' : 'var(--text-secondary)',
+                  border: `1px solid ${on ? 'var(--accent)' : 'var(--border-subtle)'}`,
+                  fontWeight: on ? 600 : 400,
+                }}
+              >{k.label}</button>
+            )
+          })}
           {cardKind === 'animated' && (
             <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
               复用可视化律动帧，导出 1.3 秒无缝循环 GIF
+            </span>
+          )}
+          {cardKind === 'live' && (
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              3 秒无声循环短片，支持全部常用比例，当作「会动的图片」
+            </span>
+          )}
+          {cardKind === 'video' && (
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              10 秒短片，音轨从金句时间点开始（需歌词带时间戳）
             </span>
           )}
         </div>
@@ -396,10 +469,16 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
           }}>
             <Icon name={saving ? 'Loader' : 'Download'} size="xs" style={saving ? { animation: 'spin 1s linear infinite' } : undefined} />
             {saving
-              ? (cardKind === 'animated'
-                ? (gifProgress !== null && gifProgress < 95 ? `生成 GIF 中… ${gifProgress}%` : '生成 GIF 中…')
-                : '保存中…')
-              : cardKind === 'animated' ? '保存为动图 GIF' : '保存为图片'}
+              ? (encodeProgress !== null && encodeProgress < 95
+                ? `生成中… ${encodeProgress}%`
+                : '生成中…')
+              : cardKind === 'animated'
+                ? '保存为动图 GIF'
+                : cardKind === 'live'
+                  ? '保存为实况图'
+                  : cardKind === 'video'
+                    ? '保存为短视频（带原声）'
+                    : '保存为图片'}
           </button>
         </div>
       </div>

@@ -299,87 +299,88 @@ export function UnifiedPlayerBar() {
         <CollapsedProgressbar currentTime={currentTime} duration={duration} onSeek={seek} />
       )}
 
-      {/* ── 播放列表边界反馈 Toast（相对卡片定位，悬浮于卡片上方） ── */}
-      {edgeFeedback && (
-        <div style={{
-          position: 'absolute',
-          bottom: 'calc(100% + 8px)',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          background: 'var(--glass-strong)',
-          backdropFilter: 'blur(12px)',
-          border: '1px solid var(--border-accent)',
-          borderRadius: 8,
-          padding: '6px 16px',
-          fontSize: 'var(--fs-sm)',
-          color: 'var(--accent)',
-          zIndex: 101,
+    </footer>
+    {/* ── 卡片上方 Toast 层（边界反馈 / 播放错误 / 操作成功） ──
+        不能放进 footer：footer 有 overflow:hidden（圆角裁剪），任何定位到卡片之外的
+        Toast 都会被裁掉且不报错——「点了下一首播放、什么也没发生」正是由此而来。
+        故统一渲染在 footer 之外，用与卡片相同的左右内边距保持水平居中。 */}
+    {(edgeFeedback || audioError || infoMessage) && (
+      <div
+        style={{
+          position: 'fixed',
+          left: 0,
+          right: 0,
+          bottom: curH + 18,
+          padding: `0 16px 0 ${sidebarW + 16}px`,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 6,
           pointerEvents: 'none',
-          whiteSpace: 'nowrap',
-          transition: 'bottom var(--transition-normal)',
-        }}>
-          {edgeFeedback.message}
-        </div>
-      )}
-
-      {/* ── P0-A: 播放/加载失败 Toast（audioError 非空时渲染） ── */}
-      {audioError && (
-        <div
-          role="alert"
-          style={{
-            position: 'absolute',
-            bottom: 'calc(100% + 8px)',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            background: 'var(--glass-strong)',
-            backdropFilter: 'blur(12px)',
-            border: '1px solid var(--danger-border)',
-            borderRadius: 8,
-            padding: '6px 14px',
-            fontSize: 'var(--fs-sm)',
-            color: 'var(--danger)',
-            zIndex: 103,
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-            maxWidth: 'min(80vw, 480px)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-          title={audioError}
-        >
-          {audioError}
-        </div>
-      )}
-
-      {/* ── 操作成功 Toast（infoMessage 非空时渲染，与 audioError 互斥） ── */}
-      {infoMessage && (
-        <div
-          role="status"
-          style={{
-            position: 'absolute',
-            bottom: 'calc(100% + 8px)',
-            left: '50%',
-            transform: 'translateX(-50%)',
+          zIndex: 103,
+        }}
+      >
+        {edgeFeedback && (
+          <div style={{
             background: 'var(--glass-strong)',
             backdropFilter: 'blur(12px)',
             border: '1px solid var(--border-accent)',
             borderRadius: 8,
-            padding: '6px 14px',
+            padding: '6px 16px',
             fontSize: 'var(--fs-sm)',
             color: 'var(--accent)',
-            zIndex: 103,
-            pointerEvents: 'none',
             whiteSpace: 'nowrap',
             maxWidth: 'min(80vw, 480px)',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
-          }}
-          title={infoMessage}
-        >
-          {infoMessage}
-        </div>
-      )}
-    </footer>
+          }}>
+            {edgeFeedback.message}
+          </div>
+        )}
+        {audioError && (
+          <div
+            role="alert"
+            style={{
+              background: 'var(--glass-strong)',
+              backdropFilter: 'blur(12px)',
+              border: '1px solid var(--danger-border)',
+              borderRadius: 8,
+              padding: '6px 14px',
+              fontSize: 'var(--fs-sm)',
+              color: 'var(--danger)',
+              whiteSpace: 'nowrap',
+              maxWidth: 'min(80vw, 480px)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+            title={audioError}
+          >
+            {audioError}
+          </div>
+        )}
+        {infoMessage && (
+          <div
+            role="status"
+            style={{
+              background: 'var(--glass-strong)',
+              backdropFilter: 'blur(12px)',
+              border: '1px solid var(--border-accent)',
+              borderRadius: 8,
+              padding: '6px 14px',
+              fontSize: 'var(--fs-sm)',
+              color: 'var(--accent)',
+              whiteSpace: 'nowrap',
+              maxWidth: 'min(80vw, 480px)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+            title={infoMessage}
+          >
+            {infoMessage}
+          </div>
+        )}
+      </div>
+    )}
     {/* T11：EQ 面板渲染在外层 zone（非 footer 内）：footer 的 overflow:hidden（圆角裁剪）
         会裁掉向上弹出的面板；zone 为 fixed 容器，面板用 fixed 定位对齐卡片右边缘 */}
     {eqOpen && (

@@ -144,15 +144,21 @@ describe('下一首播放 UI 入口', () => {
   const playerSource = readFileSync(resolve(process.cwd(), 'src/renderer/components/views/PlayerView.tsx'), 'utf-8')
   const librarySource = readFileSync(resolve(process.cwd(), 'src/renderer/components/views/LibraryView.tsx'), 'utf-8')
   const playlistSource = readFileSync(resolve(process.cwd(), 'src/renderer/components/views/PlaylistView.tsx'), 'utf-8')
+  const menuSource = readFileSync(resolve(process.cwd(), 'src/renderer/components/SongContextMenu.tsx'), 'utf-8')
 
   it.each([
     ['PlayerView', playerSource],
     ['LibraryView', librarySource],
-  ])('%s 使用共享动作且按钮完整命名为「下一首播放」', (_, source) => {
-    expect(source).toContain("from '@/utils/requestNextPlay'")
-    expect(source).toContain('requestNextPlay(song)')
-    expect(source).toContain('title="下一首播放"')
-    expect(source).toContain('aria-label={`下一首播放 ${song.title}`}')
+    ['PlaylistView', playlistSource],
+  ])('%s 接入统用的歌曲操作菜单（右键 / 竖三点）', (_, source) => {
+    expect(source).toContain("from '@/components/SongContextMenu'")
+    expect(source).toContain('SongContextMenu')
+  })
+
+  it('歌曲操作菜单使用共享动作且完整命名为「下一首播放」', () => {
+    expect(menuSource).toContain("from '@/utils/requestNextPlay'")
+    expect(menuSource).toContain('requestNextPlay(song)')
+    expect(menuSource).toContain('label="下一首播放"')
   })
 
   it('PlaylistView 将共享动作传给 SongRow', () => {

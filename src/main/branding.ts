@@ -81,6 +81,8 @@ export interface ShortcutSyncResult {
   removed: string[]
   /** 失败明细，用于向用户如实反馈而非虚假"已更新" */
   failed: Array<{ label: string; path: string; reason: string }>
+  /** 逐目标摘要（桌面 / 开始菜单 / 任务栏固定 / 公共入口），设置页据此逐项展示结果 */
+  targets: Array<{ label: string; ok: boolean; detail: string }>
 }
 
 /** 校验自定义应用名能否安全地作为 Windows 快捷方式文件名；null 表示合法 */
@@ -301,6 +303,28 @@ function runTaskbarVerb(verb: 'TaskbarUnpin' | 'TaskbarPin', lnkPath: string): P
 }
 
 /**
+ * 写入 .lnk 并校验「真的写成功了」。
+ *
+ * shell.writeShortcutLink 失败时不抛异常，而是返回 false —— 旧实现只 try/catch 就把它
+ * 计入 updated，于是「旧的已删除、新的没创建」也照样提示已更新（用户看到的就是
+ * 开始菜单入口消失且再也不回来）。这里把返回值与落盘存在性都当作成功判据。
+ */
+function writeLink(
+  target: string,
+  details: Electron.ShortcutDetails,
+): { ok: true } | { ok: false; reason: string } {
+  try {
+    if (shell.writeShortcutLink(target, 'replace', details) === false) {
+      return { ok: false, reason: '系统拒绝写入快捷方式（writeShortcutLink 返回 false）' }
+    }
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message }
+  }
+  if (!existsSync(target)) return { ok: false, reason: '写入后快捷方式文件不存在' }
+  return { ok: true }
+}
+
+/**
  * 更新快捷方式（桌面 + 开始菜单 + 任务栏固定 + 公共入口）：
  * - 普通入口：枚举所有指向本应用的 .lnk，原地改名并重写图标/描述，旧名入口 await 清理后补写新名
  * - 任务栏固定项：先 Shell 动词 TaskbarUnpin 取消所有旧固定项并清理残留 .lnk，
@@ -309,7 +333,7 @@ function runTaskbarVerb(verb: 'TaskbarUnpin' | 'TaskbarPin', lnkPath: string): P
  * 返回逐项结果，供 UI 如实反馈失败，消除"写入全部失败仍提示已更新"的虚假成功。
  */
 async function updateShortcuts(appName: string, iconPath: string | undefined): Promise<ShortcutSyncResult> {
-  const result: ShortcutSyncResult = { ok: true, updated: [], removed: [], failed: [] }
+  const result: ShortcutSyncResult = { ok: true, updated: [], removed: [], failed: [], targets: [] }
   const expected = `${appName}.lnk`
   const base = {
     target: process.execPath,
@@ -330,14 +354,31 @@ async function updateShortcuts(appName: string, iconPath: string | undefined): P
     // 未自定义图标时不继承旧 iconIndex：replace 会新建默认图标快捷方式，保持字段干净
   })
 
+  /** 单目标收尾摘要：以本目标新增的 updated/failed 数量判定该目标是否成功 */
+  const summarize = (root: ShortcutRoot, updStart: number, failStart: number): void => {
+    const updated = result.updated.length - updStart
+    const failed = result.failed.slice(failStart)
+    result.targets.push({
+      label: root.label,
+      ok: failed.length === 0,
+      detail: failed.length > 0
+        ? `${failed[0].reason}${failed.length > 1 ? ` 等 ${failed.length} 项失败` : ''}`
+        : updated > 0
+          ? `已创建/更新 ${updated} 个入口`
+          : '未发现本应用入口',
+    })
+  }
+
   for (const root of listShortcutRoots()) {
+    const updStart = result.updated.length
+    const failStart = result.failed.length
     const existing = collectAppShortcuts(root.dir)
     // 公共目录仅在本应用确有入口时同步，避免普通权限用户每次改品牌都看到权限失败
-    if (existing.length === 0 && root.optional) continue
+    if (existing.length === 0 && root.optional) { summarize(root, updStart, failStart); continue }
 
     if (root.pinned) {
       // 未固定过本应用时不主动往用户任务栏塞图标
-      if (existing.length === 0) continue
+      if (existing.length === 0) { summarize(root, updStart, failStart); continue }
       const inherited = existing[0].details
       // 1) 先取消全部旧固定项（Shell 动词同步 Taskband 注册表），再清理可能残留的 .lnk
       for (const entry of existing) {
@@ -359,14 +400,14 @@ async function updateShortcuts(appName: string, iconPath: string | undefined): P
       }
       // 2) 生成新名快捷方式（新名称/新图标，继承 AUMID/args 等系统关联字段）
       const target = join(root.dir, expected)
-      try {
-        shell.writeShortcutLink(target, 'replace', mergeDetails(inherited))
-        result.updated.push(target)
-      } catch (e) {
+      const written = writeLink(target, mergeDetails(inherited))
+      if (!written.ok) {
         result.ok = false
-        result.failed.push({ label: root.label, path: target, reason: (e as Error).message })
+        result.failed.push({ label: root.label, path: target, reason: written.reason })
+        summarize(root, updStart, failStart)
         continue
       }
+      result.updated.push(target)
       // 3) 固定新快捷方式；Win11 若禁止程序化固定，如实反馈并提示手动固定
       try {
         await runTaskbarVerb('TaskbarPin', target)
@@ -378,48 +419,66 @@ async function updateShortcuts(appName: string, iconPath: string | undefined): P
           reason: `新快捷方式已生成，但固定失败（可手动拖拽到任务栏）：${(e as Error).message}`,
         })
       }
+      summarize(root, updStart, failStart)
       continue
     }
 
-    const handledDirs = new Set<string>()
+    /** 需要补写新名 .lnk 的目录（桌面根 / 开始菜单子目录等） */
+    const targetDirs = new Set<string>()
     /** 改名重建时从被清理的旧入口继承 AUMID / args 等系统关联字段 */
     const inherited = new Map<string, Electron.ShortcutDetails>()
     for (const entry of existing) {
+      const dir = dirname(entry.path)
       if (basename(entry.path).toLowerCase() === expected.toLowerCase()) {
-        try {
-          shell.writeShortcutLink(entry.path, 'replace', mergeDetails(entry.details))
-          result.updated.push(entry.path)
-          handledDirs.add(dirname(entry.path))
-        } catch (e) {
+        const written = writeLink(entry.path, mergeDetails(entry.details))
+        if (written.ok) result.updated.push(entry.path)
+        else {
           result.ok = false
-          result.failed.push({ label: root.label, path: entry.path, reason: (e as Error).message })
+          result.failed.push({ label: root.label, path: entry.path, reason: written.reason })
+          // 同名入口写失败也要登记目录：后面的补写分支再试一次，双保险
+          targetDirs.add(dir)
         }
-      } else {
-        // 旧名 .lnk 移入回收站而非直接删除，必须等待完成才补写；失败如实上报
-        try {
-          await shell.trashItem(entry.path)
-          result.removed.push(entry.path)
-          handledDirs.add(dirname(entry.path))
-          if (!inherited.has(dirname(entry.path))) inherited.set(dirname(entry.path), entry.details)
-        } catch (e) {
-          result.ok = false
-          result.failed.push({ label: root.label, path: entry.path, reason: `旧快捷方式清理失败：${(e as Error).message}` })
-        }
+        continue
       }
+      // 旧名 .lnk 移入回收站而非直接删除，必须等待完成才补写；失败如实上报
+      try {
+        await shell.trashItem(entry.path)
+        result.removed.push(entry.path)
+      } catch (e) {
+        result.ok = false
+        result.failed.push({ label: root.label, path: entry.path, reason: `旧快捷方式清理失败：${(e as Error).message}` })
+      }
+      // 无论旧项是否清理成功都登记目录：宁可多一个入口，也不能「删了却没建」
+      targetDirs.add(dir)
+      if (!inherited.has(dir)) inherited.set(dir, entry.details)
     }
 
     // 有旧入口被清理 → 在原目录补写新名（保留开始菜单子目录层级）；否则写根目录
-    for (const d of handledDirs.size > 0 ? [...handledDirs] : [root.dir]) {
+    for (const d of targetDirs.size > 0 ? [...targetDirs] : [root.dir]) {
       const target = join(d, expected)
       if (result.updated.some((p) => p.toLowerCase() === target.toLowerCase())) continue
-      try {
-        shell.writeShortcutLink(target, 'replace', mergeDetails(inherited.get(d)))
+      const written = writeLink(target, mergeDetails(inherited.get(d)))
+      if (written.ok) {
         result.updated.push(target)
-      } catch (e) {
-        result.ok = false
-        result.failed.push({ label: root.label, path: target, reason: (e as Error).message })
+        continue
       }
+      // 子目录（如 Programs\<productName>\）写不进去时回落到该根目录，至少保证开始菜单里有入口
+      if (d !== root.dir) {
+        const fallback = join(root.dir, expected)
+        const retried = result.updated.some((p) => p.toLowerCase() === fallback.toLowerCase())
+          ? { ok: true as const }
+          : writeLink(fallback, mergeDetails(inherited.get(d)))
+        if (retried.ok) {
+          if (!result.updated.some((p) => p.toLowerCase() === fallback.toLowerCase())) {
+            result.updated.push(fallback)
+          }
+          continue
+        }
+      }
+      result.ok = false
+      result.failed.push({ label: root.label, path: target, reason: written.reason })
     }
+    summarize(root, updStart, failStart)
   }
 
   notifyExplorerShortcutUpdate([...result.updated, ...result.removed])
@@ -634,4 +693,15 @@ export async function resetBranding(): Promise<Branding & { shortcut?: ShortcutS
   // 无条件同步：即使只自定义过图标未改名，也要把快捷方式图标恢复为安装器默认
   const shortcut = await updateShortcuts(getDefaultAppName(), undefined)
   return { ...next, shortcut }
+}
+
+/**
+ * 手动重建桌面 / 开始菜单 / 任务栏固定入口。
+ *
+ * 用于「保存品牌后入口消失」或用户主动要求刷新入口的场景：按当前生效品牌名与图标
+ * 重新枚举、清理旧名入口并补写新入口，返回逐项目标结果供 UI 如实展示。
+ */
+export async function rebuildShortcuts(): Promise<ShortcutSyncResult> {
+  const branding = getBranding()
+  return updateShortcuts(getEffectiveAppName(), branding.iconPath)
 }

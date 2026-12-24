@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react'
 import { Icon, type IconName } from '@/components/Icon'
+import { useSettingsStore } from '@/stores/settingsStore'
 
 /** Electron 无边框窗口拖拽区域样式（React.CSSProperties 未声明 -webkit-app-region） */
 interface DragStyle extends React.CSSProperties {
@@ -16,6 +17,9 @@ const _webkitNoDrag: DragStyle = { WebkitAppRegion: 'no-drag' }
 export function Titlebar() {
   // 应用名：品牌自定义优先（安装后可在设置里改），未获取到时回落默认名
   const [appName, setAppName] = useState('青焰音乐日记')
+  // 极简模式开关（持久化）：主界面只留歌曲列表与播放栏
+  const simpleMode = useSettingsStore((s) => s.simpleMode)
+  const updateSetting = useSettingsStore((s) => s.updateSetting)
   useEffect(() => {
     let cancelled = false
     const readName = () =>
@@ -55,15 +59,50 @@ export function Titlebar() {
         </span>
       </div>
 
-      {/* 右侧：窗口控制按钮 */}
+      {/* 右侧：极简模式切换 + 窗口控制按钮 */}
       <div
         style={{
           ..._webkitNoDrag,
           display: 'flex',
           gap: '2px',
           marginLeft: 'auto',
+          alignItems: 'center',
         }}
       >
+        <button
+          onClick={() => updateSetting('simpleMode', !simpleMode)}
+          title={simpleMode ? '退出极简模式' : '进入极简模式（只留歌曲列表）'}
+          aria-label={simpleMode ? '退出极简模式' : '进入极简模式'}
+          aria-pressed={simpleMode}
+          style={{
+            height: 26,
+            padding: '0 10px',
+            marginRight: 6,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            border: '1px solid ' + (simpleMode ? 'var(--border-accent)' : 'var(--border-subtle)'),
+            borderRadius: 6,
+            background: simpleMode ? 'var(--accent-light)' : 'transparent',
+            color: simpleMode ? 'var(--accent)' : 'var(--text-muted)',
+            cursor: 'pointer',
+            fontSize: 'var(--fs-xs)',
+            transition: 'all var(--transition-fast)',
+          }}
+          onMouseEnter={(e) => {
+            const el = e.currentTarget as HTMLButtonElement
+            el.style.color = 'var(--accent)'
+            el.style.borderColor = 'var(--accent-glow)'
+          }}
+          onMouseLeave={(e) => {
+            const el = e.currentTarget as HTMLButtonElement
+            el.style.color = simpleMode ? 'var(--accent)' : 'var(--text-muted)'
+            el.style.borderColor = simpleMode ? 'var(--border-accent)' : 'var(--border-subtle)'
+          }}
+        >
+          <Icon name={simpleMode ? 'LayoutGrid' : 'ListMusic'} size="xs" />
+          {simpleMode ? '退出极简模式' : '极简模式'}
+        </button>
         <WindowBtn
           icon="Minus"
           onClick={() => window.electronAPI.minimizeWindow()}

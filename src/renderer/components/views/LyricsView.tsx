@@ -160,6 +160,8 @@ export function LyricsView() {
   const duration = useAudioStore((s) => s.duration)
   const previewLyricPath = useUIStore((s) => s.previewLyricPath)
   const setPreviewLyricPath = useUIStore((s) => s.setPreviewLyricPath)
+  const lyricFocusSong = useUIStore((s) => s.lyricFocusSong)
+  const setLyricFocusSong = useUIStore((s) => s.setLyricFocusSong)
   const updateSong = useLibraryStore((s) => s.updateSong)
   /** 双击 .lrc 且无同名音频时的只读预览态 */
   const isPreview = !!previewLyricPath
@@ -171,8 +173,17 @@ export function LyricsView() {
   const [tabOverride, setTabOverride] = useState<'lyrics' | 'library' | 'cards' | null>(null)
   /** T25：歌词金句分享卡片模态开关 */
   const [cardOpen, setCardOpen] = useState(false)
+  /**
+   * 歌词页展示的歌曲：右键「查看歌词」聚焦的曲目优先，否则跟随当前播放曲目。
+   * 聚焦态只读展示，不参与播放同步（用户并未切歌）。
+   */
+  const displaySong = lyricFocusSong ?? currentSong
+  /** 聚焦的曲目不是当前播放曲目 → 不跟随播放进度高亮 */
+  const isFocusOnly = !!lyricFocusSong && lyricFocusSong.id !== currentSong?.id
+  // 离开歌词页即解除聚焦，避免下次进入仍停留在非播放曲目
+  useEffect(() => () => { useUIStore.getState().setLyricFocusSong(null) }, [])
   // 手动切换优先；未手动切时跟随播放状态自动（预览态也强制落到歌词页）
-  const activeTab: 'lyrics' | 'library' | 'cards' = tabOverride ?? (currentSong || isPreview ? 'lyrics' : 'library')
+  const activeTab: 'lyrics' | 'library' | 'cards' = tabOverride ?? (displaySong || isPreview ? 'lyrics' : 'library')
   /** 列表内点播放后切回歌词 tab（完善列表管理 → 播放闭环，立即看到正在播放歌词） */
   const handleLibraryPlay = useCallback(() => {
     setTabOverride('lyrics')
@@ -205,12 +216,13 @@ export function LyricsView() {
   }, [])
 
   const handleLineSeek = useCallback((time: number) => {
-    if (isPreview) return // 预览态只读，不跳转播放进度
+    // 预览态 / 聚焦非播放曲目时只读，不跳转播放进度（否则会去 seek 另一首歌）
+    if (isPreview || isFocusOnly) return
     const store = useAudioStore.getState()
     store.seek(time)
     // 使用 store 实时值判断：暂停后 rAF 循环尚未销毁时闭包 isPlaying 仍为 true
     if (!store.isPlaying) void store.play()
-  }, [isPreview])
+  }, [isPreview, isFocusOnly])
 
   // 滚动到指定歌词行（需先于同步循环 effect 声明，供其引用）
   const scrollIntoView = useCallback((index: number) => {
@@ -226,8 +238,8 @@ export function LyricsView() {
   // 返回 { text, reason }：reason='ok' 命中；'empty' 命中但空文件；'none' 无候选或全部缺失；
   // 'error' 首个命中文件存在但读取失败。
   const loadLyricTextSmart = useCallback(async (): Promise<{ text: string | null; reason: 'ok' | 'empty' | 'none' | 'error' }> => {
-    if (!currentSong) return { text: null, reason: 'none' }
-    const cands = lyricCandidatesFor(currentSong.lyricPath, currentSong.path)
+    if (!displaySong) return { text: null, reason: 'none' }
+    const cands = lyricCandidatesFor(displaySong.lyricPath, displaySong.path)
     if (cands.length === 0) return { text: null, reason: 'none' }
     let sawEmpty = false
     for (const p of cands) {
@@ -249,7 +261,7 @@ export function LyricsView() {
       if (empty) sawEmpty = true
     }
     return { text: null, reason: sawEmpty ? 'empty' : 'none' }
-  }, [currentSong])
+  }, [displaySong])
 
   // 初始化引擎并加载歌词
   useEffect(() => {
@@ -273,7 +285,7 @@ export function LyricsView() {
         return
       }
       // 无歌曲时清空歌词状态（在异步函数内 setState，避免 effect 内同步级联渲染）
-      if (!currentSong) {
+      if (!displaySong) {
         setLines([])
         setError(null)
         return
@@ -312,16 +324,17 @@ export function LyricsView() {
       engineRef.current?.clear()
       engineRef.current = null
     }
-  // isPreview 入依赖：确保 onLyricUpdated 回调不捕获旧预览态（否则退出预览后外部刷新仍被屏蔽）
+  // isPreview / 聚焦曲目入依赖：确保 onLyricUpdated 回调不捕获旧预览态或旧聚焦曲目
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSong?.path, currentSong?.lyricPath, previewLyricPath, isPreview])
+  }, [displaySong?.path, displaySong?.lyricPath, previewLyricPath, isPreview])
 
   // 歌词同步主循环
   // 播放时间从 store 读取而非作为依赖：原先 currentTime 在依赖里，每次 timeupdate
   // 都会销毁并重建 rAF 循环；同时索引写入 ref，使高亮与滚动在同一帧完成
   // （原先 scrollIntoView 用的是闭包中上一帧的 currentIndex，滚动滞后一帧）
   useEffect(() => {
-    if (!engineRef.current || !isPlaying || isPreview) return
+    // 聚焦查看的是非播放曲目 → 不跟随播放进度高亮
+    if (!engineRef.current || !isPlaying || isPreview || isFocusOnly) return
 
     // 循环重建时重置索引，保证首帧必定重新定位并滚动（换歌、暂停后恢复播放）
     currentIndexRef.current = -1
@@ -365,7 +378,7 @@ export function LyricsView() {
 
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [isPlaying, lines, scrollIntoView, isPreview])
+  }, [isPlaying, lines, scrollIntoView, isPreview, isFocusOnly])
 
   // 内容区高度契约：底部避让由 Shell 的 main padding-bottom 统一承担（固定播放栏 106/56px），
   // 歌词页根节点不再自加 paddingBottom: var(--player-bar-height)——旧实现双重预留把歌词区
@@ -385,10 +398,10 @@ export function LyricsView() {
           <button
             role="tab"
             aria-selected={activeTab === 'lyrics'}
-            disabled={!currentSong && !isPreview}
+            disabled={!displaySong && !isPreview}
             onClick={() => setTabOverride('lyrics')}
-            title={!currentSong && !isPreview ? '先播放一首歌曲再看歌词' : '正在播放的歌词'}
-            style={segTabBtn(activeTab === 'lyrics', !currentSong && !isPreview)}
+            title={!displaySong && !isPreview ? '先播放一首歌曲再看歌词' : '正在播放的歌词'}
+            style={segTabBtn(activeTab === 'lyrics', !displaySong && !isPreview)}
           >
             <Icon name="Music" size="xs" /> 歌词
           </button>
@@ -482,8 +495,8 @@ export function LyricsView() {
             </div>
           )}
 
-          {/* 歌曲信息头（有当前歌曲时显示） */}
-          {currentSong && (
+          {/* 歌曲信息头（有展示曲目时显示；聚焦非播放曲目时标注并可一键回到当前播放） */}
+          {displaySong && (
             <div
               className="lyrics-header"
               style={{
@@ -496,37 +509,50 @@ export function LyricsView() {
               }}
             >
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600, fontSize: 'var(--fs-lg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{currentSong.title}</div>
+                <div style={{ fontWeight: 600, fontSize: 'var(--fs-lg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displaySong.title}</div>
                 <div style={{ fontSize: 'var(--fs-md)', color: 'var(--text-secondary)', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {currentSong.artist} · {currentSong.album}
+                  {displaySong.artist} · {displaySong.album}
                 </div>
               </div>
-              <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
-                {duration > 0 ? formatDuration(duration) : '-:--'}
-              </div>
-              {/* T25：生成歌词金句分享卡片（入口常驻；无歌词或无可用金句时禁用，避免功能“看不见”/哑点击） */}
-              {currentSong && (
+              {isFocusOnly && (
                 <button
-                  onClick={() => setCardOpen(true)}
-                  disabled={!hasQuotes}
-                  title={!hasQuotes
-                    ? (lines.length === 0 ? '暂无歌词，无法生成金句卡片' : '暂无可挑选的金句（歌词可能只有制作信息）')
-                    : '生成歌词金句分享卡片'}
-                  aria-label="生成歌词卡片"
+                  onClick={() => setLyricFocusSong(null)}
+                  title="回到正在播放歌曲的歌词"
                   style={{
-                    display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0,
-                    padding: '5px 12px', borderRadius: 8,
-                    cursor: hasQuotes ? 'pointer' : 'not-allowed',
-                    opacity: hasQuotes ? 1 : 0.45,
-                    border: '1px solid var(--border-accent, var(--border-subtle))',
-                    background: 'var(--glass-base, transparent)',
-                    color: 'var(--accent)', fontSize: 'var(--fs-xs)', fontWeight: 500,
-                    transition: 'all var(--transition-fast)',
+                    flexShrink: 0, padding: '5px 12px', borderRadius: 8, cursor: 'pointer',
+                    border: '1px solid var(--border-accent, var(--border-subtle))', background: 'transparent',
+                    color: 'var(--accent)', fontSize: 'var(--fs-xs)',
                   }}
                 >
-                  <Icon name="Share2" size="xs" /> 金句卡片
+                  回到当前播放
                 </button>
               )}
+              <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
+                {(isFocusOnly ? displaySong.duration : duration) > 0
+                  ? formatDuration(isFocusOnly ? displaySong.duration : duration)
+                  : '-:--'}
+              </div>
+              {/* T25：生成歌词金句分享卡片（入口常驻；无歌词或无可用金句时禁用，避免功能“看不见”/哑点击） */}
+              <button
+                onClick={() => setCardOpen(true)}
+                disabled={!hasQuotes}
+                title={!hasQuotes
+                  ? (lines.length === 0 ? '暂无歌词，无法生成金句卡片' : '暂无可挑选的金句（歌词可能只有制作信息）')
+                  : '生成歌词金句分享卡片'}
+                aria-label="生成歌词卡片"
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0,
+                  padding: '5px 12px', borderRadius: 8,
+                  cursor: hasQuotes ? 'pointer' : 'not-allowed',
+                  opacity: hasQuotes ? 1 : 0.45,
+                  border: '1px solid var(--border-accent, var(--border-subtle))',
+                  background: 'var(--glass-base, transparent)',
+                  color: 'var(--accent)', fontSize: 'var(--fs-xs)', fontWeight: 500,
+                  transition: 'all var(--transition-fast)',
+                }}
+              >
+                <Icon name="Share2" size="xs" /> 金句卡片
+              </button>
             </div>
           )}
 
@@ -584,8 +610,8 @@ export function LyricsView() {
       )}
 
       {/* T25：歌词金句分享卡片模态 */}
-      {cardOpen && currentSong && lines.length > 0 && (
-        <LyricCardModal song={currentSong} lines={lines} onClose={() => setCardOpen(false)} />
+      {cardOpen && displaySong && lines.length > 0 && (
+        <LyricCardModal song={displaySong} lines={lines} onClose={() => setCardOpen(false)} />
       )}
     </div>
   )

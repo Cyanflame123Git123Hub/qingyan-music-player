@@ -21,6 +21,8 @@ const m = vi.hoisted(() => ({
   paths: { userData: '', desktop: '', appData: '', fallbackIcon: '', public: '', programData: '' },
   links: new Map<string, Record<string, unknown>>(),
   writeFailPaths: new Set<string>(),
+  /** 模拟 shell.writeShortcutLink 返回 false（不抛异常）的路径：旧实现会误记为已更新 */
+  writeFalsePaths: new Set<string>(),
   trashFailPaths: new Set<string>(),
   taskbarVerbFail: new Set<string>(),
   setIcon: vi.fn(),
@@ -75,6 +77,7 @@ vi.mock('electron', () => ({
     }),
     writeShortcutLink: vi.fn((p: string, _op: string, data: Record<string, unknown>) => {
       if (m.writeFailPaths.has(p) || m.writeFailPaths.has('*')) throw new Error('COM access denied')
+      if (m.writeFalsePaths.has(p) || m.writeFalsePaths.has('*')) return false
       m.links.set(p, { ...data })
       writeFileSync(p, '')
       return true
@@ -150,6 +153,7 @@ beforeEach(() => {
   writeFileSync(m.paths.fallbackIcon, '')
   m.links.clear()
   m.writeFailPaths.clear()
+  m.writeFalsePaths.clear()
   m.trashFailPaths.clear()
   m.taskbarVerbFail.clear()
   savedEnv = { PUBLIC: process.env.PUBLIC, ProgramData: process.env.ProgramData }
@@ -239,6 +243,34 @@ describe('updateShortcuts 全量发现与清理', () => {
     expect(res.shortcut?.ok).toBe(false)
     expect(res.shortcut?.removed).toEqual([])
     expect(res.shortcut?.failed.some((f) => f.reason.includes('旧快捷方式清理失败'))).toBe(true)
+  })
+
+  it('writeShortcutLink 返回 false 时不谎报已更新，逐目标标注失败', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    m.writeFalsePaths.add('*')
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(false)
+    expect(res.shortcut?.updated).toEqual([])
+    expect(res.shortcut?.failed.some((f) => f.reason.includes('writeShortcutLink'))).toBe(true)
+    expect(res.shortcut?.targets?.find((t) => t.label === '桌面')?.ok).toBe(false)
+  })
+
+  it('开始菜单子目录写入失败时回落到根目录，入口不丢', async () => {
+    const installerDir = join(programs, '青焰音乐日记')
+    addShortcut(join(installerDir, '青焰音乐日记.lnk'))
+    m.writeFailPaths.add(join(installerDir, '星河音乐.lnk'))
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(true)
+    expect(lnkNamesIn(programs)).toEqual(['星河音乐.lnk'])
+    expect(res.shortcut?.targets?.find((t) => t.label === '开始菜单')?.ok).toBe(true)
+  })
+
+  it('旧入口已删除且新入口写入失败时，失败明细指向新入口路径', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    m.writeFailPaths.add(join(m.paths.desktop, '星河音乐.lnk'))
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(false)
+    expect(res.shortcut?.failed.some((f) => f.path === join(m.paths.desktop, '星河音乐.lnk'))).toBe(true)
   })
 })
 

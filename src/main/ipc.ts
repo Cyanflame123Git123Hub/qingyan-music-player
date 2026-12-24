@@ -20,7 +20,7 @@ import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
 import { checkForUpdate } from './update-check'
-import { getBranding, getCustomTrayIcon, setBranding, resetBranding, getEffectiveAppName } from './branding'
+import { getBranding, getCustomTrayIcon, setBranding, resetBranding, rebuildShortcuts, getEffectiveAppName } from './branding'
 import { getMpvManager } from './mpv/MpvManager'
 import type { MpvAudioOutputOptions } from './mpv/MpvController'
 import {
@@ -120,6 +120,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     presetId?: string | null
   }) => setBranding(patch ?? {}))
   ipcMain.handle('branding:reset', () => resetBranding())
+  // 手动重建入口：删除旧名快捷方式并补写当前品牌名/图标的新入口（桌面 / 开始菜单 / 任务栏固定）
+  ipcMain.handle('branding:rebuild-shortcuts', () => rebuildShortcuts())
 
   // ===== 外链跳转（发行平台链接等）：仅放行 http/https，经 shell.openExternal 用系统浏览器打开 =====
   ipcMain.handle('shell:open-external', (_event, url: unknown) => {
@@ -132,6 +134,14 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   })
   // 启动上下文：渲染层首帧询问是否由外部文件唤起（是则跳过欢迎页）
   ipcMain.handle('app:launch-context', () => ({ externalFiles: isExternalLaunch() }))
+  // 在系统文件管理器中定位文件（歌曲右键菜单「打开文件所在位置」）：
+  // 仅放行授权曲库目录内的文件，避免渲染层借它探测任意路径是否存在
+  ipcMain.handle('shell:show-item-in-folder', (_event, filePath: unknown) => {
+    if (typeof filePath !== 'string' || !filePath) return false
+    if (!isPathInAllowedRoot(filePath) || !existsSync(filePath)) return false
+    shell.showItemInFolder(filePath)
+    return true
+  })
   // 启动偏好：主进程为真相源（冷启动首帧可读），设置页经此同步
   ipcMain.handle('launch-prefs:get', () => getLaunchPrefs())
   ipcMain.handle('launch-prefs:set', (event, patch: unknown) => {
@@ -1058,7 +1068,9 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   // ===== 迷你窗口播放控制转发 =====
   // 迷你窗口是纯镜像窗口，本身不持有 AudioService：其播放控制必须转发给主窗口执行。
   // 与 main:broadcast 同理，这里对动作做白名单校验，避免渲染进程借此触发任意通道。
-  const ALLOWED_AUDIO_CONTROLS = new Set(['play-pause', 'prev', 'next', 'seek', 'volume', 'mute'])
+  // request-state：迷你窗口刚创建 / 重新显示时主动拉取一次快照，
+  // 否则镜像会停留在持久化的「上次播放」状态（无曲在播却显示旧曲目）。
+  const ALLOWED_AUDIO_CONTROLS = new Set(['play-pause', 'prev', 'next', 'seek', 'volume', 'mute', 'request-state'])
   ipcMain.on('mini:control', (_event, action: string, value?: number) => {
     if (typeof action !== 'string' || !ALLOWED_AUDIO_CONTROLS.has(action)) {
       warn(`[Main] mini:control rejected unknown action: ${action}`)

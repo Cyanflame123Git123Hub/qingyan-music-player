@@ -33,38 +33,42 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
   const playerCollapsed = useUIStore((s) => s.playerCollapsed)
   const dynamicBg = useSettingsStore((s) => s.dynamicBackgroundEnabled)
   const spectrumBg = useSettingsStore((s) => s.spectrumBackgroundEnabled)
+  // 极简模式：只留歌曲列表与底部播放栏，隐藏侧边栏与背景动效
+  const simpleMode = useSettingsStore((s) => s.simpleMode)
 
   const mainPaddingBottom = playerCollapsed ? 56 : 106
 
   return (
     <div className="app-shell" style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-primary)', position: 'relative' }}>
       {/* 动态背景层（封面模糊背景，z-index 0；内容区保持在其上方） */}
-      {dynamicBg && <DynamicBackground />}
+      {!simpleMode && dynamicBg && <DynamicBackground />}
       {/* 频谱背景层（可调用插件 VisualizerBackground，z-index 1；DOM 顺序在封面层之上、内容区之下） */}
-      <VisualizerBackground />
+      {!simpleMode && <VisualizerBackground />}
 
       {/* 标题栏 */}
       <Titlebar />
 
       {/* 主体区域：开启任一背景层（封面 / 频谱）时透明化，让背景透过 app-main 的玻璃态显现 */}
-      <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: dynamicBg || spectrumBg ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 2 }}>
-        {/* 侧边栏 */}
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          activeView={currentView}
-          onNavigate={onNavigate}
-        />
+      <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: !simpleMode && (dynamicBg || spectrumBg) ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 2 }}>
+        {/* 侧边栏（极简模式隐藏，由标题栏按钮切回常规模式） */}
+        {!simpleMode && (
+          <Sidebar
+            collapsed={sidebarCollapsed}
+            activeView={currentView}
+            onNavigate={onNavigate}
+          />
+        )}
 
         {/* 主内容区（滚动下沉到 view-enter 包裹层，避免动画层钳制长页面高度） */}
         <main className="app-main" style={{
           flex: 1,
           overflow: 'hidden',
-          padding: `16px 16px ${mainPaddingBottom}px`,
+          padding: simpleMode ? `10px 10px ${mainPaddingBottom}px` : `16px 16px ${mainPaddingBottom}px`,
           background: 'var(--glass-base)',
           // 频谱背景层持续动画时，大面积 backdrop-filter 会让合成器每帧重算模糊；
           // 在无 GPU / 低端设备上会显著拖慢输入响应与实时事件处理。开启频谱背景时
           // 保留 --glass-base 半透明玻璃底色但不做 backdrop 模糊，让画布直接透出。
-          ...(spectrumBg
+          ...(spectrumBg && !simpleMode
             ? {}
             : { backdropFilter: 'blur(var(--blur-xs))', WebkitBackdropFilter: 'blur(var(--blur-xs))' }),
           transition: 'padding-bottom var(--transition-normal)',

@@ -18,6 +18,14 @@ import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { err } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
 
+/** 卡片类型标签：与生成弹窗的类型命名保持一致（旧记录无 kind 时按 animated 推断） */
+const KIND_LABELS: Record<'static' | 'animated' | 'live' | 'video', string> = {
+  static: '静态卡',
+  animated: '动图卡',
+  live: '实况图',
+  video: '短视频',
+}
+
 /** 生成时间展示：本地 年-月-日 时:分（记录量级不大，列表内直接格式化） */
 function formatTime(ts: number): string {
   const d = new Date(ts)
@@ -311,7 +319,7 @@ function CardPreview({ record, onClose, onDelete }: CardPreviewProps) {
             {record.analysis}
           </span>
           <span style={{ flexShrink: 0, color: 'var(--text-muted)' }}>
-            {record.animated ? '动图卡 · ' : ''}{record.size ?? '1:1'} · {record.fxMode ? FX_LABELS[record.fxMode as FxMode]?.label ?? record.fxMode : '纯渐变'}
+            {KIND_LABELS[record.kind ?? (record.animated ? 'animated' : 'static')]} · {record.size ?? '1:1'} · {record.fxMode ? FX_LABELS[record.fxMode as FxMode]?.label ?? record.fxMode : '纯渐变'}
           </span>
         </div>
 

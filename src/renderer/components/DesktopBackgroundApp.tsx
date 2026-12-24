@@ -14,11 +14,13 @@
  * - 桌面背景：独立透明窗口，作为系统级壁纸层渲染，不影响主窗口交互。
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { SpectrumVisualizer } from '@/components/views/SpectrumVisualizer'
 import { FX_LABELS } from '@/components/views/visualizerFx'
+import { LyricParser, type LyricLine } from '@/parsers/LyricParser'
+import { loadLyricText } from '@/services/LyricCache'
 
 export function DesktopBackgroundApp() {
   const spectrumMode: SpectrumMode = useUIStore((s) => s.spectrumMode)
@@ -27,14 +29,45 @@ export function DesktopBackgroundApp() {
   const [currentTitle, setCurrentTitle] = useState<string | undefined>(undefined)
   const [spectrumActive, setSpectrumActive] = useState(false)
   const [spectrumEnabled, setSpectrumEnabled] = useState(true)
+  // 歌词：当前行 + 下一行（桌面层只做弱展示，不做逐字/滚动高亮）
+  const [lyricLines, setLyricLines] = useState<LyricLine[]>([])
+  const [currentTime, setCurrentTime] = useState(0)
+  const loadedLyricPathRef = useRef<string | null>(null)
 
   // 订阅主窗口广播的音频状态（经 main:broadcast 通道）
   useEffect(() => {
     const unsub = window.electronAPI?.onAudioStateUpdate?.((data) => {
       setCurrentTitle(data.song?.title || undefined)
+      setCurrentTime(data.currentTime || 0)
+      const lyricPath = data.song?.lyricPath ?? null
+      if (lyricPath === loadedLyricPathRef.current) return
+      loadedLyricPathRef.current = lyricPath
+      if (!lyricPath) {
+        setLyricLines([])
+        return
+      }
+      // 桌面窗口与主窗口共享会话：歌词走同一份 LRU 缓存，切歌只多一次读盘
+      void loadLyricText(lyricPath)
+        .then((text) => {
+          if (loadedLyricPathRef.current !== lyricPath) return
+          setLyricLines(text ? LyricParser.parse(text).lines : [])
+        })
+        .catch(() => {
+          if (loadedLyricPathRef.current === lyricPath) setLyricLines([])
+        })
     })
     return () => { if (unsub) unsub() }
   }, [])
+
+  // 当前歌词行索引：纯文本歌词（time 全 0）不参与同步，直接展示前两行
+  const lyricIndex = useMemo(() => {
+    for (let i = lyricLines.length - 1; i >= 0; i--) {
+      if (lyricLines[i].time <= currentTime) return i
+    }
+    return -1
+  }, [lyricLines, currentTime])
+  const currentLyric = lyricIndex >= 0 ? lyricLines[lyricIndex]?.text : ''
+  const nextLyric = lyricIndex >= 0 ? lyricLines[lyricIndex + 1]?.text : lyricLines[0]?.text
 
   // A2：仅在 active 布尔值变化时更新状态，不引入 30fps React 重渲染
   useEffect(() => {
@@ -97,6 +130,54 @@ export function DesktopBackgroundApp() {
         ariaLabel="桌面背景频谱"
         style={{ height: '100%' }}
       />
+      {/* 歌词层：当前行 + 下一行（桌面层弱展示，随主窗口广播的进度同步） */}
+      {currentLyric && (
+        <div
+          aria-hidden
+          style={{
+            position: 'absolute',
+            left: '50%',
+            bottom: '14vh',
+            transform: 'translateX(-50%)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 6,
+            maxWidth: '72vw',
+            pointerEvents: 'none',
+            textAlign: 'center',
+          }}
+        >
+          <span
+            style={{
+              fontSize: 'clamp(20px, 2.4vw, 40px)',
+              fontWeight: 600,
+              color: 'rgba(255,255,255,0.92)',
+              textShadow: `0 2px 18px ${accentColor}66, 0 0 2px rgba(0,0,0,0.6)`,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              maxWidth: '72vw',
+            }}
+          >
+            {currentLyric}
+          </span>
+          {nextLyric && (
+            <span
+              style={{
+                fontSize: 'clamp(13px, 1.2vw, 20px)',
+                color: 'rgba(255,255,255,0.45)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                maxWidth: '72vw',
+              }}
+            >
+              {nextLyric}
+            </span>
+          )}
+        </div>
+      )}
       {/* 弱视觉标签：当前曲目 + 效果名；无真实频谱时标注装饰模式（桌面背景克制，不喧宾夺主） */}
       {(currentTitle || !spectrumActive) && (
         <div

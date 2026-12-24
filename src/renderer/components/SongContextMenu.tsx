@@ -1,0 +1,254 @@
+/**
+ * SongContextMenu - 歌曲操作菜单（行内竖三点与鼠标右键共用）
+ *
+ * 菜单项固定五项，术语与播放器习惯对齐：
+ * - 下一首播放：只入队不切歌（requestNextPlay 共享动作）
+ * - 添加到歌单：展开当前歌单列表，点击即加入
+ * - 查看歌曲信息：就地弹出 SongDetailView（不关闭菜单宿主，关闭详情后一起收起）
+ * - 查看歌词：跳到歌词页并聚焦该曲（不改变播放）
+ * - 打开文件所在位置：经主进程 shell.showItemInFolder 定位（受授权目录限制）
+ *
+ * 实现要点：
+ * - createPortal 到 body，避免被表格 overflow 裁剪 / 被虚拟滚动行卸载带走
+ * - 定位按视口夹紧，靠近屏幕右/下边缘时自动回退到可视范围内
+ * - 点击外部、Esc、窗口 resize / blur 均关闭；详情打开期间不响应外部点击
+ */
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { Song } from '@/types'
+import { Icon } from '@/components/Icon'
+import { usePlaylistStore } from '@/stores/playlistStore'
+import { useAudioStore } from '@/stores/audioStore'
+import { useUIStore } from '@/stores/uiStore'
+import { requestNextPlay } from '@/utils/requestNextPlay'
+import { SongDetailView } from '@/components/views/SongDetailView'
+
+/** 菜单固定宽度：定位夹紧与「添加到歌单」子列表共用 */
+const MENU_WIDTH = 196
+
+interface SongContextMenuProps {
+  song: Song
+  /** 视口坐标（右键位置或三点按钮位置） */
+  x: number
+  y: number
+  onClose: () => void
+  /** 「查看歌曲信息」里的编辑入口；缺省时详情面板不提供编辑按钮的跳转目标 */
+  onEdit?: (song: Song) => void
+  /** 「查看歌曲信息」里的播放入口；缺省时按单曲播放 */
+  onPlay?: (song: Song) => void
+}
+
+export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongContextMenuProps) {
+  const playlists = usePlaylistStore((s) => s.playlists)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState({ x, y })
+  const [playlistOpen, setPlaylistOpen] = useState(false)
+  const [detailSong, setDetailSong] = useState<Song | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  // 视口夹紧：菜单实际尺寸在渲染后才可知，故首帧放在点击点，随后按需回拉
+  useLayoutEffect(() => {
+    const el = menuRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const maxX = Math.max(8, window.innerWidth - rect.width - 8)
+    const maxY = Math.max(8, window.innerHeight - rect.height - 8)
+    setPos({ x: Math.min(Math.max(8, x), maxX), y: Math.min(Math.max(8, y), maxY) })
+  }, [x, y, playlistOpen])
+
+  // 外部点击 / Esc / 窗口变化关闭；详情打开时不监听（详见组件注释）
+  useEffect(() => {
+    if (detailSong) return
+    const onPointerDown = (event: MouseEvent) => {
+      const el = menuRef.current
+      if (el && !el.contains(event.target as Node)) onClose()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    // 捕获阶段监听：避免行内 onClick 先执行后菜单仍残留
+    document.addEventListener('mousedown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', onClose)
+    window.addEventListener('blur', onClose)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', onClose)
+      window.removeEventListener('blur', onClose)
+    }
+  }, [detailSong, onClose])
+
+  const handlePlayNext = useCallback(() => {
+    requestNextPlay(song)
+    onClose()
+  }, [song, onClose])
+
+  const handleAddToPlaylist = useCallback(async (playlistId: string, playlistName: string) => {
+    setBusy(true)
+    try {
+      await usePlaylistStore.getState().addSong(playlistId, song)
+      useUIStore.getState().pushInfoMessage(`已添加到歌单：${playlistName}`)
+      onClose()
+    } catch (e) {
+      useUIStore.getState().pushAudioError(`添加到歌单失败：${e instanceof Error ? e.message : '未知错误'}`)
+    } finally {
+      setBusy(false)
+    }
+  }, [song, onClose])
+
+  const handleShowLyrics = useCallback(() => {
+    // 聚焦到该曲但不切歌：歌词页只读展示它的歌词
+    useUIStore.getState().setLyricFocusSong(song)
+    useUIStore.getState().setTab('lyrics')
+    onClose()
+  }, [song, onClose])
+
+  const handleRevealInFolder = useCallback(async () => {
+    const api = window.electronAPI
+    if (!api?.showItemInFolder) {
+      useUIStore.getState().pushInfoMessage('该功能仅在桌面应用中可用')
+      onClose()
+      return
+    }
+    const ok = await api.showItemInFolder(song.path)
+    useUIStore.getState().pushInfoMessage(
+      ok ? `已在文件管理器中定位：${song.title}` : '无法打开所在位置（文件不存在或目录未授权）',
+    )
+    onClose()
+  }, [song, onClose])
+
+  const handleShowDetail = useCallback(() => {
+    setDetailSong(song)
+  }, [song])
+
+  const handleDetailPlay = useCallback((target: Song) => {
+    if (onPlay) { onPlay(target); return }
+    const audio = useAudioStore.getState()
+    audio.setSong(target)
+    void audio.play()
+  }, [onPlay])
+
+  if (detailSong) {
+    return createPortal(
+      <SongDetailView
+        song={detailSong}
+        onClose={() => { setDetailSong(null); onClose() }}
+        onEdit={(target) => {
+          // 未提供编辑入口时保持详情打开，避免点击「编辑」后详情莫名消失
+          if (!onEdit) return
+          setDetailSong(null)
+          onClose()
+          onEdit(target)
+        }}
+
+        onPlay={handleDetailPlay}
+      />,
+      document.body,
+    )
+  }
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label={`歌曲操作：${song.title}`}
+      style={{
+        position: 'fixed',
+        left: pos.x,
+        top: pos.y,
+        width: MENU_WIDTH,
+        zIndex: 1200,
+        padding: 6,
+        borderRadius: 10,
+        background: 'var(--glass-panel, var(--bg-secondary))',
+        backdropFilter: 'blur(var(--blur-md, 12px))',
+        WebkitBackdropFilter: 'blur(var(--blur-md, 12px))',
+        border: '1px solid var(--border-glass, var(--border-subtle))',
+        boxShadow: '0 12px 32px var(--shadow-deep)',
+      }}
+    >
+      <div style={{ padding: '4px 8px 6px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {song.title}
+      </div>
+      <MenuItem icon="ListPlus" label="下一首播放" onClick={handlePlayNext} />
+      <MenuItem
+        icon="ListMusic"
+        label="添加到歌单"
+        expandable
+        expanded={playlistOpen}
+        onClick={() => setPlaylistOpen((v) => !v)}
+      />
+      {playlistOpen && (
+        <div style={{ maxHeight: 180, overflowY: 'auto', margin: '2px 0 4px', borderTop: '1px solid var(--border-subtle)', paddingTop: 4 }}>
+          {playlists.length === 0 ? (
+            <div style={{ padding: '6px 10px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              暂无歌单，请先在歌单页创建
+            </div>
+          ) : (
+            playlists.map((p) => (
+              <button
+                key={p.id}
+                role="menuitem"
+                disabled={busy}
+                onClick={() => void handleAddToPlaylist(p.id, p.name)}
+                title={`添加到 ${p.name}`}
+                style={{
+                  width: '100%', textAlign: 'left', display: 'block',
+                  padding: '6px 10px 6px 30px', borderRadius: 6, border: 'none',
+                  background: 'transparent', color: 'var(--text-secondary)',
+                  fontSize: 'var(--fs-sm)', cursor: busy ? 'wait' : 'pointer',
+                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                }}
+                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)' }}
+                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
+              >
+                {p.name}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+      <MenuItem icon="Info" label="查看歌曲信息" onClick={handleShowDetail} />
+      <MenuItem icon="FileText" label="查看歌词" onClick={handleShowLyrics} />
+      <MenuItem icon="FolderOpen" label="打开文件所在位置" onClick={() => void handleRevealInFolder()} />
+    </div>,
+    document.body,
+  )
+}
+
+interface MenuItemProps {
+  icon: 'ListPlus' | 'ListMusic' | 'Info' | 'FileText' | 'FolderOpen'
+  label: string
+  onClick: () => void
+  expandable?: boolean
+  expanded?: boolean
+}
+
+function MenuItem({ icon, label, onClick, expandable, expanded }: MenuItemProps) {
+  return (
+    <button
+      role="menuitem"
+      onClick={onClick}
+      aria-label={label}
+      aria-expanded={expandable ? expanded : undefined}
+      title={label}
+      style={{
+        width: '100%', display: 'flex', alignItems: 'center', gap: 8,
+        padding: '7px 10px', borderRadius: 6, border: 'none',
+        background: 'transparent', color: 'var(--text-primary)',
+        fontSize: 'var(--fs-sm)', cursor: 'pointer', textAlign: 'left',
+        transition: 'background var(--transition-fast)',
+      }}
+      onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)' }}
+      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
+    >
+      <Icon name={icon} size="xs" style={{ color: 'var(--text-muted)' }} />
+      <span style={{ flex: 1 }}>{label}</span>
+      {expandable && <Icon name={expanded ? 'ChevronUp' : 'ChevronDown'} size="xs" style={{ color: 'var(--text-muted)' }} />}
+    </button>
+  )
+}
+
+export default SongContextMenu
