@@ -2,11 +2,13 @@
 layout: home
 title: 青焰音乐日记
 titleTemplate: false
-description: 青焰音乐日记是一款本地优先的桌面音乐播放器：多目录音乐库与歌词管理、听歌日记、金句卡片（静态图 / 动图 / 实况图 / 带原声短视频）、实时频谱与桌面背景；无需账号，音频不上传。
+description: 青焰音乐日记是一款本地优先的桌面音乐播放器：音乐库与歌词管理、听歌日记、金句卡片（静态图 / 动图 / 实况图 / 带原声短视频）、实时频谱与桌面背景；应用名、图标与主题均可自定义，无需账号，音频不上传。
 hero:
   name: 青焰音乐日记
   text: 本地优先的桌面音乐播放器
-  tagline: 管理音乐库、歌词与封面，写下每天的听歌日记；把喜欢的歌词做成图片、动图、实况图或带原声的短视频，再用实时频谱与桌面背景，让每一次聆听都有仪式感。
+  tagline: >-
+    管理音乐库、歌词与封面，写下每天的听歌日记；把喜欢的歌词做成图片、动图、实况图或带原声的短视频。
+    应用名、图标、主题配色与频谱都能改成自己的样子，让每一次聆听都有仪式感。
   actions:
     - theme: brand
       text: 下载最新版
@@ -43,7 +45,7 @@ features:
     linkText: 了解详情
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V9M8 17V5M12 17v-6M16 17V7M20 17v-4"/><path d="M3 20h18"/></svg>'
   - title: 个性主题与品牌自定义
-    details: 自定义应用名、图标与主题配色，导入导出主题，让播放器更像你自己的空间。
+    details: 自定义应用名、图标与主题配色，改名后可一键重建桌面 / 开始菜单快捷方式，主题也能导入导出。
     link: /guide/personalization
     linkText: 了解详情
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.4 0 2.2-.9 2.2-1.9 0-.8-.5-1.3-.5-2.1 0-1 .8-1.7 1.9-1.7h1.5a3.9 3.9 0 0 0 3.9-3.9c0-4.1-4-7.4-9-7.4z"/><circle cx="7.8" cy="11" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></svg>'

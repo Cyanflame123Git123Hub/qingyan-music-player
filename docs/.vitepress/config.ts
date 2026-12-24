@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vitepress'
+import { defineConfig, type HeadConfig } from 'vitepress'
 
 /** 公开仓库地址：导航、社交链接与「编辑此页」共用 */
 const REPO_URL = 'https://github.com/Cyanflame123Git123Hub/qingyan-music-player'
@@ -58,7 +58,7 @@ function writeSitemap(outDir: string): void {
 
 /** 站点副标题/分享摘要：同时用于 <meta name="description"> 与 og/twitter 卡片 */
 const SITE_DESCRIPTION =
-  '青焰音乐日记是一款本地优先的桌面音乐播放器：多目录音乐库与歌词管理、听歌日记、金句卡片（静态图 / 动图 / 实况图 / 带原声短视频）、实时频谱与桌面背景；无需账号，音频不上传。'
+  '青焰音乐日记是一款本地优先的桌面音乐播放器：音乐库与歌词管理、听歌日记、金句卡片（静态图 / 动图 / 实况图 / 带原声短视频）、实时频谱与桌面背景，应用名、图标与主题均可自定义；无需账号，音频不上传。'
 
 /** 结构化数据（schema.org SoftwareApplication）：帮助搜索引擎把站点识别为软件官网 */
 const STRUCTURED_DATA = {
@@ -72,8 +72,12 @@ const STRUCTURED_DATA = {
   url: SITE_URL,
   downloadUrl: `${REPO_URL}/releases/latest`,
   softwareVersion: pkg.version,
+  inLanguage: 'zh-CN',
+  screenshot: absoluteUrl('og-image.png'),
   isAccessibleForFree: true,
   license: 'https://opensource.org/licenses/MIT',
+  author: { '@type': 'Organization', name: '青焰音乐日记', url: REPO_URL },
+  publisher: { '@type': 'Organization', name: '青焰音乐日记', url: REPO_URL },
   offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
 }
 
@@ -81,6 +85,47 @@ const STRUCTURED_DATA = {
 function writeRobots(outDir: string): void {
   const content = `User-agent: *\nAllow: /\n\nSitemap: ${absoluteUrl('sitemap.xml')}\n`
   writeFileSync(join(outDir, 'robots.txt'), content, 'utf-8')
+}
+
+/**
+ * 从 faq.md 的 `### 问题` 小节生成 FAQPage 结构化数据。
+ * 直接解析文档而不是手写问答副本，避免文档更新后结构化数据与实际内容漂移。
+ */
+function buildFaqStructuredData(): Record<string, unknown> | null {
+  try {
+    const raw = readFileSync(fileURLToPath(new URL('../user/faq.md', import.meta.url)), 'utf-8')
+    const body = raw.replace(/^---[\s\S]*?---\s*/, '')
+    const blocks = body.split(/^### /m).slice(1)
+    const mainEntity = blocks
+      .map((block) => {
+        const [heading, ...rest] = block.split('\n')
+        // 答案取小节下第一个非标题、非引用的段落，去掉 markdown 标记与列表序号
+        const answer = rest
+          .join('\n')
+          .split(/\n\s*\n/)
+          .map((p) => p.trim())
+          .find((p) => p.length > 0 && !p.startsWith('#') && !p.startsWith('>'))
+        return {
+          '@type': 'Question',
+          name: heading.trim().replace(/[*`]/g, ''),
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: (answer ?? '')
+              .replace(/[*`]/g, '')
+              .replace(/^\d+\.\s+/gm, '')
+              .replace(/\n+/g, ' ')
+              .trim(),
+          },
+        }
+      })
+      .filter((q) => q.name.length > 0 && q.acceptedAnswer.text.length > 0)
+
+    if (mainEntity.length === 0) return null
+    return { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity }
+  } catch {
+    // 文档结构调整或文件缺失时跳过 FAQ 结构化数据，不影响站点构建
+    return null
+  }
 }
 
 export default defineConfig({
@@ -99,7 +144,7 @@ export default defineConfig({
       {
         name: 'keywords',
         content:
-          '青焰音乐日记,桌面音乐播放器,本地音乐播放器,音乐库,歌词,听歌日记,歌词卡片,实时频谱,桌面背景,Windows,macOS,Linux',
+          '青焰音乐日记,桌面音乐播放器,本地音乐播放器,音乐库,歌词,听歌日记,歌词卡片,实时频谱,桌面背景,应用品牌自定义,图标替换,Windows,macOS,Linux',
       },
     ],
     ['meta', { property: 'og:type', content: 'website' }],
@@ -131,6 +176,18 @@ export default defineConfig({
   buildEnd(siteConfig) {
     writeSitemap(siteConfig.outDir)
     writeRobots(siteConfig.outDir)
+  },
+  // 逐页补充 og:url（社交平台据此归并分享来源），并只为常见问题页加 FAQPage 结构化数据
+  transformHead({ pageData }) {
+    const cleanPath = pageData.relativePath.replace(/(^|\/)index\.md$/, '').replace(/\.md$/, '')
+    const extra: HeadConfig[] = [
+      ['meta', { property: 'og:url', content: absoluteUrl(cleanPath) }],
+    ]
+    if (pageData.relativePath === 'faq.md') {
+      const faq = buildFaqStructuredData()
+      if (faq) extra.push(['script', { type: 'application/ld+json' }, JSON.stringify(faq)])
+    }
+    return extra
   },
   // 只构建 docs/user/，docs/ 下的架构文档与维护说明不会进入站点产物
   srcDir: 'user',
