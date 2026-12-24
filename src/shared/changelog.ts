@@ -37,7 +37,9 @@ export const CHANGELOG: ChangelogEntry[] = [
       '安装包瘦身 61.5MB：实时频谱改由随包 mpv 编码模式输出 PCM，不再随包独立 ffmpeg，频谱帧仍为 128 频点 / 30fps',
       '跨平台输出设备：设备探测按平台选择 WASAPI / CoreAudio / PipeWire·ALSA，输出驱动选项随平台切换；WASAPI 独占与直通档仅 Windows 可用，其他平台置灰并写明原因',
     ],
-    fixed: [],
+    fixed: [
+      '深色主题下拉框可读性：统一声明 color-scheme，原生下拉弹层随主题渲染，不再白底浅字；选项改用不透明底色，并补齐 hover / 禁用 / 键盘焦点态',
+    ],
   },
   {
     version: '2.5.9',

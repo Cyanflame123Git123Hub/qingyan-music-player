@@ -28,6 +28,9 @@
 - **安装包瘦身 61.5MB**：实时频谱支路改由随包 mpv 编码模式（`--of=s16le`）输出 PCM，移除随包 ffmpeg 与 `@ffmpeg-installer` 依赖；频谱帧契约不变（128 频点 / 30fps），打包验收新增「不得再随包 ffmpeg」断言
 - **跨平台输出设备**：设备探测按平台选择音频驱动（Windows WASAPI / macOS CoreAudio / Linux PipeWire→ALSA，旧版硬编码 `--ao=wasapi` 在其他平台探测必然为空），输出驱动下拉与平台一致；WASAPI 独占与直通档仅 Windows 可用，其他平台置灰并写明原因，避免「能勾但无效」的开关
 
+### Fixed
+- **深色主题下拉框可读性**：主窗口、迷你播放器与桌面背景窗口统一声明 `color-scheme`，原生 `<select>` 弹层随主题渲染，修复深色下选项列表「白底浅字」几乎不可读；`option` 改用不透明底色，并补齐 hover / disabled / 键盘焦点态，19 处下拉的重复内联配色收敛到 `index.css` 全局规则
+
 ---
 
 ## [2.5.9] - 2026-12-25
