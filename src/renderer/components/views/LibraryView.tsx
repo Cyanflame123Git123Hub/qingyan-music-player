@@ -48,6 +48,8 @@ export function playFromLibrary(songs: Song[], index: number): void {
 
 export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const songs = useLibraryStore((s) => s.songs)
+  // 失效条目 id（文件已不存在）：行内标注「文件缺失」，右键可单条移除
+  const staleIds = useLibraryStore((s) => s.staleIds)
   const isLoading = useLibraryStore((s) => s.isLoading)
   const scanProgress = useLibraryStore((s) => s.scanProgress)
   const error = useLibraryStore((s) => s.error)
@@ -725,14 +727,25 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
                     </button>
                   </td>
                   <td style={{ ...tdStyle, fontWeight: isCurrent ? 600 : 500, color: isCurrent ? 'var(--accent)' : 'var(--text-primary)', maxWidth: 200 }}>
-                    {song.cover ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <LazyCover src={song.cover} alt={song.title} />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{song.title}</span>
-                      </div>
-                    ) : (
-                      <span style={{ color: isCurrent ? 'var(--accent)' : undefined }}>{song.title}</span>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      {song.cover && <LazyCover src={song.cover} alt={song.title} />}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', color: isCurrent ? 'var(--accent)' : undefined }}>{song.title}</span>
+                      {staleIds.has(song.id) && (
+                        <span
+                          title="磁盘文件已不存在，可在右键菜单中移除该条目"
+                          style={{
+                            flexShrink: 0,
+                            fontSize: 'var(--fs-xs)',
+                            padding: '0 6px',
+                            borderRadius: 999,
+                            border: '1px solid var(--danger, #e5484d)',
+                            color: 'var(--danger, #e5484d)',
+                          }}
+                        >
+                          文件缺失
+                        </span>
+                      )}
+                    </div>
                   </td>
                   {columnDefs.map((def) => (
                     <td

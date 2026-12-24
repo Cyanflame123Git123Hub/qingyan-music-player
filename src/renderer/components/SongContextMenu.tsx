@@ -19,6 +19,7 @@ import { createPortal } from 'react-dom'
 import type { Song } from '@/types'
 import { Icon } from '@/components/Icon'
 import { usePlaylistStore } from '@/stores/playlistStore'
+import { useLibraryStore } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useUIStore } from '@/stores/uiStore'
 import { requestNextPlay } from '@/utils/requestNextPlay'
@@ -41,6 +42,9 @@ interface SongContextMenuProps {
 
 export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongContextMenuProps) {
   const playlists = usePlaylistStore((s) => s.playlists)
+  // 该条目是否已被判定「磁盘文件缺失」（由预检 / 清理的全库 stat 结论写入）
+  const stale = useLibraryStore((s) => s.staleIds.has(song.id))
+  const removeSongsByIds = useLibraryStore((s) => s.removeSongsByIds)
   const menuRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ x, y })
   const [playlistOpen, setPlaylistOpen] = useState(false)
@@ -122,6 +126,21 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
   const handleShowDetail = useCallback(() => {
     setDetailSong(song)
   }, [song])
+
+  /**
+   * 单条移除失效条目：只删曲库记录，绝不触碰磁盘文件。
+   * 复用 removeSongsByIds —— 已含 CAS 删库、内存 Map、播放队列/当前曲、分类表与封面级联。
+   */
+  const handleRemoveStale = useCallback(async () => {
+    setBusy(true)
+    try {
+      await removeSongsByIds([song.id])
+      useUIStore.getState().pushInfoMessage(`已移除失效条目：${song.title}`)
+    } finally {
+      setBusy(false)
+      onClose()
+    }
+  }, [song, removeSongsByIds, onClose])
 
   const handleDetailPlay = useCallback((target: Song) => {
     if (onPlay) { onPlay(target); return }
@@ -216,13 +235,17 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
       <MenuItem icon="Info" label="查看歌曲信息" onClick={handleShowDetail} />
       <MenuItem icon="FileText" label="查看歌词" onClick={handleShowLyrics} />
       <MenuItem icon="FolderOpen" label="打开文件所在位置" onClick={() => void handleRevealInFolder()} />
+      {/* 仅在已判定文件缺失时出现：正常歌曲不提供「从曲库移除」，避免误删 */}
+      {stale && (
+        <MenuItem icon="Trash2" label="移除失效条目" onClick={() => void handleRemoveStale()} />
+      )}
     </div>,
     document.body,
   )
 }
 
 interface MenuItemProps {
-  icon: 'ListPlus' | 'ListMusic' | 'Info' | 'FileText' | 'FolderOpen'
+  icon: 'ListPlus' | 'ListMusic' | 'Info' | 'FileText' | 'FolderOpen' | 'Trash2'
   label: string
   onClick: () => void
   expandable?: boolean

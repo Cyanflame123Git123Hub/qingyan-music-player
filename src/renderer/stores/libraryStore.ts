@@ -336,8 +336,11 @@ interface LibraryStore {
   /**
    * 预检失效条目（只读，不删除）：批量 stat 后返回「主进程明确判定文件缺失」的歌曲，
    * 供设置面板在清理前展示确认。判定口径与 pruneStaleSongs 完全一致。
+   * 同时把结论写入 staleIds，列表随即显示「文件缺失」标识。
    */
   previewStaleSongs: () => Promise<Song[]>
+  /** 已判定文件缺失的歌曲 id（用于行内标识与右键「移除失效条目」） */
+  staleIds: Set<string>
   /**
    * T16：手动去重（名称 + 时长双维度），供音乐库设置面板一键调用。
    * 删除重复条目后同步内存 Map、播放队列与当前播放，返回被删条数。
@@ -393,6 +396,12 @@ const initialState = {
   artists: new Map<string, Artist>(),
   albums: new Map<string, Album>(),
   folders: new Map<string, Song[]>(),
+  /**
+   * 已判定「磁盘文件缺失」的歌曲 id（内存态，不落库）。
+   * 由 previewStaleSongs / pruneStaleSongs 的全库 stat 结论填充，
+   * 列表据此显示「文件缺失」标识，右键菜单据此提供「移除失效条目」。
+   */
+  staleIds: new Set<string>(),
   isLoading: false,
   lastScanTime: null,
   error: null,
@@ -680,7 +689,10 @@ export const useLibraryStore = create<LibraryStore>()(
         set((s) => {
           const newSongs = new Map(s.songs)
           for (const id of ids) newSongs.delete(id)
-          return { songs: newSongs, lastScanTime: Date.now() }
+          // 删除成功后同步清掉失效标记，避免已移除条目继续占用 staleIds
+          const staleIds = new Set(s.staleIds)
+          for (const id of ids) staleIds.delete(id)
+          return { songs: newSongs, staleIds, lastScanTime: Date.now() }
         })
         removeSongsFromPlayback(idSet)
         const remaining = Array.from(get().songs.values())
@@ -872,7 +884,9 @@ export const useLibraryStore = create<LibraryStore>()(
           const stats = await statFilesChunked(songs.map((s) => s.path))
           // 全部批次失败 / 无回执：与 pruneStaleSongs 同口径视为无法判定，返回空
           if (stats.size === 0) return []
-          return songs.filter((s) => stats.get(s.path)?.missing === true)
+          const stale = songs.filter((s) => stats.get(s.path)?.missing === true)
+          set({ staleIds: new Set(stale.map((s) => s.id)) })
+          return stale
         } catch {
           return []
         }
@@ -895,7 +909,11 @@ export const useLibraryStore = create<LibraryStore>()(
         if (stats.size === 0 && paths.length > 0) return { checked: 0, removed: 0 }
         // 仅收集“明确不存在”的歌曲；未知故障/未返回路径保守保留
         const stale = songs.filter((s) => stats.get(s.path)?.missing === true)
-        if (stale.length === 0) return { checked: paths.length, removed: 0 }
+        if (stale.length === 0) {
+          // 全库 stat 已完成且无失效条目：清空历史标记
+          set({ staleIds: new Set() })
+          return { checked: paths.length, removed: 0 }
+        }
 
         // 持久层删除（单事务）+ 内存 Map 删除（copy-on-write）
         const library = getLibrary()
@@ -910,7 +928,9 @@ export const useLibraryStore = create<LibraryStore>()(
         set((s) => {
           const newSongs = new Map(s.songs)
           for (const song of stale) newSongs.delete(song.id)
-          return { songs: newSongs, lastScanTime: Date.now() }
+          const staleIds = new Set(s.staleIds)
+          for (const song of stale) staleIds.delete(song.id)
+          return { songs: newSongs, staleIds, lastScanTime: Date.now() }
         })
         removeSongsFromPlayback(new Set(stale.map((song) => song.id)))
         // F3：歌曲删除后同步 artists/albums，移除已无歌曲的分类条目

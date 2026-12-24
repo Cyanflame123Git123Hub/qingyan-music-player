@@ -883,6 +883,22 @@ describe('useLibraryStore', () => {
       expect(libMocks.removeStaleSongs).not.toHaveBeenCalled()
     })
 
+    it('预检结论写入 staleIds，供列表标注与右键单条移除', async () => {
+      const a = makeSong('a', { path: '/music/a.mp3' })
+      const b = makeSong('b', { path: '/music/b.mp3' })
+      useLibraryStore.getState().setSongs([a, b])
+      statFilesMock.mockResolvedValue(new Map<string, StatEntry>([
+        ['/music/a.mp3', statExists()],
+        ['/music/b.mp3', statMissing()],
+      ]))
+      await useLibraryStore.getState().previewStaleSongs()
+      expect([...useLibraryStore.getState().staleIds]).toEqual(['b'])
+      // 单条移除后标记同步清空，不会残留已移除的 id
+      await useLibraryStore.getState().removeSongsByIds(['b'])
+      expect(useLibraryStore.getState().staleIds.size).toBe(0)
+      expect(useLibraryStore.getState().songs.has('b')).toBe(false)
+    })
+
     it('空库直接返回空数组，不发起 stat', async () => {
       expect(await useLibraryStore.getState().previewStaleSongs()).toEqual([])
       expect(statFilesMock).not.toHaveBeenCalled()
