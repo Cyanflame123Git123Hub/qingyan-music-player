@@ -9,7 +9,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { EventEmitter } from 'events'
 import { MpvIpcClient, type IpcTransport, type MpvIpcEvent } from '@main/mpv/MpvIpcClient'
-import { MpvController, parseAudioDeviceList, resolveMpvBinary, type MpvAudioOutputOptions } from '@main/mpv/MpvController'
+import { MpvController, audioOutputDrivers, parseAudioDeviceList, resolveMpvBinary, type MpvAudioOutputOptions } from '@main/mpv/MpvController'
 
 class FakeTransport implements IpcTransport {
   written: string[] = []
@@ -99,7 +99,8 @@ function createHarness(
   options: {
     allowed?: (p: string) => boolean
     audioOutput?: MpvAudioOutputOptions
-    listDevices?: () => string
+    listDevices?: (driver: string) => string
+    probeDrivers?: string[]
   } = {},
 ) {
   const transports: FakeTransport[] = []
@@ -118,6 +119,7 @@ function createHarness(
     binaryPath: 'mpv-stub',
     audioOutput: options.audioOutput,
     listDevices: options.listDevices,
+    probeDrivers: options.probeDrivers,
     spawn: spawn as unknown as SpawnFn,
     ipcFactory,
     isPathAllowed: options.allowed ?? ((p) => p.startsWith('/allowed')),
@@ -444,6 +446,40 @@ describe('MpvController 音质输出（E2.1）', () => {
     const lastArgs = h.spawn.mock.calls[h.spawn.mock.calls.length - 1][1] as string[]
     expect(lastArgs).not.toContain('--audio-exclusive=yes')
     await h.controller.stop()
+  })
+})
+
+describe('F2 · 跨平台输出设备探测', () => {
+  it('按平台选择探测驱动：Windows=WASAPI、macOS=CoreAudio、Linux=PipeWire→ALSA', () => {
+    expect(audioOutputDrivers('win32')).toEqual(['wasapi'])
+    expect(audioOutputDrivers('darwin')).toEqual(['coreaudio'])
+    expect(audioOutputDrivers('linux')).toEqual(['pipewire', 'alsa'])
+    expect(audioOutputDrivers('freebsd')).toEqual(['auto'])
+  })
+
+  it('按驱动依次探测，首个有设备的结果胜出（Linux 无 PipeWire 时回落 ALSA）', () => {
+    const probed: string[] = []
+    const h = createHarness({
+      probeDrivers: ['pipewire', 'alsa'],
+      listDevices: (driver) => {
+        probed.push(driver)
+        if (driver !== 'alsa') throw new Error('ao not available')
+        return "  'auto' (Autoselect device)\n  'alsa/default' (默认声卡)\n"
+      },
+    })
+    expect(h.controller.listAudioDevices()).toEqual([
+      { id: 'auto', name: 'Autoselect device' },
+      { id: 'alsa/default', name: '默认声卡' },
+    ])
+    expect(probed).toEqual(['pipewire', 'alsa'])
+  })
+
+  it('全部驱动拿不到设备时返回空列表（设置页据此给明确文案）', () => {
+    const h = createHarness({
+      probeDrivers: ['coreaudio'],
+      listDevices: () => '',
+    })
+    expect(h.controller.listAudioDevices()).toEqual([])
   })
 })
 

@@ -11,7 +11,8 @@
 import { useEffect, useRef } from 'react'
 import { AUDIO_ENGINE_STORAGE_KEY, useAudioStore } from '@/stores/audioStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { resolveAudioOutputPolicy } from '@/utils/audioOutputSettings'
+import { resolveAudioOutputCapabilities, resolveAudioOutputPolicy } from '@/utils/audioOutputSettings'
+import { usePlatform } from '@/hooks/usePlatform'
 
 export function useMpvAudioOutputSync(): void {
   const audioEngine = useSettingsStore((s) => s.audioEngine)
@@ -20,6 +21,7 @@ export function useMpvAudioOutputSync(): void {
   const mpvSpectrumEnabled = useSettingsStore((s) => s.mpvSpectrumEnabled)
   const eqEnabled = useAudioStore((s) => s.eqEnabled)
   const crossfadeDuration = useAudioStore((s) => s.crossfadeDuration)
+  const platform = usePlatform()
 
   const lastOutputRef = useRef<string>('')
   const lastSpectrumRef = useRef<boolean | null>(null)
@@ -76,6 +78,7 @@ export function useMpvAudioOutputSync(): void {
       device: mpvAudioOutput.device,
       format: mpvAudioOutput.format,
       samplerate: mpvAudioOutput.samplerate,
+      exclusiveSupported: resolveAudioOutputCapabilities(platform).exclusiveSupported,
     })
 
     const audio = useAudioStore.getState()
@@ -89,6 +92,10 @@ export function useMpvAudioOutputSync(): void {
         ...settings.mpvAudioOutput,
         exclusive: Boolean(policy.output.exclusive),
       })
+    }
+    // 非 Windows 平台没有 WASAPI 独占：直通档失去依附，回落到普通共享输出
+    if (settings.mpvDirectMode && !resolveAudioOutputCapabilities(platform).exclusiveSupported) {
+      settings.updateSetting('mpvDirectMode', false)
     }
 
     const serialized = JSON.stringify(policy.output)
@@ -104,5 +111,5 @@ export function useMpvAudioOutputSync(): void {
         // 同上
       })
     }
-  }, [audioEngine, mpvAudioOutput, mpvDirectMode, mpvSpectrumEnabled, eqEnabled, crossfadeDuration])
+  }, [audioEngine, mpvAudioOutput, mpvDirectMode, mpvSpectrumEnabled, eqEnabled, crossfadeDuration, platform])
 }

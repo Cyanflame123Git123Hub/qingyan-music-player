@@ -109,13 +109,31 @@ export function parseAudioDeviceList(output: string): MpvAudioDevice[] {
   return devices
 }
 
+/**
+ * 平台 → 设备探测优先的音频输出驱动（mpv `--ao` 名称）。
+ *
+ * `--audio-device=help` 只列出「当前 AO 能看到的设备」：Windows 是 WASAPI、macOS 是
+ * CoreAudio、Linux 现代发行版是 PipeWire（老系统回落到 ALSA）。此前硬编码 `--ao=wasapi`
+ * 在 macOS / Linux 上会直接探测失败，设备下拉永远是空的。
+ */
+export function audioOutputDrivers(platform: string = process.platform): string[] {
+  switch (platform) {
+    case 'win32': return ['wasapi']
+    case 'darwin': return ['coreaudio']
+    case 'linux': return ['pipewire', 'alsa']
+    default: return ['auto']
+  }
+}
+
 export interface MpvControllerOptions {
   /** mpv 可执行文件路径；缺省依次取 MPV_BINARY、项目便携版/随包资源、PATH 上的 mpv */
   binaryPath?: string
   /** 音频输出参数，启动时透传给 mpv */
   audioOutput?: MpvAudioOutputOptions
-  /** 注入设备探测（单测用） */
-  listDevices?: () => string
+  /** 注入设备探测（单测用）：给定 `--ao` 驱动返回 `--audio-device=help` 原始输出 */
+  listDevices?: (driver: string) => string
+  /** 设备探测依次尝试的驱动；缺省按当前平台取 audioOutputDrivers() */
+  probeDrivers?: string[]
   /** 注入进程创建（单测用） */
   spawn?: typeof nodeSpawn
   /** 注入 IPC 传输（单测用） */
@@ -200,7 +218,8 @@ export class MpvController {
 
   private readonly binaryPath: string
   private audioOutput: MpvAudioOutputOptions
-  private readonly listDevicesFn: () => string
+  private readonly probeDrivers: string[]
+  private readonly listDevicesFn: (driver: string) => string
   private readonly spawnFn: typeof nodeSpawn
   private readonly ipcFactory?: (endpoint: string) => IpcTransport
   private readonly isPathAllowed: (filePath: string) => boolean
@@ -210,8 +229,10 @@ export class MpvController {
   constructor(options: MpvControllerOptions = {}) {
     this.binaryPath = resolveMpvBinary(options.binaryPath)
     this.audioOutput = { ...(options.audioOutput ?? {}) }
-    this.listDevicesFn = options.listDevices ?? (() => {
-      const res = spawnSync(this.binaryPath, ['--no-config', '--ao=wasapi', '--audio-device=help'], {
+    // 设备探测按平台选 AO：Windows=WASAPI、macOS=CoreAudio、Linux=PipeWire→ALSA
+    this.probeDrivers = options.probeDrivers ?? audioOutputDrivers()
+    this.listDevicesFn = options.listDevices ?? ((driver: string) => {
+      const res = spawnSync(this.binaryPath, ['--no-config', `--ao=${driver}`, '--audio-device=help'], {
         encoding: 'utf8',
         timeout: 5000,
       })
@@ -276,13 +297,22 @@ export class MpvController {
     return this.binaryPath
   }
 
-  /** 探测可用 WASAPI 输出设备（不占用播放设备，失败时返回空列表） */
+  /**
+   * 探测当前平台可用的音频输出设备（不占用播放设备）。
+   *
+   * 依次尝试平台对应驱动的 `--audio-device=help`（Linux 先 PipeWire 再 ALSA），
+   * 某个驱动不可用时换下一个；全部失败返回空列表，由设置页给出明确文案。
+   */
   listAudioDevices(): MpvAudioDevice[] {
-    try {
-      return parseAudioDeviceList(this.listDevicesFn())
-    } catch {
-      return []
+    for (const driver of this.probeDrivers) {
+      try {
+        const devices = parseAudioDeviceList(this.listDevicesFn(driver))
+        if (devices.length > 0) return devices
+      } catch {
+        // 该驱动在当前平台不可用：继续尝试下一个
+      }
     }
+    return []
   }
 
   /** 获取当前输出配置副本 */

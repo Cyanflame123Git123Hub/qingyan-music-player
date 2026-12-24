@@ -12,7 +12,8 @@
 import React from 'react'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useAudioStore } from '@/stores/audioStore'
-import { resolveAudioOutputPolicy } from '@/utils/audioOutputSettings'
+import { resolveAudioOutputCapabilities, resolveAudioOutputPolicy } from '@/utils/audioOutputSettings'
+import { usePlatform } from '@/hooks/usePlatform'
 import type { MpvAudioDevice } from '@/types/api'
 
 const selectStyle: React.CSSProperties = {
@@ -78,6 +79,8 @@ export function AudioQualitySection() {
   const [switching, setSwitching] = React.useState(false)
 
   const isMpv = audioEngine === 'mpv'
+  const platform = usePlatform()
+  const caps = resolveAudioOutputCapabilities(platform)
   const policy = resolveAudioOutputPolicy({
     directMode: mpvDirectMode,
     exclusive: !!mpvAudioOutput.exclusive,
@@ -87,6 +90,7 @@ export function AudioQualitySection() {
     device: mpvAudioOutput.device,
     format: mpvAudioOutput.format,
     samplerate: mpvAudioOutput.samplerate,
+    exclusiveSupported: caps.exclusiveSupported,
   })
 
   // 订阅主进程 mpv 错误（独占失败自动回退提示）
@@ -170,10 +174,11 @@ export function AudioQualitySection() {
 
       {isMpv && (
         <>
-          <label style={rowStyle}>
+          <label style={{ ...rowStyle, opacity: caps.exclusiveSupported ? 1 : 0.7 }}>
             <input
               type="checkbox"
-              checked={mpvDirectMode}
+              checked={caps.exclusiveSupported && mpvDirectMode}
+              disabled={!caps.exclusiveSupported}
               onChange={(e) => {
                 updateSetting('mpvDirectMode', e.target.checked)
                 setNotice(null)
@@ -183,11 +188,11 @@ export function AudioQualitySection() {
             <span style={{ flex: 1 }}>直通档（关 EQ + WASAPI 独占，与跨淡出互斥）</span>
           </label>
 
-          <label style={{ ...rowStyle, opacity: mpvDirectMode ? 0.7 : 1 }}>
+          <label style={{ ...rowStyle, opacity: mpvDirectMode || !caps.exclusiveSupported ? 0.7 : 1 }}>
             <input
               type="checkbox"
-              checked={effectiveExclusive}
-              disabled={mpvDirectMode}
+              checked={effectiveExclusive && caps.exclusiveSupported}
+              disabled={mpvDirectMode || !caps.exclusiveSupported}
               onChange={(e) => {
                 patchOutput({ exclusive: e.target.checked })
                 setNotice(null)
@@ -196,6 +201,11 @@ export function AudioQualitySection() {
             />
             <span style={{ flex: 1 }}>WASAPI 独占输出（设备不支持时自动回退共享）</span>
           </label>
+
+          {/* 独占/直通档仅 Windows 可用：非 Windows 置灰并写明原因，不留「能勾但无效」的开关 */}
+          {!caps.exclusiveSupported && (
+            <div style={hintStyle}>{caps.exclusiveHint}</div>
+          )}
 
           {/* 输出参数：宽屏双列并排，减少纵向拉长；窄窗（≤520px 内容宽）自动单列 */}
           <div style={fieldGridStyle}>
@@ -223,7 +233,14 @@ export function AudioQualitySection() {
                 style={fieldSelectStyle}
               >
                 <option value="auto">自动</option>
-                <option value="wasapi">WASAPI</option>
+                {caps.drivers.map((d) => (
+                  <option key={d.value} value={d.value}>{d.label}</option>
+                ))}
+                {/* 平台切换后旧设置可能指向本平台不存在的驱动：保留为可见项，避免下拉变空 */}
+                {mpvAudioOutput.ao && mpvAudioOutput.ao !== 'auto'
+                  && !caps.drivers.some((d) => d.value === mpvAudioOutput.ao) && (
+                  <option value={mpvAudioOutput.ao}>{mpvAudioOutput.ao}（本平台不可用）</option>
+                )}
               </select>
             </label>
 

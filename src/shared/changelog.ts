@@ -35,6 +35,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       '扫描结果显示完整性：有目录读取失败或被取消时明确标注「结果不完整」，避免把部分结果当成全量',
       '尾部标签格式（APE / AIFF / DSF / DFF / MKA）在头部无标签时自动回退读文件尾部，避免标签全丢',
       '安装包瘦身 61.5MB：实时频谱改由随包 mpv 编码模式输出 PCM，不再随包独立 ffmpeg，频谱帧仍为 128 频点 / 30fps',
+      '跨平台输出设备：设备探测按平台选择 WASAPI / CoreAudio / PipeWire·ALSA，输出驱动选项随平台切换；WASAPI 独占与直通档仅 Windows 可用，其他平台置灰并写明原因',
     ],
     fixed: [],
   },

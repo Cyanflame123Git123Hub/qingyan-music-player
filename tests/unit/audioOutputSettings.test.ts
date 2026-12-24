@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { resolveAudioOutputPolicy } from '@/utils/audioOutputSettings'
+import { resolveAudioOutputCapabilities, resolveAudioOutputPolicy } from '@/utils/audioOutputSettings'
 
 const base = {
   directMode: false,
@@ -54,5 +54,45 @@ describe('resolveAudioOutputPolicy', () => {
     expect(r.output).toEqual({
       ao: 'wasapi', exclusive: false, device: 'wasapi/{dev}', format: 's24', samplerate: 96000,
     })
+  })
+})
+
+describe('resolveAudioOutputCapabilities（F2 跨平台）', () => {
+  it('Windows 支持 WASAPI 独占，驱动仅 WASAPI', () => {
+    const caps = resolveAudioOutputCapabilities('win32')
+    expect(caps.exclusiveSupported).toBe(true)
+    expect(caps.drivers).toEqual([{ value: 'wasapi', label: 'WASAPI' }])
+    expect(caps.exclusiveHint).toBe('')
+  })
+
+  it('macOS 用 CoreAudio、Linux 用 PipeWire/ALSA，均不支持独占并给出原因', () => {
+    const mac = resolveAudioOutputCapabilities('darwin')
+    expect(mac.exclusiveSupported).toBe(false)
+    expect(mac.drivers.map((d) => d.value)).toEqual(['coreaudio'])
+    expect(mac.exclusiveHint).toContain('仅 Windows')
+
+    const linux = resolveAudioOutputCapabilities('linux')
+    expect(linux.exclusiveSupported).toBe(false)
+    expect(linux.drivers.map((d) => d.value)).toEqual(['pipewire', 'alsa'])
+    expect(linux.exclusiveHint).toContain('仅 Windows')
+  })
+
+  it('平台未知（app:get-info 未返回）时不置灰独占，驱动列表为空', () => {
+    const caps = resolveAudioOutputCapabilities('')
+    expect(caps.exclusiveSupported).toBe(true)
+    expect(caps.drivers).toEqual([])
+  })
+})
+
+describe('resolveAudioOutputPolicy · 非 Windows 平台', () => {
+  it('独占/直通档不可用：强制共享输出，且不误关 EQ / 跨淡出', () => {
+    const r = resolveAudioOutputPolicy({
+      ...base, directMode: true, eqEnabled: true, crossfadeDuration: 3, exclusiveSupported: false,
+    })
+    expect(r.output.exclusive).toBe(false)
+    expect(r.eqEnabled).toBe(true)
+    expect(r.crossfadeDuration).toBe(3)
+    expect(r.notice).toContain('仅 Windows')
+    expect(r.notice).not.toContain('直通档已开启 WASAPI 独占')
   })
 })

@@ -21,6 +21,8 @@ export interface AudioOutputPolicyInput {
   device?: string
   format?: string
   samplerate?: number
+  /** 本平台是否支持 WASAPI 独占（仅 Windows）；缺省 true，非 Windows 传 false */
+  exclusiveSupported?: boolean
 }
 
 export interface AudioOutputPolicyResult {
@@ -36,12 +38,66 @@ function optionalString(value: string | undefined): string | undefined {
   return value && value !== 'auto' ? value : undefined
 }
 
+export interface AudioOutputDriverOption {
+  /** mpv `--ao` 取值 */
+  value: string
+  label: string
+}
+
+export interface AudioOutputCapabilities {
+  /** 是否支持 WASAPI 独占（仅 Windows；其他平台的 `--audio-exclusive` 是无效开关） */
+  exclusiveSupported: boolean
+  /** 本平台可选的输出驱动（不含「自动」）；平台未知时为空 */
+  drivers: AudioOutputDriverOption[]
+  /** 独占有何限制的说明文案（Windows 为空串） */
+  exclusiveHint: string
+}
+
+/**
+ * 平台能力：输出驱动与独占可用性。
+ *
+ * 与主进程 `audioOutputDrivers()`（`MpvController`）同一口径：Windows=WASAPI、
+ * macOS=CoreAudio、Linux=PipeWire/ALSA；平台未知（app:get-info 未返回）时按支持独占处理，
+ * 避免设置页在读取平台前闪一下置灰。
+ */
+export function resolveAudioOutputCapabilities(platform?: string): AudioOutputCapabilities {
+  switch (platform) {
+    case 'win32':
+      return {
+        exclusiveSupported: true,
+        drivers: [{ value: 'wasapi', label: 'WASAPI' }],
+        exclusiveHint: '',
+      }
+    case 'darwin':
+      return {
+        exclusiveSupported: false,
+        drivers: [{ value: 'coreaudio', label: 'CoreAudio' }],
+        exclusiveHint: 'WASAPI 独占仅 Windows 可用：macOS 走 CoreAudio 共享输出（由系统混音）',
+      }
+    case 'linux':
+      return {
+        exclusiveSupported: false,
+        drivers: [
+          { value: 'pipewire', label: 'PipeWire' },
+          { value: 'alsa', label: 'ALSA' },
+        ],
+        exclusiveHint: 'WASAPI 独占仅 Windows 可用：Linux 走 PipeWire / ALSA 共享输出',
+      }
+    default:
+      return { exclusiveSupported: true, drivers: [], exclusiveHint: '' }
+  }
+}
+
 export function resolveAudioOutputPolicy(input: AudioOutputPolicyInput): AudioOutputPolicyResult {
-  const exclusive = input.directMode || input.exclusive
+  const exclusiveSupported = input.exclusiveSupported !== false
+  const exclusive = exclusiveSupported && (input.directMode || input.exclusive)
   const eqEnabled = exclusive ? false : input.eqEnabled
   const crossfadeDuration = exclusive ? 0 : Math.max(0, input.crossfadeDuration)
   const notices: string[] = []
-  if (input.directMode && !input.exclusive) notices.push('直通档已开启 WASAPI 独占')
+  if (!exclusiveSupported && (input.directMode || input.exclusive)) {
+    notices.push('WASAPI 独占 / 直通档仅 Windows 可用，本平台已回退系统共享输出')
+  }
+  if (exclusiveSupported && input.directMode && !input.exclusive) notices.push('直通档已开启 WASAPI 独占')
   if (exclusive && input.eqEnabled) notices.push('独占/直通档下已自动关闭 EQ，避免浮点 DSP 破坏直通')
   if (exclusive && input.crossfadeDuration > 0) notices.push('独占/直通档下已自动禁用跨淡出（设备不可共享）')
 

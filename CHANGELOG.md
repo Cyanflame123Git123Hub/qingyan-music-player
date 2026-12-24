@@ -26,6 +26,7 @@
 - **更新包签名**：移除 `build.win.verifyUpdateCodeSignature: false`，恢复安装包签名校验默认开启（签名构建由 `scripts/build-electron.cjs` 显式打开）
 - **备份导入全有或全无**：导入前先做字段级 schema 校验（歌曲 / 歌单 / 偏好逐字段，问题定位到 `songs[3].duration` 这类路径），畸形备份整份拒绝；写入中途失败按导入前快照回滚曲库、歌单、偏好与内存状态，不再留下半份数据
 - **安装包瘦身 61.5MB**：实时频谱支路改由随包 mpv 编码模式（`--of=s16le`）输出 PCM，移除随包 ffmpeg 与 `@ffmpeg-installer` 依赖；频谱帧契约不变（128 频点 / 30fps），打包验收新增「不得再随包 ffmpeg」断言
+- **跨平台输出设备**：设备探测按平台选择音频驱动（Windows WASAPI / macOS CoreAudio / Linux PipeWire→ALSA，旧版硬编码 `--ao=wasapi` 在其他平台探测必然为空），输出驱动下拉与平台一致；WASAPI 独占与直通档仅 Windows 可用，其他平台置灰并写明原因，避免「能勾但无效」的开关
 
 ---
 

@@ -47,6 +47,7 @@ describe('音质与输出设置面板', () => {
   afterEach(async () => {
     await act(async () => { root.unmount() })
     container.remove()
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI
   })
 
   it('渲染引擎、直通档、独占、设备、位深、采样率与实时频谱开关', () => {
@@ -76,5 +77,24 @@ describe('音质与输出设置面板', () => {
     })
     expect(useSettingsStore.getState().audioEngine).toBe('legacy')
     expect(container.querySelector('select[aria-label="输出设备"]')).toBeNull()
+  })
+
+  it('非 Windows 平台：独占与直通档置灰并写明原因，输出驱动换成本平台选项（F2）', async () => {
+    // 重新挂载：平台能力由主进程 app:get-info 提供，需在渲染前注入 darwin 口径
+    await act(async () => { root.unmount() })
+    ;(window as unknown as { electronAPI?: unknown }).electronAPI = {
+      getAppInfo: async () => ({ platform: 'darwin' }),
+    }
+    root = createRoot(container)
+    await act(async () => { root.render(React.createElement(AudioQualitySection)) })
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+
+    const checkboxes = [...container.querySelectorAll('input[type="checkbox"]')] as HTMLInputElement[]
+    expect(checkboxes[0].disabled).toBe(true) // 直通档
+    expect(checkboxes[1].disabled).toBe(true) // WASAPI 独占
+    expect(container.textContent).toContain('仅 Windows 可用')
+
+    const driver = container.querySelector('select[aria-label="输出驱动"]') as HTMLSelectElement
+    expect([...driver.options].map((o) => o.value)).toEqual(['auto', 'coreaudio'])
   })
 })
