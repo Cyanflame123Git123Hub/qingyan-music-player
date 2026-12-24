@@ -22,12 +22,12 @@ hero:
       rel: noreferrer
 features:
   - title: 本地音乐库
-    details: 多目录扫描与实时同步，支持去重、失效清理、标签分析与回填。
+    details: 多目录扫描与实时同步，支持去重、失效清理、标签分析与回填；列表可按需自定义显示列。
     link: /guide/library
     linkText: 了解详情
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.2l1.8 2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12.2 15.5v-5l3-.7v4.6"/><circle cx="10.6" cy="15.6" r="1.6"/><circle cx="13.6" cy="14.8" r="1.6"/></svg>'
   - title: 歌词与金句卡片
-    details: 歌词库多格式探测、手动关联与编辑；把喜欢的歌词做成静态或 GIF 动图分享卡片。
+    details: 歌词库多格式探测、手动关联与编辑；把喜欢的歌词做成静态图、GIF 动图、实况图或带原声的短视频卡片。
     link: /guide/diary
     linkText: 了解详情
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-3.5 3v-3H4A1.5 1.5 0 0 1 2.5 15V7A1.5 1.5 0 0 1 4 5.5z"/><path d="M9.5 9.3c-.8.6-1.3 1.5-1.3 2.6M14.8 9.3c-.8.6-1.3 1.5-1.3 2.6"/></svg>'
@@ -37,7 +37,7 @@ features:
     linkText: 了解详情
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/><path d="M8 13.5h3M8 16.5h6"/></svg>'
   - title: 可视化与插件
-    details: 10 种频谱效果、桌面背景与迷你播放器，以及播放统计、断点续播等内置插件。
+    details: 10 种频谱效果、带歌词的桌面背景、三首临时列表的迷你播放器，以及播放统计、断点续播等内置插件。
     link: /guide/playback
     linkText: 了解详情
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V9M8 17V5M12 17v-6M16 17V7M20 17v-4"/><path d="M3 20h18"/></svg>'

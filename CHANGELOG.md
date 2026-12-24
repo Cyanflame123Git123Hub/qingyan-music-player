@@ -12,26 +12,46 @@
 
 ---
 
-## [Unreleased]
+## [2.5.8] - 2026-12-24
+
+> 提交：[`15a2de4`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/15a2de4) · 标签 `v2.5.8`
 
 ### Added
+- **歌曲操作菜单**：音乐库、播放页与歌单行统一提供竖三点与鼠标右键菜单，含下一首播放 / 添加到歌单 / 查看歌曲信息 / 查看歌词 / 打开文件所在位置；歌词页支持只读聚焦非播放曲目
+- **音乐库自定义显示列**：默认只显示艺术家与专辑，发行年份、流派、码率、采样率、文件大小、加入曲库、发行日期、发行公司、版权来源等 11 个可选列按需勾选并持久化，虚拟滚动占位行同步列数
+- **极简模式**：主界面只保留搜索、歌曲列表与底部播放栏，隐藏侧边栏 / 筛选条 / 背景动效；标题栏与个性主题页均可切换并持久化，极简下忽略详细筛选条件
+- **迷你播放器三首临时列表**：展开态显示上一首 / 正在播放 / 下一首，点击邻曲切歌；新增 `utils/audioMirror` 统一主窗口广播口径
+- **桌面背景歌词**：桌面层窗口展示当前行与下一行歌词（复用歌词缓存与解析），与实时频谱一起铺在壁纸层
+- **歌词金句卡片新增实况图与短视频**：实况图 3 秒无声循环短片（支持全部常用比例）、短视频 10 秒带金句时间点起的原始音频；动图 GIF 限定 1:1 大字卡片，其他比例自动回落静态卡；卡片记录区分四种类型
+- **音频设备反馈**：无可用音频输出设备时给出全局提示；输出参数切换显示「切换中」并在重启后自动恢复播放
+- **品牌自定义重建快捷方式**：设置页新增「重建快捷方式」，写入失败不再静默，逐目标返回桌面 / 开始菜单结果
 - **文件关联迷你启动**：双击音频文件默认仅弹出迷你播放器、不弹出主窗口（冷启动 `show: false`，热启动主动 `hide()`），由 `ensureMiniWindowVisible()` 统一入口并广播权威可见状态；设置页「通用」可关闭该行为
 - **主进程启动偏好**：新增 `src/main/launch-prefs.ts`，独立持久化 `userData/launch-prefs.json`（`fileAssocMiniOnly` / `miniAlwaysOnTop` / `trayClickMini`，默认全开），冷启动首帧可读；`launch-prefs:get/set` 写入限主窗口主 frame，串行写盘 + 失败告警
 - **托盘与全局快捷键快捷唤起**：托盘图标单击默认切换迷你播放器（可回退旧行为：切换主窗口显隐）；新增 `Alt+M` / `Cmd+Option+M` 全局快捷键，主进程直接切换、不依赖渲染层
 - **`.lrc` 双击分流**：新增 `app:open-lyric` / `onOpenLyricFiles` 通道；优先用 `audioCandidatesForLyric` + `statFiles` 探测同名音频，命中则导入播放并绑定 `lyricPath`；未命中则进入歌词页只读预览，支持「关联到当前歌曲」「关闭预览」。含 `.lrc` 时强制显示主窗口
 - **操作成功 Toast**：`uiStore.infoMessage` 与播放栏 accent 色成功提示，与 `audioError` 互斥、3s 自动消失
 - **下一首播放**：音乐库、播放页与歌单行统一提供「下一首播放」；`enqueueNext` 只写独立 FIFO `interrupt` 队列，不在点击当刻切歌，仅自然播完或手动下一首时消费；支持同曲去重、100 首上限、四种播放模式、历史回退与持久化，无当前曲时才降级为立即播放
-- **测试覆盖**：新增 `tests/unit/inferLyricPath.test.ts`、`tests/unit/launchPrefs.test.ts`、`tests/unit/nextPlay.test.ts`、`tests/unit/externalFileOpen.test.ts` 与 E2E `tests/e2e/electron/file-association.spec.ts`（冷启动音频/`.lrc`、热启动 `second-instance` 三条用例）；`openFiles.test.ts` 补音频/歌词分流用例，`ipcMainHandlers.test.ts` 补启动偏好 IPC 权限与置顶热更新用例，队列/音频/曲库测试覆盖插队状态机、重启恢复和删除清理
+- **测试覆盖**：新增 `tests/unit/songContextMenu.test.ts`、`libraryColumns.test.ts`、`audioMirror.test.ts`、`lyricCardVideo.test.ts`、`inferLyricPath.test.ts`、`launchPrefs.test.ts`、`nextPlay.test.ts`、`externalFileOpen.test.ts` 与 E2E `tests/e2e/electron/file-association.spec.ts`；`brandingShortcuts.test.ts` 补快捷方式写入校验用例，`openFiles.test.ts` 补音频/歌词分流用例，`ipcMainHandlers.test.ts` 补启动偏好 IPC 权限与置顶热更新用例
 - **主进程崩溃取证日志**：`index.ts` 模块加载期注册 `render-process-gone`（带 PID / URL / reason / exitCode / crashDumps）/ `child-process-gone`（GPU 等子进程）/ `preload-error` / `did-fail-load`，走 `err` 落盘 `userData/logs`；`windows.ts` 创建迷你窗口前输出 `createMiniWindow` 阶段日志，用于定位 E2E 偶发进程被关闭（`Target page closed` + crashpad not connected）的原生崩溃源
 
 ### Improved
+- **桌面背景改为桌面层语义**：窗口 `focusable: false` + `setIgnoreMouseEvents(true, { forward: true })` + `setAlwaysOnTop(false)` + `showInactive()`，鼠标完全穿透、不抢焦点、不遮挡其他软件，与「全屏沉浸模式」职责彻底拆分
+- **迷你播放器跟随系统主题**：`theme = system` 时监听系统深浅色变化实时切换；重新显示时主动请求主窗口快照，不再停留在上次播放状态
+- **迷你窗口展开高度**：卡片 90px → 162px，容纳三首临时列表；邻曲条目补齐术语与截断处理
+- **音频输出切换恢复播放**：`MpvController.setAudioOutput` 重启输出后重载原曲目并 seek 回原进度，避免「界面在播但无声」
+- **库外音频目录授权**：导入音乐库目录外的音频时按目录授权，重启后从队列恢复不会加载失败
+- **音乐库列浮层与右键菜单统一外观**：`--glass-panel` + `md` 模糊 + `deep` 阴影，支持 `Esc` 关闭；自选文本列恢复次要色，当前播放行艺术家仍高亮
 - **命令行文件分流**：`open-files.ts` 新增 `LYRIC_FILE_RE`、`classifyCommandLineFiles`、`lyricFilesFromCommandLine`，一次扫描拆分音频与歌词；`index.ts` 以 `handleExternalFiles` 统一冷/热启动、`second-instance` 与 macOS `open-file`，双投递队列均 `markReady()`
 - **窗口控制统一入口**：`windows.ts` 支持 `createMainWindow({ show?: boolean })`（隐藏启动时 dev 不弹 DevTools）、`alwaysOnTop` 读启动偏好；新增 `ensureMiniWindowVisible()` / `toggleMiniWindow()` / `applyMiniAlwaysOnTop()`，托盘菜单、`mini-window:toggle` 与全局快捷键全部收口
 - **扩展名单一真源**：`inferLyricPath.ts` 抽 `AUDIO_EXTS` 供音频→歌词与歌词→音频推断共用
 - **设置页**：「通用」新增 3 个启动偏好开关，经 `getLaunchPrefs` / `setLaunchPrefs` 与主进程同步
 - **外部文件启动跳过欢迎页**：新增 `app:launch-context` / `getLaunchContext`，文件关联或命令行唤起时 `main.tsx` 直接进入应用，不再停留欢迎页阻塞事件投递（手动启动仍显示欢迎页）
+- **出包验收口径修正**：`verify-dist.cjs` / `verify-asar.cjs` 改为按内容签名（`renderFx` + `createFxState` + `hasAudioSignal`）识别可视化 chunk，不再依赖 `SpectrumVisualizer-*.js` 文件名，避免共享 chunk 改名导致正常产物被误判
 
 ### Fixed
+- **下一首播放无反馈**：播放栏 footer 的 `overflow: hidden` 会裁剪反馈 Toast，三个提示层上移到卡片上方 fixed 层
+- **品牌图标切换闪烁**：推荐图标仅忙碌项禁用，移除整组 opacity 过渡
+- **开始菜单快捷方式未重建**：`writeShortcutLink` 返回 false / 写后不存在即判失败，子目录失败回落根目录，并新增 `branding:rebuild-shortcuts` 与设置 UI
 - **ready 前创建窗口风险**：macOS `open-file` 早于 `app.ready` 触发时仅暂存路径（`preReadyFiles`），`whenReady` 合并 `process.argv` 后统一判定冷启动窗口可见性与投递，避免提前创建 BrowserWindow
 - **热启动主窗口并排弹出**：`fileAssocMiniOnly` 分支主动 `hide()` 已可见主窗口（仅 hide、不 destroy，避免触发 `window-all-closed` 退出应用）
 - **歌词关联成功提示语义**：不再误用 `audioError` 播放失败 Toast，改走 `infoMessage` 成功通道
@@ -43,11 +63,11 @@
 - **插队曲重启一致性**：`currentSong` 恢复后与原队列当前项不一致时，校准原队列索引或重建内存中的 `activeInterrupt`，避免重复入队及错误的离开曲历史
 - **歌词手动关联失败反馈**：捕获歌曲更新异常并通过错误 Toast 告知用户，预览保留且不再产生未处理 Promise 拒绝
 - **满额队列重复提示**：100 首上限下再次点击当前曲或已入队歌曲时优先提示已存在，不再误报容量溢出
-- **关于页版本比较文案**：当前版本高于最新 Release 时分别显示两个版本号，不再错误显示「已是最新版本」并重复同一个版本
+- **关于页版本比较文案**：当前版本高于最新 Release 时分别显示两个版本号，不再错误显示「已是最新版本」并重复同一个版本号
 - **E2E 环境播放态 flaky**：无音频设备宿主下 mpv `file-loaded` 后约 25ms 即 `end-file error`（播放态窗口过短），`--ao=null` 下则 3 秒曲目播完自动续播覆盖模拟清空广播；E2E 基座注入 `QYMP_E2E_AO_NULL` 强制空输出、注入音乐后等待 `qy:fs-applied` 静默避免表格 detach、清空用例先暂停 mpv 冻结续播
 
-> 涉及文件（42）：`src/main/index.ts`、`src/main/ipc.ts`、`src/main/open-files.ts`、`src/main/tray.ts`、`src/main/windows.ts`、`src/main/mpv/MpvController.ts`、`src/main/launch-prefs.ts`（新增）、`src/preload/index.ts`、`src/renderer/main.tsx`、`src/renderer/types/api.ts`、`src/renderer/types/models.ts`、`src/renderer/utils/inferLyricPath.ts`、`src/renderer/utils/requestNextPlay.ts`（新增）、`src/renderer/hooks/useAppEventListeners.ts`、`src/renderer/stores/uiStore.ts`、`src/renderer/stores/queueStore.ts`、`src/renderer/stores/audioStore.ts`、`src/renderer/stores/libraryStore.ts`、`src/renderer/components/views/LyricsView.tsx`、`src/renderer/components/views/SettingsView.tsx`、`src/renderer/components/views/LibraryView.tsx`、`src/renderer/components/views/PlayerView.tsx`、`src/renderer/components/views/PlaylistView.tsx`、`src/renderer/components/views/playlist/SongRow.tsx`、`src/renderer/components/views/AboutView.tsx`、`src/renderer/components/layout/UnifiedPlayerBar.tsx`、`src/renderer/index.css`、`tests/unit/openFiles.test.ts`、`tests/unit/ipcMainHandlers.test.ts`、`tests/unit/inferLyricPath.test.ts`（新增）、`tests/unit/launchPrefs.test.ts`（新增）、`tests/unit/nextPlay.test.ts`（新增）、`tests/unit/externalFileOpen.test.ts`（新增）、`tests/unit/queueStore.test.ts`、`tests/unit/audioStore.test.ts`、`tests/unit/libraryStore.test.ts`、`tests/unit/aboutUpdateCheck.test.ts`、`tests/unit/viewRenderGuard.test.ts`、`tests/e2e/electron/fixtures/electronApp.ts`、`tests/e2e/electron/fixtures/testMusic.ts`、`tests/e2e/electron/file-association.spec.ts`（新增）、`tests/e2e/electron/mini-window.spec.ts`。
-> 验证：`type-check` / `lint` / `953` 单测（79 文件）/ `vite build` 全通过；文件关联 E2E 3/3 通过；`mini-window.spec.ts` 连续 3 轮 21/21 通过。
+> 涉及文件（64）：`src/main/index.ts`、`src/main/ipc.ts`、`src/main/open-files.ts`、`src/main/tray.ts`、`src/main/windows.ts`、`src/main/branding.ts`、`src/main/mpv/MpvController.ts`、`src/main/launch-prefs.ts`（新增）、`src/preload/index.ts`、`src/renderer/main.tsx`、`src/renderer/App.tsx`、`src/renderer/MiniPlayerApp.tsx`、`src/renderer/mini.tsx`、`src/renderer/types/api.ts`、`src/renderer/types/base.ts`、`src/renderer/types/models.ts`、`src/renderer/utils/inferLyricPath.ts`、`src/renderer/utils/requestNextPlay.ts`（新增）、`src/renderer/utils/audioMirror.ts`（新增）、`src/renderer/utils/libraryColumns.ts`（新增）、`src/renderer/utils/lyricCardVideo.ts`（新增）、`src/renderer/hooks/useAppEventListeners.ts`、`src/renderer/hooks/useMiniAudioSync.ts`、`src/renderer/stores/uiStore.ts`、`src/renderer/stores/queueStore.ts`、`src/renderer/stores/audioStore.ts`、`src/renderer/stores/libraryStore.ts`、`src/renderer/stores/settingsStore.ts`、`src/renderer/components/SongContextMenu.tsx`（新增）、`src/renderer/components/DesktopBackgroundApp.tsx`、`src/renderer/components/layout/Shell.tsx`、`src/renderer/components/layout/Titlebar.tsx`、`src/renderer/components/layout/UnifiedPlayerBar.tsx`、`src/renderer/components/views/LyricsView.tsx`、`src/renderer/components/views/LibraryView.tsx`、`src/renderer/components/views/PlayerView.tsx`、`src/renderer/components/views/PlaylistView.tsx`、`src/renderer/components/views/SettingsView.tsx`、`src/renderer/components/views/AboutView.tsx`、`src/renderer/components/views/AudioQualitySection.tsx`、`src/renderer/components/views/ThemeView.tsx`、`src/renderer/components/views/LyricCardModal.tsx`、`src/renderer/components/views/LyricCardGallery.tsx`、`src/renderer/components/views/playlist/SongRow.tsx`、`src/renderer/index.css`、`src/shared/changelog.ts`、`src/shared/miniGeometry.ts`、`vite.config.ts`、`scripts/verify-dist.cjs`、`scripts/verify-asar.cjs`、`tests/unit/songContextMenu.test.ts`（新增）、`tests/unit/libraryColumns.test.ts`（新增）、`tests/unit/audioMirror.test.ts`（新增）、`tests/unit/lyricCardVideo.test.ts`（新增）、`tests/unit/inferLyricPath.test.ts`（新增）、`tests/unit/launchPrefs.test.ts`（新增）、`tests/unit/nextPlay.test.ts`（新增）、`tests/unit/externalFileOpen.test.ts`（新增）、`tests/unit/openFiles.test.ts`、`tests/unit/ipcMainHandlers.test.ts`、`tests/unit/queueStore.test.ts`、`tests/unit/audioStore.test.ts`、`tests/unit/libraryStore.test.ts`、`tests/unit/brandingShortcuts.test.ts`、`tests/unit/mpvController.test.ts`、`tests/unit/aboutUpdateCheck.test.ts`、`tests/unit/viewRenderGuard.test.ts`、`tests/e2e/electron/fixtures/electronApp.ts`、`tests/e2e/electron/fixtures/testMusic.ts`、`tests/e2e/electron/file-association.spec.ts`（新增）、`tests/e2e/electron/mini-window.spec.ts`、`docs/user/guide/library.md`、`docs/user/guide/playback.md`、`docs/user/guide/personalization.md`。
+> 验证：`type-check` / `lint` / `990` 单测（83 文件）/ `vite build` / `verify-dist` 全通过；文件关联 E2E 3/3 通过；`mini-window.spec.ts` 连续 3 轮 21/21 通过。
 
 ---
 
