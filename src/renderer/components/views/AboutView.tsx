@@ -152,9 +152,10 @@ export function AboutView() {
           <Icon name="Info" size="sm" style={{ color: 'var(--accent)' }} />
           版本信息
         </h3>
+        {/* 版本号与「检查更新」紧邻排布：按钮紧跟版本文字，不再推到整行最右侧 */}
         <div
           data-testid="version-update-row"
-          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 12, flexWrap: 'wrap' }}
         >
           <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', flexShrink: 0 }}>
             {appInfo ? (
