@@ -1,0 +1,129 @@
+/**
+ * 目录音频扫描（主进程侧纯遍历实现）
+ *
+ * 从 IPC 处理器中提取出来，便于压力 / 稳定性测试直接驱动真实文件系统：
+ * - 迭代式遍历（显式栈）：深层目录 / 网络盘不会触发调用栈溢出；
+ * - 每 N 个音频文件让出一次事件循环：长扫描不阻塞主进程消息泵；
+ * - 节流推送心跳：深层 / 多级目录遍历期间界面也能看到「已访问目录 / 已发现音频 / 当前目录」；
+ * - 单目录读取失败（权限不足、被删除、网络盘断连）只跳过该目录，不中断整次扫描。
+ */
+
+import { promises as fsPromises } from 'fs'
+import { join, extname } from 'path'
+import type { Dirent } from 'fs'
+
+/** 音频扩展名白名单（与渲染层入库、chokidar watcher 保持一致） */
+export const AUDIO_EXTS: ReadonlySet<string> = new Set([
+  '.mp3', '.flac', '.wav', '.ogg', '.m4a', '.aac', '.wma', '.opus',
+])
+
+/** 默认心跳间隔：过密会灌爆 IPC，过疏界面看起来像卡住 */
+const DEFAULT_PROGRESS_INTERVAL_MS = 200
+
+/** 默认让出事件循环的文件粒度 */
+const DEFAULT_YIELD_EVERY = 200
+
+/** 遍历心跳负载（与 preload 的 fs:scan-audio-progress 通道同形） */
+export interface ScanProgressPayload {
+  files: number
+  dirs: number
+  currentDir: string
+}
+
+export interface ScanAudioOptions {
+  /** 心跳回调（已按 progressIntervalMs 节流；收尾一定会强制回调一次） */
+  onProgress?: (payload: ScanProgressPayload) => void
+  /** 心跳节流间隔（毫秒） */
+  progressIntervalMs?: number
+  /** 每发现多少个音频文件让出一次事件循环 */
+  yieldEvery?: number
+  /** 依赖注入（测试用）：目录读取 */
+  readdir?: (dir: string) => Promise<Dirent[]>
+  /** 依赖注入（测试用）：根目录归一化 */
+  realpath?: (dir: string) => Promise<string>
+  /** 依赖注入（测试用）：时钟 */
+  now?: () => number
+  /** 依赖注入（测试用）：让出事件循环 */
+  yieldToEventLoop?: () => Promise<void>
+}
+
+export interface ScanAudioResult {
+  /** 发现的音频文件绝对路径（顺序为遍历顺序，调用方不应依赖排序） */
+  files: string[]
+  /** 实际访问的目录数（含读取失败的目录） */
+  dirs: number
+  /** 读取失败被跳过的目录数（权限 / 已删除 / 断连） */
+  failedDirs: number
+  /** 遍历耗时（毫秒），用于压力测试与日志 */
+  durationMs: number
+}
+
+/**
+ * 遍历 root 下所有音频文件。
+ *
+ * 根目录先经 realpath 归一（与 path-auth / chokidar 监控根同源），
+ * 保证「扫描入库」与「watcher 新增」得到同一条路径、同一个歌曲 id。
+ */
+export async function scanAudioFiles(
+  root: string,
+  options: ScanAudioOptions = {},
+): Promise<ScanAudioResult> {
+  const startedAt = Date.now()
+  const progressIntervalMs = options.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS
+  const yieldEvery = Math.max(1, options.yieldEvery ?? DEFAULT_YIELD_EVERY)
+  const readdir = options.readdir
+    ?? ((dir: string) => fsPromises.readdir(dir, { withFileTypes: true }))
+  const realpath = options.realpath ?? ((dir: string) => fsPromises.realpath(dir))
+  const now = options.now ?? (() => Date.now())
+  const yieldToEventLoop = options.yieldToEventLoop
+    ?? (() => new Promise<void>((resolve) => setImmediate(resolve)))
+
+  const files: string[] = []
+  let dirs = 0
+  let failedDirs = 0
+  let sinceYield = 0
+  let lastProgressAt = 0
+
+  const emitProgress = (dir: string, force = false): void => {
+    if (!options.onProgress) return
+    const at = now()
+    if (!force && at - lastProgressAt < progressIntervalMs) return
+    lastProgressAt = at
+    options.onProgress({ files: files.length, dirs, currentDir: dir })
+  }
+
+  const canonicalRoot = await realpath(root).catch(() => root)
+
+  // 显式栈替代递归：目录嵌套很深或存在链接环时不占用调用栈
+  const dirStack: string[] = [canonicalRoot]
+  while (dirStack.length > 0) {
+    const dir = dirStack.pop()!
+    dirs++
+    const entries = await readdir(dir).catch(() => null)
+    if (!entries) {
+      // 单个目录不可读（权限 / 断连 / 已被删除）不应毁掉整次扫描
+      failedDirs++
+      continue
+    }
+    // 目录级心跳：空目录树上也能看到遍历在推进
+    emitProgress(dir)
+    for (const entry of entries) {
+      const fullPath = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        dirStack.push(fullPath)
+      } else if (entry.isFile() && AUDIO_EXTS.has(extname(fullPath).toLowerCase())) {
+        files.push(fullPath)
+        sinceYield++
+        if (sinceYield >= yieldEvery) {
+          sinceYield = 0
+          await yieldToEventLoop()
+        }
+      }
+    }
+  }
+
+  // 收尾必报：保证渲染层拿到最终「发现 N 首」再结束遍历态
+  emitProgress(canonicalRoot, true)
+
+  return { files, dirs, failedDirs, durationMs: Date.now() - startedAt }
+}

@@ -362,6 +362,33 @@ describe('useLibraryStore', () => {
       expect(s.scanResult).toEqual({ scanned: 130, added: 130, existing: 0 })
     })
 
+    it('列表刷新合并：歌曲 Map 写入次数明显少于批次数，但最终全量可见', async () => {
+      // 600 首 → 5 批；时间窗合并后每批不再各刷新一次歌曲 Map
+      const paths = Array.from({ length: 600 }, (_, i) => `/music/merge-${i}.mp3`)
+      scanMock.mockResolvedValue(paths)
+
+      let mapWrites = 0
+      let lastSongs = useLibraryStore.getState().songs
+      const unsub = useLibraryStore.subscribe((state) => {
+        if (state.songs !== lastSongs) {
+          lastSongs = state.songs
+          mapWrites++
+        }
+      })
+      try {
+        await useLibraryStore.getState().scanFolder('/music')
+      } finally {
+        unsub()
+      }
+
+      // 分批入库仍是 5 次（每批一次 upsert）
+      expect(libMocks.upsertSongs).toHaveBeenCalledTimes(5)
+      // 但歌曲 Map 只重建了少数几次（合并窗口生效），且最终一首不少
+      expect(mapWrites).toBeGreaterThanOrEqual(1)
+      expect(mapWrites).toBeLessThan(5)
+      expect(useLibraryStore.getState().songs.size).toBe(600)
+    })
+
     it('多目录扫描记录范围，结束后清空范围与遍历心跳', async () => {
       scanMock.mockResolvedValue(['/music/only.mp3'])
       const scanPromise = useLibraryStore.getState().scanFolder('/music', { index: 2, total: 5 })

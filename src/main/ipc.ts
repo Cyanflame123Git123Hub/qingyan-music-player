@@ -10,6 +10,7 @@ import { existsSync, promises as fsPromises, readFileSync } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename, resolve } from 'path'
 import type { FileStatEntry } from '../renderer/types/api'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
+import { scanAudioFiles } from './scanAudio'
 import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
 import { state } from './state'
 import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, hideMiniWindow, syncMiniWithPlayback, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
@@ -332,69 +333,17 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     }
   })
 
-  // 扫描文件夹中的音频文件（异步非阻塞，使用 fs.promises）
+  // 扫描文件夹中的音频文件（遍历实现在 scanAudio.ts，可单测 / 压力测试）
   ipcMain.handle('fs:scan-audio-files', async (event, folderPath: string) => {
     if (!folderPath || typeof folderPath !== 'string') return []
     // S-01: 扫描根目录必须在允许的目录内，防止越权扫描
     if (!isPathInAllowedRoot(folderPath)) return []
-    const AUDIO_EXTS = new Set(['.mp3', '.flac', '.wav', '.ogg', '.m4a', '.aac', '.wma', '.opus'])
-    const files: string[] = []
-    // S-06: 累计计数器，用于周期性让出事件循环并向渲染进程推送进度
-    let processedCount = 0
-    // 深层 / 多级目录遍历阶段的可见性：只在结束时返回路径列表会让界面长时间无反馈，
-    // 这里节流 200ms 把「已访问目录数 / 已发现音频数 / 当前目录」推给发起扫描的窗口
-    let dirsVisited = 0
-    let lastProgressAt = 0
-    const pushTraversal = (dir: string, force = false): void => {
-      const now = Date.now()
-      if (!force && now - lastProgressAt < 200) return
-      lastProgressAt = now
-      const sender = event?.sender as
-        | { send?: (...args: unknown[]) => void; isDestroyed?: () => boolean }
-        | undefined
-      if (!sender || typeof sender.send !== 'function' || sender.isDestroyed?.()) return
-      sender.send('fs:scan-audio-progress', {
-        files: files.length,
-        dirs: dirsVisited,
-        currentDir: dir,
-      })
-    }
-
-    // 统一使用 realpath 形态的根目录（与 path-auth / chokidar 监控根同源）：
-    // Windows 下对话框返回值可能是小写盘符（e:\...），而 realpath/chokidar 返回
-    // 大写盘符（E:\...）。若两边路径大小写不一致，同一首歌在“扫描入库”与
-    // “watcher 新增/恢复”下会生成不同 id，导致歌单引用无法解析、去重失效。
-    const canonicalRoot = await fsPromises.realpath(folderPath).catch(() => folderPath)
-
-    // 迭代式遍历：显式栈替代递归，避免目录嵌套很深（网络盘/符号链接循环）时
-    // 触发调用栈溢出；每层只压入待访问子目录，不保留父调用帧。
-    const dirStack: string[] = [canonicalRoot]
-    while (dirStack.length > 0) {
-      const dir = dirStack.pop()!
-      dirsVisited++
-      const entries = await fsPromises
-        .readdir(dir, { withFileTypes: true })
-        .catch(() => null)
-      if (!entries) continue
-      // 目录级心跳：空目录树上也能看到遍历在推进（节流在函数内）
-      pushTraversal(dir)
-      for (const entry of entries) {
-        const fullPath = join(dir, entry.name)
-        if (entry.isDirectory()) {
-          dirStack.push(fullPath)
-        } else if (entry.isFile() && AUDIO_EXTS.has(extname(fullPath).toLowerCase())) {
-          files.push(fullPath)
-          processedCount++
-          // S-06: 每扫描 200 个文件让出事件循环一次，避免主进程长时间阻塞
-          if (processedCount % 200 === 0) {
-            await new Promise<void>((resolve) => setImmediate(resolve))
-          }
-        }
-      }
-    }
-    // 收尾必报：保证渲染层拿到最终「发现 N 首」再结束遍历态
-    pushTraversal(canonicalRoot, true)
-    return files
+    const result = await scanAudioFiles(folderPath, {
+      // 深层 / 多级目录遍历阶段的可见性：只在结束时返回路径列表会让界面长时间无反馈，
+      // 遍历内部节流 200ms 把「已访问目录数 / 已发现音频数 / 当前目录」推给发起扫描的窗口
+      onProgress: (payload) => safeSend(event.sender, 'fs:scan-audio-progress', payload),
+    })
+    return result.files
   })
 
   // 批量检查音频文件是否存在（供渲染进程清理"已改名/已删除目录"的残留条目、A3 变更检测）。

@@ -115,6 +115,21 @@ vi.mock('@main/path-auth', () => ({
   getWatchableRoots: pathAuth.getWatchableRoots,
 }))
 
+/**
+ * 目录遍历替身：真实实现在 scanAudio.test.ts 中以真实临时目录做压力测试，
+ * 这里只关心 IPC 的鉴权、结果返回与心跳转发，故不触碰文件系统。
+ */
+vi.mock('@main/scanAudio', () => ({
+  AUDIO_EXTS: new Set(['.mp3', '.flac']),
+  scanAudioFiles: async (
+    root: string,
+    options?: { onProgress?: (p: { files: number; dirs: number; currentDir: string }) => void },
+  ) => {
+    options?.onProgress?.({ files: 3, dirs: 2, currentDir: root })
+    return { files: [`${root}/a.mp3`], dirs: 2, failedDirs: 0, durationMs: 1 }
+  },
+}))
+
 vi.mock('@main/windows', () => ({
   createMiniWindow: windowsSpies.createMini,
   resizeMiniWindow: windowsSpies.resize,
@@ -138,6 +153,20 @@ vi.mock('@main/runtime', () => ({
   log: runtimeSpies.log,
   getTrayIconPath: runtimeSpies.getTrayIconPath,
   getBuildVersion: runtimeSpies.getBuildVersion ?? vi.fn(() => '0.0.0'),
+  // 与真实实现同语义：窗口已销毁 / 无 webContents 时静默跳过，发送异常不冒泡
+  safeSend: (
+    wc: { isDestroyed?: () => boolean; send: (...args: unknown[]) => void } | null | undefined,
+    channel: string,
+    ...args: unknown[]
+  ) => {
+    if (!wc) return
+    if (typeof wc.isDestroyed === 'function' && wc.isDestroyed()) return
+    try {
+      wc.send(channel, ...args)
+    } catch {
+      // 竞态兜底
+    }
+  },
 }))
 
 import { registerIPCHandlers } from '@main/ipc'
@@ -506,6 +535,19 @@ describe('文件系统', () => {
   it('fs:scan-audio-files 空路径返回空数组', async () => {
     const result = await invoke('fs:scan-audio-files', '')
     expect(result).toEqual([])
+  })
+
+  it('fs:scan-audio-files 返回遍历结果，并把遍历心跳转发给发起窗口', async () => {
+    const win = makeWindow()
+    state.mainWindow = win as never
+    const result = await invoke('fs:scan-audio-files', '/allowed/music')
+    expect(result).toEqual(['/allowed/music/a.mp3'])
+    const send = (win.webContents as { send: ReturnType<typeof vi.fn> }).send
+    expect(send).toHaveBeenCalledWith('fs:scan-audio-progress', {
+      files: 3,
+      dirs: 2,
+      currentDir: '/allowed/music',
+    })
   })
 
   it('fs:stat-files 非数组返回空 Map', async () => {

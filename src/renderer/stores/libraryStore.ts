@@ -406,6 +406,13 @@ const SCAN_BATCH_SIZE = 120
 /** 进度节流间隔：ID3 解析每完成一首都会回调，逐首 set 会引发数千次渲染 */
 const SCAN_PROGRESS_INTERVAL_MS = 120
 
+/**
+ * 列表刷新合并窗口：每批入库都整表复制 + set，会让渲染次数与批次数 1:1，
+ * 大目录下反复重建歌曲 Map 是「扫描时界面发飘」的主因。批产出先进缓冲，
+ * 距上次刷新超过该间隔才真正写入一次 store（扫描结束前强制 flush）。
+ */
+const SCAN_MERGE_INTERVAL_MS = 200
+
 /** 单次 stat 请求上限：上万路径一次性丢给主进程会长时间占用其事件循环 */
 const STAT_CHUNK_SIZE = 500
 
@@ -898,26 +905,19 @@ export const useLibraryStore = create<LibraryStore>()(
           let fallbackSum = 0
 
           const parsedSongs: Song[] = []
-          for (let offset = 0; offset < total; offset += SCAN_BATCH_SIZE) {
-            const chunk = toParsePaths.slice(offset, offset + SCAN_BATCH_SIZE)
-            const songs = await MusicLibrary.songsFromPaths(
-              chunk,
-              (done) => reportProgress(offset + done),
-              (fallbackCount) => {
-                fallbackSum += fallbackCount
-                set({ id3Fallback: fallbackSum })
-              },
-            )
-            // A3：写入文件指纹（复用本次已取到的 stats，避免二次 IPC）
-            await attachFingerprints(songs, stats)
-            // 个人中心：锁定专属目录内的歌曲艺术家名统一修正为锁定名称（入库前原地改写）
-            for (const song of songs) applyLockedArtistToSong(song)
-            await library.upsertSongs(songs, true)
-
+          // 列表刷新合并缓冲：解析产出先进这里，按时间窗合并成一次 store 写入
+          const pendingSongs: Song[] = []
+          let lastMergeAt = 0
+          const flushPendingSongs = (force = false): void => {
+            if (pendingSongs.length === 0) return
+            const at = Date.now()
+            if (!force && at - lastMergeAt < SCAN_MERGE_INTERVAL_MS) return
+            lastMergeAt = at
+            const batch = pendingSongs.splice(0, pendingSongs.length)
             // 逐批合并进内存：列表 / 侧边栏计数随扫描推进同步增长
             set((s) => {
               const newSongs = new Map(s.songs)
-              for (const song of songs) {
+              for (const song of batch) {
                 const cur = newSongs.get(song.id)
                 if (cur && changedPathSet.has(song.path)) {
                   // 已收录且内容变更：仅覆盖 ID3 标签来源字段，保留用户编辑的封面 / 时长等
@@ -941,11 +941,34 @@ export const useLibraryStore = create<LibraryStore>()(
               }
               return { songs: newSongs }
             })
+          }
+
+          for (let offset = 0; offset < total; offset += SCAN_BATCH_SIZE) {
+            const chunk = toParsePaths.slice(offset, offset + SCAN_BATCH_SIZE)
+            const songs = await MusicLibrary.songsFromPaths(
+              chunk,
+              (done) => reportProgress(offset + done),
+              (fallbackCount) => {
+                fallbackSum += fallbackCount
+                set({ id3Fallback: fallbackSum })
+              },
+            )
+            // A3：写入文件指纹（复用本次已取到的 stats，避免二次 IPC）
+            await attachFingerprints(songs, stats)
+            // 个人中心：锁定专属目录内的歌曲艺术家名统一修正为锁定名称（入库前原地改写）
+            for (const song of songs) applyLockedArtistToSong(song)
+            await library.upsertSongs(songs, true)
+
             parsedSongs.push(...songs)
+            pendingSongs.push(...songs)
+            // 时间窗内的多批合并为一次刷新（仍是边扫边出现，只是刷新更稀疏）
+            flushPendingSongs()
             processed += chunk.length
             reportProgress(processed)
             await yieldToRender()
           }
+          // 收尾强制刷新：保证列表拿到本批全部结果再进入回填 / 结束
+          flushPendingSongs(true)
 
           // 回填歌曲（库中已有但缺指纹）：只补指纹不重读 ID3，同样分批落库
           for (let offset = 0; offset < backfillSongs.length; offset += SCAN_BATCH_SIZE) {
