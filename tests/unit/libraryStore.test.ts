@@ -457,6 +457,8 @@ describe('useLibraryStore', () => {
         skippedDirs: 0,
         failedDirs: 0,
         skippedFiles: 0,
+        failedPaths: [],
+        complete: true,
         cancelled: false,
       })
     })

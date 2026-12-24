@@ -277,6 +277,10 @@ interface LibraryStore {
     failedDirs: number
     /** 忽略的非音频文件数（只收音频格式的直接证据） */
     skippedFiles: number
+    /** 读取失败的具体目录路径（最多前 3 条，供用户定位「为什么少扫了」） */
+    failedPaths: string[]
+    /** 结果是否完整（未取消且没有任何目录读取失败）；false = 可能有遗漏 */
+    complete: boolean
     /** 是否被用户取消（已入库部分保留） */
     cancelled: boolean
   } | null
@@ -1057,6 +1061,9 @@ export const useLibraryStore = create<LibraryStore>()(
             skippedDirs: scan.skippedDirs,
             failedDirs: scan.failedDirs,
             skippedFiles: scan.skippedFiles,
+            // 失败目录的具体路径（最多 3 条）：只报数量会让用户无从排查
+            failedPaths: (scan.errors ?? []).slice(0, 3).map((e) => e.path),
+            complete: scan.complete !== false,
           }
           const finishCancelled = (existing: number): void => {
             set({
@@ -1069,6 +1076,8 @@ export const useLibraryStore = create<LibraryStore>()(
                 added: 0,
                 existing,
                 ...traversal,
+                // 取消 = 本次结果不完整，UI 不能把它当作全量
+                complete: false,
                 cancelled: true,
               },
             })
@@ -1154,6 +1163,7 @@ export const useLibraryStore = create<LibraryStore>()(
                 added: 0,
                 existing: existingInFolder,
                 ...traversal,
+                complete: !_scanCancelRequested,
                 cancelled: false,
               },
               lastScanTime: Date.now(),
@@ -1289,6 +1299,8 @@ export const useLibraryStore = create<LibraryStore>()(
                 added: parsedSongs.filter((s) => !existingByPath.has(normalizePath(s.path))).length,
                 existing: existingInFolder,
                 ...traversal,
+                // 解析阶段用户点了取消：本次结果同样不完整
+                complete: traversal.complete && !_scanCancelRequested,
                 cancelled: _scanCancelRequested,
               },
             }

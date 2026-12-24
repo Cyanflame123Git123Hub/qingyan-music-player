@@ -6,6 +6,8 @@
  * - localStorage 各 zustand persist 块（settings / ui / audio / queue / diary）
  *
  * 导入安全合并语义（不删除本地独有数据）：
+ * - 先做字段级 schema 校验（services/backupSchema），畸形备份整份拒绝，不写持久层
+ * - 写入前采集快照，任一阶段失败按快照回滚（曲库 / 歌单 / 偏好 / 内存），全有或全无
  * - 歌曲：upsertSongs(override=false)——补缺 + 只填充 undefined 字段，
  *   本地用户编辑值永不覆盖；artists/albums 由全量歌曲重新派生
  * - 歌单：importMissing——只补齐本地缺失的（本地编辑优先）
@@ -24,6 +26,9 @@ import { useUIStore, normalizeSpectrumMode } from '@/stores/uiStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useDiaryStore } from '@/stores/diaryStore'
+import { validateBackupPayload } from '@/services/backupSchema'
+import type { Song } from '@/types/base'
+import type { Playlist } from '@/types/playlist'
 import {
   BACKUP_FORMAT,
   BACKUP_FORMAT_VERSION,
@@ -104,31 +109,145 @@ export async function buildBackup(): Promise<DataBackup> {
 }
 
 // ============================================================================
-// 导入备份（安全合并）
+// 导入备份（字段级校验 + 全有或全无 + 失败回滚）
 // ============================================================================
 
-/** 宽松校验：完整备份（format 魔数）或 D7 快照（songs 数组）均接受 */
-function asImportableBackup(data: unknown): {
-  songs: DataBackup['songs']
-  playlists: DataBackup['playlists']
-  storage: DataBackup['storage']
-} {
-  if (!data || typeof data !== 'object') {
-    throw new Error('无效备份文件：不是 JSON 对象')
+/** 导入前的持久层 + 内存快照：任一阶段失败时据此整份还原 */
+interface BackupSnapshot {
+  songs: Song[]
+  playlists: Playlist[]
+  storage: Partial<Record<BackupStorageKey, PersistEnvelope>>
+  /** 内存 store 状态（含动作引用；回滚时整体 setState 回去） */
+  stores: {
+    settings: ReturnType<typeof useSettingsStore.getState>
+    ui: ReturnType<typeof useUIStore.getState>
+    audio: ReturnType<typeof useAudioStore.getState>
+    queue: ReturnType<typeof useQueueStore.getState>
+    diary: ReturnType<typeof useDiaryStore.getState>
   }
-  const obj = data as Record<string, unknown>
-  const songs = Array.isArray(obj.songs) ? (obj.songs as DataBackup['songs']) : []
-  const playlists = Array.isArray(obj.playlists) ? (obj.playlists as DataBackup['playlists']) : []
-  const storage =
-    obj.storage && typeof obj.storage === 'object' && !Array.isArray(obj.storage)
-      ? (obj.storage as DataBackup['storage'])
-      : {}
-  const isFull = obj.format === BACKUP_FORMAT && typeof obj.version === 'number'
-  // D7 快照（无 format）只允许 songs 非空时接受，防止误导入空壳
-  if (!isFull && songs.length === 0) {
-    throw new Error('无效备份文件：缺少曲库数据（既非完整备份也非有效曲库快照）')
+}
+
+/** 回滚所需的持久层入口（默认取真实服务；单测注入替身验证回滚顺序） */
+export interface BackupRollbackDeps {
+  getAllSongs: () => Promise<Song[]>
+  /** 删除本次导入新增的歌曲（只删记录） */
+  removeSongs: (ids: string[]) => Promise<number>
+  /** 用快照里的原始记录覆盖写回 */
+  restoreSongs: (songs: Song[]) => Promise<void>
+  /** 重新派生 artists / albums */
+  syncTaxonomy: () => Promise<void>
+  getAllPlaylists: () => Promise<Playlist[]>
+  deletePlaylist: (id: string) => Promise<void>
+  writeStorage: (key: BackupStorageKey, envelope: PersistEnvelope) => void
+  removeStorage: (key: BackupStorageKey) => void
+  /** 内存 store / 列表复位 */
+  reloadMemory: (snapshot: BackupSnapshot) => Promise<void>
+}
+
+function defaultRollbackDeps(): BackupRollbackDeps {
+  return {
+    getAllSongs: () => getMusicLibrary().getAllSongs(),
+    removeSongs: (ids) => getMusicLibrary().removeStaleSongs(ids),
+    restoreSongs: (songs) => getMusicLibrary().addSongs(songs),
+    syncTaxonomy: async () => {
+      const library = getMusicLibrary()
+      await library.syncArtistsAndAlbums(await library.getAllSongs())
+    },
+    getAllPlaylists: () => getPlaylistService().getAll(),
+    deletePlaylist: (id) => getPlaylistService().delete(id),
+    writeStorage: (key, envelope) => writeEnvelope(key, envelope),
+    removeStorage: (key) => localStorage.removeItem(key),
+    reloadMemory: async (snapshot) => {
+      // 偏好块：直接回到导入前的内存状态（zustand persist 会顺带把同一份数据写回）
+      useSettingsStore.setState(snapshot.stores.settings)
+      useUIStore.setState(snapshot.stores.ui)
+      useAudioStore.setState(snapshot.stores.audio)
+      useQueueStore.setState(snapshot.stores.queue)
+      useDiaryStore.setState(snapshot.stores.diary)
+      // 曲库 / 歌单：以 DB 为权威源重新加载
+      await useLibraryStore.getState().loadLibrary()
+      await usePlaylistStore.getState().loadPlaylists()
+    },
   }
-  return { songs, playlists, storage }
+}
+
+/** 采集导入前快照（只读，不产生副作用） */
+async function captureSnapshot(): Promise<BackupSnapshot> {
+  const library = getMusicLibrary()
+  await library.init()
+  const storage: Partial<Record<BackupStorageKey, PersistEnvelope>> = {}
+  for (const key of BACKUP_STORAGE_KEYS) {
+    const env = readEnvelope(key)
+    if (env) storage[key] = env
+  }
+  return {
+    songs: await library.getAllSongs(),
+    playlists: await getPlaylistService().getAll(),
+    storage,
+    stores: {
+      settings: useSettingsStore.getState(),
+      ui: useUIStore.getState(),
+      audio: useAudioStore.getState(),
+      queue: useQueueStore.getState(),
+      diary: useDiaryStore.getState(),
+    },
+  }
+}
+
+/**
+ * 按快照回滚一次导入：删除本次新增的歌曲 / 歌单，覆盖写回原始记录，
+ * 还原 localStorage 块与内存 store。
+ *
+ * 返回回滚过程中新的失败项（空数组 = 回滚完全成功）。
+ * 顺序：先曲库（含派生表），再歌单，最后偏好与内存，任一步失败不影响其余步骤继续。
+ */
+export async function rollbackImport(
+  snapshot: BackupSnapshot,
+  overrides: Partial<BackupRollbackDeps> = {},
+): Promise<string[]> {
+  const deps = { ...defaultRollbackDeps(), ...overrides }
+  const failures: string[] = []
+  const describe = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+  try {
+    const beforeIds = new Set(snapshot.songs.map((s) => s.id))
+    const current = await deps.getAllSongs()
+    const addedIds = current.filter((s) => !beforeIds.has(s.id)).map((s) => s.id)
+    if (addedIds.length > 0) await deps.removeSongs(addedIds)
+    // 原值覆盖写回：被本次导入补字段 / 改版本的记录都回到导入前
+    if (snapshot.songs.length > 0) await deps.restoreSongs(snapshot.songs)
+    await deps.syncTaxonomy()
+  } catch (e) {
+    failures.push(`曲库回滚失败：${describe(e)}`)
+  }
+
+  try {
+    const beforeIds = new Set(snapshot.playlists.map((p) => p.id))
+    const current = await deps.getAllPlaylists()
+    for (const playlist of current) {
+      if (!beforeIds.has(playlist.id)) await deps.deletePlaylist(playlist.id)
+    }
+  } catch (e) {
+    failures.push(`歌单回滚失败：${describe(e)}`)
+  }
+
+  for (const key of BACKUP_STORAGE_KEYS) {
+    try {
+      const env = snapshot.storage[key]
+      if (env) deps.writeStorage(key, env)
+      else deps.removeStorage(key)
+    } catch (e) {
+      failures.push(`${key} 回滚失败：${describe(e)}`)
+    }
+  }
+
+  try {
+    await deps.reloadMemory(snapshot)
+  } catch (e) {
+    failures.push(`内存状态复位失败：${describe(e)}`)
+  }
+
+  return failures
 }
 
 /** 深合并 state 对象：backup 填充本地缺失的字段，本地已有字段优先 */
@@ -181,22 +300,43 @@ function mergeDiary(local: Record<string, unknown>, backup: Record<string, unkno
 
 /**
  * 导入备份并应用到持久层 + 内存 store。
- * 返回统计；部分失败时 ok=false 并携带 errors（已成功的部分不回滚，均为无损合并）。
+ *
+ * 语义（A6）：全有或全无。
+ * 1) 先做字段级 schema 校验，畸形备份整份拒绝（不写任何持久层）；
+ * 2) 写入前采集快照，任一阶段抛错即按快照回滚（曲库 / 歌单 / 偏好 / 内存），
+ *    结果里的 rolledBack 表明是否回滚成功；回滚本身失败时如实上报，不假装成功。
  */
 export async function importBackup(data: unknown): Promise<BackupImportResult> {
-  const errors: string[] = []
-  let parsed: ReturnType<typeof asImportableBackup>
+  const validation = validateBackupPayload(data)
+  if (!validation.ok) {
+    const errors = validation.issues.map((i) => `${i.path}：${i.message}`)
+    err('[DataBackup] 备份校验失败，已拒绝导入（未写入任何数据）：', errors)
+    return { ok: false, errors, stats: emptyStats(), rolledBack: false }
+  }
+  const parsed = validation.backup
+
+  // 写入前快照：只读采集，失败也不会留下半份数据
+  let snapshot: BackupSnapshot
   try {
-    parsed = asImportableBackup(data)
+    snapshot = await captureSnapshot()
   } catch (e) {
-    return { ok: false, errors: [e instanceof Error ? e.message : String(e)], stats: emptyStats() }
+    const reason = e instanceof Error ? e.message : String(e)
+    return {
+      ok: false,
+      errors: [`读取当前数据失败，已取消导入：${reason}`],
+      stats: emptyStats(),
+      rolledBack: false,
+    }
   }
 
-  // ── 1. 曲库：upsert 合并（不覆盖本地编辑）+ 重新派生 artists/albums ──
   let songsAdded = 0
   let songsUpdated = 0
-  if (parsed.songs.length > 0) {
-    try {
+  let playlistsAdded = 0
+  const storageMerged: string[] = []
+
+  try {
+    // ── 1. 曲库：upsert 合并（不覆盖本地编辑）+ 重新派生 artists/albums ──
+    if (parsed.songs.length > 0) {
       const library = getMusicLibrary()
       const result = await library.upsertSongs(parsed.songs, false)
       songsAdded = result.added
@@ -205,59 +345,57 @@ export async function importBackup(data: unknown): Promise<BackupImportResult> {
       await library.syncArtistsAndAlbums(await library.getAllSongs())
       // 内存同步：loadLibrary 从 IndexedDB 重读全表（含 artists/albums 派生）
       await useLibraryStore.getState().loadLibrary()
-    } catch (e) {
-      errors.push(`曲库导入失败：${e instanceof Error ? e.message : String(e)}`)
     }
-  }
 
-  // ── 2. 歌单：只补缺失 ──
-  let playlistsAdded = 0
-  if (parsed.playlists.length > 0) {
-    try {
+    // ── 2. 歌单：只补缺失 ──
+    if (parsed.playlists.length > 0) {
       playlistsAdded = await getPlaylistService().importMissing(parsed.playlists)
       await usePlaylistStore.getState().loadPlaylists()
-    } catch (e) {
-      errors.push(`歌单导入失败：${e instanceof Error ? e.message : String(e)}`)
     }
-  }
 
-  // ── 3. localStorage 块：按键合并写回 + 应用到内存 store ──
-  const storageMerged: string[] = []
-  for (const key of BACKUP_STORAGE_KEYS) {
-    const backupBlock = parsed.storage[key]
-    if (!backupBlock || typeof backupBlock !== 'object') continue
-    const localEnv = readEnvelope(key)
-    const localState = localEnv?.state ?? {}
-    const backupState = (backupBlock as { state?: unknown }).state
-    if (!backupState || typeof backupState !== 'object') continue
-    const mergedState =
-      key === 'qingyan-diary'
-        ? mergeDiary(localState, backupState as Record<string, unknown>)
-        : mergeState(localState, backupState as Record<string, unknown>)
-    try {
-      writeEnvelope(key, { state: mergedState, version: localEnv?.version ?? (backupBlock as { version?: number }).version })
+    // ── 3. localStorage 块：按键合并写回 + 应用到内存 store ──
+    for (const key of BACKUP_STORAGE_KEYS) {
+      const backupBlock = parsed.storage[key]
+      if (!backupBlock) continue
+      const localEnv = readEnvelope(key)
+      const localState = localEnv?.state ?? {}
+      const mergedState =
+        key === 'qingyan-diary'
+          ? mergeDiary(localState, backupBlock.state)
+          : mergeState(localState, backupBlock.state)
+      // 写失败（配额 / 隐私模式）会抛错 → 交给外层统一回滚
+      writeEnvelope(key, { state: mergedState, version: localEnv?.version ?? backupBlock.version })
       storageMerged.push(key)
       applyMergedStorageToStores(key, mergedState)
-    } catch (e) {
-      errors.push(`${key} 导入失败：${e instanceof Error ? e.message : String(e)}`)
     }
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e)
+    const rollbackFailures = await rollbackImport(snapshot)
+    const rolledBack = rollbackFailures.length === 0
+    const errors = [
+      rolledBack
+        ? `导入失败（${reason}），本次改动已全部回滚，数据保持导入前状态`
+        : `导入失败（${reason}），且回滚未完全成功，请核对曲库与设置`,
+      ...rollbackFailures,
+    ]
+    err('[DataBackup] 导入失败：', errors)
+    return { ok: false, errors, stats: { songsAdded, songsUpdated, playlistsAdded, storageMerged }, rolledBack }
   }
 
   if (storageMerged.length > 0) {
     log(`[DataBackup] storage 块已合并写回：${storageMerged.join(', ')}`)
   }
+  log(
+    `[DataBackup] 导入完成：歌曲 +${songsAdded}/~${songsUpdated}，歌单 +${playlistsAdded}，` +
+      `storage ${storageMerged.length} 块`,
+  )
 
-  const ok = errors.length === 0
-  if (ok) {
-    log(
-      `[DataBackup] 导入完成：歌曲 +${songsAdded}/~${songsUpdated}，歌单 +${playlistsAdded}，` +
-        `storage ${storageMerged.length} 块`,
-    )
-  } else {
-    err('[DataBackup] 导入部分失败：', errors)
+  return {
+    ok: true,
+    errors: [],
+    stats: { songsAdded, songsUpdated, playlistsAdded, storageMerged },
+    rolledBack: false,
   }
-
-  return { ok, errors, stats: { songsAdded, songsUpdated, playlistsAdded, storageMerged } }
 }
 
 /** 把合并后的 state 应用到对应内存 store（zustand persist 不监听外部 localStorage 变化）。

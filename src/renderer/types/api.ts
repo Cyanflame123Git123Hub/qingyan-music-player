@@ -36,6 +36,12 @@ export interface ScanAudioResponse {
   skippedDirs: number
   /** 已忽略的非音频文件数（封面 / 歌词 / 文档等） */
   skippedFiles: number
+  /** 读取失败的目录详情（具体路径 + 系统错误码，最多 50 条） */
+  errors: Array<{ path: string; code: string; message: string }>
+  /** 错误详情是否被截断（failedDirs 仍是全量计数） */
+  errorsTruncated: boolean
+  /** 结果是否完整（未取消且无读取失败）；false 表示可能有遗漏 */
+  complete: boolean
   /** 是否被用户取消（此时 files 为已发现的部分结果） */
   cancelled: boolean
   /** 遍历耗时（毫秒） */

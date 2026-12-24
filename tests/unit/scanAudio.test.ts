@@ -195,7 +195,8 @@ describe('scanAudioFiles 真实目录遍历', () => {
     expect(result.dirs).toBe(2)
   })
 
-  it('根目录不存在时返回空结果而不是抛错', async () => {    const root = await makeTempRoot()
+  it('根目录不存在时返回空结果而不是抛错', async () => {
+    const root = await makeTempRoot()
     const result = await scanAudioFiles(join(root, 'not-exists'))
     expect(result.files).toEqual([])
     expect(result.dirs).toBe(1)
@@ -225,6 +226,54 @@ describe('scanAudioFiles 稳定性（不可读目录 / 超深目录）', () => {
     expect(result.files.map(posix).sort()).toEqual(['/root/ok/a.mp3', '/root/ok/b.flac'])
     expect(result.dirs).toBe(3)
     expect(result.failedDirs).toBe(1)
+    // 错误详情必须点名具体路径与系统错误码，否则用户无法定位「为什么少扫了」
+    expect(result.errors.map((e) => ({ ...e, path: posix(e.path) }))).toEqual([
+      { path: '/root/locked', code: 'EACCES', message: 'permission denied' },
+    ])
+    expect(result.errorsTruncated).toBe(false)
+    // 有目录读不到 = 结果不完整，调用方不能当作全量
+    expect(result.complete).toBe(false)
+  })
+
+  it('错误详情超过上限时截断，但计数仍是全量', async () => {
+    const FAILED = 60
+    const readdir = async (dir: string): Promise<Dirent[]> => {
+      const d = posix(dir)
+      if (d === '/many') {
+        return Array.from({ length: FAILED }, (_, i) => dirent(`locked${i}`, 'dir'))
+      }
+      const e = new Error(`cannot read ${d}`) as NodeJS.ErrnoException
+      e.code = 'ENOTCONN'
+      throw e
+    }
+    const result = await scanAudioFiles('/many', {
+      readdir,
+      realpath: async (p) => p,
+      yieldEvery: 10_000,
+    })
+    expect(result.failedDirs).toBe(FAILED)
+    // 上限 50 条：既保留足够定位信息，又不会把 IPC 载荷撑爆
+    expect(result.errors).toHaveLength(50)
+    expect(result.errors.every((e) => posix(e.path).startsWith('/many/locked'))).toBe(true)
+    expect(result.errors.every((e) => e.code === 'ENOTCONN')).toBe(true)
+    expect(result.errorsTruncated).toBe(true)
+    expect(result.complete).toBe(false)
+  })
+
+  it('全部目录可读时 complete=true 且 errors 为空', async () => {
+    const readdir = async (): Promise<Dirent[]> => [dirent('a.mp3', 'file')]
+    const result = await scanAudioFiles('/ok', { readdir, realpath: async (p) => p })
+    expect(result.errors).toEqual([])
+    expect(result.errorsTruncated).toBe(false)
+    expect(result.complete).toBe(true)
+  })
+
+  it('用户取消时 complete=false（已发现结果保留）', async () => {
+    const signal = { cancelled: true }
+    const readdir = async (): Promise<Dirent[]> => [dirent('a.mp3', 'file')]
+    const result = await scanAudioFiles('/cancelled', { readdir, realpath: async (p) => p, signal })
+    expect(result.cancelled).toBe(true)
+    expect(result.complete).toBe(false)
   })
 
   it('5000 层嵌套目录不触发调用栈溢出（迭代式遍历）', async () => {

@@ -407,7 +407,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
 
   ipcMain.handle('fs:scan-audio-files', async (event, folderPath: string) => {
     const empty: ScanAudioResult = {
-      files: [], dirs: 0, failedDirs: 0, skippedDirs: 0, skippedFiles: 0, cancelled: false, durationMs: 0,
+      files: [], dirs: 0, failedDirs: 0, skippedDirs: 0, skippedFiles: 0,
+      errors: [], errorsTruncated: false, complete: true, cancelled: false, durationMs: 0,
     }
     if (!folderPath || typeof folderPath !== 'string') return empty
     // S-01: 扫描根目录必须在允许的目录内，防止越权扫描

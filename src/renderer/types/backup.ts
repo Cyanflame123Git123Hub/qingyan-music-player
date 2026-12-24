@@ -58,4 +58,9 @@ export interface BackupImportResult {
   ok: boolean
   errors: string[]
   stats: BackupImportStats
+  /**
+   * 导入失败时是否已回滚到导入前状态。
+   * true = 本次改动全部撤销（数据未被破坏）；false = 未写入或回滚未完全成功。
+   */
+  rolledBack: boolean
 }

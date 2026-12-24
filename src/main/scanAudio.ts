@@ -60,6 +60,19 @@ export interface ScanAudioOptions {
   yieldToEventLoop?: () => Promise<void>
 }
 
+/** 单次扫描最多保留的错误详情条数：网络盘断连可能涉及上万目录，避免 IPC 载荷爆掉 */
+const MAX_SCAN_ERRORS = 50
+
+/** 目录读取失败详情：给出「哪一层目录」+「系统错误码」，便于用户定位少扫的原因 */
+export interface ScanDirError {
+  /** 读取失败的目录绝对路径 */
+  path: string
+  /** 系统错误码（ENOENT / EACCES / EPERM / ENOTCONN / UNKNOWN） */
+  code: string
+  /** 原始错误信息（诊断用，不直接展示给用户） */
+  message: string
+}
+
 export interface ScanAudioResult {
   /** 发现的音频文件绝对路径（顺序为遍历顺序，调用方不应依赖排序） */
   files: string[]
@@ -71,6 +84,15 @@ export interface ScanAudioResult {
   skippedDirs: number
   /** 已忽略的非音频文件数（封面 / 歌词 / 文档等，说明「只收音频」生效） */
   skippedFiles: number
+  /** 读取失败的目录详情（最多 MAX_SCAN_ERRORS 条，按发现顺序） */
+  errors: ScanDirError[]
+  /** 错误详情是否被截断（errors 已达上限，failedDirs 仍是全量计数） */
+  errorsTruncated: boolean
+  /**
+   * 结果是否完整：未取消且没有任何目录读取失败。
+   * false 表示「结果可用但可能有遗漏」，调用方应提示用户而不是当作全量结果。
+   */
+  complete: boolean
   /** 是否因用户取消而提前结束（此时 files 为已发现的部分结果） */
   cancelled: boolean
   /** 遍历耗时（毫秒），用于压力测试与日志 */
@@ -98,6 +120,8 @@ export async function scanAudioFiles(
     ?? (() => new Promise<void>((resolve) => setImmediate(resolve)))
 
   const files: string[] = []
+  const errors: ScanDirError[] = []
+  let errorsTruncated = false
   let dirs = 0
   let failedDirs = 0
   let skippedDirs = 0
@@ -123,10 +147,23 @@ export async function scanAudioFiles(
     if (isCancelled()) break
     const dir = dirStack.pop()!
     dirs++
-    const entries = await readdir(dir).catch(() => null)
-    if (!entries) {
-      // 单个目录不可读（权限 / 断连 / 已被删除）不应毁掉整次扫描
+    let entries: Dirent[]
+    try {
+      entries = await readdir(dir)
+    } catch (e) {
+      // 单个目录不可读（权限 / 断连 / 已被删除）不应毁掉整次扫描，
+      // 但必须记下「哪一层、什么错误」：否则用户只看到「少扫了几首」却无从下手
       failedDirs++
+      if (errors.length < MAX_SCAN_ERRORS) {
+        const nodeErr = e as NodeJS.ErrnoException
+        errors.push({
+          path: dir,
+          code: typeof nodeErr?.code === 'string' && nodeErr.code !== '' ? nodeErr.code : 'UNKNOWN',
+          message: typeof nodeErr?.message === 'string' ? nodeErr.message : String(e),
+        })
+      } else {
+        errorsTruncated = true
+      }
       continue
     }
     // 目录级心跳：空目录树上也能看到遍历在推进
@@ -159,5 +196,16 @@ export async function scanAudioFiles(
   // 收尾必报：保证渲染层拿到最终「发现 N 首」再结束遍历态
   emitProgress(canonicalRoot, true)
 
-  return { files, dirs, failedDirs, skippedDirs, skippedFiles, cancelled, durationMs: Date.now() - startedAt }
+  return {
+    files,
+    dirs,
+    failedDirs,
+    skippedDirs,
+    skippedFiles,
+    errors,
+    errorsTruncated,
+    complete: !cancelled && failedDirs === 0,
+    cancelled,
+    durationMs: Date.now() - startedAt,
+  }
 }

@@ -303,7 +303,9 @@ export function SettingsView() {
         setBackupMsg(
           result.ok
             ? `导入完成：新增歌曲 ${result.stats.songsAdded}、更新 ${result.stats.songsUpdated}、歌单 +${result.stats.playlistsAdded}、偏好 ${result.stats.storageMerged.length} 项`
-            : `导入部分失败：${result.errors.join('；')}`,
+            : result.rolledBack
+              ? `导入失败，已回滚（数据保持导入前状态）：${result.errors.join('；')}`
+              : `导入失败：${result.errors.join('；')}`,
         )
       } catch (e) {
         setBackupMsg(`导入失败：${e instanceof Error ? e.message : String(e)}`)
@@ -460,6 +462,15 @@ export function SettingsView() {
           {!scanning && scanResult && (
             <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
               上次扫描：已扫过 {scanResult.existing} 首，本次新增 {scanResult.added} 首（文件夹内共 {scanResult.scanned} 首音频）
+            </div>
+          )}
+          {!scanning && scanResult && scanResult.failedDirs > 0 && (
+            <div style={{ marginTop: 4, fontSize: 'var(--fs-xs)', color: 'var(--danger)', wordBreak: 'break-all' }}>
+              {scanResult.failedDirs} 个目录无法读取
+              {scanResult.failedPaths.length > 0
+                ? `：${scanResult.failedPaths.join('、')}${scanResult.failedDirs > scanResult.failedPaths.length ? ' 等' : ''}`
+                : '（详见扫描日志）'}
+              。可检查该目录的访问权限，或移除后重新添加。
             </div>
           )}
         </>

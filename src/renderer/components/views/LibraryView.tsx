@@ -610,7 +610,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
         {/* P2-#6: 扫描结果反馈（已扫过 N 首 / 本次新增 M 首） */}
         {!simple && scanResult && !scanResultDismissed && (
           <StatusBanner
-            tone={scanResult.added > 0 ? 'success' : 'info'}
+            tone={scanResult.failedDirs > 0 ? 'warning' : scanResult.added > 0 ? 'success' : 'info'}
             onDismiss={() => setScanResultDismissed(true)}
           >
             {scanResult.cancelled
@@ -620,7 +620,16 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
                 : `已扫过 ${scanResult.existing} 首，未发现新增歌曲`}
             {scanResult.skippedDirs > 0 ? ` · 跳过 ${scanResult.skippedDirs} 个系统目录` : ''}
             {scanResult.skippedFiles > 0 ? ` · 忽略 ${scanResult.skippedFiles} 个非音频文件` : ''}
-            {scanResult.failedDirs > 0 ? ` · ${scanResult.failedDirs} 个目录无法读取` : ''}
+            {scanResult.failedDirs > 0
+              ? ` · ${scanResult.failedDirs} 个目录无法读取${
+                  scanResult.failedPaths.length > 0
+                    ? `（${scanResult.failedPaths.join('、')}${scanResult.failedDirs > scanResult.failedPaths.length ? ' 等' : ''}）`
+                    : '（详见扫描日志）'
+                }`
+              : ''}
+            {!scanResult.complete && !scanResult.cancelled && scanResult.failedDirs === 0
+              ? ' · 本次结果不完整，建议重扫'
+              : ''}
           </StatusBanner>
         )}
         {/* P2-#4: ID3 标签降级横幅（部分歌曲只能用文件名推断元数据） */}
