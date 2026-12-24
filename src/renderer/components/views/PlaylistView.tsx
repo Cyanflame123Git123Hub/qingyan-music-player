@@ -21,6 +21,7 @@ import type { Playlist, SmartRule } from '@/types/playlist'
 import { isSmartPlaylist } from '@/types/playlist'
 import { deriveSmartSongs, buildRecentOrder, toRecentOrderById } from '@/services/smartPlaylist'
 import { Icon } from '@/components/Icon'
+import { EmptyState } from '@/components/EmptyState'
 import { PlaylistSidebar } from './playlist/PlaylistSidebar'
 import { SongRow } from './playlist/SongRow'
 import { SongContextMenu } from '@/components/SongContextMenu'
@@ -195,7 +196,7 @@ export function PlaylistView() {
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12, color: 'var(--text-muted)' }}>
             <div style={{ opacity: 0.3 }}><Icon name="Music" size="xl" /></div>
             <div style={{ fontSize: 'var(--fs-body)' }}>选择一个歌单开始管理</div>
-            <div style={{ fontSize: 'var(--fs-sm)', opacity: 0.6 }}>双击歌单名称可快速重命名</div>
+            <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>双击歌单名称可快速重命名</div>
           </div>
         ) : (
           <>
@@ -273,11 +274,16 @@ export function PlaylistView() {
             {/* 歌曲列表（虚拟滚动） */}
             <div ref={scrollRef} onScroll={handleScroll} style={{ flex: 1, overflow: 'auto', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
               {activeSongs.length === 0 ? (
-                <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)', fontSize: 'var(--fs-md)' }}>
-                  {isSmartPlaylist(activePlaylist)
-                    ? <>此智能歌单暂无匹配歌曲<span style={{ fontSize: 'var(--fs-xs)', marginTop: 8, display: 'block', opacity: 0.7 }}>规则未命中当前曲库——曲库变化后将自动更新</span></>
-                    : <>此歌单为空<span style={{ fontSize: 'var(--fs-xs)', marginTop: 8, display: 'block' }}>从上方添加歌曲，或在音乐库中右键添加</span></>}
-                </div>
+                <EmptyState
+                  icon={isSmartPlaylist(activePlaylist) ? 'Sparkles' : 'ListMusic'}
+                  compact
+                  title={isSmartPlaylist(activePlaylist) ? '此智能歌单暂无匹配歌曲' : '此歌单为空'}
+                  description={
+                    isSmartPlaylist(activePlaylist)
+                      ? '规则未命中当前曲库 —— 曲库变化后将自动更新'
+                      : '从上方添加歌曲，或在音乐库中右键添加'
+                  }
+                />
               ) : (
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-md)' }}>
                   <thead>

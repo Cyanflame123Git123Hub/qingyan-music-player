@@ -20,6 +20,7 @@ import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
 import { requestNextPlay } from '@/utils/requestNextPlay'
 import { PlayerStatsPanel, readPlayerOverviewStats } from './PlayerStatsPanel'
 import { Icon } from '@/components/Icon'
+import { EmptyState } from '@/components/EmptyState'
 import { SongContextMenu } from '@/components/SongContextMenu'
 import type { Song } from '@/types'
 
@@ -232,20 +233,14 @@ export function PlayerView() {
         }}
       >
         {isLoading ? (
-          <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
-            正在加载音乐库...
-          </div>
+          <EmptyState icon="Loader" busy compact title="加载中…" description="正在读取本地曲库" />
         ) : filteredSongs.length === 0 ? (
-          <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
-            {searchQuery ? (
-              '没有找到匹配的歌曲'
-            ) : (
-              <>
-                <div>音乐库为空</div>
-                <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>请在设置中添加音乐文件夹</div>
-              </>
-            )}
-          </div>
+          <EmptyState
+            icon={searchQuery ? 'SearchX' : 'Library'}
+            compact
+            title={searchQuery ? '没有符合条件的歌曲' : '音乐库为空'}
+            description={searchQuery ? '换个关键词，或清空搜索框查看全部歌曲' : '在设置中添加音乐文件夹后会自动扫描入库'}
+          />
         ) : (
           <table className="data-table">
             <thead>

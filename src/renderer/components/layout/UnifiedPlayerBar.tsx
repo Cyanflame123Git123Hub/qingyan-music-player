@@ -321,8 +321,10 @@ export function UnifiedPlayerBar() {
         }}
       >
         {edgeFeedback && (
-          <div style={{
-            background: 'var(--glass-strong)',
+          <div
+            role="status"
+            style={{
+              background: 'var(--glass-strong)',
             backdropFilter: 'blur(12px)',
             border: '1px solid var(--border-accent)',
             borderRadius: 8,

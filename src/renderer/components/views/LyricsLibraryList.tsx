@@ -27,6 +27,7 @@ import { analyzeQuoteLines } from '@/utils/lyricQuoteAnalysis'
 import { LyricCardModal } from '@/components/views/LyricCardModal'
 import type { LyricLine } from '@/parsers/LyricParser'
 import { Icon } from '@/components/Icon'
+import { EmptyState } from '@/components/EmptyState'
 
 /** 歌词状态：探测后每首歌归属其一 */
 type LyricStatus = 'has' | 'missing' | 'unknown'
@@ -228,10 +229,12 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
       {/* 歌曲列表 */}
       <div style={{ flex: 1, overflow: 'auto' }}>
         {songList.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
-            <Icon name="Music" size="xl" style={{ opacity: 0.4 }} />
-            <p style={{ marginTop: 12 }}>{query ? '没有匹配的歌曲' : '曲库为空'}</p>
-          </div>
+          <EmptyState
+            icon={query ? 'SearchX' : 'Music'}
+            compact
+            title={query ? '没有符合条件的歌曲' : '曲库为空'}
+            description={query ? '换个关键词试试' : '先在音乐库中添加音乐文件夹'}
+          />
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
