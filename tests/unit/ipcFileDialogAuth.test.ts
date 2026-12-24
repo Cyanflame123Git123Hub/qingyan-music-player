@@ -8,7 +8,8 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { dirname } from 'path'
+import { dirname, join } from 'path'
+import { mkdtempSync, mkdirSync, rmSync } from 'fs'
 
 /** 捕获 registerIPCHandlers 注册的处理器 */
 const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
@@ -89,22 +90,30 @@ describe('IPC 文件对话框的授权级别', () => {
   })
 
   it('选目录（曲库）不自动授权，确认后消费一次性令牌显式授权', async () => {
-    const folder = 'E:\\Music'
-    vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: [folder] } as never)
+    // 授权前会校验「存在 + 是目录 + 可读」，故用真实目录；
+    // 不放 tmpdir（Windows 下位于 AppData，属扫描策略的排除项）。
+    const base = mkdtempSync(join(process.cwd(), '.dlg-auth-'))
+    const folder = join(base, 'Music')
+    mkdirSync(folder)
+    try {
+      vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: [folder] } as never)
 
-    // C3：选目录仅返回路径，不自动持久化授权
-    const result = await invokeHandler('fs:open-directory')
-    expect(result).toBe(folder)
-    expect(authSpies.persist).not.toHaveBeenCalled()
-    expect(authSpies.session).not.toHaveBeenCalled()
+      // C3：选目录仅返回路径，不自动持久化授权
+      const result = await invokeHandler('fs:open-directory')
+      expect(result).toBe(folder)
+      expect(authSpies.persist).not.toHaveBeenCalled()
+      expect(authSpies.session).not.toHaveBeenCalled()
 
-    // 用户确认后通过 fs:authorize-directory 显式授权（路径与对话框一致）
-    expect(await invokeHandler('fs:authorize-directory', folder)).toBe(true)
-    expect(authSpies.persist).toHaveBeenCalledWith(folder)
+      // 用户确认后通过 fs:authorize-directory 显式授权（路径与对话框一致）
+      expect(await invokeHandler('fs:authorize-directory', folder)).toBe(true)
+      expect(authSpies.persist).toHaveBeenCalledWith(folder)
 
-    // 一次性令牌：再次授权同一路径被拒绝
-    expect(await invokeHandler('fs:authorize-directory', folder)).toBe(false)
-    expect(authSpies.persist).toHaveBeenCalledTimes(1)
+      // 一次性令牌：再次授权同一路径被拒绝
+      expect(await invokeHandler('fs:authorize-directory', folder)).toBe(false)
+      expect(authSpies.persist).toHaveBeenCalledTimes(1)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
   })
 
   it('未经过系统目录对话框时，直接自报路径授权被拒绝', async () => {

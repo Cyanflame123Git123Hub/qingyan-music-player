@@ -11,11 +11,10 @@
 import { promises as fsPromises } from 'fs'
 import { join, extname } from 'path'
 import type { Dirent } from 'fs'
+import { isExcludedDirName, AUDIO_FILE_EXTS } from '../shared/scanPolicy'
 
-/** 音频扩展名白名单（与渲染层入库、chokidar watcher 保持一致） */
-export const AUDIO_EXTS: ReadonlySet<string> = new Set([
-  '.mp3', '.flac', '.wav', '.ogg', '.m4a', '.aac', '.wma', '.opus',
-])
+/** 音频扩展名白名单（单一真源在 shared/scanPolicy） */
+export const AUDIO_EXTS: ReadonlySet<string> = new Set(AUDIO_FILE_EXTS)
 
 /** 默认心跳间隔：过密会灌爆 IPC，过疏界面看起来像卡住 */
 const DEFAULT_PROGRESS_INTERVAL_MS = 200
@@ -54,6 +53,8 @@ export interface ScanAudioResult {
   dirs: number
   /** 读取失败被跳过的目录数（权限 / 已删除 / 断连） */
   failedDirs: number
+  /** 命中系统 / 程序目录排除规则而未被遍历的目录数 */
+  skippedDirs: number
   /** 遍历耗时（毫秒），用于压力测试与日志 */
   durationMs: number
 }
@@ -81,6 +82,7 @@ export async function scanAudioFiles(
   const files: string[] = []
   let dirs = 0
   let failedDirs = 0
+  let skippedDirs = 0
   let sinceYield = 0
   let lastProgressAt = 0
 
@@ -110,8 +112,14 @@ export async function scanAudioFiles(
     for (const entry of entries) {
       const fullPath = join(dir, entry.name)
       if (entry.isDirectory()) {
+        // 系统 / 程序 / 回收站等目录直接跳过：误加整个磁盘时也不至于遍历全盘
+        if (isExcludedDirName(entry.name)) {
+          skippedDirs++
+          continue
+        }
         dirStack.push(fullPath)
       } else if (entry.isFile() && AUDIO_EXTS.has(extname(fullPath).toLowerCase())) {
+        // 只有白名单音频格式进入结果；封面 / 歌词 / 文档等一律忽略
         files.push(fullPath)
         sinceYield++
         if (sinceYield >= yieldEvery) {
@@ -125,5 +133,5 @@ export async function scanAudioFiles(
   // 收尾必报：保证渲染层拿到最终「发现 N 首」再结束遍历态
   emitProgress(canonicalRoot, true)
 
-  return { files, dirs, failedDirs, durationMs: Date.now() - startedAt }
+  return { files, dirs, failedDirs, skippedDirs, durationMs: Date.now() - startedAt }
 }

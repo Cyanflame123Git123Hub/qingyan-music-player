@@ -14,10 +14,11 @@
 
 import { watch } from 'chokidar'
 import type { FSWatcher } from 'chokidar'
-import { extname, resolve, sep } from 'path'
+import { basename, extname, resolve, sep } from 'path'
 import { existsSync } from 'fs'
 import { BrowserWindow } from 'electron'
 import { getWatchableRoots, isPathInAllowedRoot } from './path-auth'
+import { isExcludedDirName } from '../shared/scanPolicy'
 import { log, err, safeSend } from './runtime'
 import { getRealtimeConfig } from './realtime-config'
 
@@ -239,6 +240,8 @@ export function startFsWatcher(): void {
         /\.tmp$/,
         /\.part$/,
         /(^|[/\\])\$/,
+        // 系统 / 程序目录不监控（与扫描共用同一套排除规则）
+        (p: string) => isExcludedDirName(basename(p)),
       ],
     })
 

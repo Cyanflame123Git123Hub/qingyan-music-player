@@ -120,8 +120,51 @@ describe('scanAudioFiles 真实目录遍历', () => {
     )
   }, 120000)
 
-  it('根目录不存在时返回空结果而不是抛错', async () => {
-    const root = await makeTempRoot()
+  it('只收音频格式：封面 / 歌词 / 文档等非音频文件一律不进结果', async () => {
+    const readdir = async (): Promise<Dirent[]> => [
+      dirent('a.mp3', 'file'),
+      dirent('b.FLAC', 'file'),
+      dirent('cover.jpg', 'file'),
+      dirent('a.lrc', 'file'),
+      dirent('readme.txt', 'file'),
+      dirent('mv.mp4', 'file'),
+    ]
+    const result = await scanAudioFiles('/mixed', {
+      readdir,
+      realpath: async (p) => p,
+      yieldEvery: 10_000,
+    })
+    expect(result.files.map(posix).sort()).toEqual(['/mixed/a.mp3', '/mixed/b.FLAC'])
+  })
+
+  it('系统 / 程序 / 回收站目录直接跳过，不遍历其中内容', async () => {
+    const readdir = async (dir: string): Promise<Dirent[]> => {
+      const d = posix(dir)
+      if (d === '/lib') {
+        return [
+          dirent('Music', 'dir'),
+          dirent('node_modules', 'dir'),
+          dirent('System Volume Information', 'dir'),
+          dirent('$RECYCLE.BIN', 'dir'),
+          dirent('root.mp3', 'file'),
+        ]
+      }
+      if (d === '/lib/Music') return [dirent('song.flac', 'file')]
+      // 任何被跳过的目录都不应被读到；读到即证明排除规则失效
+      return [dirent('leak.mp3', 'file')]
+    }
+    const result = await scanAudioFiles('/lib', {
+      readdir,
+      realpath: async (p) => p,
+      yieldEvery: 10_000,
+    })
+    expect(result.files.map(posix).sort()).toEqual(['/lib/Music/song.flac', '/lib/root.mp3'])
+    expect(result.skippedDirs).toBe(3)
+    // 只访问了根与被允许的 Music
+    expect(result.dirs).toBe(2)
+  })
+
+  it('根目录不存在时返回空结果而不是抛错', async () => {    const root = await makeTempRoot()
     const result = await scanAudioFiles(join(root, 'not-exists'))
     expect(result.files).toEqual([])
     expect(result.dirs).toBe(1)

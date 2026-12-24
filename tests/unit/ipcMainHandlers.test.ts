@@ -18,7 +18,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { readFileSync, rmSync } from 'fs'
+import { readFileSync, rmSync, mkdtempSync } from 'fs'
 import { state } from '@main/state'
 
 /** 捕获 registerIPCHandlers 注册的全部处理器（handle 型 + on 型） */
@@ -456,19 +456,67 @@ describe('文件系统', () => {
 
   it('fs:authorize-directory 仅在系统目录对话框选中后、确认同一路径时持久授权', async () => {
     state.mainWindow = makeWindow() as never
-    vi.mocked(dialog.showOpenDialog).mockResolvedValue({
-      canceled: false,
-      filePaths: ['/allowed/music'],
-    } as never)
-    expect(await invoke('fs:open-directory')).toBe('/allowed/music')
+    // 真实存在的目录：授权前会检查「存在 + 是目录 + 可读」。
+    // 注意不能放在 tmpdir（Windows 下位于 AppData，属策略排除项）。
+    const tempDir = mkdtempSync(join(process.cwd(), '.auth-test-'))
+    try {
+      vi.mocked(dialog.showOpenDialog).mockResolvedValue({
+        canceled: false,
+        filePaths: [tempDir],
+      } as never)
+      expect(await invoke('fs:open-directory')).toBe(tempDir)
+      expect(pathAuth.authorizeDir).not.toHaveBeenCalled()
+
+      expect(await invoke('fs:authorize-directory', tempDir)).toBe(true)
+      expect(pathAuth.authorizeDir).toHaveBeenCalledWith(tempDir)
+
+      // 一次性令牌：重放被拒绝
+      expect(await invoke('fs:authorize-directory', tempDir)).toBe(false)
+      expect(pathAuth.authorizeDir).toHaveBeenCalledTimes(1)
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('fs:authorize-directory 拒绝不能扫描的目录（系统目录 / 整个磁盘）', async () => {
+    state.mainWindow = makeWindow() as never
+    for (const bad of ['C:\\', 'C:\\Windows']) {
+      vi.mocked(dialog.showOpenDialog).mockResolvedValue({
+        canceled: false,
+        filePaths: [bad],
+      } as never)
+      expect(await invoke('fs:open-directory')).toBe(bad)
+      expect(await invoke('fs:authorize-directory', bad), bad).toBe(false)
+    }
     expect(pathAuth.authorizeDir).not.toHaveBeenCalled()
+  })
 
-    expect(await invoke('fs:authorize-directory', '/allowed/music')).toBe(true)
-    expect(pathAuth.authorizeDir).toHaveBeenCalledWith('/allowed/music')
+  it('fs:validate-music-root 给出可展示的拒绝原因，并放行真实音乐目录', async () => {
+    state.mainWindow = makeWindow() as never
+    const drive = (await invoke('fs:validate-music-root', 'C:\\')) as { ok: boolean; reason?: string }
+    expect(drive.ok).toBe(false)
+    expect(drive.reason).toContain('整个磁盘')
 
-    // 一次性令牌：重放被拒绝
-    expect(await invoke('fs:authorize-directory', '/allowed/music')).toBe(false)
-    expect(pathAuth.authorizeDir).toHaveBeenCalledTimes(1)
+    const system = (await invoke('fs:validate-music-root', 'C:\\Windows\\System32')) as {
+      ok: boolean
+      reason?: string
+    }
+    expect(system.ok).toBe(false)
+    expect(system.reason).toContain('系统或程序目录')
+
+    const missing = (await invoke('fs:validate-music-root', join(process.cwd(), 'no-such-dir-xyz'))) as {
+      ok: boolean
+      reason?: string
+    }
+    expect(missing.ok).toBe(false)
+    expect(missing.reason).toContain('不存在')
+
+    const tempDir = mkdtempSync(join(process.cwd(), '.ok-root-'))
+    try {
+      expect(await invoke('fs:validate-music-root', tempDir)).toEqual({ ok: true })
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 
   it('fs:authorize-directory 无对话框令牌时拒绝任意路径', async () => {

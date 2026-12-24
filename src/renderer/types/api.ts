@@ -295,6 +295,8 @@ export interface ElectronAPI {
   openDirectory: (defaultPath?: string) => Promise<string | null>
   /** C3：显式授权目录（持久化到 allowed-roots.json），仅接受主进程目录对话框刚返回的路径；返回是否授权成功 */
   authorizeDirectory: (dirPath: string) => Promise<boolean>
+  /** 添加文件夹前的可扫描性预检：返回 { ok } 或 { ok:false, reason }（系统目录 / 整个磁盘 / 不可读） */
+  validateMusicRoot: (dirPath: string) => Promise<{ ok: boolean; reason?: string }>
   openFiles: (
     defaultPath?: string,
     filters?: Record<string, string[]>

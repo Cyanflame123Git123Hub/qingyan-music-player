@@ -6,11 +6,12 @@
  */
 
 import { ipcMain, dialog, BrowserWindow, app, shell, session } from 'electron'
-import { existsSync, promises as fsPromises, readFileSync } from 'fs'
+import { existsSync, statSync, readdirSync, promises as fsPromises, readFileSync } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename, resolve } from 'path'
 import type { FileStatEntry } from '../renderer/types/api'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { scanAudioFiles } from './scanAudio'
+import { checkMusicRootPath, type MusicRootCheck } from '../shared/scanPolicy'
 import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
 import { state } from './state'
 import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, hideMiniWindow, syncMiniWithPlayback, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
@@ -74,6 +75,29 @@ function isTrustedMainFrameSender(event: {
 function normalizeGrantPath(p: string): string {
   const resolved = resolve(p)
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/**
+ * 目录能否作为音乐库根：策略层纯路径判定 + 主进程叠加现实性检查。
+ * 不能扫描的目录（系统目录 / 整个磁盘 / 不存在 / 不可读）一律不允许加入，
+ * 否则会带来整盘遍历、权限报错与大量无意义扫描。
+ */
+function checkDirScannable(dirPath: string): MusicRootCheck {
+  const policy = checkMusicRootPath(dirPath)
+  if (!policy.ok) return policy
+  try {
+    const stat = statSync(dirPath)
+    if (!stat.isDirectory()) return { ok: false, reason: '所选路径不是文件夹' }
+    // 能列目录才算可扫描（权限不足 / 网络盘断连会在这里抛出）
+    readdirSync(dirPath)
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { ok: false, reason: '目录不存在或已被移除' }
+    }
+    return { ok: false, reason: '目录无法读取（权限不足或设备未就绪）' }
+  }
+  return { ok: true }
 }
 
 export function registerIPCHandlers(onRendererReady?: () => void): void {
@@ -239,11 +263,21 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     pendingDirectoryGrants.delete(senderId)
     if (!grant || grant.expiresAt <= Date.now()) return false
     if (normalizeGrantPath(grant.path) !== normalizeGrantPath(dirPath)) return false
+    // 不能扫描的目录不允许进入音乐库（系统目录 / 整个磁盘 / 不存在 / 不可读）
+    if (!checkDirScannable(grant.path).ok) return false
     // 以主进程保存的对话框路径为准（不信任 Renderer 传入的字符串）
     authorizeDir(grant.path)
-    // 新增持久授权目录：重建 chokidar 监控以纳入新目录
+    // 新增持久授权目录：增量纳入 chokidar 监控（不整库重建，新根等扫描结束再 watch）
     refreshFsWatcher()
     return true
+  })
+
+  // 添加文件夹前的可扫描性预检：让 UI 直接给出「为什么不能加」的原因
+  // （系统目录 / 整个磁盘 / 不存在 / 不可读），而不是选完才在授权阶段失败
+  ipcMain.handle('fs:validate-music-root', (event, dirPath: unknown) => {
+    if (!isTrustedMainFrameSender(event)) return { ok: false, reason: '不允许的操作' }
+    if (typeof dirPath !== 'string' || !dirPath) return { ok: false, reason: '未选择文件夹' }
+    return checkDirScannable(dirPath)
   })
 
   // 启动 chokidar 监控：在 IPC 处理器注册完成后立即启动，
@@ -338,6 +372,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     if (!folderPath || typeof folderPath !== 'string') return []
     // S-01: 扫描根目录必须在允许的目录内，防止越权扫描
     if (!isPathInAllowedRoot(folderPath)) return []
+    // 历史遗留的系统目录 / 整个磁盘：策略不允许，直接返回空（不遍历）
+    if (!checkMusicRootPath(folderPath).ok) return []
     const result = await scanAudioFiles(folderPath, {
       // 深层 / 多级目录遍历阶段的可见性：只在结束时返回路径列表会让界面长时间无反馈，
       // 遍历内部节流 200ms 把「已访问目录数 / 已发现音频数 / 当前目录」推给发起扫描的窗口

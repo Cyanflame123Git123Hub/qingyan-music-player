@@ -151,6 +151,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** C3：显式授权目录（持久化），由渲染进程在用户确认后调用 */
   authorizeDirectory: (dirPath: string) =>
     ipcRenderer.invoke('fs:authorize-directory', dirPath),
+  /** 添加文件夹前的可扫描性预检：系统目录 / 整个磁盘 / 不存在 / 不可读会被拒绝 */
+  validateMusicRoot: (dirPath: string) =>
+    ipcRenderer.invoke('fs:validate-music-root', dirPath),
   openFiles: (defaultPath?: string, filters?: Record<string, string[]>) =>
     ipcRenderer.invoke('fs:open-files', defaultPath, filters),
   scanAudioFiles: (folderPath: string) =>

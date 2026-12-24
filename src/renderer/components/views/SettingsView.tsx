@@ -190,6 +190,13 @@ export function SettingsView() {
     setFolderMsg(null)
     const path = await window.electronAPI.openDirectory()
     if (!path) return
+    // 不能扫描的目录不允许加入（系统目录 / 整个磁盘 / 不存在 / 无读取权限）：
+    // 这类目录要么扫不出东西，要么带来整盘遍历与权限报错，提前拦掉并说明原因。
+    const check = await window.electronAPI.validateMusicRoot?.(path)
+    if (check && !check.ok) {
+      setFolderMsg(check.reason ?? '该文件夹不能添加为音乐库')
+      return
+    }
     // C3：不立即持久化授权，先向用户明示"将授权读取以下目录"
     setPendingDir(path)
   }
