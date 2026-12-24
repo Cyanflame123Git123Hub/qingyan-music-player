@@ -721,8 +721,21 @@ describe('useLibraryStore', () => {
       const songId = (await MusicLibrary.songsFromPaths(paths))[0].id
       // 不应调用 updateDurations
       expect(libMocks.updateDurations).not.toHaveBeenCalled()
+      // 时长没有变化时不做全表去重（removeDuplicates 会全表读 + 逐条删除）
+      expect(libMocks.removeDuplicates).not.toHaveBeenCalled()
       // duration 仍为初始 0
       expect(s.songs.get(songId)?.duration).toBe(0)
+    })
+
+    it('连续两批都探测不到时长时提前停止（不再逐批空转占用磁盘）', async () => {
+      // 450 首 → 3 个 150 的批次；连续空批在第 2 批后中止
+      const songs = Array.from({ length: 450 }, (_, i) => makeSong(`s${i}`, { duration: 0 }))
+      useLibraryStore.getState().setSongs(songs)
+      libMocks.probeDurations.mockResolvedValue(new Map())
+      const probed = await useLibraryStore.getState().probeMissingDurations()
+      expect(probed).toBe(450)
+      expect(libMocks.probeDurations).toHaveBeenCalledTimes(2)
+      expect(libMocks.removeDuplicates).not.toHaveBeenCalled()
     })
 
     it('probeDurations 只探测部分路径时，仅写回对应的歌曲', async () => {
@@ -987,18 +1000,16 @@ describe('useLibraryStore', () => {
       expect(libMocks.removeStaleSongs).not.toHaveBeenCalled()
     })
 
-    it('检出孤儿时复用 pruneStaleSongs 完成清理', async () => {
+    it('检出孤儿时按校验结果直接删除（不再对全库二次 stat）', async () => {
       useLibraryStore.getState().setSongs([makeSong('a')])
       libMocks.validate.mockResolvedValue({
         ok: false,
         issues: [{ type: 'orphan', songId: 'a', detail: '文件不存在：/music/a.mp3' }],
       })
-      // pruneStaleSongs 对 a 做 stat → 不存在 → 删除
-      statFilesMock.mockResolvedValue(
-        new Map<string, StatEntry>([['/music/a.mp3', statMissing()]]),
-      )
       const result = await useLibraryStore.getState().validateLibrary()
       expect(result.ok).toBe(false)
+      // 校验本身已带 stat 结果：清理不得再触发一次全库 stat（启动双份 I/O 的根因）
+      expect(statFilesMock).not.toHaveBeenCalled()
       expect(libMocks.removeStaleSongs).toHaveBeenCalledWith(['a'])
       expect(useLibraryStore.getState().songs.has('a')).toBe(false)
     })

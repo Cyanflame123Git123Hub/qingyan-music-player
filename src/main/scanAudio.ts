@@ -134,25 +134,22 @@ export async function scanAudioFiles(
       const fullPath = join(dir, entry.name)
       if (entry.isDirectory()) {
         // 系统 / 程序 / 回收站等目录直接跳过：误加整个磁盘时也不至于遍历全盘
-        if (isExcludedDirName(entry.name)) {
-          skippedDirs++
-          continue
-        }
-        dirStack.push(fullPath)
+        if (isExcludedDirName(entry.name)) skippedDirs++
+        else dirStack.push(fullPath)
       } else if (entry.isFile()) {
-        if (!AUDIO_EXTS.has(extname(fullPath).toLowerCase())) {
-          // 只有白名单音频格式进入结果；封面 / 歌词 / 文档等一律忽略并计数
-          skippedFiles++
-          continue
-        }
-        files.push(fullPath)
-        sinceYield++
-        if (sinceYield >= yieldEvery) {
-          sinceYield = 0
-          await yieldToEventLoop()
-          // 让出后立刻检查取消：大目录里每 200 个文件就有一次响应机会
-          if (isCancelled()) break
-        }
+        if (AUDIO_EXTS.has(extname(fullPath).toLowerCase())) files.push(fullPath)
+        // 只有白名单音频格式进入结果；封面 / 歌词 / 文档等一律忽略并计数
+        else skippedFiles++
+      }
+      // 所有目录项（含非音频文件 / 目录）都计入让出粒度：
+      // 海量封面、歌词或空目录同样需要让出事件循环，否则主进程消息泵被占满，
+      // 心跳与取消信号都来不及处理（用户表现为「扫描卡住」）。
+      sinceYield++
+      if (sinceYield >= yieldEvery) {
+        sinceYield = 0
+        await yieldToEventLoop()
+        // 让出后立刻检查取消：大目录里每 yieldEvery 个目录项就有一次响应机会
+        if (isCancelled()) break
       }
     }
   }

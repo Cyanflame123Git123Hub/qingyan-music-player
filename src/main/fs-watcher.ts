@@ -179,8 +179,24 @@ function flushPendingEvents(): void {
     detectedAt: payload.detectedAt,
     emittedAt: payload.emittedAt,
   }
+  // 超出 maxBatch 的事件不丢弃：放回缓冲下一轮继续广播。
+  // 旧实现 slice 后直接清空缓冲，一次性拷贝 / 解压大量音频时超出部分永不入库，
+  // 只能手动重扫；放回后每轮至少消费 maxBatch 条，必然收敛。
+  const overflow: Array<[string, FsChangeType]> = [
+    ...payload.added.slice(config.maxBatch).map((p): [string, FsChangeType] => [p, 'add']),
+    ...payload.removed.slice(config.maxBatch).map((p): [string, FsChangeType] => [p, 'unlink']),
+    ...payload.changed.slice(config.maxBatch).map((p): [string, FsChangeType] => [p, 'change']),
+  ]
+  if (overflow.length > 0) {
+    for (const [p, type] of overflow) {
+      pendingEvents.set(p, new Set<FsChangeType>([type]))
+      pendingFirstEventAt.set(p, payload.detectedAt)
+    }
+    scheduleFlush()
+  }
   log(
-    `[FsWatcher] flush: +${batch.added.length} ~${batch.changed.length} -${batch.removed.length}`
+    `[FsWatcher] flush: +${batch.added.length} ~${batch.changed.length} -${batch.removed.length}` +
+    (overflow.length > 0 ? ` (剩余 ${overflow.length} 条下一轮继续)` : '')
   )
   for (const win of BrowserWindow.getAllWindows()) {
     safeSend(win.webContents, 'fs:changed', batch)

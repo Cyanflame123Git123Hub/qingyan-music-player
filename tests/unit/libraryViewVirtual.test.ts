@@ -105,4 +105,10 @@ describe('PlayerView 虚拟滚动结构守护', () => {
   it('未退化为整表 map 渲染', () => {
     expect(src).not.toMatch(/filteredSongs\.map\(/)
   })
+
+  it('挂载时仅在曲库为空时加载（不再每次进页全量重读）', () => {
+    // 判别力：每次进入播放页都 loadLibrary() 会整表切回「加载中」并全库重排
+    expect(src).toMatch(/state\.songs\.size\s*>\s*0/)
+    expect(src).not.toMatch(/\n\s*loadLibrary\(\)\n/)
+  })
 })

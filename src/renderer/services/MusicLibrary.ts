@@ -17,6 +17,7 @@ import {
   isDuplicateSong,
 } from '@/utils/songIdentity'
 import { assertEntityVersion, entityMutex, entityVersion } from '@/services/governance/versioning'
+import { statFilesChunked } from '@/utils/statFilesChunked'
 
 // 保持 MusicLibrary 既有的公开 API：去重判定与工具供测试 / 治理引擎共用同一实现
 export { DURATION_TOLERANCE_SEC, deduplicateSongs, isDuplicateSong }
@@ -58,6 +59,9 @@ class MusicDatabase extends Dexie {
 
 export class MusicLibrary {
   private db: MusicDatabase
+  /** 上一轮已落库的 artists / albums 内容签名（id → 内容），用于增量写库 */
+  private lastArtistSig: Map<string, string> | null = null
+  private lastAlbumSig: Map<string, string> | null = null
 
   constructor() {
     this.db = new MusicDatabase()
@@ -212,10 +216,10 @@ export class MusicLibrary {
    * - artists：按 artist 名称去重，id = `artist_${name}`（小写归一化）
    * - albums：按 (album, artist) 组合去重，id = `album_${artist}__${album}`（小写归一化）
    *
-   * 同时从 DB 全量读取现有 artists/albums，与本次派生结果做 diff：
-   * - 已存在的保留（更新 songCount）
-   * - 本次派生但 DB 中不存在的 → bulkAdd
-   * - DB 中存在但本次派生不含的 → 删除（歌曲已不存在于库中）
+   * 与 DB 现有记录做 diff（本实例已有上一轮基线时只比较内存签名，不再读全表）：
+   * - 内容有变化 / 新增的 → bulkPut
+   * - 上一轮存在、本次派生不含的 → 删除（歌曲已不存在于库中）
+   * 内容完全未变时零写入——扫描收尾 / 文件事件 / 编辑后都会调用本方法。
    *
    * 返回 { artists, albums } 供调用方直接替换内存 Map，避免二次全量读取。
    */
@@ -264,22 +268,70 @@ export class MusicLibrary {
       albums.push(album)
     }
 
-    // 3. 与 DB 现有记录做 diff，bulkPut 新/改 + bulkDelete 消失的
-    const [dbArtists, dbAlbums] = await Promise.all([
-      this.db.artists.toArray(),
-      this.db.albums.toArray(),
-    ])
-    const newArtistIds = new Set(artists.map((a) => a.id))
-    const newAlbumIds = new Set(albums.map((a) => a.id))
-    const staleArtistIds = dbArtists.filter((a) => !newArtistIds.has(a.id)).map((a) => a.id)
-    const staleAlbumIds = dbAlbums.filter((a) => !newAlbumIds.has(a.id)).map((a) => a.id)
+    // 3. 增量落库：只写「新增 / 内容变化」的分类记录，删除「本次派生已不存在」的。
+    //    旧实现每次都把全量 artists + albums bulkPut 一遍（上万曲库即数千次写），
+    //    而它在扫描收尾、每次文件变更、每次编辑后都会被调用——重复写是「编辑 / 监听
+    //    事件后界面发卡」的隐性来源。签名缓存记录上一轮已落库的内容，内容不变就零写入。
+    const artistSig = new Map<string, string>()
+    for (const a of artists) artistSig.set(a.id, `${a.name}\u0000${a.songCount}`)
+    const albumSig = new Map<string, string>()
+    for (const a of albums) albumSig.set(a.id, `${a.name}\u0000${a.artistId}\u0000${a.songCount}\u0000${a.cover ?? ''}`)
 
-    await this.db.transaction('rw', [this.db.artists, this.db.albums], async () => {
-      if (artists.length > 0) await this.db.artists.bulkPut(artists)
-      if (albums.length > 0) await this.db.albums.bulkPut(albums)
-      if (staleArtistIds.length > 0) await this.db.artists.bulkDelete(staleArtistIds)
-      if (staleAlbumIds.length > 0) await this.db.albums.bulkDelete(staleAlbumIds)
-    })
+    const changedArtists: Artist[] = []
+    const changedAlbums: Album[] = []
+    const staleArtistIds: string[] = []
+    const staleAlbumIds: string[] = []
+    const prevArtists = this.lastArtistSig
+    const prevAlbums = this.lastAlbumSig
+    if (prevArtists && prevAlbums) {
+      for (const a of artists) if (prevArtists.get(a.id) !== artistSig.get(a.id)) changedArtists.push(a)
+      for (const a of albums) if (prevAlbums.get(a.id) !== albumSig.get(a.id)) changedAlbums.push(a)
+      for (const id of prevArtists.keys()) if (!artistSig.has(id)) staleArtistIds.push(id)
+      for (const id of prevAlbums.keys()) if (!albumSig.has(id)) staleAlbumIds.push(id)
+    } else {
+      // 本实例首次同步：与库中现有记录对齐（只读一次全表，用于求差）
+      const [dbArtists, dbAlbums] = await Promise.all([
+        this.db.artists.toArray(),
+        this.db.albums.toArray(),
+      ])
+      const dbArtistMap = new Map(dbArtists.map((a) => [a.id, a]))
+      const dbAlbumMap = new Map(dbAlbums.map((a) => [a.id, a]))
+      for (const a of artists) {
+        const cur = dbArtistMap.get(a.id)
+        if (!cur || cur.name !== a.name || cur.songCount !== a.songCount) changedArtists.push(a)
+      }
+      for (const a of albums) {
+        const cur = dbAlbumMap.get(a.id)
+        if (
+          !cur ||
+          cur.name !== a.name ||
+          cur.artistId !== a.artistId ||
+          cur.songCount !== a.songCount ||
+          (cur.cover ?? '') !== (a.cover ?? '')
+        ) {
+          changedAlbums.push(a)
+        }
+      }
+      for (const a of dbArtists) if (!artistSig.has(a.id)) staleArtistIds.push(a.id)
+      for (const a of dbAlbums) if (!albumSig.has(a.id)) staleAlbumIds.push(a.id)
+    }
+
+    if (
+      changedArtists.length > 0 ||
+      changedAlbums.length > 0 ||
+      staleArtistIds.length > 0 ||
+      staleAlbumIds.length > 0
+    ) {
+      await this.db.transaction('rw', [this.db.artists, this.db.albums], async () => {
+        if (changedArtists.length > 0) await this.db.artists.bulkPut(changedArtists)
+        if (changedAlbums.length > 0) await this.db.albums.bulkPut(changedAlbums)
+        if (staleArtistIds.length > 0) await this.db.artists.bulkDelete(staleArtistIds)
+        if (staleAlbumIds.length > 0) await this.db.albums.bulkDelete(staleAlbumIds)
+      })
+    }
+    // 仅在事务成功后更新基线，失败时下次仍会全量对齐
+    this.lastArtistSig = artistSig
+    this.lastAlbumSig = albumSig
 
     return { artists, albums }
   }
@@ -516,12 +568,16 @@ export class MusicLibrary {
     // P1：本批次失败路径（局部 Set，不跨调用保留，瞬时失败可在下次扫描重试）
     const failedPaths = new Set<string>()
 
-    // P1：<audio> 元素池复用（CONCURRENCY 个），避免反复创建 DOM 节点
-    const audioPool: HTMLAudioElement[] = []
+    // P1：<audio> 元素池复用（CONCURRENCY 个），避免反复创建 DOM 节点。
+    // 空闲槽显式管理：旧实现取 `audioPool[active % CONCURRENCY]`（active 先自增），
+    // 第 5 个任务会拿到正在探测中的槽位，两个探测互相覆盖 src / onloadedmetadata，
+    // 先来的那个只能等超时（3~5s）被判失败——坏文件多的库会因此大量时长探测失败，
+    // 且扫描结束后仍长时间占用磁盘（用户表现为「扫描完了还卡」）。
+    const freeAudios: HTMLAudioElement[] = []
     for (let i = 0; i < CONCURRENCY; i++) {
       const audio = document.createElement('audio')
       audio.preload = 'metadata'
-      audioPool.push(audio)
+      freeAudios.push(audio)
     }
 
     const probeOne = (path: string, audio: HTMLAudioElement): Promise<void> =>
@@ -557,10 +613,16 @@ export class MusicLibrary {
       const next = (): void => {
         if (head >= total && active === 0) { resolveAll(); return }
         while (active < CONCURRENCY && head < total) {
+          const audio = freeAudios.pop()
+          // 所有槽位都在探测中：由完成回调再次调度，绝不复用使用中的元素
+          if (!audio) return
           const path = paths[head++]
           active++
-          const audio = audioPool[active % CONCURRENCY]
-          probeOne(path, audio).finally(() => { active--; next() })
+          probeOne(path, audio).finally(() => {
+            active--
+            freeAudios.push(audio)
+            next()
+          })
         }
       }
       next()
@@ -652,18 +714,15 @@ export class MusicLibrary {
     const issues: ValidationIssue[] = []
     if (songs.length === 0) return { ok: true, issues }
 
-    // 一次 IPC 批量取「歌曲文件 + 封面文件」的指纹/存在性（statFiles 已含 covers 目录）
+    // 分批 IPC 取「歌曲文件 + 封面文件」的存在性（statFiles 已含 covers 目录）。
+    // 启动校验与 30min 巡检都会走这里；一次性丢上万个路径会长时间占住主进程事件循环，
+    // 分批后每批之间让出，且统计阶段仍能响应取消/窗口操作。
     const targets: string[] = []
     for (const s of songs) {
       targets.push(s.path)
       if (s.cover) targets.push(s.cover)
     }
-    let stats = new Map<string, { exists: boolean; mtimeMs: number; size: number; missing?: boolean }>()
-    try {
-      stats = await window.electronAPI.statFiles(targets)
-    } catch {
-      // stat 通道不可用：跳过依赖文件系统的规则，仅做纯内存规则
-    }
+    const stats = await statFilesChunked(targets)
     const statAvailable = stats.size > 0
     // 仅明确缺失（ENOENT/ENOTDIR）才报孤儿/封面失效；权限/I/O 等未知故障与未返回路径不误报
     const fileMissing = (p: string): boolean => stats.get(p)?.missing === true
@@ -704,6 +763,9 @@ export class MusicLibrary {
     await this.db.songs.clear()
     await this.db.artists.clear()
     await this.db.albums.clear()
+    // 表已清空：分类基线一并重置，否则下次同步会误以为「内容未变」而跳过写入
+    this.lastArtistSig = null
+    this.lastAlbumSig = null
   }
 
   async getCount(): Promise<number> {

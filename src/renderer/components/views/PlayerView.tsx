@@ -73,9 +73,13 @@ export function PlayerView() {
   /** 歌曲右键菜单（与音乐库同一套动作）：null 表示关闭 */
   const [songMenu, setSongMenu] = useState<{ song: Song; x: number; y: number } | null>(null)
 
-  // 挂载时加载音乐库（空状态由 store 的 isLoading 驱动，无需额外的挂载标志）
+  // 仅在曲库尚未载入时补一次（启动由 useAppBootstrap 统一加载）。
+  // 每次进入播放页都全量重读 IndexedDB 会把整表切回「加载中」占位并触发全库重排，
+  // 是大库下「切换页面后卡一下」的直接原因。
   useEffect(() => {
-    loadLibrary()
+    const state = useLibraryStore.getState()
+    if (state.isLoading || state.songs.size > 0) return
+    void loadLibrary()
   }, [loadLibrary])
 
   // 歌曲相关数据速览（迁移自日记页）：曲库总数 / 歌词数 / 累计播放 / 累计收听 / 今日收听

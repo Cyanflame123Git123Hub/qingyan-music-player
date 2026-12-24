@@ -14,6 +14,7 @@ import { syncMonitor } from '@/services/governance/realtime'
 import { entityVersion, VersionConflictError } from '@/services/governance/versioning'
 import { requestChangeCleanup } from '@/services/governance/triggers'
 import { applyLockedArtistToSong, lockedArtistNameForPath } from '@/stores/artistCenterStore'
+import { statFilesChunked } from '@/utils/statFilesChunked'
 
 /**
  * MusicLibrary 单例：Dexie 数据库连接池有限（每个实例都打开一个 DB 连接），
@@ -66,9 +67,13 @@ export function compareSongsByTitle(a: Song, b: Song): number {
  * 就是「每次刷新都全库重排」。实测 2 万首单次 localeCompare 排序约 67ms、5 万首约 170ms，
  * 相当于每 200ms 就吃掉主线程三分之一到全部时间——这是大库扫描时界面卡顿的主因。
  *
- * 做法：保留上一次的排序结果，只在「对象引用未变」的条目上复用其相对顺序，
- * 把新增 / 被替换的少量歌曲二分插入已有序数组。扫描每批只有约 120 首变化，
- * 比较次数从 O(n log n) 降到 O(m log n)（m = 变动数），且结果与全量排序完全一致。
+ * 做法：保留上一次的排序结果，只在「对象引用未变」的条目上复用其相对顺序；
+ * 变动条目先排序，再二分定位插入点并**一次线性归并**写入新数组。
+ * 相比旧实现「逐条 kept.splice(lo, 0, song)」：
+ * - 旧实现在 loadLibrary / enrichDurations / handleFsChanged 整批替换对象引用时
+ *   kept 为空、touched=N，N 次中间插入退化为 O(N²) 内存搬移（2 万首冻结数秒）；
+ * - 新实现最坏 O(N + m·log N)（m = 变动数），零 splice 搬移，
+ *   且结果与全量排序完全一致。
  */
 interface SortedSongsCache {
   source: Map<string, Song>
@@ -101,19 +106,35 @@ export function selectSortedSongs(songs: Map<string, Song>): Song[] {
     if (!cache.ids.has(id)) touched.push(song)
   }
 
-  for (const song of touched) {
-    let lo = 0
-    let hi = kept.length
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1
-      if (compareSongsByTitle(kept[mid], song) <= 0) lo = mid + 1
-      else hi = mid
+  let sorted: Song[]
+  if (touched.length === 0) {
+    sorted = kept
+  } else {
+    // touched 有序 ⇒ 二分得到的插入点 at 单调非降，同 at 保留 touched 原序（稳定性）
+    touched.sort(compareSongsByTitle)
+    const insertions: Array<{ at: number; song: Song }> = []
+    for (const song of touched) {
+      let lo = 0
+      let hi = kept.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (compareSongsByTitle(kept[mid], song) <= 0) lo = mid + 1
+        else hi = mid
+      }
+      insertions.push({ at: lo, song })
     }
-    kept.splice(lo, 0, song)
+    sorted = new Array<Song>(kept.length + touched.length)
+    let src = 0
+    let dst = 0
+    for (const ins of insertions) {
+      while (src < ins.at) sorted[dst++] = kept[src++]
+      sorted[dst++] = ins.song
+    }
+    while (src < kept.length) sorted[dst++] = kept[src++]
   }
 
-  _sortedSongsCache = { source: songs, sorted: kept, ids: new Set(songs.keys()) }
-  return kept
+  _sortedSongsCache = { source: songs, sorted, ids: new Set(songs.keys()) }
+  return sorted
 }
 
 /** 音频扩展名（与主进程 scan / watcher 白名单一致） */
@@ -161,14 +182,28 @@ async function authorizeExternalDirs(songs: Song[]): Promise<void> {
 // 根因：loadLibrary / scanFolder / importFiles 都是普通 async 函数，没有互斥。
 // 多次触发会互相交错：
 //   - loadLibrary 整表替换 Map，可能覆盖一个正在进行的 scanFolder 写入的结果；
-//   - 并发的 scanFolder 之间 last-setter-wins，进度/结果标志互相踩踏。
-// 方案：loadLibrary / scanFolder / importFiles 共享一个互斥锁，重入时复用
-//   当前在途 Promise（"合并"语义），彻底消除状态交错。
+//   - 并发的 scanFolder 之间 last-setter-wins，进度/结果标志互相踩踏，
+//     同时多个 stat + ID3 + IndexedDB 写事务争抢主线程与磁盘，表现为「音乐库卡住」。
+//
+// 两层守卫：
+// 1) enqueueLibraryTask：FIFO 串行队列，所有重任务按序执行、绝不丢弃任务；
+//    scanFolder / importFiles 走此队列（多目录重扫不再并发叠 I/O）。
+// 2) runExclusiveRefresh：仅 loadLibrary 的「同任务合并」包装——
+//    并发 loadLibrary 复用同一个在途 Promise（保持既有测试语义），
+//    但仍作为队列中的一个任务，不与 scanFolder / importFiles 交错。
 // 注：enrichDurations 刻意不使用代际令牌——其 DB 写入按 id 定点更新（记录已删
 //   则为 no-op）、内存合并经 setState(prev=>...) 逐首检查存在性，两者自守卫；
 //   代际丢弃会让已完成的探测结果在并发 loadLibrary 时整体丢失（时长停留 0:00）。
 // ============================================================================
 let _refreshPromise: Promise<void> | null = null
+let _taskTail: Promise<unknown> = Promise.resolve()
+
+/** 串行执行曲库重任务：任何任务都不会被后续任务抢占或跳过 */
+function enqueueLibraryTask<T>(task: () => Promise<T>): Promise<T> {
+  const run = _taskTail.then(task, task)
+  _taskTail = run.then(() => {}, () => {})
+  return run
+}
 
 /**
  * 扫描取消标志（模块级，单实例）：
@@ -177,16 +212,20 @@ let _refreshPromise: Promise<void> | null = null
  * 每次 scanFolder 开始都会重置，无需代际令牌。
  */
 let _scanCancelRequested = false
+/** 扫描任务是否已在队列头开始执行（区分「排队期间取消」与「执行期间取消」） */
+let _scanRunning = false
+/** 排队期间用户点了取消：任务开始执行时恢复取消态并向主进程补发信号 */
+let _cancelRequestedWhileQueued = false
 
 /** 供 UI / 测试查询当前是否处于取消请求中 */
 export function isScanCancelRequested(): boolean {
   return _scanCancelRequested
 }
 
-/** 在互斥锁内执行 refresh 任务：重入时复用当前在途 Promise，避免交错。 */
+/** 在串行队列内执行 loadLibrary：重入时复用当前在途 Promise，避免交错与重复全表读。 */
 function runExclusiveRefresh(task: () => Promise<void>): Promise<void> {
   if (_refreshPromise) return _refreshPromise
-  _refreshPromise = task().finally(() => {
+  _refreshPromise = enqueueLibraryTask(task).finally(() => {
     _refreshPromise = null
   })
   return _refreshPromise
@@ -374,6 +413,11 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
   // 默认 8s 时，几十个坏文件就能让后台探测拖几分钟（扫描结束后仍持续占磁盘），
   // 批量场景收紧到 3s，小批量保留 5s 给网络盘等慢设备留余量。
   const probeTimeout = targets.length > 300 ? 3000 : 5000
+  // 本轮实际写入的时长数 + 连续空批计数。
+  // 整批都探测不出时长通常是格式不支持（WMA 等）或磁盘异常，继续逐批探测只会
+  // 长时间占用磁盘与并发槽（扫描结束后仍「卡」）；连续两批为空即停止本轮。
+  let wroteAny = 0
+  let emptyChunks = 0
   try {
     for (let offset = 0; offset < targets.length; offset += DURATION_CHUNK) {
       const chunk = targets.slice(offset, offset + DURATION_CHUNK)
@@ -392,6 +436,7 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
           const d = durations.get(s.path)
           if (d !== undefined) updates.set(s.id, { duration: d, updatedAt: now })
         }
+        wroteAny += updates.size
         await library.updateDurations(updates)
         // 同步刷新内存 Map，UI 立即看到真实时长
         useLibraryStore.setState((prev) => {
@@ -405,10 +450,17 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
           }
           return { songs: newSongs }
         })
+        emptyChunks = 0
+      } else {
+        emptyChunks++
+        if (emptyChunks >= 2) break
       }
       await yieldToRender()
     }
 
+    // 双维度去重只在本次确有补全时执行：removeDuplicates 会全表读 + 逐条删除，
+    // 时长没有变化时跑一遍纯属无谓 I/O。
+    if (wroteAny === 0) return
     // 双维度去重：duration 写回后，对全库执行名称+时长匹配，删除重复条目
     const removed = await library.removeDuplicates()
     if (removed.length > 0) {
@@ -432,6 +484,7 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
 /** 仅供测试重置模块级竞态守卫状态 */
 export function _resetRefreshGuard(): void {
   _refreshPromise = null
+  _taskTail = Promise.resolve()
 }
 
 /** 删除歌曲后同步收敛原队列与插队队列，并停止仍在播放的被删歌曲 */
@@ -453,16 +506,40 @@ function removeSongsFromPlayback(removedIds: Set<string>): void {
   }
 }
 
+/** 分类表浅比较：内容无变化时不替换 Map，避免无谓的 React 重渲染 */
+function sameEntityMaps<T extends object>(
+  prev: Map<string, T>,
+  next: T[],
+  idOf: (item: T) => string,
+): boolean {
+  if (prev.size !== next.length) return false
+  for (const item of next) {
+    const cur = prev.get(idOf(item))
+    if (!cur) return false
+    const keys = Object.keys(item) as (keyof T)[]
+    if (keys.length !== Object.keys(cur).length) return false
+    for (const k of keys) {
+      if (cur[k] !== item[k]) return false
+    }
+  }
+  return true
+}
+
 /**
  * F3：同步更新内存中的 artists / albums Map。
- * 在歌曲入库 / 变更后调用，将全量歌曲派生的分类数据写回 store。
+ * 在歌曲入库 / 变更后调用，将全量歌曲派生的分类数据写回 store；
+ * 内容未变化时不 setState（扫描期高频调用时避免整页重渲染）。
  */
 async function syncArtistsAlbumsInMemory(songs: Song[], library: MusicLibrary): Promise<void> {
   try {
     const { artists, albums } = await library.syncArtistsAndAlbums(songs)
+    const prev = useLibraryStore.getState()
+    const sameArtists = sameEntityMaps(prev.artists, artists, (a) => a.id)
+    const sameAlbums = sameEntityMaps(prev.albums, albums, (a) => a.id)
+    if (sameArtists && sameAlbums) return
     useLibraryStore.setState({
-      artists: new Map(artists.map((a) => [a.id, a])),
-      albums: new Map(albums.map((a) => [a.id, a])),
+      artists: sameArtists ? prev.artists : new Map(artists.map((a) => [a.id, a])),
+      albums: sameAlbums ? prev.albums : new Map(albums.map((a) => [a.id, a])),
     })
   } catch {
     // 分类同步失败不影响歌曲主流程
@@ -515,27 +592,6 @@ const SCAN_PROGRESS_INTERVAL_MS = 120
  * 距上次刷新超过该间隔才真正写入一次 store（扫描结束前强制 flush）。
  */
 const SCAN_MERGE_INTERVAL_MS = 200
-
-/** 单次 stat 请求上限：上万路径一次性丢给主进程会长时间占用其事件循环 */
-const STAT_CHUNK_SIZE = 500
-
-/** 分批批量 stat 并合并结果；某批失败时跳过，由调用方按「无法判定」保守处理 */
-async function statFilesChunked(
-  paths: string[],
-  onProgress?: (done: number, total: number) => void,
-): Promise<Map<string, FileStatEntry>> {
-  const merged = new Map<string, FileStatEntry>()
-  for (let i = 0; i < paths.length; i += STAT_CHUNK_SIZE) {
-    try {
-      const part = await window.electronAPI.statFiles(paths.slice(i, i + STAT_CHUNK_SIZE))
-      for (const [key, value] of part) merged.set(key, value)
-    } catch {
-      // stat 通道不可用：退化为纯路径增量，不阻断扫描
-    }
-    onProgress?.(Math.min(i + STAT_CHUNK_SIZE, paths.length), paths.length)
-  }
-  return merged
-}
 
 /** 让出一帧：使 React 完成本轮渲染再继续下一批，避免长任务挤占主线程 */
 function yieldToRender(): Promise<void> {
@@ -931,8 +987,15 @@ export const useLibraryStore = create<LibraryStore>()(
           scanScope: { index: scope?.index ?? 1, total: scope?.total ?? 1, folder: folderPath },
           scanTraversal: null,
         })
-        _scanCancelRequested = false
-        try {
+        // 串行入队：多目录重扫 / 添加文件夹 / 文件导入不并发叠 I/O
+        return enqueueLibraryTask(async () => {
+          _scanCancelRequested = _cancelRequestedWhileQueued
+          _cancelRequestedWhileQueued = false
+          _scanRunning = true
+          if (_scanCancelRequested) {
+            try { window.electronAPI.cancelScan?.() } catch { /* 通道不可用：解析侧仍会检查取消标志 */ }
+          }
+          try {
           // 通过 IPC 扫描文件夹中的音频文件（返回遍历统计：跳过目录 / 忽略非音频 / 是否取消）
           const scan = await window.electronAPI.scanAudioFiles(folderPath)
           const audioFiles = scan.files
@@ -994,7 +1057,7 @@ export const useLibraryStore = create<LibraryStore>()(
             if (done < total && now - lastStatEmit < SCAN_PROGRESS_INTERVAL_MS) return
             lastStatEmit = now
             set({ scanProgress: { done, total }, scanTraversal: null })
-          })
+          }, () => _scanCancelRequested)
 
           const existingByPath = new Map(
             Array.from(get().songs.values()).map((s) => [normalizePath(s.path), s]),
@@ -1108,6 +1171,8 @@ export const useLibraryStore = create<LibraryStore>()(
           }
 
           for (let offset = 0; offset < total; offset += SCAN_BATCH_SIZE) {
+            // 排队期间或 stat 阶段已取消：不再开始任何 ID3 解析批次
+            if (_scanCancelRequested) break
             const chunk = toParsePaths.slice(offset, offset + SCAN_BATCH_SIZE)
             const songs = await MusicLibrary.songsFromPaths(
               chunk,
@@ -1138,6 +1203,7 @@ export const useLibraryStore = create<LibraryStore>()(
 
           // 回填歌曲（库中已有但缺指纹）：只补指纹不重读 ID3，同样分批落库
           for (let offset = 0; offset < backfillSongs.length; offset += SCAN_BATCH_SIZE) {
+            if (_scanCancelRequested) break
             const chunk = backfillSongs.slice(offset, offset + SCAN_BATCH_SIZE)
             await attachFingerprints(chunk, stats)
             await library.upsertSongs(chunk, true)
@@ -1190,12 +1256,20 @@ export const useLibraryStore = create<LibraryStore>()(
             scanTraversal: null,
           })
           throw error
+        } finally {
+          _scanRunning = false
         }
+        })
       },
 
       cancelScan: () => {
         if (!get().scanning) return
         _scanCancelRequested = true
+        if (!_scanRunning) {
+          // 任务仍在串行队列等待：记录意图，任务开始执行时恢复并补发 IPC
+          _cancelRequestedWhileQueued = true
+          return
+        }
         try {
           // 通知主进程让遍历在下一个检查点收尾（部分结果仍会返回）
           window.electronAPI.cancelScan?.()
@@ -1204,10 +1278,12 @@ export const useLibraryStore = create<LibraryStore>()(
         }
       },
 
-      importFiles: async (paths) => {
+      importFiles: (paths) => {
         // 去重：同一文件被多次传入（如快速双击、文件关联重复触发）只处理一次
         const unique = [...new Set(paths)]
-        if (unique.length === 0) return []
+        if (unique.length === 0) return Promise.resolve([])
+        // 与 scanFolder 串行：避免与在途扫描/重载争抢 stat、ID3 与 IndexedDB 事务
+        return enqueueLibraryTask(async () => {
         // 与 scanFolder 同一条路径：生成 Song（含 ID3 补全）-> 落库 IndexedDB（upsert，不覆盖已编辑数据）-> 合并进内存 state
         // P2-#4: 同 scanFolder，统计降级数供 UI 展示
         const songs = await MusicLibrary.songsFromPaths(
@@ -1234,6 +1310,7 @@ export const useLibraryStore = create<LibraryStore>()(
         // F3：导入完成后同步 artists/albums 表
         void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
         return songs
+        })
       },
 
       clearLibrary: async () => {
@@ -1466,9 +1543,15 @@ export const useLibraryStore = create<LibraryStore>()(
         } catch {
           return { ok: true, issues: [] }
         }
-        if (result.issues.some((i) => i.type === 'orphan')) {
+        // 孤儿条目（文件已改名/删除）直接按本次校验已取得的 stat 结果删除，
+        // 不再调用 pruneStaleSongs——那会对全库再跑一次 stat，启动 / 巡检时
+        // 两次全量 stat 叠加正是「启动后一段时间界面发卡」的主要来源。
+        const orphanIds = result.issues
+          .filter((issue) => issue.type === 'orphan')
+          .map((issue) => issue.songId)
+        if (orphanIds.length > 0) {
           try {
-            await get().pruneStaleSongs()
+            await get().removeSongsByIds(orphanIds)
           } catch {
             // 清理失败不影响校验结果返回
           }

@@ -70,13 +70,12 @@ export function useAppBootstrap(): void {
     void useGovernanceStore.getState().init()
     loadLibrary()
       .then(async () => {
-        // F1：启动后自动清理孤儿条目（磁盘文件已改名/删除的残留歌曲）
-        // loadLibrary 完成后立即 prune，确保首帧列表不含失效条目
+        // A4：启动时运行一次数据一致性校验：检出孤儿条目（磁盘文件已改名/删除）、
+        // 元数据缺失 / 重复 / 时长过期 / 封面失效等问题，孤儿直接按本次校验的
+        // stat 结果清理。此前这里是「pruneStaleSongs → validateLibrary」两步，
+        // 各自对全库跑一次 stat（大库上是秒级双份 I/O，启动后界面持续发卡）。
         const { songs, isLoading } = useLibraryStore.getState()
         if (isLoading || songs.size === 0) return
-        await useLibraryStore.getState().pruneStaleSongs()
-        // A4：启动时运行一次数据一致性校验（孤儿已在上一步清理，此处主要检出
-        // 元数据缺失 / 重复 / 时长过期 / 封面失效等问题）
         await useLibraryStore.getState().validateLibrary()
         // 数据治理：启动清理（延迟到首帧渲染完成后，避免与列表挂载争抢主线程）
         void useGovernanceStore.getState().startupCleanup()

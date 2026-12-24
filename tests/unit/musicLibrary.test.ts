@@ -204,6 +204,44 @@ describe('MusicLibrary 纯函数', () => {
       expect(result.size).toBe(0)
     })
 
+    it('并发探测彼此复用同一个 <audio> 元素（槽位互斥）', async () => {
+      // 判别力：旧实现取 audioPool[active % CONCURRENCY]，第 5 个任务会拿到正在
+      // 探测中的元素 → 先来的探针被覆盖，只能等超时判失败。
+      const created: Array<Record<string, any>> = []
+      let conflicts = 0
+      const origCreateElement = document.createElement as any
+      vi.spyOn(document, 'createElement').mockImplementation((tag: any) => {
+        if (tag !== 'audio') return origCreateElement.call(document, tag)
+        let busy = false
+        const el: Record<string, any> = {
+          preload: '',
+          duration: 0,
+          onloadedmetadata: null,
+          onerror: null,
+          set src(v: string) {
+            if (!v) return
+            if (busy) conflicts++
+            busy = true
+            el.duration = 100 + created.length
+            setTimeout(() => {
+              busy = false
+              el.onloadedmetadata?.()
+            }, 5)
+          },
+        }
+        created.push(el)
+        return el
+      })
+      try {
+        const paths = Array.from({ length: 8 }, (_, i) => `/music/p${i}.mp3`)
+        const result = await MusicLibrary.probeDurations(paths, 500)
+        expect(conflicts).toBe(0)
+        expect(result.size).toBe(8)
+      } finally {
+        vi.restoreAllMocks()
+      }
+    })
+
     it('probeDurations 有效 duration 被收录（判别力：d>0 校验）', async () => {
       // 注入可控 fake audio：src 赋值时同步触发 onloadedmetadata
       let fakeSrc = ''
@@ -406,6 +444,56 @@ describe('MusicLibrary 实例方法（dexie mock）', () => {
     expect(result.artists).toEqual([])
     expect(result.albums).toEqual([])
     expect(result.folders).toBeInstanceOf(Map)
+  })
+
+  describe('syncArtistsAndAlbums（分类表增量写库）', () => {
+    /** 取内部 dexie 实例的表（测试用，绕过 private） */
+    const tables = (lib: MusicLibrary) =>
+      (lib as unknown as {
+        db: { artists: { bulkPut: (x: unknown[]) => Promise<number>; toArray: () => Promise<any[]> }; albums: { bulkPut: (x: unknown[]) => Promise<number>; toArray: () => Promise<any[]> } }
+      }).db
+
+    it('内容完全未变时第二次同步不写库', async () => {
+      const songs = [makeSong('a', { artist: 'A', album: 'X' }), makeSong('b', { artist: 'B', album: 'Y' })]
+      await library.addSongs(songs)
+      await library.syncArtistsAndAlbums(songs)
+      const db = tables(library)
+      const artistPut = vi.spyOn(db.artists, 'bulkPut')
+      const albumPut = vi.spyOn(db.albums, 'bulkPut')
+      const again = await library.syncArtistsAndAlbums(songs)
+      expect(again.artists).toHaveLength(2)
+      expect(artistPut).not.toHaveBeenCalled()
+      expect(albumPut).not.toHaveBeenCalled()
+      vi.restoreAllMocks()
+    })
+
+    it('新增歌曲只写入受影响的分类记录', async () => {
+      const a = makeSong('a', { artist: 'A', album: 'X' })
+      await library.addSongs([a])
+      await library.syncArtistsAndAlbums([a])
+      const b = makeSong('b', { artist: 'B', album: 'Y' })
+      await library.addSongs([b])
+      const db = tables(library)
+      const artistPut = vi.spyOn(db.artists, 'bulkPut')
+      await library.syncArtistsAndAlbums([a, b])
+      expect(artistPut).toHaveBeenCalledTimes(1)
+      const written = (artistPut.mock.calls[0] as unknown as [Array<{ id: string }>])[0]
+      // 只有新增艺术家被写，已有艺术家不重复写
+      expect(written.map((x) => x.id)).toEqual(['artist_b'])
+      vi.restoreAllMocks()
+    })
+
+    it('clear 重置分类基线：清库后再次同步会重新建表', async () => {
+      const a = makeSong('a', { artist: 'A', album: 'X' })
+      await library.addSongs([a])
+      await library.syncArtistsAndAlbums([a])
+      await library.clear()
+      const again = await library.syncArtistsAndAlbums([a])
+      expect(again.artists).toHaveLength(1)
+      const db = tables(library)
+      expect(await db.artists.toArray()).toHaveLength(1)
+      expect(await db.albums.toArray()).toHaveLength(1)
+    })
   })
 
   it('searchSongs 支持前缀与包含匹配的合并去重', async () => {

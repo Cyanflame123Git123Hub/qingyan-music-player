@@ -47,7 +47,6 @@ export function playFromLibrary(songs: Song[], index: number): void {
 export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const songs = useLibraryStore((s) => s.songs)
   const isLoading = useLibraryStore((s) => s.isLoading)
-  const loadLibrary = useLibraryStore((s) => s.loadLibrary)
   const scanFolder = useLibraryStore((s) => s.scanFolder)
   const scanProgress = useLibraryStore((s) => s.scanProgress)
   const error = useLibraryStore((s) => s.error)
@@ -128,9 +127,6 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     playFromLibrary(idx >= 0 ? visibleList : [song], idx >= 0 ? idx : 0)
   }
 
-  // 重扫后重载（全量重扫需要数据一致性校准，可容忍短暂占位）
-  const rescanAndRefresh = () => { setDetailSong(null); setEditingSong(null); void loadLibrary() }
-
   // 增量排序（selectSortedSongs）：扫描期每批只重定位变动条目，不再全库重排
   const songList = useMemo(() => selectSortedSongs(songs), [songs])
 
@@ -156,7 +152,11 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     if (!q) return filteredList
     return filteredList.filter((s) => matchSongQuery(s, q))
   }, [filteredList, deferredQuery])
-  const filterOptions = useMemo(() => deriveFilterOptions(songList), [songList])
+  // 筛选选项（格式 / 艺术家 / 流派 / 发行公司 / 年份）属低优先级派生：扫描期 songs
+  // 每 200ms 变一次，同步重算要对每组去重结果做 localeCompare 排序，与列表刷新争抢
+  // 主线程。useDeferredValue 让 React 跳过中间帧、只在空闲时补算，选项晚一拍无影响。
+  const filterOptionsSource = useDeferredValue(songList)
+  const filterOptions = useMemo(() => deriveFilterOptions(filterOptionsSource), [filterOptionsSource])
 
   // ===== 虚拟滚动：只渲染可视区 ± OVERSCAN 行 =====
   // 曲目上千时，整表一次性挂载会在主线程上阻塞数百毫秒到数秒（并占用数百 MB），
@@ -212,8 +212,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // 当前正在播放的歌曲在筛选后列表中的索引（-1 表示未找到或被筛选排除）
   const playingIndex = useMemo(() => {
     if (!currentSong) return -1
-    const song = visibleList.find((s) => s.id === currentSong.id || s.path === currentSong.path)
-    return song ? visibleList.indexOf(song) : -1
+    return visibleList.findIndex((s) => s.id === currentSong.id || s.path === currentSong.path)
   }, [currentSong, visibleList])
 
   const isCurrentSongInView = playingIndex >= 0 && playingIndex >= start && playingIndex < end
@@ -266,10 +265,12 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
       } else {
         useLibraryStore.getState().setError(null)
       }
-      // 清理已失效的歌曲条目（磁盘文件已改名/删除、目录已移除）
-      // 必须在 rescanAndRefresh() 之前完成，确保 loadLibrary 从 IndexedDB 读到的是清理后的数据
+      // 清理已失效的歌曲条目（磁盘文件已改名/删除、目录已移除）。
+      // 扫描已把新增 / 变更条目增量写入内存与 IndexedDB，故这里不再整表 loadLibrary：
+      // 那样会把列表切回「加载中…」占位并触发全库重排，正是重扫结束瞬间的卡顿来源。
       await useLibraryStore.getState().pruneStaleSongs()
-      rescanAndRefresh()
+      setDetailSong(null)
+      setEditingSong(null)
     } finally { setScanning(false) }
   }
 
@@ -292,10 +293,10 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
           onClick={() => {
             const store = useLibraryStore.getState()
             store.setError(null)
-            // 先重载 IndexedDB,再扫描已配置的文件夹(若有的话),使"重试"真正生效
-            void store.loadLibrary().then(() => {
+            // 先重载 IndexedDB,再按序扫描已配置的文件夹(若有的话),使"重试"真正生效
+            void store.loadLibrary().then(async () => {
               for (const folder of musicFolders) {
-                void useLibraryStore.getState().scanFolder(folder)
+                await useLibraryStore.getState().scanFolder(folder)
               }
             })
           }}

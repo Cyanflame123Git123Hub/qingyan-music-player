@@ -6,7 +6,7 @@
  */
 
 import { ipcMain, dialog, BrowserWindow, app, shell, session } from 'electron'
-import { existsSync, statSync, readdirSync, promises as fsPromises, readFileSync } from 'fs'
+import { existsSync, promises as fsPromises, readFileSync } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename, resolve } from 'path'
 import type { FileStatEntry } from '../renderer/types/api'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
@@ -83,14 +83,18 @@ function normalizeGrantPath(p: string): string {
  * 不能扫描的目录（系统目录 / 整个磁盘 / 不存在 / 不可读）一律不允许加入，
  * 否则会带来整盘遍历、权限报错与大量无意义扫描。
  */
-function checkDirScannable(dirPath: string): MusicRootCheck {
+async function checkDirScannable(dirPath: string): Promise<MusicRootCheck> {
   const policy = checkMusicRootPath(dirPath)
   if (!policy.ok) return policy
   try {
-    const stat = statSync(dirPath)
+    const stat = await fsPromises.stat(dirPath)
     if (!stat.isDirectory()) return { ok: false, reason: '所选路径不是文件夹' }
-    // 能列目录才算可扫描（权限不足 / 网络盘断连会在这里抛出）
-    readdirSync(dirPath)
+    // 能打开目录句柄才算可扫描（权限不足 / 网络盘断连会在这里抛出）。
+    // 用异步 opendir 只验证「可列举」而非 readdirSync 枚举全部直接子项：
+    // 同步 IO 会阻塞主进程消息泵（网络盘 / 大目录时整个应用窗口无响应），
+    // 而枚举大目录对「能否添加」毫无必要。
+    const handle = await fsPromises.opendir(dirPath)
+    await handle.close()
   } catch (e) {
     const code = (e as NodeJS.ErrnoException | undefined)?.code
     if (code === 'ENOENT' || code === 'ENOTDIR') {
@@ -255,7 +259,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   })
 
   // C3：用户确认后消费一次性授权令牌（持久化授权路径必须与系统对话框返回值一致）
-  ipcMain.handle('fs:authorize-directory', (event, dirPath: string) => {
+  ipcMain.handle('fs:authorize-directory', async (event, dirPath: string) => {
     if (!dirPath || typeof dirPath !== 'string') return false
     if (!isTrustedMainFrameSender(event)) return false
     const senderId = event.sender!.id
@@ -265,7 +269,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     if (!grant || grant.expiresAt <= Date.now()) return false
     if (normalizeGrantPath(grant.path) !== normalizeGrantPath(dirPath)) return false
     // 不能扫描的目录不允许进入音乐库（系统目录 / 整个磁盘 / 不存在 / 不可读）
-    if (!checkDirScannable(grant.path).ok) return false
+    if (!(await checkDirScannable(grant.path)).ok) return false
     // 以主进程保存的对话框路径为准（不信任 Renderer 传入的字符串）
     authorizeDir(grant.path)
     // 新增持久授权目录：增量纳入 chokidar 监控（不整库重建，新根等扫描结束再 watch）
@@ -283,7 +287,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
 
   // 添加文件夹前的可扫描性预检：让 UI 直接给出「为什么不能加」的原因
   // （系统目录 / 整个磁盘 / 不存在 / 不可读），而不是选完才在授权阶段失败
-  ipcMain.handle('fs:validate-music-root', (event, dirPath: unknown) => {
+  ipcMain.handle('fs:validate-music-root', async (event, dirPath: unknown) => {
     if (!isTrustedMainFrameSender(event)) return { ok: false, reason: '不允许的操作' }
     if (typeof dirPath !== 'string' || !dirPath) return { ok: false, reason: '未选择文件夹' }
     return checkDirScannable(dirPath)
