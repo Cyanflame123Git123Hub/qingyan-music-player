@@ -2,7 +2,7 @@
  * DesktopBackgroundApp - 桌面背景窗口渲染入口
  *
  * 透明、无边框、非置顶的全屏窗口（主显示器工作区），铺满作为「壁纸层」：
- * - 频谱数据来自主进程 SpectrumBridge（ffmpeg PCM → 128 频点）经 mpv:spectrum 广播，
+ * - 频谱数据来自主进程 SpectrumBridge（mpv 编码模式 PCM → 128 频点）经 mpv:spectrum 广播，
  *   本窗口的 MpvAudioService 订阅后由 SpectrumVisualizer 消费真实频域帧（A2）；
  * - 监听 audio-state:update 广播（主窗口 → 主进程 → 全部窗口）显示当前曲目；
  * - 不拦截指针事件（pointer-events:none），桌面图标与下层常规窗口仍可交互；

@@ -25,6 +25,7 @@
 - **音频扩展名单一真源**：扫描 / 文件监听 / 双击打开 / 歌词推断 / 封面推断 / MIME / Windows 文件关联的硬编码副本收敛到 `src/shared/audio-formats.ts`，新增格式不会再漏改某一条链路
 - **更新包签名**：移除 `build.win.verifyUpdateCodeSignature: false`，恢复安装包签名校验默认开启（签名构建由 `scripts/build-electron.cjs` 显式打开）
 - **备份导入全有或全无**：导入前先做字段级 schema 校验（歌曲 / 歌单 / 偏好逐字段，问题定位到 `songs[3].duration` 这类路径），畸形备份整份拒绝；写入中途失败按导入前快照回滚曲库、歌单、偏好与内存状态，不再留下半份数据
+- **安装包瘦身 61.5MB**：实时频谱支路改由随包 mpv 编码模式（`--of=s16le`）输出 PCM，移除随包 ffmpeg 与 `@ffmpeg-installer` 依赖；频谱帧契约不变（128 频点 / 30fps），打包验收新增「不得再随包 ffmpeg」断言
 
 ---
 

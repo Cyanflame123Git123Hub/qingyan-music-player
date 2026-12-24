@@ -131,7 +131,7 @@ index.html
 # 本地便携版 mpv 二进制（E0.2 实测用；打包分发由 E3 extraResources 处理）
 /tools/mpv/
 
-# E3 运行时二进制暂存（mpv / ffmpeg，由构建脚本复制，不入库）
+# E3 运行时二进制暂存（仅 mpv，由构建脚本复制，不入库；F4 起不再随包 ffmpeg）
 /runtime/
 
 # VitePress 文档站构建产物与缓存（pnpm docs:build 生成，不入库）

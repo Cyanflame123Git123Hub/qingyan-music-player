@@ -49,7 +49,8 @@ export class MpvManager {
     this.spectrumEnabled = options.spectrumEnabled ?? true
     this.broadcast = options.broadcast ?? defaultBroadcast
     this.controller = options.controller ?? new MpvController({ audioOutput: this.audioOutput })
-    this.bridge = options.bridge ?? new SpectrumBridge()
+    // 频谱支路复用主实例解析到的 mpv 二进制（F4：不再随包 ffmpeg）
+    this.bridge = options.bridge ?? new SpectrumBridge({ mpvPath: this.controller.getBinaryPath() })
 
     this.controller.onStateChange(() => this.broadcastState())
     this.controller.onEnded((path) => {

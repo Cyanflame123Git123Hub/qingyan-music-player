@@ -1,10 +1,10 @@
 /**
- * E3 随包运行时二进制验收
+ * E3 / F4 随包运行时二进制验收
  *
  * 检查安装包输出目录中的 resources/ 是否真实包含：
  * - mpv（MpvController.resolveMpvBinary 的随包路径 resources/mpv/mpv[.exe]）
- * - ffmpeg（SpectrumBridge.resolveFfmpegBinary 的随包路径 resources/ffmpeg/ffmpeg[.exe]）
  * - licenses/ 第三方许可与声明
+ * 并断言不再随包独立 ffmpeg（F4：频谱支路改由 mpv 编码模式输出 PCM）。
  *
  * 用法：node scripts/verify-runtime.cjs <构建目录名>
  */
@@ -72,16 +72,12 @@ if (mpvPath) {
   }
 }
 
-// 2. ffmpeg 可执行文件（>= 10MB）
+// 2. 不得再随包独立 ffmpeg（F4：频谱支路复用 mpv 编码模式，省下约 61.5MB）
 const ffmpegPath = firstExisting([
   path.join(resourcesDir, 'ffmpeg', 'ffmpeg.exe'),
   path.join(resourcesDir, 'ffmpeg', 'ffmpeg'),
 ])
-checks.push(['resources/ffmpeg 可执行文件存在', Boolean(ffmpegPath)])
-if (ffmpegPath) {
-  const size = sizeOf(ffmpegPath)
-  checks.push([`ffmpeg 体积合理（${(size / MB).toFixed(1)} MB >= 10 MB）`, size >= 10 * MB])
-}
+checks.push(['resources/ffmpeg 已移除（频谱支路不再随包 ffmpeg）', !ffmpegPath])
 
 // 3. 许可与声明
 const requiredLicenses = ['THIRD_PARTY_NOTICES.md', 'GPL-2.0.TXT', 'GPL-3.0.TXT', 'LGPL-2.1.TXT']
@@ -94,9 +90,8 @@ for (const [label, pass] of checks) {
   if (!pass) ok = false
   console.log(`${pass ? '✓' : '✗'} ${label}`)
 }
-if (mpvPath && ffmpegPath) {
-  const added = mpvSize + sizeOf(ffmpegPath)
-  console.log(`\n随包二进制合计：${(added / MB).toFixed(1)} MB（mpv ${(mpvSize / MB).toFixed(1)} MB + ffmpeg ${(sizeOf(ffmpegPath) / MB).toFixed(1)} MB）`)
+if (mpvPath) {
+  console.log(`\n随包二进制合计：${(mpvSize / MB).toFixed(1)} MB（mpv ${(mpvSize / MB).toFixed(1)} MB）`)
 }
 if (!ok) {
   console.error('\nERROR: 随包运行时二进制验收未通过')

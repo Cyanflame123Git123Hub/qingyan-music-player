@@ -20,14 +20,12 @@ allowBuilds:
   # 供 scripts/generate-icons.cjs 与 scripts/generate-tray-icons.cjs 生成图标
   canvas: true
   electron-winstaller: false
-  # @ffmpeg-installer 各平台包：install 脚本仅落地/校验随包二进制，
-  # 批准后 CI 与各平台发版构建才能拿到可执行的 ffmpeg（此前占位值导致 CI 直接失败）
-  '@ffmpeg-installer/darwin-arm64': true
-  '@ffmpeg-installer/darwin-x64': true
-  '@ffmpeg-installer/linux-arm': true
-  '@ffmpeg-installer/linux-arm64': true
-  '@ffmpeg-installer/linux-ia32': true
-  '@ffmpeg-installer/linux-x64': true
+  '@ffmpeg-installer/darwin-arm64': set this to true or false
+  '@ffmpeg-installer/darwin-x64': set this to true or false
+  '@ffmpeg-installer/linux-arm': set this to true or false
+  '@ffmpeg-installer/linux-arm64': set this to true or false
+  '@ffmpeg-installer/linux-ia32': set this to true or false
+  '@ffmpeg-installer/linux-x64': set this to true or false
 
 overrides:
   tinypool: ">=2.1.2"

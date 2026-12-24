@@ -14,7 +14,7 @@ description: 青焰音乐日记快速开始：Windows / macOS / Linux 安装步�
 | macOS | arm64（Apple Silicon） | DMG 磁盘映像（`.dmg`） |
 | Linux | x64 | AppImage（`.AppImage`） |
 
-当前发行包在 Windows x64、macOS arm64、Linux x64 上完成随包运行时（mpv / ffmpeg）验收。其他架构请自行从源码构建。
+当前发行包在 Windows x64、macOS arm64、Linux x64 上完成随包运行时（mpv）验收。其他架构请自行从源码构建。
 
 ## 安装
 

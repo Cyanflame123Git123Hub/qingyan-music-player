@@ -1,8 +1,9 @@
 /**
- * E0.3 · 频谱支路单测
+ * E0.3 / F4 · 频谱支路单测
  *
  * 纯逻辑验证 FFT 频点映射、30fps 帧契约、time-pos 同步重对齐与关闭零开销，
- * 不依赖本机 ffmpeg/mpv 二进制（真机实测见 scripts/mpv-e03-spike.cjs）。
+ * 不依赖本机 mpv 二进制（真机实测见 scripts/mpv-e03-spike.cjs）。
+ * F4 起解码由 mpv 编码模式（--of=s16le）承担，不再依赖随包 ffmpeg。
  */
 
 import { describe, it, expect, vi } from 'vitest'
@@ -49,7 +50,7 @@ function makeHarness() {
     return decoder as unknown as ReturnType<SpawnFn>
   })
   const bridge = new SpectrumBridge({
-    ffmpegPath: 'ffmpeg-stub',
+    mpvPath: 'mpv-stub',
     sampleRate: 22050,
     fps: 30,
     now: () => clock,
@@ -111,7 +112,7 @@ describe('analyzePcmFrame', () => {
 })
 
 describe('SpectrumBridge（按需频谱支路）', () => {
-  it('启动 ffmpeg 解码支路并按 30fps 输出帧，stop 后进程与定时器清零', () => {
+  it('启动 mpv 解码支路并按 30fps 输出帧，stop 后进程与定时器清零', () => {
     const h = makeHarness()
     const frames: SpectrumFrame[] = []
     let time = 1.25
@@ -119,11 +120,16 @@ describe('SpectrumBridge（按需频谱支路）', () => {
     h.bridge.start('/allowed/a.wav', () => time)
 
     const [bin, args] = h.spawn.mock.calls[0]
-    expect(bin).toBe('ffmpeg-stub')
-    expect(args).toContain('-ss')
-    expect(args).toContain('1.250')
-    expect(args).toContain('s16le')
-    expect(args).toContain('22050')
+    expect(bin).toBe('mpv-stub')
+    // F4：mpv 编码模式输出裸 s16le PCM 到 stdout，参数与旧 ffmpeg 支路同口径
+    expect(args).toContain('--start=1.250')
+    expect(args).toContain('--of=s16le')
+    expect(args).toContain('--oac=pcm_s16le')
+    expect(args).toContain('--o=-')
+    expect(args).toContain('--audio-samplerate=22050')
+    expect(args).toContain('--audio-channels=1')
+    expect(args[args.length - 1]).toBe('/allowed/a.wav')
+    expect(args.join(' ')).not.toContain('ffmpeg')
     expect(h.getTimerCount()).toBe(1)
 
     // 缓冲不足时发 inactive 帧，尺寸仍对齐契约
@@ -160,7 +166,7 @@ describe('SpectrumBridge（按需频谱支路）', () => {
     h.tick()
     expect(h.spawn).toHaveBeenCalledTimes(2)
     expect(h.decoders[0].killed).toBe(true)
-    expect(h.spawn.mock.calls[1][1]).toContain('25.000')
+    expect(h.spawn.mock.calls[1][1]).toContain('--start=25.000')
     h.bridge.stop()
   })
 

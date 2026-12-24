@@ -34,7 +34,7 @@ if (!buildPlan.ok) {
   process.exit(1)
 }
 const { buildPlatform, outputForm, builderArgs, arch: targetArchArg } = buildPlan
-// 目标架构：显式 --arch 优先，否则跟随当前宿主架构（保证暂存的 mpv/ffmpeg 与产物一致）
+// 目标架构：显式 --arch 优先，否则跟随当前宿主架构（保证暂存的 mpv 与产物一致）
 const targetArch = targetArchArg || process.arch
 // electron 缓存 zip 文件名按平台/架构映射（离线 electronDist 与 builder 平台旗标同源口径）
 const ELECTRON_DIST_NAME = electronDistZipName(electronVersion, buildPlatform, targetArch)
@@ -199,22 +199,21 @@ if (outputForm !== 'nsis') {
   console.log(`\n🎯 Build target: ${buildPlatform}/${outputForm}（portable/dir 仅 Windows；mac=dmg / linux=AppImage）`)
 }
 
-// 4.5 E3：运行时二进制暂存（mpv 播放进程 + ffmpeg 频谱支路）
-//     electron-builder 的 extraResources 把 runtime/mpv、runtime/ffmpeg 复制到安装包 resources/，
-//     与 MpvController.resolveMpvBinary / SpectrumBridge.resolveFfmpegBinary 的随包路径对齐。
+// 4.5 E3 / F4：运行时二进制暂存（仅 mpv；频谱支路复用 mpv 编码模式输出 PCM）
+//     electron-builder 的 extraResources 把 runtime/mpv 复制到安装包 resources/，
+//     与 MpvController.resolveMpvBinary 的随包路径对齐。
 const { stageRuntimeBinaries } = require('./lib/runtime-binaries.cjs')
-console.log('\n🎵 准备运行时二进制 (mpv / ffmpeg)...')
+console.log('\n🎵 准备运行时二进制 (mpv)...')
 // CI 结构验证模式：大二进制（mpv 117MB）无法入库，跳过随包并跳过后续运行时验收；
-// 正式安装包必须本地（带 tools/mpv + ffmpeg）构建后发布
+// 正式安装包必须本地（带 tools/mpv）构建后发布
 const skipRuntime = process.env.QY_SKIP_RUNTIME === '1'
 let stagedRuntime
 try {
-  stagedRuntime = stageRuntimeBinaries(projectRoot, { platform: buildPlatform, arch: targetArch, skip: skipRuntime })
+  stagedRuntime = stageRuntimeBinaries(projectRoot, { platform: buildPlatform, skip: skipRuntime })
   if (stagedRuntime.skipped) {
-    console.log('  ⚠ QY_SKIP_RUNTIME=1：CI 结构验证构建，不随包 mpv / ffmpeg')
+    console.log('  ⚠ QY_SKIP_RUNTIME=1：CI 结构验证构建，不随包 mpv')
   } else {
     console.log(`  ✓ mpv: ${stagedRuntime.mpv.join(', ')}`)
-    console.log(`  ✓ ffmpeg: ${stagedRuntime.ffmpeg.join(', ')}`)
     console.log(
       `  暂存目录：${path.relative(projectRoot, stagedRuntime.runtimeDir)}` +
       `（合计 ${(stagedRuntime.totalBytes / 1024 / 1024).toFixed(1)} MB，随包增量）`
@@ -316,14 +315,14 @@ try {
     process.exit(1)
   }
 
-  // E3：随包二进制验收（resources/mpv、resources/ffmpeg、licenses 必须真实落盘）
+  // E3 / F4：随包二进制验收（resources/mpv、licenses 必须真实落盘，且不得再带 ffmpeg）
   if (skipRuntime) {
     console.log('\n· 已跳过随包运行时二进制验收（QY_SKIP_RUNTIME=1）')
   } else {
     try {
       console.log('\n🔎 随包运行时二进制验收...')
       execSync(`node scripts/verify-runtime.cjs ${outputDir}`, { cwd: projectRoot, stdio: 'inherit' })
-      console.log('✓ mpv / ffmpeg / 许可文件随包验收通过')
+      console.log('✓ mpv / 许可文件随包验收通过（无随包 ffmpeg）')
     } catch (e) {
       console.error('\n✗ 随包运行时二进制验收失败：请确认 extraResources 与 runtime/ 暂存步骤')
       process.exit(1)

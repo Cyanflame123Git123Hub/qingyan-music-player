@@ -16,7 +16,6 @@ const { pathToFileURL } = require('url')
 
 const ROOT = path.join(__dirname, '..')
 const MPV = path.join(ROOT, 'tools', 'mpv', 'mpv.exe')
-const FFMPEG = require('@ffmpeg-installer/ffmpeg').path
 const TMP = path.join(ROOT, 'tmp', 'mpv-e03')
 const SAMPLE_RATE = 44100
 
@@ -128,7 +127,7 @@ async function main() {
   await cmd(['observe_property', 1, 'time-pos'])
   await cmd(['loadfile', wav, 'replace'])
 
-  const bridge = new SpectrumBridge({ ffmpegPath: FFMPEG, sampleRate: 22050, fps: 30 })
+  const bridge = new SpectrumBridge({ mpvPath: MPV, sampleRate: 22050, fps: 30 })
   const frames = []
   const off = bridge.onFrame((f) => frames.push({ ...f, at: performance.now(), t: currentTime, bin: peakBin(f.frequency) }))
   bridge.start(wav, () => currentTime)

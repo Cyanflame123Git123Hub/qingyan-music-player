@@ -1,63 +1,25 @@
 /**
- * 实时频谱支路（E0.3）
+ * 实时频谱支路（E0.3 / F4）
  *
  * mpv 无公开实时 FFT 输出，故按需启用独立解码支路：
- * ffmpeg 解码同一文件为低采样率 mono PCM → 主进程按 30fps 做 256 点 FFT，
- * 输出与 Web Audio `getByteFrequencyData()` / `getByteTimeDomainData()` 同契约的帧：
+ * 复用随包 mpv 的编码模式把同一文件解码为低采样率 mono PCM（`--of=s16le` 裸流写 stdout），
+ * 主进程按 30fps 做 256 点 FFT，输出与 Web Audio `getByteFrequencyData()` /
+ * `getByteTimeDomainData()` 同契约的帧：
  * - frequency: 128 字节（0~255）
  * - waveform: 256 字节（中心 128）
+ *
+ * 为何不再随包 ffmpeg（F4 方案 B）：mpv 自身静态链接了 ffmpeg 解码库，编码模式可直接
+ * 输出裸 PCM，省下第二份 61.5MB 二进制；解码器与播放链路同源，也不再有旧版
+ * ffmpeg 4.1.0 停更风险。支路使用独立 mpv 进程（不进音频设备），不干扰主实例。
  *
  * 与主 mpv 实例通过 time-pos 对齐：偏差超过阈值时重启支路 seek 到当前位置。
  * 可视化关闭时 stop() 终止子进程与定时器，零常驻开销。
  *
- * 设计约束：本模块自包含、零本地 TS 依赖，便于纯逻辑单测与真机 Spike 脚本直接加载。
+ * 设计约束：本模块自包含、零本地 TS 依赖（mpv 路径由 MpvManager 注入），
+ * 便于纯逻辑单测与真机 Spike 脚本直接加载。
  */
 
 import { spawn as nodeSpawn, type ChildProcess } from 'child_process'
-import { existsSync } from 'fs'
-import { createRequire } from 'module'
-import { join } from 'path'
-
-/** 二进制路径解析的外部依赖（单测注入用；缺省读真实进程环境） */
-export interface FfmpegResolveDeps {
-  platform?: string
-  cwd?: string
-  resourcesPath?: string
-  exists?: (filePath: string) => boolean
-  env?: NodeJS.ProcessEnv
-}
-
-/**
- * 解析 ffmpeg 可执行文件：显式配置 > FFMPEG_BINARY > 项目 tools/ffmpeg / 随包 resources/ffmpeg > PATH。
- * 打包版由脚本把 @ffmpeg-installer 平台二进制复制到 resources/ffmpeg，避免依赖目标机预装。
- */
-export function resolveFfmpegBinary(explicit?: string, deps: FfmpegResolveDeps = {}): string {
-  if (explicit) return explicit
-  const env = deps.env ?? process.env
-  if (env.FFMPEG_BINARY) return env.FFMPEG_BINARY
-  const platform = deps.platform ?? process.platform
-  const exists = deps.exists ?? existsSync
-  const name = platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
-  const candidates = [
-    join(deps.cwd ?? process.cwd(), 'tools', 'ffmpeg', name),
-    join(deps.resourcesPath ?? process.resourcesPath ?? '', 'ffmpeg', name),
-  ]
-  for (const candidate of candidates) {
-    if (candidate && exists(candidate)) return candidate
-  }
-  // 开发态（未打包）：项目 node_modules 已装 @ffmpeg-installer/ffmpeg 时直接取平台二进制，
-  // 不依赖系统 PATH 上的 ffmpeg。仅在真实环境探测（未注入 exists）时尝试。
-  if (!deps.exists) {
-    try {
-      const requireFromApp = createRequire(join(process.cwd(), 'package.json'))
-      const installed = requireFromApp('@ffmpeg-installer/ffmpeg') as { path?: unknown }
-      if (typeof installed?.path === 'string' && existsSync(installed.path)) return installed.path
-    } catch {
-      // 未安装或打包环境无 node_modules：回落到 PATH
-    }
-  }
-  return 'ffmpeg'
-}
 
 export interface SpectrumFrame {
   readonly frequency: Uint8Array
@@ -69,8 +31,11 @@ export interface SpectrumFrame {
 }
 
 export interface SpectrumBridgeOptions {
-  /** ffmpeg 可执行文件路径；缺省取 FFMPEG_BINARY 环境变量，再缺省用 PATH 上的 ffmpeg */
-  ffmpegPath?: string
+  /**
+   * mpv 可执行文件路径。由 MpvManager 注入主实例的同一二进制（随包/便携版/MPV_BINARY
+   * 均由 MpvController.resolveMpvBinary 解析），未注入时回落到 PATH 上的 mpv。
+   */
+  mpvPath?: string
   /** PCM 采样率，默认 22050Hz（覆盖 0~11kHz，足够 128 频点可视化） */
   sampleRate?: number
   /** 目标帧率，默认 30fps */
@@ -98,7 +63,7 @@ const DEFAULT_SEEK_JUMP_SECONDS = 0.5
 const PAUSE_DETECT_MS = 400
 /** 缓冲持续饥饿超过该帧数视为解码器卡死，重启支路重对齐 */
 const MAX_STARVE_FRAMES = 45
-/** 最大缓冲 2 秒 PCM，超出时暂停 stdout 反压 ffmpeg，避免长曲内存增长 */
+/** 最大缓冲 2 秒 PCM，超出时暂停 stdout 反压解码进程，避免长曲内存增长 */
 const MAX_BUFFER_SECONDS = 2
 const MIN_DECIBELS = -100
 const MAX_DECIBELS = -30
@@ -179,7 +144,7 @@ export function analyzePcmFrame(
 }
 
 export class SpectrumBridge {
-  private readonly ffmpegPath: string
+  private readonly mpvPath: string
   private readonly sampleRate: number
   private readonly fps: number
   private readonly fftSize: number
@@ -205,7 +170,7 @@ export class SpectrumBridge {
   private readonly maxBufferBytes: number
 
   constructor(options: SpectrumBridgeOptions = {}) {
-    this.ffmpegPath = resolveFfmpegBinary(options.ffmpegPath)
+    this.mpvPath = options.mpvPath || 'mpv'
     this.sampleRate = options.sampleRate ?? DEFAULT_SAMPLE_RATE
     this.fps = options.fps ?? DEFAULT_FPS
     this.fftSize = options.fftSize ?? DEFAULT_FFT_SIZE
@@ -227,7 +192,7 @@ export class SpectrumBridge {
     return this.child !== null || this.timer !== null
   }
 
-  /** 按需启用支路：启动 ffmpeg 解码器与 30fps 帧定时器 */
+  /** 按需启用支路：启动 mpv 解码进程与 30fps 帧定时器 */
   start(filePath: string, getTime: PlaybackTimeReader = () => 0): void {
     if (this.isRunning) {
       // 曲目变化或已运行：重建支路以对齐新文件/位置
@@ -297,28 +262,24 @@ export class SpectrumBridge {
       }
     }
     const child = this.spawnFn(
-      this.ffmpegPath,
+      this.mpvPath,
       [
-        '-nostdin',
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-ss',
-        String(startSec.toFixed(3)),
-        '-i',
+        '--no-config',
+        // 只听音频：不进视频输出、不打开音频设备（编码模式下音频经 lavc 编码器写 stdout）
+        '--no-video',
+        '--no-audio-display',
+        // 裸 s16le PCM 写 stdout：与旧 ffmpeg 支路的 `-f s16le pipe:1` 同契约
+        '--of=s16le',
+        '--oac=pcm_s16le',
+        '--o=-',
+        `--start=${startSec.toFixed(3)}`,
+        `--audio-samplerate=${this.sampleRate}`,
+        // 数字声道数（=mono）兼容各版本 mpv，避免布局名在不同版本间的差异
+        '--audio-channels=1',
+        '--msg-level=all=error',
         this.filePath,
-        '-vn',
-        '-ac',
-        '1',
-        '-ar',
-        String(this.sampleRate),
-        '-f',
-        's16le',
-        '-acodec',
-        'pcm_s16le',
-        'pipe:1',
       ],
-      { stdio: ['ignore', 'pipe', 'ignore'] },
+      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
     )
     this.child = child
     this.streamStart = startSec

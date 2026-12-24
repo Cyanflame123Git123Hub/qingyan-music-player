@@ -17,7 +17,7 @@
 | 状态管理 | Zustand 4（persist 持久化） |
 | 数据库 | Dexie.js 4 (IndexedDB) |
 | 测试 | Vitest 4（单元）+ Playwright（Electron E2E） |
-| 音频引擎 | mpv（随包内置子进程）+ ffmpeg（时长探测 / 转码） |
+| 音频引擎 | mpv（随包内置子进程，频谱支路复用其编码模式输出 PCM） |
 | 频谱分析 | Web Audio API（AnalyserNode） |
 | 图标 | lucide-react |
 | 插件系统 | 自研沙盒架构 |

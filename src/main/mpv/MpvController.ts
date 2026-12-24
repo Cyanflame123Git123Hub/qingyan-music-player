@@ -271,6 +271,11 @@ export class MpvController {
     }
   }
 
+  /** 解析到的 mpv 可执行文件路径：频谱支路复用同一二进制，避免二次解析出不同版本 */
+  getBinaryPath(): string {
+    return this.binaryPath
+  }
+
   /** 探测可用 WASAPI 输出设备（不占用播放设备，失败时返回空列表） */
   listAudioDevices(): MpvAudioDevice[] {
     try {
