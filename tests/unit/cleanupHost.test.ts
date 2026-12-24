@@ -13,7 +13,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { CleanupLogEntry } from '@/types/governance'
-import type { Song } from '@/types'
+import type { Song, FileStatEntry } from '@/types'
 
 const libraryState = vi.hoisted(() => ({
   songs: new Map<string, Song>(),
@@ -234,5 +234,25 @@ describe('cleanupHost', () => {
       position: 30,
       savedAt: 123,
     })
+  })
+
+  it('万首曲库批量 stat 按 500 分批下发（单次 IPC 不会占住主进程）', async () => {
+    const calls: number[] = []
+    ;(window as unknown as { electronAPI: Record<string, unknown> }).electronAPI = {
+      statFiles: async (paths: string[]) => {
+        calls.push(paths.length)
+        const m = new Map<string, FileStatEntry>()
+        for (const p of paths) m.set(p, { exists: true, mtimeMs: 1, size: 1, missing: false })
+        return m
+      },
+    }
+    const host = createGovernanceHost()
+    const paths = Array.from({ length: 10_000 }, (_, i) => `/music/${i}.mp3`)
+    const stats = await host.statFiles(paths)
+    // 结果完整合并
+    expect(stats.size).toBe(10_000)
+    // 10000 / 500 = 20 批，且每批不超过上限
+    expect(calls).toHaveLength(20)
+    expect(Math.max(...calls)).toBeLessThanOrEqual(500)
   })
 })

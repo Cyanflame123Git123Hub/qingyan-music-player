@@ -14,6 +14,7 @@ import { useLibraryStore, getMusicLibrary } from '@/stores/libraryStore'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { getPlaylistService } from '@/services/PlaylistService'
 import { entityVersion, VersionConflictError } from './versioning'
+import { statFilesChunked } from '@/utils/statFilesChunked'
 
 /** 播放统计插件的 localStorage 键（PluginStorage 前缀 + key） */
 export const PLAY_STATS_STORAGE_KEY = 'plugin:stats.stats'
@@ -61,11 +62,9 @@ export function createGovernanceHost(): CleanupHost {
     statFiles: async (paths) => {
       const api = typeof window !== 'undefined' ? window.electronAPI : undefined
       if (!api?.statFiles || paths.length === 0) return new Map<string, FileStatEntry>()
-      try {
-        return await api.statFiles(paths)
-      } catch {
-        return new Map<string, FileStatEntry>()
-      }
+      // 分批 IPC（500/批）：清理规则对整库「歌曲 + 封面」一次 stat，上万路径单次下发会
+      // 长时间占住主进程事件循环，清理期间窗口无响应；分批后每批之间可让出。
+      return statFilesChunked(paths)
     },
 
     removeSongs: async (ids) => {

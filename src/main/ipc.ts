@@ -6,7 +6,7 @@
  */
 
 import { ipcMain, dialog, BrowserWindow, app, shell, session } from 'electron'
-import { existsSync, promises as fsPromises, readFileSync } from 'fs'
+import { existsSync, promises as fsPromises } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename, resolve } from 'path'
 import type { FileStatEntry } from '../renderer/types/api'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
@@ -589,7 +589,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       })
       for (const f of stale) await fsPromises.rm(join(coversDir, f), { force: true })
       // 多图关联登记：新封面登记为该歌曲主封面（旧格式副本已删，索引同步剔除失效项）
-      const assocIndex = loadAssocIndex()
+      const assocIndex = await loadAssocIndex()
       const existingNames = new Set(await fsPromises.readdir(coversDir))
       pruneMissingFiles(assocIndex, existingNames)
       addToSong(assocIndex, options.songId, [destBase], existingNames)
@@ -644,13 +644,18 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   const assocPath = join(app.getPath('userData'), 'covers', 'associations.json')
   let assocWriteQueue: Promise<void> = Promise.resolve()
 
-  function loadAssocIndex(): CoverAssociationsIndex {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(assocPath, 'utf-8'))
-      return isIndexShape(parsed) ? parsed : emptyIndex()
-    } catch {
-      return emptyIndex()
-    }
+  function loadAssocIndex(): Promise<CoverAssociationsIndex> {
+    return (async () => {
+      try {
+        // 先等在途写入落盘：否则可能读到旧索引，随后又被这份旧索引覆盖回去。
+        await assocWriteQueue.catch(() => {})
+        // 异步读：readFileSync 会阻塞主进程事件循环（索引在慢盘/网络盘上尤其明显）
+        const parsed: unknown = JSON.parse(await fsPromises.readFile(assocPath, 'utf-8'))
+        return isIndexShape(parsed) ? parsed : emptyIndex()
+      } catch {
+        return emptyIndex()
+      }
+    })()
   }
 
   function saveAssocIndex(index: CoverAssociationsIndex): void {
@@ -661,7 +666,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
 
   /** 读取关联索引；legacy 种子合并：song.cover 指向 covers 内文件但索引缺条目时补录 */
   ipcMain.handle('cover:get-associations', async (_event, legacy?: Record<string, string>) => {
-    const index = loadAssocIndex()
+    const index = await loadAssocIndex()
     if (legacy && typeof legacy === 'object') {
       const names = new Set(await fsPromises.readdir(join(app.getPath('userData'), 'covers')).catch(() => []))
       let changed = false
@@ -685,7 +690,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       const coversDir = join(app.getPath('userData'), 'covers')
       if (!existsSync(coversDir)) return []
       const files = await fsPromises.readdir(coversDir)
-      const index = loadAssocIndex()
+      const index = await loadAssocIndex()
       const out: Array<{ path: string; name: string; ext: string; size: number; mtime: number; associatedSongs: string[] }> = []
       for (const name of files) {
         const ext = extname(name).toLowerCase()
@@ -716,7 +721,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     if (!songId || typeof songId !== 'string') return []
     try {
       const coversDir = join(app.getPath('userData'), 'covers')
-      const index = loadAssocIndex()
+      const index = await loadAssocIndex()
       const names = new Set(await fsPromises.readdir(coversDir).catch(() => []))
       const pruned = pruneMissingFiles(index, names)
       if (pruned.pruned.length > 0) saveAssocIndex(pruned.index)
@@ -748,7 +753,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     try {
       const coversDir = join(app.getPath('userData'), 'covers')
       await fsPromises.mkdir(coversDir, { recursive: true })
-      const index = loadAssocIndex()
+      const index = await loadAssocIndex()
       const existing = new Set(await fsPromises.readdir(coversDir))
       const addedNames: string[] = []
       for (const src of options.filePaths.slice(0, 20)) {
@@ -792,7 +797,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       const coversDir = join(app.getPath('userData'), 'covers')
       await fsPromises.mkdir(coversDir, { recursive: true })
       const existing = new Set(await fsPromises.readdir(coversDir))
-      const index = loadAssocIndex()
+      const index = await loadAssocIndex()
       const result = linkExistingToSong(index, options.songId, options.files.slice(0, 50), existing)
       saveAssocIndex(result.index)
       const primaryName = result.index.songs[options.songId]?.primary
@@ -813,7 +818,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   ipcMain.handle('cover:set-primary', async (_event, options: { songId: string; file: string }) => {
     if (!options?.songId || !options?.file) return null
     if (/[\\/]/.test(options.songId) || options.songId.includes('..')) return null
-    const index = loadAssocIndex()
+    const index = await loadAssocIndex()
     const r = setPrimary(index, options.songId, options.file)
     if (!r.ok) return null
     saveAssocIndex(r.index)
@@ -824,7 +829,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   ipcMain.handle('cover:reorder', async (_event, options: { songId: string; files: string[] }) => {
     if (!options?.songId || !Array.isArray(options.files)) return false
     if (/[\\/]/.test(options.songId) || options.songId.includes('..')) return false
-    const index = loadAssocIndex()
+    const index = await loadAssocIndex()
     const r = reorderSong(index, options.songId, options.files)
     if (r.ok) saveAssocIndex(r.index)
     return r.ok
@@ -833,7 +838,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   /** 从歌曲移除一张封面关联（文件保留在图库；物理删除走 cover:delete） */
   ipcMain.handle('cover:remove-from-song', async (_event, options: { songId: string; file: string }) => {
     if (!options?.songId || !options?.file) return false
-    const index = loadAssocIndex()
+    const index = await loadAssocIndex()
     const r = removeFromSong(index, options.songId, options.file)
     if (r.removed) saveAssocIndex(r.index)
     return r.removed
@@ -844,7 +849,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     if (!Array.isArray(songIds) || songIds.length === 0) return { orphanedFiles: [] }
     const ids = songIds.filter((s): s is string => typeof s === 'string' && s.length > 0)
     const coversDir = join(app.getPath('userData'), 'covers')
-    const index = loadAssocIndex()
+    const index = await loadAssocIndex()
     const r = cascadeRemoveSongs(index, ids)
     if (ids.length > 0) saveAssocIndex(r.index)
     for (const name of r.orphanedFiles) {
@@ -868,7 +873,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       if (!st.isFile()) return false
       await fsPromises.rm(coverPath, { force: true })
       // 级联清理索引：移除全部歌曲对该文件的关联引用
-      const index = loadAssocIndex()
+      const index = await loadAssocIndex()
       const name = basename(coverPath)
       const referencing = findReferencingSongs(index, name)
       for (const sid of referencing) removeFromSong(index, sid, name)
@@ -896,7 +901,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       await fsPromises.mkdir(coversDir, { recursive: true })
       const st = await fsPromises.stat(options.coverPath)
       if (!st.isFile() || st.size > COVER_MAX_BYTES) return null
-      const index = loadAssocIndex()
+      const index = await loadAssocIndex()
       const existing = new Set(await fsPromises.readdir(coversDir))
       const name = dedicatedFileName(options.targetSongId, ext, existing)
       const dest = join(coversDir, name)
