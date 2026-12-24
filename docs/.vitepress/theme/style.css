@@ -239,11 +239,14 @@
 
 /* ---------- 通用区块 ---------- */
 
-.qy-section { max-width: 1152px; margin: 0 auto; padding: 40px 24px 0; box-sizing: border-box; }
+/* 预览区与特性卡之间补足间距：特性卡网格用负外边距贴齐版心（.items margin -12px），
+   与卡片的 12px 内边距正好抵消，第一行卡片顶端就落在特性卡区顶部；预览区原本底部
+   内边距为 0，两段卡片因此贴死。给预览区补 24px 下内边距，与卡片沟槽保持一致 */
+.qy-section { max-width: 1152px; margin: 0 auto; padding: 40px 24px 24px; box-sizing: border-box; }
 @media (min-width: 1152px) { .qy-section { padding-left: 0; padding-right: 0; } }
 @media (max-width: 640px) {
   /* 窄屏缩小段间距与左右留白，让卡片网格与屏幕边缘的呼吸感保持一致 */
-  .qy-section { padding: 28px 18px 0; }
+  .qy-section { padding: 28px 18px 16px; }
   .qy-section-sub { margin: 8px 0 18px; }
 }
 .qy-section-title { margin: 0; font-size: clamp(22px, 2.6vw, 30px); font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; color: var(--vp-c-text-1); }
