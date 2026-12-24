@@ -3,7 +3,7 @@
  */
 
 import React, { useRef, useEffect, useLayoutEffect, useMemo, useState, useDeferredValue } from 'react'
-import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
+import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -131,10 +131,8 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // 重扫后重载（全量重扫需要数据一致性校准，可容忍短暂占位）
   const rescanAndRefresh = () => { setDetailSong(null); setEditingSong(null); void loadLibrary() }
 
-  const songList = useMemo(
-    () => Array.from(songs.values()).sort(compareSongsByTitle),
-    [songs],
-  )
+  // 增量排序（selectSortedSongs）：扫描期每批只重定位变动条目，不再全库重排
+  const songList = useMemo(() => selectSortedSongs(songs), [songs])
 
   // T15：详细筛选——在排序全量列表上按 uiStore.libraryFilter 过滤（AND 语义）。
   // 虚拟滚动 / 行渲染 / 播放队列 / 定位索引全部基于筛选后的 visibleList。

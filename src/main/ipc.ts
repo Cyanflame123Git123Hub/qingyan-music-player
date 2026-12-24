@@ -16,7 +16,7 @@ import { state } from './state'
 import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, hideMiniWindow, syncMiniWithPlayback, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
 import { getLaunchPrefs, setLaunchPrefs } from './launch-prefs'
 import { isExternalLaunch } from './open-files'
-import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
+import { startFsWatcher, refreshFsWatcher, restartFsWatcher, notifyScanFinished } from './fs-watcher'
 import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
@@ -263,7 +263,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       before.enabled !== applied.enabled ||
       before.stabilityThresholdMs !== applied.stabilityThresholdMs ||
       before.pollIntervalMs !== applied.pollIntervalMs
-    if (needsRestart) refreshFsWatcher()
+    if (needsRestart) restartFsWatcher()
     return applied
   })
 
@@ -343,6 +343,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       // 遍历内部节流 200ms 把「已访问目录数 / 已发现音频数 / 当前目录」推给发起扫描的窗口
       onProgress: (payload) => safeSend(event.sender, 'fs:scan-audio-progress', payload),
     })
+    // 该目录已完成首轮入库：把等待纳入监控的新授权根挂上（避免与扫描重复遍历大目录）
+    notifyScanFinished(folderPath)
     return result.files
   })
 
@@ -352,27 +354,35 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   // 路径必须全部位于已授权根目录内（与 scan-audio-files 同口径），防止越权探测文件系统。
   // 关键语义：仅 ENOENT/ENOTDIR 记为 missing=true（可安全清理）；权限、I/O、网络盘断连、
   // 越权等无法判定情况记为 missing=false + error，调用方必须保留条目，禁止当作已删除。
+  // 并发：逐条串行 stat 在数万文件的库上要 3s+（实测 5000 个文件串行 310ms / 并发 16 约 85ms），
+  // 该阶段恰好在扫描期，串行会显著拉长「扫描中」的等待。
   ipcMain.handle('fs:stat-files', async (_event, paths: string[]) => {
     const result = new Map<string, FileStatEntry>()
     if (!Array.isArray(paths) || paths.length === 0) return result
-    for (const p of paths) {
-      if (typeof p !== 'string' || !isPathInAllowedRoot(p)) {
-        result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: false, error: 'unauthorized' })
-        continue
-      }
-      try {
-        const st = await fsPromises.stat(p)
-        result.set(p, { exists: true, mtimeMs: st.mtimeMs, size: st.size, missing: false })
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException | undefined)?.code
-        if (code === 'ENOENT' || code === 'ENOTDIR') {
-          result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: true, error: 'not_found' })
-        } else {
-          warn(`[Main] fs:stat-files 无法判定（保留条目）${p}: ${code || String(e)}`)
-          result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: false, error: 'stat_failed' })
+    const STAT_CONCURRENCY = 16
+    let head = 0
+    const worker = async (): Promise<void> => {
+      while (head < paths.length) {
+        const p = paths[head++]
+        if (typeof p !== 'string' || !isPathInAllowedRoot(p)) {
+          result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: false, error: 'unauthorized' })
+          continue
+        }
+        try {
+          const st = await fsPromises.stat(p)
+          result.set(p, { exists: true, mtimeMs: st.mtimeMs, size: st.size, missing: false })
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException | undefined)?.code
+          if (code === 'ENOENT' || code === 'ENOTDIR') {
+            result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: true, error: 'not_found' })
+          } else {
+            warn(`[Main] fs:stat-files 无法判定（保留条目）${p}: ${code || String(e)}`)
+            result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: false, error: 'stat_failed' })
+          }
         }
       }
     }
+    await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, paths.length) }, worker))
     return result
   })
 

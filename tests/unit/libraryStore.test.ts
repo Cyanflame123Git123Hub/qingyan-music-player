@@ -78,7 +78,7 @@ vi.mock('@/services/MusicLibrary', async (importOriginal) => {
   return { ...actual, MusicLibrary }
 })
 
-import { useLibraryStore, _resetRefreshGuard, compareSongsByTitle } from '@/stores/libraryStore'
+import { useLibraryStore, _resetRefreshGuard, compareSongsByTitle, selectSortedSongs } from '@/stores/libraryStore'
 
 describe('compareSongsByTitle（曲库稳定展示序）', () => {
   /** 快速构造 Song（仅需 title/path 参与比较） */
@@ -95,6 +95,84 @@ describe('compareSongsByTitle（曲库稳定展示序）', () => {
     const input = [song('同名', '/b/track.mp3'), song('同名', '/a/track.mp3')]
     const sorted = [...input].sort(compareSongsByTitle)
     expect(sorted.map((s) => s.path)).toEqual(['/a/track.mp3', '/b/track.mp3'])
+  })
+})
+
+describe('selectSortedSongs（增量排序，扫描期不再全库重排）', () => {
+  /** 构造曲库 Map：id 即路径 */
+  const buildMap = (count: number, prefix = 's'): Map<string, Song> => {
+    const map = new Map<string, Song>()
+    for (let i = 0; i < count; i++) {
+      // 打乱标题序，避免「本来就是有序的」让排序退化成平凡场景
+      const title = `${prefix}-${String((i * 7919) % count).padStart(6, '0')}`
+      const path = `/music/${prefix}-${i}.mp3`
+      map.set(path, { id: path, title, path } as unknown as Song)
+    }
+    return map
+  }
+
+  it('首次调用等价于全量排序', () => {
+    const map = buildMap(500, 'first')
+    const expected = Array.from(map.values()).sort(compareSongsByTitle)
+    expect(selectSortedSongs(map).map((s) => s.id)).toEqual(expected.map((s) => s.id))
+  })
+
+  it('同一个 Map 复用缓存数组（不重复排序）', () => {
+    const map = buildMap(100, 'cache')
+    const a = selectSortedSongs(map)
+    const b = selectSortedSongs(map)
+    expect(b).toBe(a)
+  })
+
+  it('增量追加一批新歌后仍与全量排序完全一致，且比较次数远低于全量', () => {
+    const base = buildMap(20000, 'base')
+    selectSortedSongs(base) // 建立缓存（模拟扫描已入库 2 万首）
+
+    // 模拟一批 120 首新歌（扫描每次合并刷新的规模）
+    const next = new Map(base)
+    for (let i = 0; i < 120; i++) {
+      const path = `/music/new-${i}.mp3`
+      next.set(path, { id: path, title: `new-${String((i * 37) % 120).padStart(3, '0')}`, path } as unknown as Song)
+    }
+
+    const spy = vi.spyOn(String.prototype, 'localeCompare')
+    let actual: Song[]
+    try {
+      actual = selectSortedSongs(next)
+    } finally {
+      spy.mockRestore()
+    }
+    const incrementalCalls = spy.mock.calls.length
+
+    const expected = Array.from(next.values()).sort(compareSongsByTitle)
+    expect(actual.map((s) => s.id)).toEqual(expected.map((s) => s.id))
+
+    // 全量排序 2 万首约 n·log2(n) ≈ 28 万次比较；增量应只重定位 120 首（≈ 1800 次）
+    expect(incrementalCalls).toBeLessThan(20000)
+  })
+
+  it('条目被替换（同 id 新对象）时重新定位，结果仍正确', () => {
+    const map = buildMap(50, 'rep')
+    selectSortedSongs(map)
+    const target = [...map.values()][0]
+    const next = new Map(map)
+    next.set(target.id, { ...target, title: 'zzz-改过的标题' } as Song)
+    const actual = selectSortedSongs(next)
+    const expected = Array.from(next.values()).sort(compareSongsByTitle)
+    expect(actual.map((s) => s.id)).toEqual(expected.map((s) => s.id))
+  })
+
+  it('删除条目后结果不含被删歌曲', () => {
+    const map = buildMap(30, 'del')
+    selectSortedSongs(map)
+    const removed = [...map.values()][0]
+    const next = new Map(map)
+    next.delete(removed.id)
+    const actual = selectSortedSongs(next)
+    expect(actual.some((s) => s.id === removed.id)).toBe(false)
+    expect(actual).toHaveLength(29)
+    const expected = Array.from(next.values()).sort(compareSongsByTitle)
+    expect(actual.map((s) => s.id)).toEqual(expected.map((s) => s.id))
   })
 })
 import { useQueueStore } from '@/stores/queueStore'
@@ -401,6 +479,35 @@ describe('useLibraryStore', () => {
       expect(s.scanTraversal).toBeNull()
       expect(s.scanning).toBe(false)
     })
+
+    it('文件指纹校验阶段也上报进度（不再长时间停在「遍历中」）', async () => {
+      // 300 首指纹全部未变的已收录歌曲 → 不进入 ID3 解析阶段，
+      // 唯一能产生进度的就是 stat 阶段
+      const songs = Array.from({ length: 300 }, (_, i) => ({
+        ...makeSong(`st-${i}`, { path: `/music/st-${i}.mp3`, fileMtime: 1, fileSize: 1 }),
+      }))
+      useLibraryStore.getState().setSongs(songs)
+      scanMock.mockResolvedValue(songs.map((s) => s.path))
+      statFilesMock.mockResolvedValue(
+        new Map(songs.map((s) => [s.path, statExists(1, 1)] as [string, StatEntry])),
+      )
+
+      const progress: { done: number; total: number }[] = []
+      const unsub = useLibraryStore.subscribe((state) => {
+        if (state.scanProgress) progress.push(state.scanProgress)
+      })
+      try {
+        await useLibraryStore.getState().scanFolder('/music')
+      } finally {
+        unsub()
+      }
+
+      expect(progress.length).toBeGreaterThan(0)
+      expect(progress.some((p) => p.total === 300 && p.done === 300)).toBe(true)
+      // 全部未变：不重读 ID3，但仍反馈扫描结果
+      expect(libMocks.upsertSongs).not.toHaveBeenCalled()
+      expect(useLibraryStore.getState().scanResult?.added).toBe(0)
+    })
   })
 
   describe('scanFolder A3 文件指纹变更检测', () => {
@@ -499,8 +606,8 @@ describe('useLibraryStore', () => {
       await useLibraryStore.getState().scanFolder('/music')
       await waitForEnrichment()
       const s = useLibraryStore.getState()
-      expect(libMocks.probeDurations).toHaveBeenCalledTimes(1)
-      expect(libMocks.probeDurations).toHaveBeenCalledWith(paths)
+      // 第二个参数是单首探测超时（批量探测收紧，避免坏文件长时间占用并发槽）
+      expect(libMocks.probeDurations).toHaveBeenCalledWith(paths, expect.any(Number))
       // updateDurations 应被调用（M4：单事务批量写回 IndexedDB）
       expect(libMocks.updateDurations).toHaveBeenCalledTimes(1)
       const expectedSongId = (await MusicLibrary.songsFromPaths(paths))[0].id
@@ -604,7 +711,7 @@ describe('useLibraryStore', () => {
         expect(libMocks.probeDurations).toHaveBeenCalledTimes(1)
       })
       // 只探测 duration<=0 的歌，不重复探测已有时长的歌
-      expect(libMocks.probeDurations).toHaveBeenCalledWith([stale.path])
+      expect(libMocks.probeDurations).toHaveBeenCalledWith([stale.path], expect.any(Number))
       // 探测结果写回内存（异步 fire-and-forget，等待落定）
       await vi.waitFor(() => {
         expect(useLibraryStore.getState().songs.get(stale.id)?.duration).toBe(180)

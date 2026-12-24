@@ -14,7 +14,7 @@
 
 import { watch } from 'chokidar'
 import type { FSWatcher } from 'chokidar'
-import { extname } from 'path'
+import { extname, resolve, sep } from 'path'
 import { existsSync } from 'fs'
 import { BrowserWindow } from 'electron'
 import { getWatchableRoots, isPathInAllowedRoot } from './path-auth'
@@ -55,6 +55,47 @@ let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let pendingEvents: Map<string, Set<FsChangeType>> = new Map()
 /** 每个路径最早事件时间，用于度量采集侧延迟 */
 let pendingFirstEventAt = new Map<string, number>()
+
+/** 归一化根路径作为比较键（Windows 大小写不敏感，避免 E:\ 与 e:\ 被当成两个根） */
+function rootKey(p: string): string {
+  const resolved = resolve(p)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/** 当前 watcher 正在监控的根（key = rootKey，value = 原始路径） */
+let watchedRoots = new Map<string, string>()
+
+/** 待纳入监控的新根（等待其首轮扫描结束后再 watch，避免重复遍历大目录） */
+const deferredRoots = new Map<string, { raw: string; timer: ReturnType<typeof setTimeout> }>()
+
+/** 新根等待扫描回报的上限：超时兜底纳入，防止扫描未发生（如导入文件授权）时永不监控 */
+const DEFER_ADD_TIMEOUT_MS = 20_000
+
+function deferRoot(key: string, raw: string): void {
+  const timer = setTimeout(() => applyDeferredRoot(key), DEFER_ADD_TIMEOUT_MS)
+  deferredRoots.set(key, { raw, timer })
+}
+
+function applyDeferredRoot(key: string): void {
+  const entry = deferredRoots.get(key)
+  if (!entry) return
+  clearTimeout(entry.timer)
+  deferredRoots.delete(key)
+  if (!watcher) return
+  try {
+    watcher.add(entry.raw)
+    watchedRoots.set(key, entry.raw)
+    log(`[FsWatcher] add root after scan: ${entry.raw}`)
+  } catch (e) {
+    err(`[FsWatcher] add root failed ${entry.raw}: ${e}`)
+  }
+}
+
+/** 清空待纳入监控的根（停止 / 重建 watcher 时调用） */
+function clearDeferredRoots(): void {
+  for (const entry of deferredRoots.values()) clearTimeout(entry.timer)
+  deferredRoots.clear()
+}
 
 function isAudioFile(filePath: string): boolean {
   return AUDIO_EXTS.has(extname(filePath).toLowerCase())
@@ -180,6 +221,8 @@ export function startFsWatcher(): void {
   }
 
   log(`[FsWatcher] watching ${roots.length} root(s): ${roots.join(', ')}`)
+  watchedRoots = new Map(roots.map((r) => [rootKey(r), r]))
+  clearDeferredRoots()
   try {
     watcher = watch(roots, {
       // 启动时不回放历史事件：库已在 IndexedDB 中，回放只会造成大量无谓增量
@@ -239,6 +282,8 @@ export function stopFsWatcher(): void {
   }
   pendingEvents = new Map()
   pendingFirstEventAt = new Map()
+  watchedRoots = new Map()
+  clearDeferredRoots()
   if (watcher) {
     try {
       void watcher.close()
@@ -250,7 +295,15 @@ export function stopFsWatcher(): void {
 }
 
 /**
- * 授权目录变更后调用：重建 watcher 以纳入新授权的目录。
+ * 授权目录变更后调用：增量同步监控根，不再整库重建。
+ *
+ * 旧实现是 stop + start（对所有授权根重新 watch），每次「添加文件夹」都要把整个
+ * 曲库目录树重新走一遍——添加大目录的瞬间与会话扫描叠加，主进程 CPU/磁盘被占满，
+ * 表现为「新添加目录后卡顿」。
+ *
+ * 现在：已移除的根 unmatch，新根暂缓到「该目录扫描结束」再纳入监控
+ * （扫描本身会把文件全部入库，chokidar 同步走一遍纯属重复 I/O）。
+ * 若扫描迟迟未开始/未回报，DEFER_ADD_TIMEOUT_MS 后兜底加入。
  * 在 ipc.ts 的 fs:authorize-directory 处理后触发。
  */
 export function refreshFsWatcher(): void {
@@ -258,8 +311,56 @@ export function refreshFsWatcher(): void {
     startFsWatcher()
     return
   }
+  const desired = getWatchableRoots().filter((r) => {
+    if (!r) return false
+    try {
+      return existsSync(r)
+    } catch {
+      return false
+    }
+  })
+  const desiredKeys = new Set(desired.map(rootKey))
+
+  // 已撤销授权 / 目录已不存在的根：取消监控
+  for (const [key, raw] of [...watchedRoots]) {
+    if (desiredKeys.has(key)) continue
+    try {
+      void watcher.unwatch(raw)
+    } catch {
+      // unwatch 失败不影响其余根
+    }
+    watchedRoots.delete(key)
+  }
+
+  // 新增授权的根：先登记为待纳入，等扫描结束再真正 watch
+  for (const raw of desired) {
+    const key = rootKey(raw)
+    if (watchedRoots.has(key) || deferredRoots.has(key)) continue
+    deferRoot(key, raw)
+  }
+}
+
+/** 配置项变化（enabled / 防抖阈值）后调用：选项无法热更新，必须整库重建 */
+export function restartFsWatcher(): void {
   stopFsWatcher()
   startFsWatcher()
+}
+
+/**
+ * 某目录的扫描已结束：把等待纳入监控的根立即挂上。
+ * 由 fs:scan-audio-files 处理器在遍历收尾时调用。
+ */
+export function notifyScanFinished(root: string): void {
+  if (deferredRoots.size === 0) return
+  const key = rootKey(root)
+  if (deferredRoots.has(key)) {
+    applyDeferredRoot(key)
+    return
+  }
+  // 扫描的是根的父目录 / 子目录时同样视为该根已完成首轮入库
+  for (const k of [...deferredRoots.keys()]) {
+    if (key.startsWith(k + sep) || k.startsWith(key + sep)) applyDeferredRoot(k)
+  }
 }
 
 /** 当前 watcher 是否处于活跃状态 */

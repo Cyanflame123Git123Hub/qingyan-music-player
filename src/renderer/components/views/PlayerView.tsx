@@ -11,7 +11,7 @@
 
 import React, { useEffect, useState, useMemo, useRef, useLayoutEffect, useDeferredValue } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
-import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
+import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { formatDuration } from '@/utils/helpers'
@@ -65,10 +65,7 @@ export function PlayerView() {
 
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
-  const songs = useMemo(
-    () => Array.from(songsMap.values()).sort(compareSongsByTitle),
-    [songsMap],
-  )
+  const songs = useMemo(() => selectSortedSongs(songsMap), [songsMap])
   const isLoading = useLibraryStore((s) => s.isLoading)
   const loadLibrary = useLibraryStore((s) => s.loadLibrary)
   const searchQuery = useUIStore((s) => s.searchQuery)

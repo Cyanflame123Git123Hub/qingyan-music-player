@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import type { Song } from '@/types'
-import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
+import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -108,7 +108,7 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
   // 排序 + 搜索 + 筛选（搜索统一走 matchSongQuery：与播放页/音乐库同一匹配口径，
   // 空词不过滤；旧数据无 searchKey 时内部 fallback 临时拼接，与入库口径一致）
   const songList = useMemo(() => {
-    const all = Array.from(songs.values()).sort(compareSongsByTitle)
+    const all = selectSortedSongs(songs)
     let list = query.trim()
       ? all.filter((s) => matchSongQuery(s, query))
       : all

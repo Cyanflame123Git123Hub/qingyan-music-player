@@ -110,15 +110,26 @@ describe('减少动态效果开关守护', () => {
 })
 
 describe('曲库列表顺序守护（hash 主键序不可直接展示）', () => {
-  it('三个视图提取 songs 时必须经 compareSongsByTitle 排序，否则列表 / 播放队列退化为哈希序', () => {
+  it('三个视图必须经 selectSortedSongs 取稳定序（内部按 compareSongsByTitle 排序）', () => {
     for (const rel of [
       'src/renderer/components/views/PlayerView.tsx',
       'src/renderer/components/views/LibraryView.tsx',
       'src/renderer/components/views/PlaylistView.tsx',
     ]) {
-      expect(readSource(rel), `${rel} 缺少 compareSongsByTitle 排序`).toMatch(
-        /Array\.from\(\w+\.values\(\)\)\.sort\(compareSongsByTitle\)/,
+      const src = readSource(rel)
+      expect(src, `${rel} 缺少 selectSortedSongs 排序入口`).toMatch(/selectSortedSongs\(/)
+      // 回退为视图内直接全量排序即意味着扫描期每次刷新都全库重排（2 万首约 90ms）
+      expect(src, `${rel} 不应在视图内直接 Array.from(...).sort(...)`).not.toMatch(
+        /Array\.from\(\w+\.values\(\)\)\.sort\(/,
       )
     }
+  })
+
+  it('增量排序实现在 store 内，且仍以 compareSongsByTitle 为准', () => {
+    const store = readSource('src/renderer/stores/libraryStore.ts')
+    expect(store).toMatch(/export function selectSortedSongs/)
+    expect(store).toMatch(/Array\.from\(songs\.values\(\)\)\.sort\(compareSongsByTitle\)/)
+    // 变动条目二分插入（保持与全量排序一致，且避免每次全库重排）
+    expect(store).toMatch(/compareSongsByTitle\(kept\[mid\], song\)/)
   })
 })

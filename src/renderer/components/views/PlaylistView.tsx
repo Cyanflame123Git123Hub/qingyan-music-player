@@ -12,7 +12,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useLayoutEffect, useCallback } from 'react'
 import type { Song } from '@/types'
-import { useLibraryStore, compareSongsByTitle } from '@/stores/libraryStore'
+import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { useQueueStore } from '@/stores/queueStore'
@@ -56,10 +56,8 @@ export function PlaylistView() {
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
   // 工具栏"从音乐库添加"需要稳定的曲库顺序（避免 Map 哈希序）；歌单内顺序仍按 songIds
-  const allSongs = useMemo(
-    () => Array.from(songsMap.values()).sort(compareSongsByTitle),
-    [songsMap],
-  )
+  // selectSortedSongs：增量排序，扫描期避免每次刷新都全库重排
+  const allSongs = useMemo(() => selectSortedSongs(songsMap), [songsMap])
   const isPlaying = useAudioStore((s) => s.isPlaying)
   const currentSong = useAudioStore((s) => s.currentSong)
   const play = useAudioStore((s) => s.play)
