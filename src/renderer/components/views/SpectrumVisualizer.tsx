@@ -39,6 +39,11 @@ interface SpectrumVisualizerProps {
   style?: React.CSSProperties
   /** 歌曲已加载但处于暂停态：显示「已暂停」状态徽章（交互反馈） */
   paused?: boolean
+  /**
+   * 挂起绘制（桌面背景专用）：主界面在前台时壁纸层暂停渲染，
+   * 避免同一时刻两个窗口同时绘制频谱抢占 GPU（表现为主界面卡顿）。
+   */
+  suspend?: boolean
   /** 是否渲染 chrome（效果徽章 / 暂停徽章 / 双击提示）。作背景层时传 false 隐藏全部装饰 UI */
   chrome?: boolean
   /** 画布指针事件：背景层传 'none'，避免拦截下层交互 */
@@ -77,6 +82,7 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   backgroundColor = 'transparent',
   style,
   paused = false,
+  suspend = false,
   chrome = true,
   pointerEvents = 'auto',
   ariaLabel = '频谱可视化',
@@ -87,6 +93,9 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   const fxStateRef = useRef<FxState | null>(null)
   /** 离屏暂停：画布不在视口内时跳过绘制与 rAF 调度（省 GPU/CPU） */
   const visibleRef = useRef(true)
+  /** 挂起绘制（桌面背景在主界面为前台时）：跳过绘制并停排帧，恢复时重新起循环 */
+  const suspendRef = useRef(suspend)
+  const prevSuspendRef = useRef(suspend)
   const lastDrawTime = useRef(0)
   /** 引擎选项 ref（标题 / 时间标签 / 列密度）：变化只更新 ref，不重启 rAF 循环 */
   const optsRef = useRef<FxOptions>({})
@@ -120,6 +129,8 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   const draw = useCallback(() => {
     // 离屏跳过：不绘制也不排下一帧；重新进入视口时由 IntersectionObserver 恢复
     if (!visibleRef.current) return
+    // 挂起态：直接结束本轮循环，恢复时由 suspend 变化重新起帧
+    if (suspendRef.current) return
     const now = performance.now()
 
     const canvas = canvasRef.current
@@ -153,6 +164,19 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
 
     animFrameRef.current = requestAnimationFrame(draw)
   }, [mode, color, reduceMotion])
+
+  // 挂起 / 恢复绘制：只在 suspend 真正翻转时起停 rAF，挂载首轮由下方主 effect 负责
+  useEffect(() => {
+    const prev = prevSuspendRef.current
+    prevSuspendRef.current = suspend
+    suspendRef.current = suspend
+    if (prev === suspend) return
+    if (suspend) {
+      cancelAnimationFrame(animFrameRef.current)
+    } else if (visibleRef.current) {
+      animFrameRef.current = requestAnimationFrame(draw)
+    }
+  }, [suspend, draw])
 
   useEffect(() => {
     const canvas = canvasRef.current

@@ -113,6 +113,12 @@ export function MiniPlayerApp() {
     window.electronAPI.expandToMain()
   }, [exiting])
 
+  // 右键菜单「打开播放器主界面」：复用封面点击的展开过渡，不另做一套动画
+  useEffect(() => {
+    const cleanup = window.electronAPI.onMiniMenuExpand?.(() => handleExpand())
+    return () => cleanup?.()
+  }, [handleExpand])
+
   // ── 拖拽逻辑（节流上报窗口位置 + 涟漪/幽灵占位状态） ──
   const {
     isDragging, dragOrigin, dragMousePos, ripples,

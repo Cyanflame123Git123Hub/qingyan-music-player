@@ -133,6 +133,11 @@ interface LibraryStore {
   error: string | null
   /** 扫描进度（已处理 / 总数），null 表示未在扫描 */
   scanProgress: { done: number; total: number } | null
+  /**
+   * 是否正在扫描（与 isLoading 分离）：扫描不再把整表切成「加载中」占位，
+   * 列表保持可见并随分批入库增量刷新，仅用状态条展示进度。
+   */
+  scanning: boolean
   /** P2-#4: 最近一次扫描中"未能读取到 ID3/FLAC 标签、只能用文件名推断"的歌曲数（0 = 无降级） */
   id3Fallback: number
   /** P2-#6: 最近一次扫描结果（已扫过 / 本次新增），用于在 UI 反馈；null 表示尚无结果 */
@@ -230,6 +235,7 @@ const initialState = {
   lastScanTime: null,
   error: null,
   scanProgress: null,
+  scanning: false,
   id3Fallback: 0,
   scanResult: null,
 }
@@ -250,35 +256,43 @@ const initialState = {
  */
 async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<void> {
   if (songs.length === 0) return
+  // 分批补时长：一次探测上千首会让 <audio> / 磁盘长时间满负荷，
+  // 叠加扫描本身造成「添加大目录后界面卡死」。每批写回后立刻刷新内存并让出一帧。
+  const DURATION_CHUNK = 150
   try {
-    const durations = await MusicLibrary.probeDurations(songs.map((s) => s.path))
-    // T17：对 <audio> 探测未成功（durations 无此 key）的歌曲，用容器头解析兜底补时长
-    const missingPaths = songs.filter((s) => !durations.has(s.path)).map((s) => s.path)
-    if (missingPaths.length > 0) {
-      const headerDurations = await MusicLibrary.estimateHeaderDurations(missingPaths)
-      for (const [p, d] of headerDurations) durations.set(p, d)
-    }
-    if (durations.size === 0) return
-    const now = Date.now()
-    // M4：用 MusicLibrary.updateDurations 单事务批量写回 IndexedDB（避免 N 次独立事务）
-    const updates = new Map<string, { duration: number; updatedAt: number }>()
-    for (const s of songs) {
-      const d = durations.get(s.path)
-      if (d !== undefined) updates.set(s.id, { duration: d, updatedAt: now })
-    }
-    await library.updateDurations(updates)
-    // 同步刷新内存 Map，UI 立即看到真实时长
-    useLibraryStore.setState((prev) => {
-      const newSongs = new Map(prev.songs)
-      for (const s of songs) {
-        const d = durations.get(s.path)
-        if (d !== undefined) {
-          const cur = newSongs.get(s.id)
-          if (cur) newSongs.set(s.id, { ...cur, duration: d, updatedAt: now })
-        }
+    for (let offset = 0; offset < songs.length; offset += DURATION_CHUNK) {
+      const chunk = songs.slice(offset, offset + DURATION_CHUNK)
+      const durations = await MusicLibrary.probeDurations(chunk.map((s) => s.path))
+      // T17：对 <audio> 探测未成功（durations 无此 key）的歌曲，用容器头解析兜底补时长
+      const missingPaths = chunk.filter((s) => !durations.has(s.path)).map((s) => s.path)
+      if (missingPaths.length > 0) {
+        const headerDurations = await MusicLibrary.estimateHeaderDurations(missingPaths)
+        for (const [p, d] of headerDurations) durations.set(p, d)
       }
-      return { songs: newSongs }
-    })
+      if (durations.size > 0) {
+        const now = Date.now()
+        // M4：用 MusicLibrary.updateDurations 单事务批量写回 IndexedDB（避免 N 次独立事务）
+        const updates = new Map<string, { duration: number; updatedAt: number }>()
+        for (const s of chunk) {
+          const d = durations.get(s.path)
+          if (d !== undefined) updates.set(s.id, { duration: d, updatedAt: now })
+        }
+        await library.updateDurations(updates)
+        // 同步刷新内存 Map，UI 立即看到真实时长
+        useLibraryStore.setState((prev) => {
+          const newSongs = new Map(prev.songs)
+          for (const s of chunk) {
+            const d = durations.get(s.path)
+            if (d !== undefined) {
+              const cur = newSongs.get(s.id)
+              if (cur) newSongs.set(s.id, { ...cur, duration: d, updatedAt: now })
+            }
+          }
+          return { songs: newSongs }
+        })
+      }
+      await yieldToRender()
+    }
 
     // 双维度去重：duration 写回后，对全库执行名称+时长匹配，删除重复条目
     const removed = await library.removeDuplicates()
@@ -367,6 +381,39 @@ async function attachFingerprints(
       s.fileSize = st.size
     }
   }
+}
+
+/**
+ * 扫描分批上限：每批最多解析 / 入库这么多首。
+ *
+ * 一次性解析数千首会让渲染层长时间无法绘制（用户反馈「添加文件夹后主界面卡顿」），
+ * 分批后每批之间让出一帧，列表与进度随批次推进，界面始终可交互。
+ */
+const SCAN_BATCH_SIZE = 120
+
+/** 进度节流间隔：ID3 解析每完成一首都会回调，逐首 set 会引发数千次渲染 */
+const SCAN_PROGRESS_INTERVAL_MS = 120
+
+/** 单次 stat 请求上限：上万路径一次性丢给主进程会长时间占用其事件循环 */
+const STAT_CHUNK_SIZE = 500
+
+/** 分批批量 stat 并合并结果；某批失败时跳过，由调用方按「无法判定」保守处理 */
+async function statFilesChunked(paths: string[]): Promise<Map<string, FileStatEntry>> {
+  const merged = new Map<string, FileStatEntry>()
+  for (let i = 0; i < paths.length; i += STAT_CHUNK_SIZE) {
+    try {
+      const part = await window.electronAPI.statFiles(paths.slice(i, i + STAT_CHUNK_SIZE))
+      for (const [key, value] of part) merged.set(key, value)
+    } catch {
+      // stat 通道不可用：退化为纯路径增量，不阻断扫描
+    }
+  }
+  return merged
+}
+
+/** 让出一帧：使 React 完成本轮渲染再继续下一批，避免长任务挤占主线程 */
+function yieldToRender(): Promise<void> {
+  return new Promise<void>((resolve) => { setTimeout(resolve, 0) })
 }
 
 export const useLibraryStore = create<LibraryStore>()(
@@ -605,11 +652,15 @@ export const useLibraryStore = create<LibraryStore>()(
         const paths = songs.map((s) => s.path)
         let stats: Map<string, FileStatEntry>
         try {
-          stats = await window.electronAPI.statFiles(paths)
+          // 分批 stat：整库上万路径一次性交给主进程会长时间占住其事件循环（UI 表现为未响应）
+          stats = await statFilesChunked(paths)
         } catch {
           // stat 通道不可用（如老版本主进程 / 测试环境未提供）：跳过清理，不抛错
           return { checked: 0, removed: 0 }
         }
+        // 全部批次都失败时主进程对任何路径都无回执（正常情况每个路径都会有条目），
+        // 与旧实现同口径：视为通道不可用，宁可不清也不误删
+        if (stats.size === 0 && paths.length > 0) return { checked: 0, removed: 0 }
         // 仅收集“明确不存在”的歌曲；未知故障/未返回路径保守保留
         const stale = songs.filter((s) => stats.get(s.path)?.missing === true)
         if (stale.length === 0) return { checked: paths.length, removed: 0 }
@@ -723,24 +774,23 @@ export const useLibraryStore = create<LibraryStore>()(
       },
 
       scanFolder: async (folderPath: string) => {
-        set({ isLoading: true, error: null, scanProgress: null, scanResult: null })
+        // 扫描期间不再置 isLoading：整表切成「加载中...」占位会让界面在长扫描里
+        // 长时间不可用（用户反馈的「添加文件夹后主界面卡顿」）。改为列表保持可见、
+        // 分批增量入库 + 顶部进度条，用户能边扫边看。
+        set({ scanning: true, error: null, scanProgress: null, scanResult: null })
         try {
           // 通过 IPC 扫描文件夹中的音频文件
           const audioFiles: string[] = await window.electronAPI.scanAudioFiles(folderPath)
           if (audioFiles.length === 0) {
-            set({ isLoading: false, scanProgress: null })
+            set({ scanning: false, scanProgress: null })
             return
           }
 
           // A3：批量取文件指纹（mtimeMs + size），用于变更检测——
           // 指纹未变的已收录歌曲跳过 ID3 重读（避免大库重复解析），
           // 指纹变化的歌曲强制重读 ID3 并覆盖元数据（修复"第三方改标签后重扫不刷新"）。
-          let stats = new Map<string, FileStatEntry>()
-          try {
-            stats = await window.electronAPI.statFiles(audioFiles)
-          } catch {
-            // stat 通道不可用：退化为纯路径增量（仅处理新文件），不阻断扫描
-          }
+          // 分批请求：上万路径一次性丢给主进程会长时间占用其事件循环
+          const stats = await statFilesChunked(audioFiles)
 
           const existingByPath = new Map(
             Array.from(get().songs.values()).map((s) => [normalizePath(s.path), s]),
@@ -781,7 +831,7 @@ export const useLibraryStore = create<LibraryStore>()(
             set({
               scanResult: { scanned: audioFiles.length, added: 0, existing: existingInFolder },
               lastScanTime: Date.now(),
-              isLoading: false,
+              scanning: false,
               scanProgress: null,
             })
             return
@@ -790,68 +840,95 @@ export const useLibraryStore = create<LibraryStore>()(
           const library = getLibrary()
           await library.init()
 
-          // 生成 Song 对象（先文件名推断，再 ID3 标签补全；duration 稍后异步探测）
-          // 传入进度回调，更新 scanProgress 供 UI 展示
-          // P2-#4: 传入降级回调，统计"未能读取到 ID3/FLAC 标签"的歌曲数供 UI 展示
-          const songs = toParsePaths.length > 0
-            ? await MusicLibrary.songsFromPaths(
-                toParsePaths,
-                (done, total) => {
-                  set({ scanProgress: { done, total } })
-                },
-                (fallbackCount) => {
-                  set({ id3Fallback: fallbackCount })
-                },
-              )
-            : []
-          // A3：写入文件指纹（复用本次已取到的 stats，避免二次 IPC）
-          await attachFingerprints(songs, stats)
-          await attachFingerprints(backfillSongs, stats)
+          // 分批解析 / 入库：每批最多 SCAN_BATCH_SIZE 首，批间让出一帧。
+          // 既限制单次同步工作量，又让列表与进度在扫描过程中持续刷新（UI 同步更新）。
+          const total = toParsePaths.length
+          let processed = 0
+          let lastEmit = 0
+          /** 节流上报：ID3 每完成一首都会回调，逐首 set 会引发数千次渲染 */
+          const reportProgress = (done: number): void => {
+            const now = Date.now()
+            if (done < total && now - lastEmit < SCAN_PROGRESS_INTERVAL_MS) return
+            lastEmit = now
+            set({ scanProgress: { done: Math.min(done, total), total } })
+          }
+          // P2-#4: 降级数按批累加（songsFromPaths 每批回一次）
+          let fallbackSum = 0
 
-          // 个人中心：锁定专属目录内的歌曲艺术家名统一修正为锁定名称（入库前原地改写）
-          for (const song of songs) applyLockedArtistToSong(song)
+          const parsedSongs: Song[] = []
+          for (let offset = 0; offset < total; offset += SCAN_BATCH_SIZE) {
+            const chunk = toParsePaths.slice(offset, offset + SCAN_BATCH_SIZE)
+            const songs = await MusicLibrary.songsFromPaths(
+              chunk,
+              (done) => reportProgress(offset + done),
+              (fallbackCount) => {
+                fallbackSum += fallbackCount
+                set({ id3Fallback: fallbackSum })
+              },
+            )
+            // A3：写入文件指纹（复用本次已取到的 stats，避免二次 IPC）
+            await attachFingerprints(songs, stats)
+            // 个人中心：锁定专属目录内的歌曲艺术家名统一修正为锁定名称（入库前原地改写）
+            for (const song of songs) applyLockedArtistToSong(song)
+            await library.upsertSongs(songs, true)
 
-          // 保存到 IndexedDB：新增走增量合并；变更 / 回填走字段级覆盖
-          // （回填歌曲传入的就是库中现数据，覆盖后字段值不变，仅补上 fileMtime/fileSize）
-          await library.upsertSongs(songs, true)
-          if (backfillSongs.length > 0) await library.upsertSongs(backfillSongs, true)
+            // 逐批合并进内存：列表 / 侧边栏计数随扫描推进同步增长
+            set((s) => {
+              const newSongs = new Map(s.songs)
+              for (const song of songs) {
+                const cur = newSongs.get(song.id)
+                if (cur && changedPathSet.has(song.path)) {
+                  // 已收录且内容变更：仅覆盖 ID3 标签来源字段，保留用户编辑的封面 / 时长等
+                  newSongs.set(song.id, {
+                    ...cur,
+                    title: song.title,
+                    artist: song.artist,
+                    album: song.album,
+                    year: song.year,
+                    genre: song.genre,
+                    copyright: song.copyright,
+                    albumId: song.albumId,
+                    searchKey: song.searchKey ?? cur.searchKey,
+                    fileMtime: song.fileMtime,
+                    fileSize: song.fileSize,
+                    updatedAt: song.updatedAt,
+                  })
+                } else {
+                  newSongs.set(song.id, song)
+                }
+              }
+              return { songs: newSongs }
+            })
+            parsedSongs.push(...songs)
+            processed += chunk.length
+            reportProgress(processed)
+            await yieldToRender()
+          }
+
+          // 回填歌曲（库中已有但缺指纹）：只补指纹不重读 ID3，同样分批落库
+          for (let offset = 0; offset < backfillSongs.length; offset += SCAN_BATCH_SIZE) {
+            const chunk = backfillSongs.slice(offset, offset + SCAN_BATCH_SIZE)
+            await attachFingerprints(chunk, stats)
+            await library.upsertSongs(chunk, true)
+            set((s) => {
+              const newSongs = new Map(s.songs)
+              for (const b of chunk) {
+                const cur = newSongs.get(b.id)
+                if (cur) newSongs.set(b.id, { ...cur, fileMtime: b.fileMtime, fileSize: b.fileSize })
+              }
+              return { songs: newSongs }
+            })
+            await yieldToRender()
+          }
 
           set((s) => {
-            const newSongs = new Map(s.songs)
-            for (const song of songs) {
-              const cur = newSongs.get(song.id)
-              if (cur && changedPathSet.has(song.path)) {
-                // 已收录且内容变更：仅覆盖 ID3 标签来源字段，保留用户编辑的封面 / 时长等
-                newSongs.set(song.id, {
-                  ...cur,
-                  title: song.title,
-                  artist: song.artist,
-                  album: song.album,
-                  year: song.year,
-                  genre: song.genre,
-                  copyright: song.copyright,
-                  albumId: song.albumId,
-                  searchKey: song.searchKey ?? cur.searchKey,
-                  fileMtime: song.fileMtime,
-                  fileSize: song.fileSize,
-                  updatedAt: song.updatedAt,
-                })
-              } else {
-                newSongs.set(song.id, song)
-              }
-            }
-            for (const b of backfillSongs) {
-              const cur = newSongs.get(b.id)
-              if (cur) newSongs.set(b.id, { ...cur, fileMtime: b.fileMtime, fileSize: b.fileSize })
-            }
             // 记录扫描的文件夹
             const newFolders = new Map(s.folders)
             if (!newFolders.has(folderPath)) newFolders.set(folderPath, [])
             return {
-              songs: newSongs,
               folders: newFolders,
               lastScanTime: Date.now(),
-              isLoading: false,
+              scanning: false,
               scanProgress: null,
               // P2-#6: 反馈本次扫描结果（已扫过 / 本次新增）
               scanResult: {
@@ -863,7 +940,7 @@ export const useLibraryStore = create<LibraryStore>()(
           })
 
           // 异步补全 duration（不阻塞 scanFolder 主流程，补全后回写 DB + 内存）
-          void enrichDurations(songs, library)
+          void enrichDurations(parsedSongs, library)
           // F3：扫描完成后同步 artists/albums 表
           void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
         } catch (error) {
@@ -871,7 +948,7 @@ export const useLibraryStore = create<LibraryStore>()(
           // 并重新抛出以便调用方（如 handleRescan）收集失败文件夹并报告用户
           set({
             error: error instanceof Error ? error.message : '扫描文件夹失败',
-            isLoading: false,
+            scanning: false,
             scanProgress: null,
           })
           throw error

@@ -46,6 +46,8 @@ const windowsSpies = vi.hoisted(() => ({
   broadcast: vi.fn(),
   toggle: vi.fn(),
   ensureVisible: vi.fn(),
+  hideMini: vi.fn(),
+  syncWithPlayback: vi.fn(),
   applyAlwaysOnTop: vi.fn(),
 }))
 
@@ -120,6 +122,8 @@ vi.mock('@main/windows', () => ({
   broadcastMiniWindowState: windowsSpies.broadcast,
   toggleMiniWindow: windowsSpies.toggle,
   ensureMiniWindowVisible: windowsSpies.ensureVisible,
+  hideMiniWindow: windowsSpies.hideMini,
+  syncMiniWithPlayback: windowsSpies.syncWithPlayback,
   applyMiniAlwaysOnTop: windowsSpies.applyAlwaysOnTop,
 }))
 
@@ -192,6 +196,8 @@ beforeEach(() => {
   windowsSpies.broadcast.mockClear()
   windowsSpies.toggle.mockClear()
   windowsSpies.ensureVisible.mockClear()
+  windowsSpies.hideMini.mockClear()
+  windowsSpies.syncWithPlayback.mockClear()
   windowsSpies.applyAlwaysOnTop.mockClear()
   launchPrefsSpy.reset()
   launchPrefsSpy.get.mockClear()
@@ -205,6 +211,12 @@ beforeEach(() => {
     } else {
       windowsSpies.createMini()
     }
+    windowsSpies.broadcast()
+  })
+  // hideMiniWindow 替身：复刻 windows.ts 的「用户主动关闭」语义（隐藏 + 广播）
+  windowsSpies.hideMini.mockImplementation(() => {
+    const win = state.miniWindow
+    if (win && !(win as { isDestroyed?: () => boolean }).isDestroyed?.()) win.hide()
     windowsSpies.broadcast()
   })
   runtimeSpies.warn.mockClear()
@@ -341,10 +353,11 @@ describe('迷你窗口控制', () => {
     expect(windowsSpies.broadcast).toHaveBeenCalled()
   })
 
-  it('mini-window:close 隐藏迷你窗口', () => {
+  it('mini-window:close 走 hideMiniWindow（隐藏并清掉让位标记）', () => {
     const win = makeWindow({ hide: vi.fn() })
     state.miniWindow = win as never
     emit('mini-window:close')
+    expect(windowsSpies.hideMini).toHaveBeenCalled()
     expect(win.hide).toHaveBeenCalled()
   })
 

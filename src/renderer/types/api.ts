@@ -252,6 +252,7 @@ export interface LaunchPrefs {
   fileAssocMiniOnly: boolean
   miniAlwaysOnTop: boolean
   trayClickMini: boolean
+  miniAutoHideOnMain: boolean
 }
 
 export interface ElectronAPI {
@@ -285,6 +286,8 @@ export interface ElectronAPI {
   queryDesktopBackgroundEnabled: () => Promise<boolean>
   /** 订阅主进程广播的桌面背景窗口状态（幂等纠正，无副作用） */
   onDesktopBackgroundVisible: (callback: (visible: boolean) => void) => () => void
+  /** 桌面背景订阅：主界面是否在前台（true 时挂起壁纸层绘制，避免与主界面争抢 GPU） */
+  onDesktopMainActive: (callback: (active: boolean) => void) => () => void
 
   // 文件系统
   openDirectory: (defaultPath?: string) => Promise<string | null>
@@ -473,6 +476,8 @@ export interface ElectronAPI {
   onAppNavigate: (callback: (payload: { view: string; source?: string }) => void) => () => void
   /** 迷你窗口订阅：卡片退场过渡参数（位移向量 + 时长） */
   onMiniExpanding: (callback: (payload: { dx: number; dy: number; ms: number }) => void) => () => void
+  /** 迷你窗口订阅：右键菜单「打开播放器主界面」（复用封面点击的展开过渡） */
+  onMiniMenuExpand: (callback: () => void) => () => void
   /** 主窗口监听来自迷你窗口的播放控制 */
   onAudioControl: (callback: (action: string, value?: number) => void) => () => void
 

@@ -17,14 +17,20 @@ export interface LaunchPrefs {
   fileAssocMiniOnly: boolean
   /** 迷你播放器始终置顶，默认开 */
   miniAlwaysOnTop: boolean
-  /** 托盘图标单击切换迷你播放器（关则维持旧行为：切换主窗口显隐），默认开 */
+  /** 托盘图标单击切换迷你播放器；默认关 = 单击托盘回到播放器主界面 */
   trayClickMini: boolean
+  /**
+   * 主界面打开时自动收起迷你播放器（主界面隐藏/最小化后自动回来）；
+   * 默认开 = 迷你播放器是「主界面的替身」，不压在主界面上
+   */
+  miniAutoHideOnMain: boolean
 }
 
 export const DEFAULT_LAUNCH_PREFS: LaunchPrefs = {
   fileAssocMiniOnly: true,
   miniAlwaysOnTop: true,
-  trayClickMini: true,
+  trayClickMini: false,
+  miniAutoHideOnMain: true,
 }
 
 let current: LaunchPrefs = { ...DEFAULT_LAUNCH_PREFS }
@@ -44,6 +50,8 @@ function sanitize(raw: unknown): LaunchPrefs {
       ? src.miniAlwaysOnTop : DEFAULT_LAUNCH_PREFS.miniAlwaysOnTop,
     trayClickMini: typeof src.trayClickMini === 'boolean'
       ? src.trayClickMini : DEFAULT_LAUNCH_PREFS.trayClickMini,
+    miniAutoHideOnMain: typeof src.miniAutoHideOnMain === 'boolean'
+      ? src.miniAutoHideOnMain : DEFAULT_LAUNCH_PREFS.miniAutoHideOnMain,
   }
 }
 

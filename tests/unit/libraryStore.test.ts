@@ -338,6 +338,28 @@ describe('useLibraryStore', () => {
       const s = useLibraryStore.getState()
       expect(s.error).toBe('权限不足')
       expect(s.isLoading).toBe(false)
+      expect(s.scanning).toBe(false)
+    })
+
+    it('扫描分批入库：超过单批上限分多次 upsert，且不把整表切成「加载中」', async () => {
+      // 单批上限 120：130 首应分两批解析 / 入库
+      const paths = Array.from({ length: 130 }, (_, i) => `/music/batch-${i}.mp3`)
+      scanMock.mockResolvedValue(paths)
+
+      const scanPromise = useLibraryStore.getState().scanFolder('/music')
+      // 扫描一启动即进入 scanning，且 isLoading 保持 false（列表不被占位遮挡）
+      expect(useLibraryStore.getState().scanning).toBe(true)
+      expect(useLibraryStore.getState().isLoading).toBe(false)
+
+      await scanPromise
+      const s = useLibraryStore.getState()
+      expect(s.songs.size).toBe(130)
+      expect(s.scanning).toBe(false)
+      expect(s.scanProgress).toBeNull()
+      expect(libMocks.upsertSongs).toHaveBeenCalledTimes(2)
+      expect(libMocks.upsertSongs.mock.calls[0][0]).toHaveLength(120)
+      expect(libMocks.upsertSongs.mock.calls[1][0]).toHaveLength(10)
+      expect(s.scanResult).toEqual({ scanned: 130, added: 130, existing: 0 })
     })
   })
 

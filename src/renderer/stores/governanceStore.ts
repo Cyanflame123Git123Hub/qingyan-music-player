@@ -99,7 +99,8 @@ function schedulePeriodicRun(): void {
   periodicTimer = setTimeout(async () => {
     periodicTimer = null
     try {
-      if (!useLibraryStore.getState().isLoading) {
+      const lib = useLibraryStore.getState()
+      if (!lib.isLoading && !lib.scanning) {
         await useGovernanceStore.getState().runCleanup('scheduled')
       }
     } finally {
@@ -198,7 +199,9 @@ export const useGovernanceStore = create<GovernanceStore>()((set, get) => ({
 
   runCleanup: async (trigger = 'manual') => {
     if (get().isRunning) return null
-    if (useLibraryStore.getState().isLoading) return null
+    const libState = useLibraryStore.getState()
+    // 加载 / 扫描期间不做清理：两者都在改歌曲集合，交叉执行会误删刚入库的条目
+    if (libState.isLoading || libState.scanning) return null
     set({ isRunning: true, error: null })
     try {
       const result = await executeCleanup({
@@ -228,7 +231,8 @@ export const useGovernanceStore = create<GovernanceStore>()((set, get) => ({
     if (!config.realtime.onStartupCleanup) return
     const delay = clamp(config.schedule.startupDelayMs, 0, 60_000)
     await new Promise<void>((resolve) => setTimeout(resolve, delay))
-    if (useLibraryStore.getState().isLoading) return
+    const startupLib = useLibraryStore.getState()
+    if (startupLib.isLoading || startupLib.scanning) return
     await get().runCleanup('startup')
   },
 

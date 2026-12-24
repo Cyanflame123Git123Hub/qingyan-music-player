@@ -12,7 +12,7 @@ import type { FileStatEntry } from '../renderer/types/api'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
 import { state } from './state'
-import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
+import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, hideMiniWindow, syncMiniWithPlayback, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
 import { getLaunchPrefs, setLaunchPrefs } from './launch-prefs'
 import { isExternalLaunch } from './open-files'
 import { startFsWatcher, refreshFsWatcher } from './fs-watcher'
@@ -156,10 +156,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     if (!isTrustedMainFrameSender(event)) return
     ensureMiniWindowVisible()
   })
-  ipcMain.on('mini-window:close', () => {
-    state.miniWindow?.hide()
-    broadcastMiniWindowState()
-  })
+  ipcMain.on('mini-window:close', () => hideMiniWindow())
   // 权威查询：渲染层启动/失步时主动问询迷你窗口真实可见状态（幂等纠正的入口）
   ipcMain.handle('mini-window:query-visible', () => {
     return !!state.miniWindow && !state.miniWindow.isDestroyed() && state.miniWindow.isVisible()
@@ -488,12 +485,14 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   // setImage 加载缺失图像文件会抛异常；若无兜底则冒泡成主进程崩溃。
   // 故 try/catch 兜底：加载失败仅 warn 不崩，下次切换/就绪时会再次尝试。
   ipcMain.on('tray:set-playing', (_event, isPlaying: boolean) => {
+    // 记录最近播放态：品牌图标设置/清除时 applyBranding 据此选择回落图标；
+    // 迷你播放器「后台播放才主动显示」也依赖它，故必须在托盘守卫之前更新
+    state.trayIsPlaying = isPlaying
+    syncMiniWithPlayback()
     // 双重守卫：trayInstance 为 null（托盘创建失败）或已 destroy（will-quit 竞态期
     // 渲染层仍在发广播）时静默跳过，避免对已销毁 Tray 调 setImage 产生噪音
     const tray = state.trayInstance
     if (!tray || (typeof tray.isDestroyed === 'function' && tray.isDestroyed())) return
-    // 记录最近播放态：品牌图标设置/清除时 applyBranding 据此选择回落图标
-    state.trayIsPlaying = isPlaying
     // 自定义品牌图标全程生效（播放/暂停一致）：此前播放态无条件切专用播放图标，
     // 会把用户自定义图标覆盖回默认，即「通知栏图标自定义未生效」的根因之一。
     // 未自定义时保持原有播放/空闲双图标切换语义。

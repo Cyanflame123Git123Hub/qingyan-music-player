@@ -62,7 +62,8 @@ export function SettingsView() {
   const [launchPrefs, setLaunchPrefsState] = React.useState<LaunchPrefs>({
     fileAssocMiniOnly: true,
     miniAlwaysOnTop: true,
-    trayClickMini: true,
+    trayClickMini: false,
+    miniAutoHideOnMain: true,
   })
   React.useEffect(() => {
     void window.electronAPI?.getLaunchPrefs?.().then(setLaunchPrefsState).catch(() => {})
@@ -131,6 +132,10 @@ export function SettingsView() {
   const setFolders = useLibraryStore((s) => s.setFolders)
   const scanFolder = useLibraryStore((s) => s.scanFolder)
   const isLoading = useLibraryStore((s) => s.isLoading)
+  // 扫描状态（与 isLoading 分离）：仅展示进度与结果，不遮挡页面
+  const scanning = useLibraryStore((s) => s.scanning)
+  const scanProgress = useLibraryStore((s) => s.scanProgress)
+  const scanResult = useLibraryStore((s) => s.scanResult)
 
   // D7：曲库快照导出（供 scripts/verify-library-integrity.cjs 离线校验）
   const songs = useLibraryStore((s) => s.songs)
@@ -354,11 +359,20 @@ export function SettingsView() {
           <label style={labelStyle}>
             <input
               type="checkbox"
+              checked={launchPrefs.miniAutoHideOnMain}
+              onChange={(e) => changeLaunchPref('miniAutoHideOnMain', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ flex: 1 }}>主界面打开时自动收起迷你播放器（主界面最小化或隐藏后自动回来）</span>
+          </label>
+          <label style={labelStyle}>
+            <input
+              type="checkbox"
               checked={launchPrefs.trayClickMini}
               onChange={(e) => changeLaunchPref('trayClickMini', e.target.checked)}
               style={checkboxStyle}
             />
-            <span style={{ flex: 1 }}>托盘图标单击切换迷你播放器（Alt+M 全局唤起）</span>
+            <span style={{ flex: 1 }}>托盘图标单击打开播放器主界面（勾选则改用迷你播放器；Alt+M 全局唤起）</span>
           </label>
         </>
       ),
@@ -413,9 +427,22 @@ export function SettingsView() {
               </div>
             </div>
           )}
-          <button onClick={handleAddFolder} className="glass-btn" style={{ marginTop: 4 }} disabled={isLoading || !!pendingDir}>
-            {isLoading ? '扫描中...' : '+ 添加文件夹'}
+          <button onClick={handleAddFolder} className="glass-btn" style={{ marginTop: 4 }} disabled={isLoading || scanning || !!pendingDir}>
+            {scanning ? '扫描中…' : '+ 添加文件夹'}
           </button>
+          {/* 扫描状态：进度随分批入库推进；完成后展示本次结果，避免"点了没反应" */}
+          {scanning && (
+            <div role="status" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>
+              {scanProgress
+                ? `正在扫描：已处理 ${scanProgress.done}/${scanProgress.total} 首（${Math.round((scanProgress.done / Math.max(1, scanProgress.total)) * 100)}%），新歌会边扫边出现在音乐库`
+                : '正在扫描：准备中（正在遍历文件夹）…'}
+            </div>
+          )}
+          {!scanning && scanResult && (
+            <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              上次扫描：已扫过 {scanResult.existing} 首，本次新增 {scanResult.added} 首（文件夹内共 {scanResult.scanned} 首音频）
+            </div>
+          )}
         </>
       ),
     },

@@ -76,6 +76,9 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // T16：音乐库专属设置面板开关（重扫/清理失效/去重/重探时长/重置筛选）
   const [showSettings, setShowSettings] = useState(false)
   const [scanning, setScanning] = useState(false)
+  // 扫描状态（主进程/设置页触发的扫描同样生效）：扫描期间列表保持可见，只加顶部进度条
+  const storeScanning = useLibraryStore((s) => s.scanning)
+  const busyScanning = scanning || storeScanning
   // P1-#8: 部分文件夹扫描失败时，记录失败项（含原因）并报告给用户
   const [rescanErrors, setRescanErrors] = useState<{ folder: string; reason: string }[]>([])
   // P2-#4: 本地控制"是否隐藏 ID3 降级横幅"（store 里的 id3Fallback 是全局最近值，
@@ -314,8 +317,14 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     return (
       <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
         <div style={{ marginBottom: 16 }}><Icon name="Library" size="xl" /></div>
-        <p style={{ fontSize: 'var(--fs-lg)' }}>音乐库为空</p>
-        <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8, opacity: 0.6 }}>请在设置中添加音乐文件夹</p>
+        <p style={{ fontSize: 'var(--fs-lg)' }}>{storeScanning ? '正在扫描音乐文件夹…' : '音乐库为空'}</p>
+        <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8, opacity: 0.6 }}>
+          {storeScanning
+            ? (scanProgress
+              ? `已处理 ${scanProgress.done}/${scanProgress.total} 首，新歌会边扫边出现`
+              : '正在遍历文件夹，稍候即可看到曲目')
+            : '请在设置中添加音乐文件夹'}
+        </p>
       </div>
     )
   }
@@ -464,21 +473,21 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
           <>
           <button
             onClick={handleRescan}
-            disabled={scanning}
+            disabled={busyScanning}
             title="重新扫描音乐文件夹"
             style={{
               display: 'flex', alignItems: 'center', gap: 5,
               padding: '5px 12px', borderRadius: 6,
               border: '1px solid var(--border-glass)',
               background: 'transparent', color: 'var(--text-secondary)',
-              cursor: scanning ? 'not-allowed' : 'pointer', fontSize: 'var(--fs-sm)',
-              transition: 'all var(--transition-fast)', opacity: scanning ? 0.6 : 1,
+              cursor: busyScanning ? 'not-allowed' : 'pointer', fontSize: 'var(--fs-sm)',
+              transition: 'all var(--transition-fast)', opacity: busyScanning ? 0.6 : 1,
             }}
-            onMouseEnter={(e) => { if (!scanning) (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)' }}
+            onMouseEnter={(e) => { if (!busyScanning) (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)' }}
             onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
           >
-            <Icon name={scanning ? 'Loader' : 'RefreshCw'} size="xs" />
-            {scanning ? (scanProgress ? `扫描中 ${scanProgress.done}/${scanProgress.total}` : '扫描中…') : '重新扫描'}
+            <Icon name={busyScanning ? 'Loader' : 'RefreshCw'} size="xs" />
+            {busyScanning ? (scanProgress ? `扫描中 ${scanProgress.done}/${scanProgress.total}` : '扫描中…') : '重新扫描'}
           </button>
           {/* B-3：自定义显示列（列显隐持久化到设置） */}
           <div style={{ position: 'relative' }}>
@@ -600,6 +609,28 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
             onPatch={setLibraryFilter}
             onReset={resetLibraryFilter}
           />
+        )}        {/* 扫描进行中：不遮挡列表，仅顶部轻量状态条（分批入库，新歌陆续出现） */}
+        {!simple && storeScanning && (
+          <div
+            role="status"
+            style={{
+              padding: '6px 20px',
+              fontSize: 'var(--fs-sm)',
+              color: 'var(--accent)',
+              background: 'var(--accent-light)',
+              borderBottom: '1px solid var(--border-subtle)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              flexShrink: 0,
+            }}
+          >
+            <span style={{ flex: 1 }}>
+              {scanProgress
+                ? `扫描中：已处理 ${scanProgress.done}/${scanProgress.total} 首（${Math.round((scanProgress.done / Math.max(1, scanProgress.total)) * 100)}%）· 新歌边扫边入库`
+                : '扫描中：正在遍历文件夹…'}
+            </span>
+          </div>
         )}        {/* P1-#8: 部分文件夹扫描失败 → 内联可关闭横幅（非阻塞，不遮挡列表） */}
         {!simple && rescanErrors.length > 0 && (
           <div

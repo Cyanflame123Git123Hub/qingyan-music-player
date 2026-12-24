@@ -15,7 +15,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 
 const m = vi.hoisted(() => ({
   paths: { userData: '', desktop: '', appData: '', fallbackIcon: '', public: '', programData: '' },
@@ -25,6 +25,8 @@ const m = vi.hoisted(() => ({
   writeFalsePaths: new Set<string>(),
   trashFailPaths: new Set<string>(),
   taskbarVerbFail: new Set<string>(),
+  /** 模拟 PowerShell 兜底写 .lnk 也失败（如 COM 被策略禁用） */
+  wscriptFail: false,
   setIcon: vi.fn(),
   setTitle: vi.fn(),
   setToolTip: vi.fn(),
@@ -36,6 +38,24 @@ const m = vi.hoisted(() => ({
     cb: (e: Error | null) => void,
   ) => {
     const script = args[3] ?? ''
+    // PowerShell 兜底通道：按脚本里的 CreateShortcut('path') 落盘，模拟真实写成功
+    if (script.includes('WScript.Shell')) {
+      if (m.wscriptFail) { cb(new Error('wscript blocked')); return }
+      const hit = /CreateShortcut\('((?:[^']|'')*)'\)/.exec(script)
+      const lnkPath = hit ? hit[1].replace(/''/g, "'") : ''
+      // writeFailPaths 语义是「该路径彻底写不进去」，兜底通道同样失败
+      if (lnkPath && (m.writeFailPaths.has(lnkPath) || m.writeFailPaths.has('*'))) {
+        cb(new Error('COM access denied'))
+        return
+      }
+      if (lnkPath) {
+        mkdirSync(dirname(lnkPath), { recursive: true })
+        writeFileSync(lnkPath, '')
+        m.links.set(lnkPath, {})
+      }
+      cb(null)
+      return
+    }
     const verb = script.includes("InvokeVerb('TaskbarUnpin')") ? 'TaskbarUnpin'
       : script.includes("InvokeVerb('TaskbarPin')") ? 'TaskbarPin'
       : 'ShellNotify'
@@ -233,7 +253,7 @@ describe('updateShortcuts 全量发现与清理', () => {
     expect(res.appName).toBe('星河音乐')
     expect(res.shortcut?.ok).toBe(false)
     expect(res.shortcut?.failed.length).toBeGreaterThan(0)
-    expect(res.shortcut?.failed[0].reason).toBe('COM access denied')
+    expect(res.shortcut?.failed[0].reason).toContain('COM access denied')
   })
 
   it('旧快捷方式移入回收站失败时如实反馈，不谎报已更新', async () => {
@@ -248,11 +268,14 @@ describe('updateShortcuts 全量发现与清理', () => {
   it('writeShortcutLink 返回 false 时不谎报已更新，逐目标标注失败', async () => {
     addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
     m.writeFalsePaths.add('*')
+    // 兜底通道也被阻断：两条链路都写不进时才允许报失败（否则属可修复场景）
+    m.wscriptFail = true
     const res = await setBranding({ appName: '星河音乐' })
     expect(res.shortcut?.ok).toBe(false)
     expect(res.shortcut?.updated).toEqual([])
     expect(res.shortcut?.failed.some((f) => f.reason.includes('writeShortcutLink'))).toBe(true)
     expect(res.shortcut?.targets?.find((t) => t.label === '桌面')?.ok).toBe(false)
+    m.wscriptFail = false
   })
 
   it('开始菜单子目录写入失败时回落到根目录，入口不丢', async () => {
@@ -370,6 +393,29 @@ describe.skipIf(process.platform !== 'win32')('桌面/任务栏图标生效链�
     const res2 = await setBranding({ appName: '银河音乐' })
     expect(res2.shortcut?.ok).toBe(false)
     expect(res2.shortcut?.failed.some((f) => f.label === '公共桌面')).toBe(true)
+  })
+
+  // Electron 44.x 实测 shell.writeShortcutLink 在部分环境恒定返回 false（create/update/replace 全失败），
+  // 若不兜底，改品牌后桌面与开始菜单入口会同时消失
+  it('writeShortcutLink 恒返回 false 时用 PowerShell 兜底写入成功', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    m.writeFalsePaths.add('*')
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(true)
+    expect(lnkNamesIn(m.paths.desktop)).toEqual(['星河音乐.lnk'])
+    expect(m.execFile.mock.calls.some((c) => (c[1][3] as string).includes('WScript.Shell'))).toBe(true)
+  })
+
+  it('兜底也失败时如实反馈两种原因，不谎报成功', async () => {
+    addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
+    m.writeFalsePaths.add('*')
+    m.wscriptFail = true
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(false)
+    const reason = res.shortcut?.failed[0].reason ?? ''
+    expect(reason).toContain('writeShortcutLink')
+    expect(reason).toContain('PowerShell')
+    m.wscriptFail = false
   })
 })
 

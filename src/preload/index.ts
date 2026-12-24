@@ -89,6 +89,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('desktop-background:visible', handler)
     return () => ipcRenderer.removeListener('desktop-background:visible', handler)
   },
+  /** 桌面背景订阅：主界面是否在前台（true 时挂起壁纸层绘制，避免与主界面争抢 GPU） */
+  onDesktopMainActive: (callback: (active: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, active: boolean) => callback(!!active)
+    ipcRenderer.on('desktop-background:main-active', handler)
+    return () => ipcRenderer.removeListener('desktop-background:main-active', handler)
+  },
   /** 向迷你窗口发送音频状态更新（广播到所有窗口） */
   sendToMiniWindow: (channel: string, data: unknown) =>
     ipcRenderer.send('main:broadcast', channel, data),
@@ -114,6 +120,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = (_event: Electron.IpcRendererEvent, payload: { dx: number; dy: number; ms: number }) => callback(payload)
     ipcRenderer.on('mini:expanding', handler)
     return () => ipcRenderer.removeListener('mini:expanding', handler)
+  },
+  /** 迷你窗口订阅：右键菜单「打开播放器主界面」（复用封面点击的展开过渡） */
+  onMiniMenuExpand: (callback: () => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('mini:menu-expand', handler)
+    return () => ipcRenderer.removeListener('mini:menu-expand', handler)
   },
   /** E1 · mpv 播放引擎 */
   mpv: mpvApi,

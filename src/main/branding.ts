@@ -303,25 +303,81 @@ function runTaskbarVerb(verb: 'TaskbarUnpin' | 'TaskbarPin', lnkPath: string): P
 }
 
 /**
+ * PowerShell / WScript.Shell 兜底写 .lnk。
+ *
+ * Electron 44.x 实测：`shell.writeShortcutLink` 在本机环境对 create / update / replace
+ * 全部返回 false（同参数下 WScript.Shell 可正常创建），导致改品牌后桌面与开始菜单
+ * 入口「删了却没建」。这里用系统自带的 COM 接口补写，保证入口不丢。
+ * 已知限制：WScript.Shell 无法写入 AppUserModelID / ToastActivatorCLSID，
+ * 因此同步后的任务栏分组与 Toast 归属依赖系统默认行为。
+ */
+function writeLinkViaWScript(
+  target: string,
+  details: Electron.ShortcutDetails,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      resolve({ ok: false, reason: '当前平台不支持写入快捷方式' })
+      return
+    }
+    const q = (v: string) => `'${v.replace(/'/g, "''")}'`
+    const script = [
+      '$ErrorActionPreference = "Stop"',
+      '$ws = New-Object -ComObject WScript.Shell',
+      `$lnk = $ws.CreateShortcut(${q(target)})`,
+      `$lnk.TargetPath = ${q(details.target)}`,
+      ...(details.args ? [`$lnk.Arguments = ${q(details.args)}`] : []),
+      ...(details.cwd ? [`$lnk.WorkingDirectory = ${q(details.cwd)}`] : []),
+      ...(details.description ? [`$lnk.Description = ${q(details.description)}`] : []),
+      ...(details.icon ? [`$lnk.IconLocation = ${q(`${details.icon},${details.iconIndex ?? 0}`)}`] : []),
+      '$lnk.Save()',
+    ].join('; ')
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: 8000, windowsHide: true },
+      (e, _stdout, stderr) => {
+        if (e) {
+          const detail = String(stderr || e.message).trim().split(/\r?\n/)[0].slice(0, 160)
+          resolve({ ok: false, reason: `PowerShell 写快捷方式失败：${detail}` })
+          return
+        }
+        if (!existsSync(target)) {
+          resolve({ ok: false, reason: '写入后快捷方式文件不存在' })
+          return
+        }
+        resolve({ ok: true })
+      },
+    )
+  })
+}
+
+/**
  * 写入 .lnk 并校验「真的写成功了」。
  *
  * shell.writeShortcutLink 失败时不抛异常，而是返回 false —— 旧实现只 try/catch 就把它
  * 计入 updated，于是「旧的已删除、新的没创建」也照样提示已更新（用户看到的就是
- * 开始菜单入口消失且再也不回来）。这里把返回值与落盘存在性都当作成功判据。
+ * 开始菜单入口消失且再也不回来）。这里把返回值与落盘存在性都当作成功判据，
+ * 并在 Electron 写入被系统拒绝时回落到 PowerShell COM 通道。
  */
-function writeLink(
+async function writeLink(
   target: string,
   details: Electron.ShortcutDetails,
-): { ok: true } | { ok: false; reason: string } {
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  let primaryReason: string
   try {
-    if (shell.writeShortcutLink(target, 'replace', details) === false) {
-      return { ok: false, reason: '系统拒绝写入快捷方式（writeShortcutLink 返回 false）' }
-    }
+    const ret = shell.writeShortcutLink(target, 'replace', details)
+    if (ret !== false && existsSync(target)) return { ok: true }
+    primaryReason = ret === false ? 'writeShortcutLink 返回 false' : '写入后快捷方式文件不存在'
   } catch (e) {
-    return { ok: false, reason: (e as Error).message }
+    primaryReason = (e as Error).message
   }
-  if (!existsSync(target)) return { ok: false, reason: '写入后快捷方式文件不存在' }
-  return { ok: true }
+  const fallback = await writeLinkViaWScript(target, details)
+  if (fallback.ok) return fallback
+  return {
+    ok: false,
+    reason: `系统拒绝写入快捷方式（${primaryReason}）；PowerShell 兜底失败：${fallback.reason}`,
+  }
 }
 
 /**
@@ -400,7 +456,7 @@ async function updateShortcuts(appName: string, iconPath: string | undefined): P
       }
       // 2) 生成新名快捷方式（新名称/新图标，继承 AUMID/args 等系统关联字段）
       const target = join(root.dir, expected)
-      const written = writeLink(target, mergeDetails(inherited))
+      const written = await writeLink(target, mergeDetails(inherited))
       if (!written.ok) {
         result.ok = false
         result.failed.push({ label: root.label, path: target, reason: written.reason })
@@ -430,7 +486,7 @@ async function updateShortcuts(appName: string, iconPath: string | undefined): P
     for (const entry of existing) {
       const dir = dirname(entry.path)
       if (basename(entry.path).toLowerCase() === expected.toLowerCase()) {
-        const written = writeLink(entry.path, mergeDetails(entry.details))
+        const written = await writeLink(entry.path, mergeDetails(entry.details))
         if (written.ok) result.updated.push(entry.path)
         else {
           result.ok = false
@@ -457,7 +513,7 @@ async function updateShortcuts(appName: string, iconPath: string | undefined): P
     for (const d of targetDirs.size > 0 ? [...targetDirs] : [root.dir]) {
       const target = join(d, expected)
       if (result.updated.some((p) => p.toLowerCase() === target.toLowerCase())) continue
-      const written = writeLink(target, mergeDetails(inherited.get(d)))
+      const written = await writeLink(target, mergeDetails(inherited.get(d)))
       if (written.ok) {
         result.updated.push(target)
         continue
@@ -465,9 +521,8 @@ async function updateShortcuts(appName: string, iconPath: string | undefined): P
       // 子目录（如 Programs\<productName>\）写不进去时回落到该根目录，至少保证开始菜单里有入口
       if (d !== root.dir) {
         const fallback = join(root.dir, expected)
-        const retried = result.updated.some((p) => p.toLowerCase() === fallback.toLowerCase())
-          ? { ok: true as const }
-          : writeLink(fallback, mergeDetails(inherited.get(d)))
+        const alreadyWritten = result.updated.some((p) => p.toLowerCase() === fallback.toLowerCase())
+        const retried = alreadyWritten ? { ok: true as const } : await writeLink(fallback, mergeDetails(inherited.get(d)))
         if (retried.ok) {
           if (!result.updated.some((p) => p.toLowerCase() === fallback.toLowerCase())) {
             result.updated.push(fallback)

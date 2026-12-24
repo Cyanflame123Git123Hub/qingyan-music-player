@@ -77,6 +77,14 @@ export function DesktopBackgroundApp() {
     return () => { if (unsub) unsub() }
   }, [])
 
+  // 主界面在前台时挂起壁纸层绘制（主进程按主窗口 focus/blur 广播）：
+  // 两个窗口不同时抢 GPU 合成，修复「开启桌面背景后主界面卡顿/未响应」
+  const [mainActive, setMainActive] = useState(false)
+  useEffect(() => {
+    const unsub = window.electronAPI?.onDesktopMainActive?.((active) => setMainActive(!!active))
+    return () => { if (unsub) unsub() }
+  }, [])
+
   // 频谱开关同步：关闭后主进程停止推帧，不能沿用最后一帧的 active=true 永远不标装饰模式
   useEffect(() => {
     const api = window.electronAPI?.mpv
@@ -123,10 +131,11 @@ export function DesktopBackgroundApp() {
     >
       <SpectrumVisualizer
         height="100%"
-        barCount={96}
+        barCount={64}
         color={accentColor}
         chrome={false}
         pointerEvents="none"
+        suspend={mainActive}
         ariaLabel="桌面背景频谱"
         style={{ height: '100%' }}
       />

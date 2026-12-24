@@ -4,7 +4,7 @@
  * 负责创建主窗口与迷你窗口，并维护窗口引用的共享状态。
  */
 
-import { app, BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, Menu, screen } from 'electron'
 import { existsSync, promises as fsPromises } from 'fs'
 import { join } from 'path'
 import { MAIN_DIR, getHTMLPath, getTaskbarIconPath, isDev, log, warn, err, safeSend } from './runtime'
@@ -21,6 +21,16 @@ import {
   DESKTOP_BG_ALWAYS_ON_TOP,
   DESKTOP_BG_SKIP_TASKBAR,
 } from '../shared/desktopBackgroundGeometry'
+
+/**
+ * 迷你播放器让位规则（主界面优先）
+ *
+ * 迷你窗口是「主界面的替身」而非平级第二窗口：主界面成为前台时自动收起，
+ * 主界面让出前台（隐藏 / 最小化 / 关闭到托盘）时代班恢复。
+ * autoHidden 用于区分「被动收起」与「用户手动关闭」——只有前者会被自动恢复，
+ * 用户主动关掉的绝不复活，否则会变成关不掉的顽固悬浮窗。
+ */
+let miniAutoHidden = false
 
 /**
  * S-10: 导航加固
@@ -90,6 +100,23 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
   win.on('closed', () => {
     state.mainWindow = null
   })
+
+  // 迷你播放器让位：主界面成为前台（显示 / 从最小化恢复 / 被点击激活）即收起，
+  // 避免置顶的小卡片压在主界面内容之上（用户反馈「迷你播放器存在感过强」的根因）
+  win.on('focus', autoHideMiniForMain)
+  win.on('show', autoHideMiniForMain)
+  win.on('restore', autoHideMiniForMain)
+  // 主界面让出前台：只恢复此前被自动收起的迷你窗口，用户手动关掉的不会复活
+  win.on('hide', autoRestoreMiniAfterMain)
+  win.on('minimize', autoRestoreMiniAfterMain)
+
+  // 桌面背景联动：主界面在前台时挂起壁纸层绘制，两个窗口不同时抢 GPU
+  win.on('focus', broadcastMainActiveToDesktopBg)
+  win.on('blur', broadcastMainActiveToDesktopBg)
+  win.on('show', broadcastMainActiveToDesktopBg)
+  win.on('hide', broadcastMainActiveToDesktopBg)
+  win.on('minimize', broadcastMainActiveToDesktopBg)
+  win.on('restore', broadcastMainActiveToDesktopBg)
 
   return win
 }
@@ -189,6 +216,8 @@ export function createMiniWindow(): BrowserWindow {
   // 置 null 后 IPC 处理器与托盘菜单的 state.miniWindow?.xxx 守卫即可安全跳过
   win.on('closed', () => {
     if (state.miniWindow === win) state.miniWindow = null
+    // 销毁即不再存在：清掉让位标记，避免主界面让出前台时把已关闭的窗口重建出来
+    miniAutoHidden = false
     // 销毁即不可见：同步广播，让渲染层镜像立即归位
     broadcastMiniWindowState()
   })
@@ -196,6 +225,21 @@ export function createMiniWindow(): BrowserWindow {
   // 黑屏诊断：捕获迷你窗口加载失败
   win.webContents.on('did-fail-load', (_event, code, desc, url) => {
     err(`[Main] mini did-fail-load code=${code} desc=${desc} url=${url}`)
+  })
+
+  // 右键开关：迷你卡片右键即可「回到主界面 / 收起」，不必记快捷键或去托盘找
+  win.webContents.on('context-menu', () => {
+    Menu.buildFromTemplate([
+      {
+        label: '打开播放器主界面',
+        // 复用渲染层的展开过渡（封面点击同一条链路），避免两套动画分叉
+        click: () => safeSend(win.webContents, 'mini:menu-expand'),
+      },
+      {
+        label: '隐藏迷你播放器',
+        click: () => hideMiniWindow(),
+      },
+    ]).popup({ window: win })
   })
 
   // 窗口移动监听：把越界的迷你窗口夹回「就近显示器工作区」内。
@@ -227,6 +271,22 @@ export function createMiniWindow(): BrowserWindow {
   })
 
   return win
+}
+
+/**
+ * 桌面背景「主界面是否在前台」联动广播。
+ *
+ * 壁纸层铺满整个工作区并持续绘制频谱，若在主界面聚焦时照常渲染，两个窗口会
+ * 同时占用 GPU 合成（透明窗口 + 毛玻璃主界面），表现为「开启桌面背景后主界面
+ * 卡顿/未响应」。这里把「主界面当前是否前台」同步给壁纸层，由它挂起绘制循环：
+ * 主界面在前台时不动画，切到其他应用/桌面时再恢复。
+ */
+function broadcastMainActiveToDesktopBg(): void {
+  const bg = state.desktopBackgroundWindow
+  if (!bg || bg.isDestroyed() || bg.webContents.isDestroyed()) return
+  const main = state.mainWindow
+  const active = !!main && !main.isDestroyed() && main.isVisible() && !main.isMinimized() && main.isFocused()
+  safeSend(bg.webContents, 'desktop-background:main-active', active)
 }
 
 /**
@@ -269,8 +329,10 @@ export function createDesktopBackgroundWindow(): BrowserWindow {
   state.desktopBackgroundWindow = win
 
   // 鼠标完全穿透：窗口铺满工作区，若不穿透会把桌面图标与其他软件一起挡住
-  // （用户反馈「开启后遮挡其他软件」的根因），forward 仅转发移动事件用于悬停样式。
-  win.setIgnoreMouseEvents(true, { forward: true })
+  // （用户反馈「开启后遮挡其他软件」的根因）。
+  // 不启用 forward：全屏窗口的每一次 mousemove 都会被转发进渲染进程，
+  // 这是「开启桌面背景后主界面卡顿」的主要来源之一；壁纸层无需任何悬停交互。
+  win.setIgnoreMouseEvents(true)
   // 显式压到底层并禁止置顶（防止从其他窗口继承的置顶状态把它盖在常规窗口之上）
   win.setAlwaysOnTop(false)
   win.setFocusable(false)
@@ -284,6 +346,9 @@ export function createDesktopBackgroundWindow(): BrowserWindow {
   win.webContents.on('did-fail-load', (_event, code, desc, url) => {
     err(`[Main] desktop-background did-fail-load code=${code} desc=${desc} url=${url}`)
   })
+
+  // 加载完成即同步一次「主界面是否前台」，壁纸层据此决定是否挂起绘制
+  win.webContents.on('did-finish-load', () => broadcastMainActiveToDesktopBg())
 
   // 窗口销毁时回收引用并同步广播
   win.on('closed', () => {
@@ -315,12 +380,15 @@ export function showDesktopBackgroundWindow(): void {
   if (win && !win.isDestroyed()) {
     // showInactive：显示但不抢焦点（桌面层不能把用户当前窗口的焦点抢走）
     win.showInactive()
-    win.setIgnoreMouseEvents(true, { forward: true })
+    win.setIgnoreMouseEvents(true)
     win.setAlwaysOnTop(false)
+    // 重新显示时补发一次前台状态，避免挂起 / 恢复状态停留在上次
+    broadcastMainActiveToDesktopBg()
   } else {
     createDesktopBackgroundWindow()
     const w = state.desktopBackgroundWindow
     if (w) w.showInactive()
+    broadcastMainActiveToDesktopBg()
   }
   state.desktopBackground.enabled = true
   broadcastDesktopBackgroundState()
@@ -344,6 +412,8 @@ export function applyMiniAlwaysOnTop(): void {
 
 /** 确保迷你窗口存在且可见（文件关联 / 托盘唤起统一入口） */
 export function ensureMiniWindowVisible(): void {
+  // 用户显式唤起优先级最高：清掉让位标记，此后不会因主界面重新获得焦点被立刻吞掉
+  miniAutoHidden = false
   const win = state.miniWindow
   if (!win || win.isDestroyed()) {
     state.miniWindow = null
@@ -356,6 +426,7 @@ export function ensureMiniWindowVisible(): void {
 
 /** 迷你窗口显隐切换（IPC / 托盘 / 全局快捷键统一入口，主进程直接执行不经渲染层） */
 export function toggleMiniWindow(): void {
+  miniAutoHidden = false
   const win = state.miniWindow
   if (win && !win.isDestroyed()) {
     if (win.isVisible()) win.hide()
@@ -365,4 +436,57 @@ export function toggleMiniWindow(): void {
     createMiniWindow()
   }
   broadcastMiniWindowState()
+}
+
+/** 用户主动关闭迷你窗口：清掉让位标记，后续主界面最小化不会把它复活 */
+export function hideMiniWindow(): void {
+  miniAutoHidden = false
+  const win = state.miniWindow
+  if (win && !win.isDestroyed()) win.hide()
+  broadcastMiniWindowState()
+}
+
+/**
+ * 主界面成为前台 → 自动收起迷你窗口（仅隐藏，不销毁，播放与状态继续）。
+ * 由 launch-prefs.miniAutoHideOnMain 控制，默认开；关闭后回到并行双窗口行为。
+ */
+export function autoHideMiniForMain(): void {
+  if (!getLaunchPrefs().miniAutoHideOnMain) return
+  const win = state.miniWindow
+  if (!win || win.isDestroyed() || !win.isVisible()) return
+  win.hide()
+  miniAutoHidden = true
+  broadcastMiniWindowState()
+}
+
+/**
+ * 主界面让出前台（隐藏 / 最小化 / 关闭到托盘）→ 代班恢复此前被自动收起的迷你窗口。
+ * 仅在「后台正在播放」时恢复：暂停中的迷你播放器不主动弹出（主界面不在时，
+ * 只有真的在听歌才需要它）；播放随后开始时由 syncMiniWithPlayback 补上。
+ * showInactive 保证不抢焦点：用户刚点了最小化，前台焦点应留在原应用而非迷你播放器。
+ */
+export function autoRestoreMiniAfterMain(): void {
+  if (!miniAutoHidden) return
+  // 暂停态保留让位标记，等播放真正开始再显示
+  if (!state.trayIsPlaying) return
+  miniAutoHidden = false
+  const win = state.miniWindow
+  if (!win || win.isDestroyed()) {
+    state.miniWindow = null
+    createMiniWindow()
+  } else if (!win.isVisible()) {
+    win.showInactive()
+  }
+  broadcastMiniWindowState()
+}
+
+/**
+ * 播放态变化：主界面不在前台、而迷你窗口正被让位规则收起时，随播放开始自动显示。
+ * 主界面在前台时不打扰（用户正在主界面里操作）。
+ */
+export function syncMiniWithPlayback(): void {
+  if (!state.trayIsPlaying) return
+  const main = state.mainWindow
+  if (main && !main.isDestroyed() && main.isVisible() && !main.isMinimized()) return
+  autoRestoreMiniAfterMain()
 }
