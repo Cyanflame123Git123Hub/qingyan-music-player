@@ -15,7 +15,7 @@
 
 import { app, shell, BrowserWindow } from 'electron'
 import { execFile } from 'child_process'
-import { existsSync, promises as fsPromises, readFileSync, readdirSync } from 'fs'
+import { existsSync, mkdirSync, promises as fsPromises, readFileSync, readdirSync } from 'fs'
 import { join, extname, dirname, basename } from 'path'
 import { getTrayIconPath, getTaskbarIconPath, log, warn, err, safeSend } from './runtime'
 import { buildIcoFromPng, buildTrayPngFromImage } from './iconPacker'
@@ -386,6 +386,13 @@ async function writeLink(
   target: string,
   details: Electron.ShortcutDetails,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
+  // 父目录缺失时两条通道都只会报「无法保存 / 拒绝写入」，把可修复前提混进了系统拒绝：
+  // 先补建目录（开始菜单层级被清理、桌面被重定向到新目录等场景下很常见）。
+  try {
+    mkdirSync(dirname(target), { recursive: true })
+  } catch {
+    // 无权限时不拦截：让下面的真实写入结果如实回报失败原因
+  }
   let primaryReason: string
   try {
     const ret = shell.writeShortcutLink(target, 'replace', details)

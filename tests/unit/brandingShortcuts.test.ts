@@ -288,6 +288,16 @@ describe('updateShortcuts 全量发现与清理', () => {
     expect(res.shortcut?.targets?.find((t) => t.label === '开始菜单')?.ok).toBe(true)
   })
 
+  it('目标目录尚未创建时先补建父目录再写入，入口不丢', async () => {
+    // 桌面被重定向到新目录（或开始菜单层级被清理）时父目录可能不存在：
+    // 两条写入通道都会报「无法保存」，属可修复前提而非系统拒绝，应先补建目录
+    const freshDesktop = join(root, 'fresh-desktop')
+    m.paths.desktop = freshDesktop
+    const res = await setBranding({ appName: '星河音乐' })
+    expect(res.shortcut?.ok).toBe(true)
+    expect(existsSync(join(freshDesktop, '星河音乐.lnk'))).toBe(true)
+  })
+
   it('旧入口已删除且新入口写入失败时，失败明细指向新入口路径', async () => {
     addShortcut(join(m.paths.desktop, '青焰音乐日记.lnk'))
     m.writeFailPaths.add(join(m.paths.desktop, '星河音乐.lnk'))
