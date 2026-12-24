@@ -241,30 +241,37 @@
 
 .qy-section { max-width: 1152px; margin: 0 auto; padding: 40px 24px 0; box-sizing: border-box; }
 @media (min-width: 1152px) { .qy-section { padding-left: 0; padding-right: 0; } }
+@media (max-width: 640px) {
+  /* 窄屏缩小段间距与左右留白，让卡片网格与屏幕边缘的呼吸感保持一致 */
+  .qy-section { padding: 28px 18px 0; }
+  .qy-section-sub { margin: 8px 0 18px; }
+}
 .qy-section-title { margin: 0; font-size: clamp(22px, 2.6vw, 30px); font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; color: var(--vp-c-text-1); }
 .qy-section-sub { margin: 10px 0 22px; font-size: 15px; line-height: 1.65; color: var(--vp-c-text-2); }
 
 /* ---------- 平台与界面预览 ---------- */
 
-.qy-preview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+/* 卡片间距与版心内边距（24px）同一节奏：桌面 24px，窄屏回落 16px 避免单列时空隙过大 */
+.qy-preview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
 .qy-preview-card { display: flex; flex-direction: column; margin: 0; overflow: hidden; border: 1px solid var(--qy-border-soft); border-radius: 16px; background: var(--vp-c-bg-soft); transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease; }
 .qy-preview-card:hover { transform: translateY(-3px); border-color: var(--vp-c-brand-1); box-shadow: 0 16px 40px rgba(2, 12, 18, 0.22); }
 .qy-preview-media { position: relative; }
 .qy-preview-card img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; }
 .qy-preview-tag { position: absolute; top: 12px; right: 12px; padding: 4px 10px; border: 1px solid rgba(126, 251, 243, 0.22); border-radius: 999px; background: rgba(4, 16, 22, 0.72); color: #b7f4f2; font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em; backdrop-filter: blur(6px); }
-.qy-preview-card figcaption { display: flex; flex-direction: column; gap: 4px; flex: 1; padding: 15px 18px 18px; }
+/* 图注区与特性卡同节奏：标题→描述 6px、描述→按钮 14px，按钮贴底保证三张卡对齐 */
+.qy-preview-card figcaption { display: flex; flex-direction: column; gap: 6px; flex: 1; padding: 16px 18px 18px; }
 .qy-preview-card strong { font-size: 15px; font-weight: 700; color: var(--vp-c-text-1); }
-.qy-preview-card figcaption > span { margin-bottom: 12px; font-size: 13px; line-height: 1.6; color: var(--vp-c-text-2); }
+.qy-preview-card figcaption > span { margin-bottom: 14px; font-size: 13px; line-height: 1.6; color: var(--vp-c-text-2); }
 .qy-download-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; align-self: flex-start; height: 38px; margin-top: auto; padding: 0 18px; border-radius: 999px; background: var(--qy-btn-bg); color: var(--qy-btn-text) !important; font-size: 13px; font-weight: 600; text-decoration: none !important; transition: transform 0.2s ease, opacity 0.2s ease; }
 .qy-download-btn:hover { transform: translateY(-1px); opacity: 0.9; }
-@media (max-width: 960px) { .qy-preview-grid { grid-template-columns: 1fr; max-width: 560px; margin: 0 auto; } }
+@media (max-width: 960px) { .qy-preview-grid { grid-template-columns: 1fr; gap: 16px; max-width: 560px; margin: 0 auto; } }
 
 /* ---------- 特性卡片 ---------- */
 
-/* 网格沟槽：VitePress 默认 8px 内边距（≈16px 间距）偏紧，会与下方 20px 间距的
-   平台预览卡不一致；统一成 20px，两张卡片网格在整页里节奏一致 */
-.VPFeatures .items { margin: -10px !important; }
-.VPFeatures .item { padding: 10px !important; }
+/* 网格沟槽：VitePress 默认 8px 内边距（≈16px 间距），与平台预览卡的 24px 不一致；
+   统一为 24px（同版心内边距节奏），窄屏单列回落 16px 避免卡片之间空得发飘 */
+.VPFeatures .items { margin: -12px !important; }
+.VPFeatures .item { padding: 12px !important; }
 
 .VPFeature { display: flex; flex-direction: column; border: 1px solid var(--qy-border-soft) !important; border-radius: 14px !important; transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease; }
 .VPFeature.link:hover { transform: translateY(-2px); border-color: var(--vp-c-brand-1) !important; box-shadow: 0 14px 34px rgba(2, 12, 18, 0.2); }
@@ -280,6 +287,8 @@
 
 @media (max-width: 640px) {
   /* 单列时卡片贴边：内边距收紧一档，保持图标与文字的呼吸感 */
+  .VPFeatures .items { margin: -8px !important; }
+  .VPFeatures .item { padding: 8px !important; }
   .VPFeature .box { padding: 20px 18px 18px !important; }
   .VPFeature .icon { margin-bottom: 14px; }
 }
