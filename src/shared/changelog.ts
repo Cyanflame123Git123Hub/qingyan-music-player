@@ -18,6 +18,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.10',
+    date: '2026-12',
+    added: [
+      '更多音频格式：新增 APE / DSF / DFF / AIFF / MKA / ALAC 六种格式，扫描入库、文件监听、双击打开、歌词与封面同名推断同步支持；双击 .cue 会提示「CUE 分轨暂不支持」',
+      '更新包安全校验：自动更新只接受 https 更新源，非 https 直接拒绝启用，发布者信息缺失时明确告警',
+    ],
+    improved: [
+      '音频扩展名收敛为单一真源（扫描 / 文件监听 / 双击打开 / 歌词推断 / 封面推断 / MIME / Windows 文件关联），新增格式不会再漏改某一条链路',
+      '移除 verifyUpdateCodeSignature: false，恢复安装包签名校验默认开启',
+    ],
+    fixed: [],
+  },
+  {
     version: '2.5.9',
     date: '2026-12',
     added: [
