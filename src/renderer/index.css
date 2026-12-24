@@ -178,6 +178,10 @@
   --success-border:   rgba(22, 163, 74, 0.45);
   --warning-bg:       rgba(230, 180, 0, 0.14);
   --warning-border:   rgba(200, 150, 0, 0.45);
+  /* 中性横幅（扫描结果等）：暗色下别名到 glass/border 即可，亮色必须显式给深色描边，
+     否则别名到 --border-subtle（亮色为白 50%）会在浅底上完全看不见 */
+  --neutral-bg:       rgba(30, 30, 60, 0.05);
+  --neutral-border:   rgba(30, 30, 60, 0.18);
   --text-on-accent:   #ffffff;
   --scrim:            rgba(30, 30, 60, 0.35);
   --accent-soft:      #5c6bc0;

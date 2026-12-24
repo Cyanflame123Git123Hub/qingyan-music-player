@@ -34,11 +34,21 @@ describe('LibraryView 状态外壳常驻', () => {
     expect((src.match(/<EmptyState/g) ?? []).length).toBeGreaterThanOrEqual(4)
   })
 
-  it('扫描横幅位于列表容器之前（空库时进度与「取消扫描」仍可见）', () => {
-    const banner = src.indexOf('{!simple && storeScanning && (')
+  it('扫描横幅位于列表容器之前，且极简视图不再隐藏进度与取消（批 2）', () => {
+    const banner = src.indexOf('{storeScanning && (')
     const list = src.indexOf('{content ?? (')
     expect(banner).toBeGreaterThan(-1)
     expect(list).toBeGreaterThan(banner)
+    // 极简视图也展示扫描进度与「取消扫描」：不得再被 !simple 门控
+    expect(src).not.toMatch(/!simple && storeScanning/)
+    expect(src).toMatch(/action=\{\{ label: '取消扫描'/)
+  })
+
+  it('状态提醒统一走 StatusBanner（不再手写内联横幅结构）', () => {
+    expect(src).toContain("from '@/components/StatusBanner'")
+    expect((src.match(/<StatusBanner/g) ?? []).length).toBeGreaterThanOrEqual(3)
+    // 失败横幅在极简视图同样可见（错误不应被隐藏）
+    expect(src).not.toMatch(/!simple && rescanErrors\.length > 0/)
   })
 
   it('错误态重试复用 rescanAllFolders，不再手写第三套重扫循环', () => {

@@ -23,6 +23,7 @@ import { SongContextMenu } from '@/components/SongContextMenu'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { Icon } from '@/components/Icon'
 import { EmptyState } from '@/components/EmptyState'
+import { StatusBanner } from '@/components/StatusBanner'
 import { LazyCover } from '@/components/LazyCover'
 
 
@@ -580,157 +581,51 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
             onPatch={setLibraryFilter}
             onReset={resetLibraryFilter}
           />
-        )}        {/* 扫描进行中：不遮挡列表，仅顶部轻量状态条（分批入库，新歌陆续出现） */}
-        {!simple && storeScanning && (
-          <div
-            role="status"
-            style={{
-              padding: '6px 20px',
-              fontSize: 'var(--fs-sm)',
-              color: 'var(--accent)',
-              background: 'var(--accent-light)',
-              borderBottom: '1px solid var(--border-subtle)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              flexShrink: 0,
-            }}
+        )}        {/* 扫描进行中：不遮挡列表，仅顶部轻量状态条（分批入库，新歌陆续出现）。
+            批 2：极简视图同样保留进度与「取消扫描」（用 compact 收敛尺寸）——空库首次扫描时
+            用户最需要取消，隐藏它属于功能缺失，不只是样式差异。 */}
+        {storeScanning && (
+          <StatusBanner
+            tone="loading"
+            compact={simple}
+            action={{ label: '取消扫描', onClick: () => useLibraryStore.getState().cancelScan() }}
           >
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={scanTraversal?.currentDir}>
-              {scanProgress
-                ? `${scanScopeLabel}已处理 ${scanProgress.done}/${scanProgress.total} 首（${Math.round((scanProgress.done / Math.max(1, scanProgress.total)) * 100)}%）· 新歌边扫边入库`
-                : scanTraversal
-                  ? `${scanScopeLabel}遍历中：已访问 ${scanTraversal.dirs} 个目录 · 发现 ${scanTraversal.files} 首${
-                      scanTraversal.skippedDirs > 0 ? ` · 跳过 ${scanTraversal.skippedDirs} 个系统目录` : ''
-                    }${scanTraversal.failedDirs > 0 ? ` · ${scanTraversal.failedDirs} 个目录无法读取` : ''} · ${scanTraversal.currentDir}`
-                  : `${scanScopeLabel}正在遍历文件夹…`}
-            </span>
-            {/* 取消：大目录 / 网络盘扫描可以随时中断，已入库部分保留 */}
-            <button
-              type="button"
-              onClick={() => useLibraryStore.getState().cancelScan()}
-              style={{
-                flexShrink: 0,
-                padding: '2px 10px',
-                fontSize: 'var(--fs-sm)',
-                color: 'var(--accent)',
-                background: 'transparent',
-                border: '1px solid currentColor',
-                borderRadius: 'var(--radius-sm)',
-                cursor: 'pointer',
-              }}
-            >
-              取消扫描
-            </button>
-          </div>
-        )}        {/* P1-#8: 部分文件夹扫描失败 → 内联可关闭横幅（非阻塞，不遮挡列表） */}
-        {!simple && rescanErrors.length > 0 && (
-          <div
-            role="alert"
-            style={{
-              padding: '8px 20px',
-              fontSize: 'var(--fs-sm)',
-              color: 'var(--danger)',
-              background: 'var(--danger-bg-strong)',
-              borderBottom: '1px solid var(--danger-border)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              flexShrink: 0,
-            }}
-          >
-            <span style={{ flex: 1, wordBreak: 'break-all' }}>
-              ⚠️ {rescanErrors.length} 个文件夹扫描失败：
-              {rescanErrors.map((e) => `${e.folder}（${e.reason}）`).join('、')}
-            </span>
-            <button
-              onClick={() => setRescanErrors([])}
-              title="关闭提示"
-              aria-label="关闭提示"
-              style={{
-                background: 'transparent', border: 'none', color: 'var(--danger)',
-                cursor: 'pointer', fontSize: 'var(--fs-body)', padding: '2px 6px',
-                lineHeight: 1,
-              }}
-            >
-              ×
-            </button>
-          </div>
+            {scanProgress
+              ? `${scanScopeLabel}已处理 ${scanProgress.done}/${scanProgress.total} 首（${Math.round((scanProgress.done / Math.max(1, scanProgress.total)) * 100)}%）· 新歌边扫边入库`
+              : scanTraversal
+                ? `${scanScopeLabel}遍历中：已访问 ${scanTraversal.dirs} 个目录 · 发现 ${scanTraversal.files} 首${
+                    scanTraversal.skippedDirs > 0 ? ` · 跳过 ${scanTraversal.skippedDirs} 个系统目录` : ''
+                  }${scanTraversal.failedDirs > 0 ? ` · ${scanTraversal.failedDirs} 个目录无法读取` : ''} · ${scanTraversal.currentDir}`
+                : `${scanScopeLabel}正在遍历文件夹…`}
+          </StatusBanner>
+        )}
+        {/* P1-#8: 部分文件夹扫描失败 → 内联可关闭横幅（非阻塞，不遮挡列表） */}
+        {rescanErrors.length > 0 && (
+          <StatusBanner tone="error" compact={simple} onDismiss={() => setRescanErrors([])}>
+            {`${rescanErrors.length} 个文件夹扫描失败：${rescanErrors.map((e) => `${e.folder}（${e.reason}）`).join('、')}`}
+          </StatusBanner>
         )}
         {/* P2-#6: 扫描结果反馈（已扫过 N 首 / 本次新增 M 首） */}
         {!simple && scanResult && !scanResultDismissed && (
-          <div
-            role="status"
-            style={{
-              padding: '6px 20px',
-              fontSize: 'var(--fs-sm)',
-              color: 'var(--text-secondary)',
-              background: scanResult.added > 0
-                ? 'var(--success-bg)'
-                : 'var(--neutral-bg)',
-              borderBottom: scanResult.added > 0
-                ? '1px solid var(--success-border)'
-                : '1px solid var(--neutral-border)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              flexShrink: 0,
-            }}
+          <StatusBanner
+            tone={scanResult.added > 0 ? 'success' : 'info'}
+            onDismiss={() => setScanResultDismissed(true)}
           >
-            <span style={{ flex: 1 }}>
-              {scanResult.cancelled
-                ? `⏹ 扫描已取消：已扫过 ${scanResult.existing} 首，本次已入库 ${scanResult.added} 首（保留已入库歌曲）`
-                : scanResult.added > 0
-                  ? `✅ 已扫过 ${scanResult.existing} 首，本次新增 ${scanResult.added} 首`
-                  : `✅ 已扫过 ${scanResult.existing} 首，未发现新增歌曲`}
-              {scanResult.skippedDirs > 0 ? ` · 跳过 ${scanResult.skippedDirs} 个系统目录` : ''}
-              {scanResult.skippedFiles > 0 ? ` · 忽略 ${scanResult.skippedFiles} 个非音频文件` : ''}
-              {scanResult.failedDirs > 0 ? ` · ${scanResult.failedDirs} 个目录无法读取` : ''}
-            </span>
-            <button
-              onClick={() => setScanResultDismissed(true)}
-              title="关闭提示"
-              aria-label="关闭提示"
-              style={{
-                background: 'transparent', border: 'none', color: 'var(--text-secondary)',
-                cursor: 'pointer', fontSize: 'var(--fs-body)', padding: '2px 6px', lineHeight: 1,
-              }}
-            >
-              ×
-            </button>
-          </div>
+            {scanResult.cancelled
+              ? `扫描已取消：已扫过 ${scanResult.existing} 首，本次已入库 ${scanResult.added} 首（保留已入库歌曲）`
+              : scanResult.added > 0
+                ? `已扫过 ${scanResult.existing} 首，本次新增 ${scanResult.added} 首`
+                : `已扫过 ${scanResult.existing} 首，未发现新增歌曲`}
+            {scanResult.skippedDirs > 0 ? ` · 跳过 ${scanResult.skippedDirs} 个系统目录` : ''}
+            {scanResult.skippedFiles > 0 ? ` · 忽略 ${scanResult.skippedFiles} 个非音频文件` : ''}
+            {scanResult.failedDirs > 0 ? ` · ${scanResult.failedDirs} 个目录无法读取` : ''}
+          </StatusBanner>
         )}
         {/* P2-#4: ID3 标签降级横幅（部分歌曲只能用文件名推断元数据） */}
         {!simple && id3Fallback > 0 && !id3FallbackDismissed && (
-          <div
-            role="status"
-            style={{
-              padding: '6px 20px',
-              fontSize: 'var(--fs-sm)',
-              color: 'var(--text-secondary)',
-              background: 'var(--warning-bg)',
-              borderBottom: '1px solid var(--warning-border)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              flexShrink: 0,
-            }}
-          >
-            <span style={{ flex: 1 }}>
-              ℹ️ {id3Fallback} 首歌曲标签解析失败，已使用文件名推断元数据
-            </span>
-            <button
-              onClick={() => setId3FallbackDismissed(true)}
-              title="关闭提示"
-              aria-label="关闭提示"
-              style={{
-                background: 'transparent', border: 'none', color: 'var(--text-secondary)',
-                cursor: 'pointer', fontSize: 'var(--fs-body)', padding: '2px 6px', lineHeight: 1,
-              }}
-            >
-              ×
-            </button>
-          </div>
+          <StatusBanner tone="warning" onDismiss={() => setId3FallbackDismissed(true)}>
+            {`${id3Fallback} 首歌曲标签解析失败，已使用文件名推断元数据`}
+          </StatusBanner>
         )}
         <div ref={scrollRef} onScroll={handleScroll} style={{ flex: 1, overflow: 'auto' }}>
           {content ?? (
