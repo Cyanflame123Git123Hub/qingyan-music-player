@@ -136,7 +136,7 @@ vi.mock('@main/iconPacker', () => ({
   buildTrayPngFromImage: vi.fn(async (_src: string, dest: string) => { writeFileSync(dest, 'PNG') }),
 }))
 
-import { setBranding, resetBranding, validateAppName } from '@main/branding'
+import { setBranding, resetBranding, validateAppName, decodePowerShellOutput } from '@main/branding'
 
 function addShortcut(filePath: string, target = OWN_EXE, extra: Record<string, unknown> = {}): void {
   mkdirSync(join(filePath, '..'), { recursive: true })
@@ -474,5 +474,24 @@ describe('内置推荐图标与一键恢复', () => {
     const lnk = m.links.get(join(m.paths.desktop, '青焰音乐日记.lnk'))
     expect(lnk?.icon).toBeUndefined()
     expect(lnk?.iconIndex).toBeUndefined()
+  })
+})
+
+describe('PowerShell 输出解码（快捷方式失败原因不再乱码）', () => {
+  it('GBK 字节按 GBK 解码出中文', () => {
+    // 简体中文 Windows 的 PowerShell 5.1 以代码页 936 写 stderr：
+    // 「无法保存」GBK 字节 = CE DE B7 A8 B1 A3 B4 E6
+    const gbk = Buffer.from([0xce, 0xde, 0xb7, 0xa8, 0xb1, 0xa3, 0xb4, 0xe6])
+    expect(decodePowerShellOutput(gbk)).toBe('无法保存')
+  })
+
+  it('本身就是合法 UTF-8 时原样返回', () => {
+    expect(decodePowerShellOutput(Buffer.from('无法保存快捷方式', 'utf8'))).toBe('无法保存快捷方式')
+  })
+
+  it('空输入与原样字符串兼容', () => {
+    expect(decodePowerShellOutput(undefined)).toBe('')
+    expect(decodePowerShellOutput(null)).toBe('')
+    expect(decodePowerShellOutput('already decoded')).toBe('already decoded')
   })
 })

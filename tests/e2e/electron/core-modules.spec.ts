@@ -129,8 +129,8 @@ test.describe('核心模块功能', () => {
     const impossible = '这是一个绝对不存在的歌曲名zzzz'
     await mainPage.locator('#search-input').fill(impossible)
     await expect(mainPage.locator('#search-input')).toHaveValue(impossible)
-    // 空库 + 非空搜索词 → 空结果提示
-    await expect(mainPage.getByText('没有找到匹配的歌曲')).toBeVisible()
+    // 空库 + 非空搜索词 → 空结果提示（措辞已与应用统一口径「没有符合条件的歌曲」）
+    await expect(mainPage.getByText('没有符合条件的歌曲')).toBeVisible()
     await expect(mainPage.locator('.app-shell')).toBeVisible()
 
     if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)

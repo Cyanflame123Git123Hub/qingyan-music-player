@@ -247,6 +247,27 @@ function collectAppShortcuts(dir: string, depth = 0): ShortcutEntry[] {
 }
 
 /**
+ * 解码 PowerShell 输出。
+ *
+ * Windows PowerShell 5.1 按控制台代码页（简体中文系统为 GBK/936）写 stderr，
+ * Node 默认按 UTF-8 解码，中文错误信息会变成 U+FFFD（界面上表现为「乱码」，
+ * 例如「PowerShell 写快捷方式失败：�޷������ݷ�ʽ…」）。
+ * 这里统一以 buffer 取回：本身是合法 UTF-8 就按 UTF-8，否则回落 GBK。
+ */
+export function decodePowerShellOutput(buf: Buffer | string | null | undefined): string {
+  if (!buf) return ''
+  if (typeof buf === 'string') return buf
+  const utf8 = buf.toString('utf8')
+  if (!utf8.includes('\uFFFD')) return utf8
+  try {
+    return new TextDecoder('gbk').decode(buf)
+  } catch {
+    // 运行时不带 GBK 解码表时退化为剔除替换字符，至少不留乱码块
+    return utf8.replace(/\uFFFD/g, '')
+  }
+}
+
+/**
  * 写完后通知 Windows Explorer 刷新 .lnk 图标缓存。
  * writeShortcutLink 只改磁盘文件，不触发 SHChangeNotify；Explorer 会继续显示旧图标，
  * 而托盘走 Shell_NotifyIcon 立即生效——这正是「通知栏变了、桌面/任务栏没变」的成因。
@@ -262,9 +283,9 @@ function notifyExplorerShortcutUpdate(paths: string[]): void {
   execFile(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-Command', script],
-    { timeout: 5000, windowsHide: true },
-    (e) => {
-      if (e) warn('[Branding] shell icon refresh failed:', e.message)
+    { timeout: 5000, windowsHide: true, encoding: 'buffer' },
+    (e, _stdout, stderr) => {
+      if (e) warn('[Branding] shell icon refresh failed:', decodePowerShellOutput(stderr) || e.message)
     },
   )
 }
@@ -291,10 +312,10 @@ function runTaskbarVerb(verb: 'TaskbarUnpin' | 'TaskbarPin', lnkPath: string): P
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', script],
-      { timeout: 10000, windowsHide: true },
-      (e) => {
+      { timeout: 10000, windowsHide: true, encoding: 'buffer' },
+      (e, _stdout, stderr) => {
         if (e) {
-          warn(`[Branding] taskbar ${verb} failed:`, lnkPath, e.message)
+          warn(`[Branding] taskbar ${verb} failed:`, lnkPath, decodePowerShellOutput(stderr) || e.message)
           reject(e)
         } else resolve()
       },
@@ -335,10 +356,11 @@ function writeLinkViaWScript(
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', script],
-      { timeout: 8000, windowsHide: true },
+      { timeout: 8000, windowsHide: true, encoding: 'buffer' },
       (e, _stdout, stderr) => {
         if (e) {
-          const detail = String(stderr || e.message).trim().split(/\r?\n/)[0].slice(0, 160)
+          const raw = decodePowerShellOutput(stderr).trim() || e.message
+          const detail = raw.split(/\r?\n/)[0].slice(0, 160)
           resolve({ ok: false, reason: `PowerShell 写快捷方式失败：${detail}` })
           return
         }
