@@ -108,6 +108,9 @@ _diag/
 # 本地 AI 助手工作目录（E2E 副本、日志与临时产物，体积大且非源码）
 .workbuddy/
 
+# Trae 分享包产物（HTML 预览打包，非源码）
+.trae-html-share-packages/
+
 # Vite dev äº§ç‰©ä¸Ž vite-plugin-electron ç”Ÿæˆçš„ mock å…¥å£ï¼ˆéžæºç ï¼‰
 /mock-index.html
 _electron-helper.ts
