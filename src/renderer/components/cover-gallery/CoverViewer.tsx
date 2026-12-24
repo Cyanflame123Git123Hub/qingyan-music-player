@@ -365,9 +365,9 @@ export function CoverViewer({ images, initialIndex = 0, onClose, embedded = fals
               value={speedIdx}
               onChange={(e) => setSpeedIdx(Number(e.target.value))}
               title="轮播速度"
+              aria-label="轮播速度"
               style={{
-                background: 'var(--glass-strong)', border: '1px solid var(--border-subtle)', borderRadius: 6,
-                color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', padding: '3px 4px', outline: 'none',
+                background: 'var(--glass-strong)', fontSize: 'var(--fs-xs)', padding: '3px 4px',
               }}
             >
               {SLIDESHOW_SPEEDS.map((ms, i) => (

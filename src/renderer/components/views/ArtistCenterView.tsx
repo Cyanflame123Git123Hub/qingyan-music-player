@@ -771,11 +771,7 @@ export function ArtistCenterView() {
                         value={dir.artistId}
                         onChange={(e) => handleDirArtistChange(dir.path, e.target.value, dir.locked)}
                         aria-label={`目录绑定艺术家：${dir.path}`}
-                        style={{
-                          padding: '4px 8px', borderRadius: 6, fontSize: 'var(--fs-xs)',
-                          background: 'var(--glass-base)', color: 'var(--text-primary)',
-                          border: '1px solid var(--border-subtle)',
-                        }}
+                        style={{ fontSize: 'var(--fs-xs)' }}
                       >
                         {artists.map((a) => (
                           <option key={a.id} value={a.id}>{a.displayName || a.name}</option>

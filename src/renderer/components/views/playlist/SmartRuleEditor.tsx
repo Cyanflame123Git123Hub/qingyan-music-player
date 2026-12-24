@@ -105,7 +105,8 @@ export function SmartRuleEditor({ allSongs, recentOrder, onClose, onCreate }: Sm
   const inputStyle: React.CSSProperties = {
     width: '100%', padding: '5px 8px', borderRadius: 6,
     border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)',
-    color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', outline: 'none',
+    // 不屏蔽 outline：下拉框/输入框沿用 index.css 的 :focus-visible 焦点环
+    color: 'var(--text-primary)', fontSize: 'var(--fs-xs)',
   }
   const labelStyle: React.CSSProperties = {
     fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', fontWeight: 600,

@@ -440,9 +440,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
             onChange={(e) => setFxMode(e.target.value as FxMode)}
             aria-label="背景可视化效果"
             style={{
-              flex: 1, minWidth: 120, padding: '5px 8px', borderRadius: 8, fontSize: 'var(--fs-xs)',
-              background: 'var(--glass-base)', color: fxEnabled ? 'var(--text-primary)' : 'var(--text-muted)',
-              border: '1px solid var(--border-subtle)',
+              flex: 1, minWidth: 120, fontSize: 'var(--fs-xs)',
             }}
           >
             {FX_MODES.map((m) => (

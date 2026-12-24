@@ -876,16 +876,9 @@ const tdStyle: React.CSSProperties = {
 // T15：详细筛选条
 // ============================================================================
 
-/** 筛选下拉控件通用样式 */
+/** 筛选下拉控件：仅保留尺寸差异，配色/边框/焦点态由 index.css 全局 select 规则统一 */
 const filterSelectStyle: React.CSSProperties = {
-  background: 'var(--glass-subtle)',
-  border: '1px solid var(--border-subtle)',
-  borderRadius: 6,
-  color: 'var(--text-primary)',
   fontSize: 'var(--fs-xs)',
-  padding: '4px 8px',
-  outline: 'none',
-  cursor: 'pointer',
   maxWidth: 140,
 }
 

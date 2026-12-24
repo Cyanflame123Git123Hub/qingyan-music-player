@@ -16,10 +16,8 @@ import { resolveAudioOutputCapabilities, resolveAudioOutputPolicy } from '@/util
 import { usePlatform } from '@/hooks/usePlatform'
 import type { MpvAudioDevice } from '@/types/api'
 
+/** 下拉框仅保留布局约束：配色/边框/焦点态由 index.css 的全局 select 规则统一 */
 const selectStyle: React.CSSProperties = {
-  padding: '4px 8px', borderRadius: 6, fontSize: 'var(--fs-sm)',
-  background: 'var(--glass-base)', color: 'var(--text-primary)',
-  border: '1px solid var(--border-subtle)',
   minWidth: 0, maxWidth: '100%',
 }
 

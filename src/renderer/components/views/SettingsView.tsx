@@ -689,7 +689,7 @@ export function SettingsView() {
                   <select
                     value={govConfig.schedule.intervalMs}
                     onChange={(e) => updateSchedule({ intervalMs: parseInt(e.target.value) })}
-                    style={govSelectStyle}
+                    aria-label="定时清理检测间隔"
                   >
                     {[5, 15, 30, 60, 180].map((min) => (
                       <option key={min} value={min * 60 * 1000}>{min} 分钟</option>
@@ -1292,15 +1292,6 @@ const govValueStyle: React.CSSProperties = {
   minWidth: 48,
   textAlign: 'right',
   fontVariantNumeric: 'tabular-nums',
-}
-
-const govSelectStyle: React.CSSProperties = {
-  padding: '4px 8px',
-  borderRadius: 6,
-  border: '1px solid var(--border-subtle)',
-  background: 'var(--glass-base)',
-  color: 'var(--text-primary)',
-  fontSize: 'var(--fs-sm)',
 }
 
 const govNumberGridStyle: React.CSSProperties = {

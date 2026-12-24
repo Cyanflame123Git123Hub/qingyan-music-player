@@ -7,6 +7,7 @@
  * 4. 字号令牌化：tsx 中 fontSize 只允许 var(--fs-*)
  * 5. 对比度 AA：text-primary/secondary/muted 与 bg-primary 对比度 ≥ 4.5:1
  * 6. CSP 哈希同步：index.html/mini.html 内联防闪烁脚本哈希必须出现在 CSP meta 中
+ * 7. 下拉框配色：根节点 color-scheme 与全局 select/option 规则保证深色弹层可读
  */
 
 import { describe, it, expect } from 'vitest'
@@ -144,7 +145,28 @@ describe('源码样式审计', () => {
   })
 })
 
-// ── 3. 对比度 AA ──────────────────────────────────────────────────────────
+// ── 3. 原生下拉框主题配色 ─────────────────────────────────────────────────
+
+describe('原生下拉框主题配色', () => {
+  it('根节点与亮色块声明 color-scheme（深色弹层不再白底浅字）', () => {
+    expect(blockOf(':root')).toMatch(/color-scheme:\s*dark/)
+    expect(blockOf("[data-theme='light']")).toMatch(/color-scheme:\s*light/)
+  })
+
+  it('全局 select / option 使用不透明令牌，避免继承半透明玻璃色', () => {
+    expect(css).toMatch(/select\s*\{[^}]*background-color:\s*var\(--glass-subtle\)/)
+    expect(css).toMatch(/select option\s*\{[^}]*background-color:\s*var\(--bg-secondary\)/)
+    expect(css).toMatch(/select option\s*\{[^}]*color:\s*var\(--text-primary\)/)
+  })
+
+  it('select 具备 hover / disabled / focus-visible 状态', () => {
+    expect(css).toMatch(/select:hover:not\(:disabled\)/)
+    expect(css).toMatch(/select:disabled/)
+    expect(css).toMatch(/select:focus-visible/)
+  })
+})
+
+// ── 4. 对比度 AA ──────────────────────────────────────────────────────────
 
 describe('对比度 AA（≥4.5:1）', () => {
   const cases: Array<[string, string]> = [

@@ -67,6 +67,9 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
 
+  /* 原生控件（select 弹层/滚动条/复选框）配色跟随主题，避免深色下弹层白底浅字 */
+  color-scheme: dark;
+
   /* 字号全局缩放系数（设置页「字体大小」实时驱动；基准 = 正文 13px，见 theme/fontScale.ts） */
   --font-scale: 1;
 
@@ -131,6 +134,8 @@
 
 /* ── 亮色玻璃主题 ── */
 [data-theme='light'] {
+  color-scheme: light;
+
   --bg-primary: #e8eaf6;
   --bg-secondary: #dce0f0;
   --bg-tertiary: #c5cae9;
@@ -428,6 +433,35 @@ select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
+}
+
+/* ── 原生下拉框统一外观 ──
+   深色主题只给 <select> 设 color 时，原生弹层仍按系统浅色渲染，呈现「白底浅字」不可读；
+   根节点 color-scheme + option 显式配色双重兜底。组件内联样式只保留尺寸/布局差异。 */
+select {
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  padding: 4px 8px;
+  color: var(--text-primary);
+  background-color: var(--glass-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+select:hover:not(:disabled) {
+  background-color: var(--glass-hover);
+  border-color: var(--border-highlight);
+}
+select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+/* 弹层选项：固定不透明底色，避免继承半透明玻璃色后透出底层文字 */
+select option {
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
 }
 
 /* ── 组件基础样式（补充内联样式无法覆盖的部分） ── */
