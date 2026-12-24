@@ -153,7 +153,7 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
     <div
       ref={menuRef}
       role="menu"
-      aria-label={`歌曲操作：${song.title}`}
+      aria-label={`歌曲操作：${song.title?.trim() || '未命名歌曲'}`}
       style={{
         position: 'fixed',
         left: pos.x,
@@ -170,7 +170,10 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
       }}
     >
       <div style={{ padding: '4px 8px 6px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {song.title}
+        {/* 头部展示「标题 · 艺术家」：无标签的音频（如测试夹具）标题会退化成文件名，
+            叠加艺术家后仍能判断是哪首歌，避免只剩一串裸文件名显得像内部标识 */}
+        {song.title?.trim() || '未命名歌曲'}
+        <span style={{ marginLeft: 6 }}>· {song.artist?.trim() || '未知艺术家'}</span>
       </div>
       <MenuItem icon="ListPlus" label="下一首播放" onClick={handlePlayNext} />
       <MenuItem

@@ -43,6 +43,12 @@ describe('isExcludedDirName 目录排除', () => {
     }
   })
 
+  it('识别 E2E 测试夹具音频目录（避免临时 dflt-*/rt-* 文件入库）', () => {
+    for (const name of ['.e2e-music', '.e2e-music-short', '.E2E-MUSIC']) {
+      expect(isExcludedDirName(name), name).toBe(true)
+    }
+  })
+
   it('不误伤普通音乐目录名（含与聊天软件相似的名称）', () => {
     for (const name of [
       'Music', '我的音乐', 'Albums', '2024', '周杰伦', 'Disc 1',
