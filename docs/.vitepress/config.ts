@@ -162,32 +162,25 @@ export default defineConfig({
     ['meta', { name: 'twitter:image', content: absoluteUrl('og-image.png') }],
     ['script', { type: 'application/ld+json' }, JSON.stringify(STRUCTURED_DATA)],
   ],
-  /** 每页注入 canonical 与 og:url，避免分享不同页面时都指向首页 */
+  /** 每页注入 canonical 与 og:url，避免分享不同页面时都指向首页；常见问题页额外注入 FAQPage 结构化数据 */
   transformHead({ pageData }) {
     const cleanPath = pageData.relativePath
       .replace(/(^|\/)index\.md$/, '$1')
       .replace(/\.md$/, '')
     const url = absoluteUrl(cleanPath)
-    return [
+    const head: HeadConfig[] = [
       ['link', { rel: 'canonical', href: url }],
       ['meta', { property: 'og:url', content: url }],
     ]
+    if (pageData.relativePath === 'faq.md') {
+      const faq = buildFaqStructuredData()
+      if (faq) head.push(['script', { type: 'application/ld+json' }, JSON.stringify(faq)])
+    }
+    return head
   },
   buildEnd(siteConfig) {
     writeSitemap(siteConfig.outDir)
     writeRobots(siteConfig.outDir)
-  },
-  // 逐页补充 og:url（社交平台据此归并分享来源），并只为常见问题页加 FAQPage 结构化数据
-  transformHead({ pageData }) {
-    const cleanPath = pageData.relativePath.replace(/(^|\/)index\.md$/, '').replace(/\.md$/, '')
-    const extra: HeadConfig[] = [
-      ['meta', { property: 'og:url', content: absoluteUrl(cleanPath) }],
-    ]
-    if (pageData.relativePath === 'faq.md') {
-      const faq = buildFaqStructuredData()
-      if (faq) extra.push(['script', { type: 'application/ld+json' }, JSON.stringify(faq)])
-    }
-    return extra
   },
   // 只构建 docs/user/，docs/ 下的架构文档与维护说明不会进入站点产物
   srcDir: 'user',
