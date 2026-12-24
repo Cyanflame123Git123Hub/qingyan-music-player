@@ -19,23 +19,12 @@ import { promises as fsPromises, createReadStream } from 'fs'
 import { Readable } from 'stream'
 import { extname } from 'path'
 import { isPathInAllowedRoot } from './path-auth'
+import { AUDIO_MIME } from '../shared/audio-formats'
 import { warn } from './runtime'
 
 export const LOCAL_MEDIA_SCHEME = 'local-media'
 /** standard 协议要求 URL 具备 host 段，这里固定使用 media */
 const LOCAL_MEDIA_HOST = 'media'
-
-/** 常见音频后缀 -> MIME，帮助 <audio> 正确识别容器格式 */
-const AUDIO_MIME: Record<string, string> = {
-  '.mp3': 'audio/mpeg',
-  '.flac': 'audio/flac',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.opus': 'audio/ogg',
-  '.m4a': 'audio/mp4',
-  '.aac': 'audio/aac',
-  '.wma': 'audio/x-ms-wma',
-}
 
 /**
  * 图片 MIME 表：歌曲封面（userData/covers/）也走 local-media:// 加载，

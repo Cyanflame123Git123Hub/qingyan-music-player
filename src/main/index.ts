@@ -15,6 +15,7 @@
 import { app, BrowserWindow, globalShortcut, session } from 'electron'
 import { autoUpdater } from '@electron/updater'
 import { dirname, join } from 'path'
+import { readFileSync } from 'fs'
 import { authorizeDirForSession, loadAuthorizedRoots } from './path-auth'
 import { registerMediaProtocolHandler, registerMediaScheme } from './media-protocol'
 import { isDev, log, warn, err, safeSend } from './runtime'
@@ -25,6 +26,8 @@ import { applyBrandingAtStartup } from './branding'
 import { registerIPCHandlers } from './ipc'
 import { getLaunchPrefs, loadLaunchPrefs } from './launch-prefs'
 import { classifyCommandLineFiles, createOpenFileQueue, markExternalLaunch } from './open-files'
+import { CUE_UNSUPPORTED_HINT } from '../shared/audio-formats'
+import { resolveUpdateSecurity } from './update-config'
 import { stopFsWatcher } from './fs-watcher'
 import { stopInspection } from './inspection'
 import { shutdownMpvManager } from './mpv/MpvManager'
@@ -144,15 +147,31 @@ if (e2eUserDataDir) {
 // ============================================================================
 
 function setupAutoUpdater(): void {
-  if (!isDev() && app.isPackaged) {
-    const updateFeedUrl = process.env.MUSIC_PLAYER_UPDATE_FEED_URL
-    const enableAutoUpdate = process.env.MUSIC_PLAYER_ENABLE_AUTO_UPDATE === '1'
+  if (isDev() || !app.isPackaged) return
+  if (process.env.MUSIC_PLAYER_ENABLE_AUTO_UPDATE !== '1') return
 
-    if (enableAutoUpdate && updateFeedUrl) {
-      autoUpdater.setFeedURL({ provider: 'generic', url: updateFeedUrl })
-      autoUpdater.autoDownload = false
-      autoUpdater.autoInstallOnAppQuit = true
-    }
+  const { enabled, feedUrl, reason, warnings } = resolveUpdateSecurity({
+    feedUrl: process.env.MUSIC_PLAYER_UPDATE_FEED_URL,
+    updateConfigYaml: readUpdateConfigYaml(),
+  })
+  for (const w of warnings) warn(`[Update] ${w}`)
+  if (!enabled) {
+    // 更新源缺失 / 非 https：明确记录原因，不静默跳过
+    warn(`[Update] 自动更新未启用：${reason}`)
+    return
+  }
+
+  autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl })
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+}
+
+/** 读取打包产物里的更新配置（publisherName 等）；不存在时返回 null */
+function readUpdateConfigYaml(): string | null {
+  try {
+    return readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8')
+  } catch {
+    return null
   }
 }
 
@@ -182,7 +201,9 @@ function handleExternalFiles(argv: readonly string[]): void {
     preReadyFiles.push(...argv)
     return
   }
-  const { audio, lyric } = classifyCommandLineFiles(argv)
+  const { audio, lyric, cue } = classifyCommandLineFiles(argv)
+  // .cue 只是曲目索引（不含音频流）：既不播放也不入库，但要明确告知用户为什么没反应
+  for (const f of cue) warn(`[Main] 忽略 ${f}：${CUE_UNSUPPORTED_HINT}`)
   if (audio.length === 0 && lyric.length === 0) return
   // 外部文件唤起：渲染层跳过欢迎页，避免 App 未挂载导致事件投递无人接收
   markExternalLaunch()

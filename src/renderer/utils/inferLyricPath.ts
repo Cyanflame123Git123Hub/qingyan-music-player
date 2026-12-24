@@ -5,9 +5,8 @@
  * 并按「变体基名 × 扩展名」优先级展开候选列表。
  */
 
-/** 音频扩展名白名单（小写，单一真源：音频→歌词与歌词→音频推断共用） */
-const AUDIO_EXTS = ['mp3', 'flac', 'wav', 'ogg', 'm4a', 'aac', 'wma', 'opus'] as const
-const AUDIO_EXT_RE = new RegExp(`\\.(${AUDIO_EXTS.join('|')})$`, 'i')
+import { AUDIO_EXTS, extensionOf, isAudioFile } from '../../shared/audio-formats'
+
 const LYRIC_EXT_RE = /\.(lrc|txt)$/i
 
 /** 支持的歌词扩展名（按优先级：.lrc 时间戳歌词 > .txt 纯文本歌词） */
@@ -48,10 +47,10 @@ function baseVariants(base: string): string[] {
  */
 export function inferLyricPathCandidates(audioPath: string): string[] {
   if (!audioPath || typeof audioPath !== 'string') return []
-  const extMatch = audioPath.toLowerCase().match(AUDIO_EXT_RE)
-  if (!extMatch) return []
+  if (!isAudioFile(audioPath)) return []
 
-  const base = audioPath.slice(0, audioPath.length - extMatch[0].length)
+  const ext = extensionOf(audioPath)
+  const base = audioPath.slice(0, audioPath.length - ext.length)
   const variants = baseVariants(base)
   const out: string[] = []
   for (const v of variants) {
@@ -92,12 +91,12 @@ export function lyricCandidatesFor(lyricPath: string | undefined, audioPath: str
 
 /**
  * 歌词 → 同名音频候选路径（.lrc 双击分流用）。
- * 按 AUDIO_EXTS 顺序返回同基名的 8 个音频路径，调用方用 statFiles 取第一个存在且非空的。
+ * 按 AUDIO_EXTS 顺序返回同基名的候选音频路径，调用方用 statFiles 取第一个存在且非空的。
  */
 export function audioCandidatesForLyric(lyricPath: string): string[] {
   if (!lyricPath || typeof lyricPath !== 'string') return []
   const match = lyricPath.match(LYRIC_EXT_RE)
   if (!match) return []
   const base = lyricPath.slice(0, lyricPath.length - match[0].length)
-  return AUDIO_EXTS.map((ext) => `${base}.${ext}`)
+  return AUDIO_EXTS.map((ext) => `${base}${ext}`)
 }

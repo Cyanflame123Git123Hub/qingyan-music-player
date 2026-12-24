@@ -14,6 +14,12 @@ describe('audioCandidatesForLyric', () => {
       'E:\\Music\\起风了.aac',
       'E:\\Music\\起风了.wma',
       'E:\\Music\\起风了.opus',
+      'E:\\Music\\起风了.ape',
+      'E:\\Music\\起风了.dsf',
+      'E:\\Music\\起风了.dff',
+      'E:\\Music\\起风了.aiff',
+      'E:\\Music\\起风了.alac',
+      'E:\\Music\\起风了.mka',
     ])
   })
 

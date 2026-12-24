@@ -14,19 +14,14 @@
 
 import { watch } from 'chokidar'
 import type { FSWatcher } from 'chokidar'
-import { basename, extname, resolve, sep } from 'path'
+import { basename, resolve, sep } from 'path'
 import { existsSync } from 'fs'
 import { BrowserWindow } from 'electron'
 import { getWatchableRoots, isPathInAllowedRoot } from './path-auth'
 import { isExcludedDirName } from '../shared/scanPolicy'
+import { isAudioFile } from '../shared/audio-formats'
 import { log, err, safeSend } from './runtime'
 import { getRealtimeConfig } from './realtime-config'
-
-/** 音频文件扩展名白名单（与 fs:scan-audio-files 通道保持一致） */
-const AUDIO_EXTS = new Set([
-  '.mp3', '.flac', '.wav', '.ogg',
-  '.m4a', '.aac', '.wma', '.opus',
-])
 
 /** 单次 fs:changed 事件载荷 */
 export interface FsChangedPayload {
@@ -96,10 +91,6 @@ function applyDeferredRoot(key: string): void {
 function clearDeferredRoots(): void {
   for (const entry of deferredRoots.values()) clearTimeout(entry.timer)
   deferredRoots.clear()
-}
-
-function isAudioFile(filePath: string): boolean {
-  return AUDIO_EXTS.has(extname(filePath).toLowerCase())
 }
 
 /** 判断路径是否在监控白名单内（防止 chokidar 漏报事件越权） */

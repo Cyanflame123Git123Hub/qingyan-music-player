@@ -132,7 +132,6 @@
           ]
         }
       ],
-      "verifyUpdateCodeSignature": false,
       "fileAssociations": [
         {
           "ext": "mp3",
@@ -173,6 +172,36 @@
           "ext": "opus",
           "name": "Opus Audio",
           "description": "Opus Audio File"
+        },
+        {
+          "ext": "ape",
+          "name": "APE Audio",
+          "description": "Monkey's Audio File"
+        },
+        {
+          "ext": "dsf",
+          "name": "DSF Audio",
+          "description": "DSD Stream File"
+        },
+        {
+          "ext": "dff",
+          "name": "DFF Audio",
+          "description": "DSD Interchange File Format"
+        },
+        {
+          "ext": "aiff",
+          "name": "AIFF Audio",
+          "description": "Audio Interchange File Format"
+        },
+        {
+          "ext": "alac",
+          "name": "ALAC Audio",
+          "description": "Apple Lossless Audio File"
+        },
+        {
+          "ext": "mka",
+          "name": "MKA Audio",
+          "description": "Matroska Audio File"
         },
         {
           "ext": "lrc",

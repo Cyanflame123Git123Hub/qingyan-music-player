@@ -4,22 +4,10 @@
 
 import { describe, it, expect } from 'vitest'
 import {
-  AUDIO_FILE_EXTS,
   checkMusicRootPath,
   isExcludedDirName,
   isMusicAppDirName,
 } from '../../src/shared/scanPolicy'
-
-describe('AUDIO_FILE_EXTS 音频白名单', () => {
-  it('只包含音频格式（封面 / 歌词 / 视频一律不在扫描范围内）', () => {
-    expect([...AUDIO_FILE_EXTS].sort()).toEqual(
-      ['.aac', '.flac', '.m4a', '.mp3', '.ogg', '.opus', '.wav', '.wma'].sort(),
-    )
-    for (const ext of ['.jpg', '.png', '.lrc', '.txt', '.mp4', '.m4v', '.json', '.db']) {
-      expect(AUDIO_FILE_EXTS).not.toContain(ext)
-    }
-  })
-})
 
 describe('isExcludedDirName 目录排除', () => {
   it('识别系统 / 程序 / 回收站 / 依赖目录（大小写不敏感）', () => {

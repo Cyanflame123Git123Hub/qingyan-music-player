@@ -7,8 +7,7 @@
  * 生成候选列表，由调用方用 statFiles 批量探测哪个真实存在，取第一个命中。
  */
 
-/** 音频扩展名白名单（小写，含扩展名本身），与 inferLyricPath 同一集合 */
-const AUDIO_EXT_RE = /\.(mp3|flac|wav|ogg|m4a|aac|wma|opus)$/
+import { extensionOf, isAudioFile } from '../../shared/audio-formats'
 
 /**
  * 封面图片扩展名优先级（与主进程 song:save-cover 的 COVER_IMAGE_EXTS 对齐）。
@@ -25,9 +24,9 @@ export const COVER_CANDIDATE_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp',
  */
 export function inferCoverCandidates(audioPath: string): string[] {
   if (!audioPath || typeof audioPath !== 'string') return []
-  const extMatch = audioPath.toLowerCase().match(AUDIO_EXT_RE)
-  if (!extMatch) return []
-  const base = audioPath.slice(0, audioPath.length - extMatch[0].length)
+  if (!isAudioFile(audioPath)) return []
+  const audioExt = extensionOf(audioPath)
+  const base = audioPath.slice(0, audioPath.length - audioExt.length)
   return COVER_CANDIDATE_EXTS.map((ext) => `${base}.${ext}`)
 }
 

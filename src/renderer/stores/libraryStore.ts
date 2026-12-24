@@ -16,6 +16,7 @@ import { requestChangeCleanup } from '@/services/governance/triggers'
 import { applyLockedArtistToSong, lockedArtistNameForPath } from '@/stores/artistCenterStore'
 import { findDuplicateSongs } from '@/utils/songIdentity'
 import { statFilesChunked } from '@/utils/statFilesChunked'
+import { isAudioFile } from '../../shared/audio-formats'
 
 /**
  * MusicLibrary 单例：Dexie 数据库连接池有限（每个实例都打开一个 DB 连接），
@@ -137,9 +138,6 @@ export function selectSortedSongs(songs: Map<string, Song>): Song[] {
   _sortedSongsCache = { source: songs, sorted, ids: new Set(songs.keys()) }
   return sorted
 }
-
-/** 音频扩展名（与主进程 scan / watcher 白名单一致） */
-const AUDIO_FILE_RE = /\.(mp3|flac|wav|ogg|m4a|aac|wma|opus)$/i
 
 /**
  * 统一路径分隔符，保证 Windows 反斜杠路径可按目录前缀匹配。
@@ -1461,7 +1459,7 @@ export const useLibraryStore = create<LibraryStore>()(
             Array.from(get().songs.values()).map((s) => normalizePath(s.path)),
           )
           newPaths = payload.added.filter(
-            (p) => AUDIO_FILE_RE.test(p) && !existingPathSet.has(normalizePath(p)),
+            (p) => isAudioFile(p) && !existingPathSet.has(normalizePath(p)),
           )
           if (newPaths.length > 0) {
             const placeholders = MusicLibrary.inferSongsFromPaths(newPaths)

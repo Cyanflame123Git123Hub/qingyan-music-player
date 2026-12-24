@@ -48,6 +48,7 @@ describe('classifyCommandLineFiles 音频/歌词分流', () => {
     expect(classifyCommandLineFiles(argv)).toEqual({
       audio: ['E:\\Music\\起风了.mp3', 'E:\\Music\\song.FLAC'],
       lyric: ['E:\\Music\\起风了.lrc'],
+      cue: [],
     })
     expect(lyricFilesFromCommandLine(argv)).toEqual(['E:\\Music\\起风了.lrc'])
   })
@@ -56,6 +57,15 @@ describe('classifyCommandLineFiles 音频/歌词分流', () => {
     expect(classifyCommandLineFiles(['E:\\Music\\lyric.LRC'])).toEqual({
       audio: [],
       lyric: ['E:\\Music\\lyric.LRC'],
+      cue: [],
+    })
+  })
+
+  it('.cue 分轨索引单独归类：不进播放队列，交由调用方提示暂不支持', () => {
+    expect(classifyCommandLineFiles(['E:\\Music\\专辑.cue', 'E:\\Music\\专辑.flac'])).toEqual({
+      audio: ['E:\\Music\\专辑.flac'],
+      lyric: [],
+      cue: ['E:\\Music\\专辑.cue'],
     })
   })
 })

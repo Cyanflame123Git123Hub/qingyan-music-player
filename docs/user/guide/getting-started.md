@@ -53,7 +53,7 @@ chmod +x qingyan-music-player-setup-*.AppImage
 
 ## 支持的音频格式
 
-MP3、FLAC、WAV、OGG、M4A、AAC、WMA、Opus。歌词支持 LRC / TXT，另可关联 `.lrc` 文件。
+MP3、FLAC、WAV、OGG、M4A、AAC、WMA、Opus、APE、DSF、DFF、AIFF、ALAC、MKA。歌词支持 LRC / TXT，另可关联 `.lrc` 文件。CUE 分轨索引（`.cue`）暂不支持，请先拆成单曲音频文件。
 
 ## 下一步
 

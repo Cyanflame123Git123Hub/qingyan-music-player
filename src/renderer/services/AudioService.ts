@@ -9,6 +9,7 @@ import type { EQPreset, Song } from '@/types'
 import type { IAudioService } from './IAudioService'
 import { EQ_PRESETS, EQ_FREQUENCIES } from '@/utils/eqPresets'
 import { toMediaUrl } from '@/utils/helpers'
+import { audioMimeOf } from '../../shared/audio-formats'
 import Logger from '@/utils/logger'
 
 const logger = Logger.get('AudioService')
@@ -69,17 +70,6 @@ export class AudioService implements IAudioService {
    * 频谱与声音同时恢复。每次 load 覆盖旧 URL，切歌/destroy 时 revoke 释放内存。
    */
   private _blobObjectUrl: string | null = null
-  /** 本地文件扩展名 → MIME（与主进程 media-protocol AUDIO_MIME 保持一致） */
-  private static readonly AUDIO_MIME: Record<string, string> = {
-    '.mp3': 'audio/mpeg',
-    '.flac': 'audio/flac',
-    '.wav': 'audio/wav',
-    '.ogg': 'audio/ogg',
-    '.opus': 'audio/ogg',
-    '.m4a': 'audio/mp4',
-    '.aac': 'audio/aac',
-    '.wma': 'audio/x-ms-wma',
-  }
   private _bufferingListeners = new Set<(buffering: boolean) => void>()
 
   // 事件订阅：每个事件可被多方订阅（store 的状态同步 + 插件的统计/恢复逻辑）
@@ -386,8 +376,7 @@ export class AudioService implements IAudioService {
         this.audio.src = toMediaUrl(song.path)
         this._audioSrc = this.audio.src
       } else {
-        const ext = (song.path.split('.').pop() || '').toLowerCase()
-        const mime = AudioService.AUDIO_MIME['.' + ext] ?? 'application/octet-stream'
+        const mime = audioMimeOf(song.path)
         this._revokeBlobUrl()
         const blob = new Blob([bytes], { type: mime })
         this._blobObjectUrl = URL.createObjectURL(blob)

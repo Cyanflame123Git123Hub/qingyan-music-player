@@ -9,12 +9,13 @@
  */
 
 import { promises as fsPromises } from 'fs'
-import { join, extname } from 'path'
+import { join } from 'path'
 import type { Dirent } from 'fs'
-import { isExcludedDirName, AUDIO_FILE_EXTS } from '../shared/scanPolicy'
+import { isExcludedDirName } from '../shared/scanPolicy'
+import { AUDIO_EXTS as AUDIO_EXT_LIST, isAudioFile } from '../shared/audio-formats'
 
-/** 音频扩展名白名单（单一真源在 shared/scanPolicy） */
-export const AUDIO_EXTS: ReadonlySet<string> = new Set(AUDIO_FILE_EXTS)
+/** 音频扩展名白名单（单一真源在 shared/audio-formats） */
+export const AUDIO_EXTS: ReadonlySet<string> = new Set(AUDIO_EXT_LIST)
 
 /** 默认心跳间隔：过密会灌爆 IPC，过疏界面看起来像卡住 */
 const DEFAULT_PROGRESS_INTERVAL_MS = 200
@@ -137,7 +138,7 @@ export async function scanAudioFiles(
         if (isExcludedDirName(entry.name)) skippedDirs++
         else dirStack.push(fullPath)
       } else if (entry.isFile()) {
-        if (AUDIO_EXTS.has(extname(fullPath).toLowerCase())) files.push(fullPath)
+        if (isAudioFile(fullPath)) files.push(fullPath)
         // 只有白名单音频格式进入结果；封面 / 歌词 / 文档等一律忽略并计数
         else skippedFiles++
       }
