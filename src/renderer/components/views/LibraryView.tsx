@@ -22,6 +22,7 @@ import { LibrarySettingsPanel } from './LibrarySettingsPanel'
 import { SongContextMenu } from '@/components/SongContextMenu'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { Icon } from '@/components/Icon'
+import { EmptyState } from '@/components/EmptyState'
 import { LazyCover } from '@/components/LazyCover'
 
 
@@ -263,108 +264,82 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     } finally { setScanning(false) }
   }
 
-  if (isLoading) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)' }}>
-        加载中...
-      </div>
-    )
-  }
-
-  // P0-C: 启动/扫描致命错误不能被空态吞掉 —— 先展示错误与重试，再兜底空态
-  if (error) {
-    return (
-      <div style={{ textAlign: 'center', padding: '60px 20px' }}>
-        <div style={{ marginBottom: 16 }}><Icon name="AlertTriangle" size="xl" /></div>
-        <p style={{ fontSize: 'var(--fs-lg)', color: 'var(--text-primary)' }}>{error}</p>
-        <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8, opacity: 0.6 }}>可能是文件夹访问失败或音乐库加载异常</p>
-        <button
-          onClick={() => {
-            const store = useLibraryStore.getState()
-            store.setError(null)
-            // 先重载 IndexedDB,再按序扫描已配置的文件夹(若有的话),使"重试"真正生效
-            void store.loadLibrary().then(async () => {
-              for (const folder of musicFolders) {
-                await useLibraryStore.getState().scanFolder(folder)
-              }
-            })
-          }}
-          style={{
-            marginTop: 16,
-            padding: '6px 16px',
-            fontSize: 'var(--fs-md)',
-            color: 'var(--text-primary)',
-            background: 'var(--glass-subtle)',
-            border: '1px solid var(--border-accent)',
-            borderRadius: 6,
-            cursor: 'pointer',
-          }}
-        >
-          重试加载
-        </button>
-      </div>
-    )
-  }
-
-  if (songList.length === 0) {
-    return (
-      <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
-        <div style={{ marginBottom: 16 }}><Icon name="Library" size="xl" /></div>
-        <p style={{ fontSize: 'var(--fs-lg)' }}>{storeScanning ? '正在扫描音乐文件夹…' : '音乐库为空'}</p>
-        <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8, opacity: 0.6 }}>
-          {storeScanning
-            ? (scanProgress
-              ? `已处理 ${scanProgress.done}/${scanProgress.total} 首，新歌会边扫边出现`
-              : scanTraversal
-                ? `已访问 ${scanTraversal.dirs} 个目录，发现 ${scanTraversal.files} 首音频`
-                : '正在遍历文件夹，稍候即可看到曲目')
-            : '请在设置中添加音乐文件夹'}
-        </p>
-      </div>
-    )
-  }
-
-  // T15：全库非空但筛选/搜索后无结果 → 提示 + 一键清除（区分搜索与筛选来源）
+  // T15：全库非空但筛选/搜索后无结果 → 内容区占位（区分搜索与筛选来源）
   // 极简模式不应用详细筛选，计数按 0 处理，不显示无意义的「已筛选 N 项」
   const filterActiveCount = simple ? 0 : activeFilterCount(libraryFilter)
   const hasSearch = searchQuery.trim().length > 0
   const showNoFilterMatch = visibleList.length === 0
 
-  if (showNoFilterMatch) {
-    return (
-      <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
-        <div style={{ marginBottom: 16 }}><Icon name="SearchX" size="xl" /></div>
-        <p style={{ fontSize: 'var(--fs-lg)' }}>没有符合条件的歌曲</p>
-        <p style={{ fontSize: 'var(--fs-sm)', marginTop: 8, opacity: 0.6 }}>
-          {hasSearch ? `搜索「${searchQuery.trim()}」+ 筛选 ${filterActiveCount} 项无匹配` : `当前筛选 ${filterActiveCount} 项，尝试放宽条件`}
-        </p>
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 16 }}>
-          {hasSearch && (
-            <button
-              onClick={() => setSearchQuery('')}
-              style={{
-                padding: '6px 16px', fontSize: 'var(--fs-md)',
-                color: 'var(--text-primary)', background: 'var(--glass-subtle)',
-                border: '1px solid var(--border-subtle)', borderRadius: 6, cursor: 'pointer',
-              }}
-            >
-              清除搜索
-            </button>
-          )}
-          {filterActiveCount > 0 && (
-            <button
-              onClick={() => resetLibraryFilter()}
-              style={{
-                padding: '6px 16px', fontSize: 'var(--fs-md)',
-                color: 'var(--text-primary)', background: 'var(--glass-subtle)',
-                border: '1px solid var(--border-accent)', borderRadius: 6, cursor: 'pointer',
-              }}
-            >
-              清除筛选
-            </button>
-          )}
-        </div>
-      </div>
+  /**
+   * 内容区占位：加载 / 错误 / 空库 / 无匹配不再整页替换（旧实现直接 return，
+   * 会把标题、统计、搜索、重新扫描、筛选条与扫描横幅一并卸载——空库扫描时
+   * 连「取消扫描」都点不到，内容还会被底部播放条压住）。
+   * 现在这些状态只是列表容器里的占位，外壳与状态条常驻。
+   */
+  let content: React.ReactNode = null
+
+  if (isLoading) {
+    content = <EmptyState icon="Loader" busy title="加载中…" description="正在读取本地曲库" compact />
+  } else if (error) {
+    content = (
+      <EmptyState
+        icon="AlertTriangle"
+        tone="error"
+        compact
+        title={error}
+        description="可能是文件夹访问失败或音乐库加载异常"
+        actions={[{
+          label: '重试加载',
+          primary: true,
+          onClick: () => {
+            const store = useLibraryStore.getState()
+            store.setError(null)
+            // 先重载 IndexedDB，再走统一重扫入口（单个文件夹失败不中断并汇总原因）
+            void store.loadLibrary().then(() => useLibraryStore.getState().rescanAllFolders(musicFolders))
+          },
+        }]}
+      />
+    )
+  } else if (songList.length === 0) {
+    content = (
+      <EmptyState
+        icon="Library"
+        title={storeScanning ? '正在扫描音乐文件夹…' : '音乐库为空'}
+        compact={simple}
+        description={
+          storeScanning
+            ? (scanProgress
+              ? `已处理 ${scanProgress.done}/${scanProgress.total} 首，新歌会边扫边出现`
+              : scanTraversal
+                ? `已访问 ${scanTraversal.dirs} 个目录，发现 ${scanTraversal.files} 首音频`
+                : '正在遍历文件夹，稍候即可看到曲目')
+            : '在设置中添加音乐文件夹后会自动扫描入库'
+        }
+        actions={
+          storeScanning || simple
+            ? undefined
+            : [{ label: '打开音乐库设置', primary: true, onClick: () => setShowSettings(true) }]
+        }
+      />
+    )
+  } else if (showNoFilterMatch) {
+    content = (
+      <EmptyState
+        icon="SearchX"
+        title="没有符合条件的歌曲"
+        compact={simple}
+        description={
+          hasSearch
+            ? `搜索「${searchQuery.trim()}」+ 筛选 ${filterActiveCount} 项无匹配`
+            : `当前筛选 ${filterActiveCount} 项，尝试放宽条件`
+        }
+        actions={[
+          ...(hasSearch ? [{ label: '清除搜索', onClick: () => setSearchQuery('') }] : []),
+          ...(filterActiveCount > 0
+            ? [{ label: '清除筛选', primary: true, onClick: () => resetLibraryFilter() }]
+            : []),
+        ]}
+      />
     )
   }
 
@@ -758,6 +733,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
           </div>
         )}
         <div ref={scrollRef} onScroll={handleScroll} style={{ flex: 1, overflow: 'auto' }}>
+          {content ?? (
           <table className="data-table" style={{ minWidth: 860 }}>
             <thead>
               <tr style={{ position: 'sticky', top: 0, background: 'var(--bg-secondary)', zIndex: 1 }}>
@@ -926,6 +902,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
               )}
             </tbody>
           </table>
+          )}
         </div>
       </div>
       </div>
