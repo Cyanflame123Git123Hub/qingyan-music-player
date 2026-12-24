@@ -33,8 +33,8 @@ const EXCLUDED_DIR_NAMES: ReadonlySet<string> = new Set([
   'dingtalk', 'feishu', 'lark', 'slack', 'discord',
   'telegram desktop', 'telegram', 'whatsapp', 'signal', 'skype', 'messenger',
   'aliwangwang',
-  // 开发 / 依赖 / 版本控制 / 测试夹具（E2E 临时音频目录，避免被扫描进真实曲库）
-  'node_modules', '.git', '.svn', '.hg', 'venv', '__pycache__', '.e2e-music', '.e2e-music-short',
+  // 开发 / 依赖 / 版本控制
+  'node_modules', '.git', '.svn', '.hg', 'venv', '__pycache__',
 ])
 
 /**
