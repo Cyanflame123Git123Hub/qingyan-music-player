@@ -26,12 +26,25 @@ const DEFAULT_YIELD_EVERY = 200
 export interface ScanProgressPayload {
   files: number
   dirs: number
+  /** 命中系统 / 程序目录排除规则而未遍历的目录数 */
+  skippedDirs: number
+  /** 读取失败（权限 / 断连 / 已删除）被跳过的目录数 */
+  failedDirs: number
+  /** 已忽略的非音频文件数（封面 / 歌词 / 文档等） */
+  skippedFiles: number
   currentDir: string
+}
+
+/** 取消信号（渲染层「取消扫描」经 IPC 置位，遍历在每个让出点检查） */
+export interface ScanCancelSignal {
+  cancelled: boolean
 }
 
 export interface ScanAudioOptions {
   /** 心跳回调（已按 progressIntervalMs 节流；收尾一定会强制回调一次） */
   onProgress?: (payload: ScanProgressPayload) => void
+  /** 取消信号：置 cancelled=true 后遍历在下一个检查点收尾返回（已发现的结果保留） */
+  signal?: ScanCancelSignal
   /** 心跳节流间隔（毫秒） */
   progressIntervalMs?: number
   /** 每发现多少个音频文件让出一次事件循环 */
@@ -55,6 +68,10 @@ export interface ScanAudioResult {
   failedDirs: number
   /** 命中系统 / 程序目录排除规则而未被遍历的目录数 */
   skippedDirs: number
+  /** 已忽略的非音频文件数（封面 / 歌词 / 文档等，说明「只收音频」生效） */
+  skippedFiles: number
+  /** 是否因用户取消而提前结束（此时 files 为已发现的部分结果） */
+  cancelled: boolean
   /** 遍历耗时（毫秒），用于压力测试与日志 */
   durationMs: number
 }
@@ -83,15 +100,17 @@ export async function scanAudioFiles(
   let dirs = 0
   let failedDirs = 0
   let skippedDirs = 0
+  let skippedFiles = 0
   let sinceYield = 0
   let lastProgressAt = 0
+  const isCancelled = (): boolean => options.signal?.cancelled === true
 
   const emitProgress = (dir: string, force = false): void => {
     if (!options.onProgress) return
     const at = now()
     if (!force && at - lastProgressAt < progressIntervalMs) return
     lastProgressAt = at
-    options.onProgress({ files: files.length, dirs, currentDir: dir })
+    options.onProgress({ files: files.length, dirs, skippedDirs, failedDirs, skippedFiles, currentDir: dir })
   }
 
   const canonicalRoot = await realpath(root).catch(() => root)
@@ -99,6 +118,8 @@ export async function scanAudioFiles(
   // 显式栈替代递归：目录嵌套很深或存在链接环时不占用调用栈
   const dirStack: string[] = [canonicalRoot]
   while (dirStack.length > 0) {
+    // 取消检查点：每个目录边界检查一次，大目录树也能在毫秒级响应取消
+    if (isCancelled()) break
     const dir = dirStack.pop()!
     dirs++
     const entries = await readdir(dir).catch(() => null)
@@ -118,20 +139,27 @@ export async function scanAudioFiles(
           continue
         }
         dirStack.push(fullPath)
-      } else if (entry.isFile() && AUDIO_EXTS.has(extname(fullPath).toLowerCase())) {
-        // 只有白名单音频格式进入结果；封面 / 歌词 / 文档等一律忽略
+      } else if (entry.isFile()) {
+        if (!AUDIO_EXTS.has(extname(fullPath).toLowerCase())) {
+          // 只有白名单音频格式进入结果；封面 / 歌词 / 文档等一律忽略并计数
+          skippedFiles++
+          continue
+        }
         files.push(fullPath)
         sinceYield++
         if (sinceYield >= yieldEvery) {
           sinceYield = 0
           await yieldToEventLoop()
+          // 让出后立刻检查取消：大目录里每 200 个文件就有一次响应机会
+          if (isCancelled()) break
         }
       }
     }
   }
 
+  const cancelled = isCancelled()
   // 收尾必报：保证渲染层拿到最终「发现 N 首」再结束遍历态
   emitProgress(canonicalRoot, true)
 
-  return { files, dirs, failedDirs, skippedDirs, durationMs: Date.now() - startedAt }
+  return { files, dirs, failedDirs, skippedDirs, skippedFiles, cancelled, durationMs: Date.now() - startedAt }
 }

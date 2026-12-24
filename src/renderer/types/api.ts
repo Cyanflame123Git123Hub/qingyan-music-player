@@ -24,6 +24,24 @@ export interface FileStatEntry {
   error?: 'not_found' | 'unauthorized' | 'stat_failed'
 }
 
+/** 目录扫描（fs:scan-audio-files）返回的遍历统计 */
+export interface ScanAudioResponse {
+  /** 发现的音频文件绝对路径 */
+  files: string[]
+  /** 实际访问的目录数（含读取失败的目录） */
+  dirs: number
+  /** 读取失败被跳过的目录数（权限 / 已删除 / 断连） */
+  failedDirs: number
+  /** 命中系统 / 程序目录排除规则而未遍历的目录数 */
+  skippedDirs: number
+  /** 已忽略的非音频文件数（封面 / 歌词 / 文档等） */
+  skippedFiles: number
+  /** 是否被用户取消（此时 files 为已发现的部分结果） */
+  cancelled: boolean
+  /** 遍历耗时（毫秒） */
+  durationMs: number
+}
+
 /** cover:list 单条结果（封面图库条目） */
 export interface CoverFileInfo {
   /** covers 目录内绝对路径（local-media:// 经此加载） */
@@ -284,8 +302,15 @@ export interface ElectronAPI {
   setDesktopBackgroundEnabled: (enabled: boolean) => void
   /** 权威查询：桌面背景窗口真实启用状态（主进程为真相源） */
   queryDesktopBackgroundEnabled: () => Promise<boolean>
-  /** 订阅扫描遍历进度（深层 / 多级目录遍历期间的心跳：目录数 / 已发现音频数 / 当前目录） */
-  onScanTraversalProgress: (callback: (payload: { files: number; dirs: number; currentDir: string }) => void) => () => void
+  /** 订阅扫描遍历进度（目录数 / 已发现音频数 / 跳过与失败目录数 / 忽略的非音频数 / 当前目录） */
+  onScanTraversalProgress: (callback: (payload: {
+    files: number
+    dirs: number
+    skippedDirs: number
+    failedDirs: number
+    skippedFiles: number
+    currentDir: string
+  }) => void) => () => void
   /** 订阅主进程广播的桌面背景窗口状态（幂等纠正，无副作用） */
   onDesktopBackgroundVisible: (callback: (visible: boolean) => void) => () => void
   /** 桌面背景订阅：主界面是否在前台（true 时挂起壁纸层绘制，避免与主界面争抢 GPU） */
@@ -303,9 +328,11 @@ export interface ElectronAPI {
     defaultPath?: string,
     filters?: Record<string, string[]>
   ) => Promise<string[]>
-  scanAudioFiles: (folderPath: string) => Promise<string[]>
-  /** 批量检查音频文件是否存在，返回 Map<原路径, { 是否存在, mtimeMs, size }>（A3 变更检测 / 清理残留用） */
-  statFiles: (paths: string[]) => Promise<Map<string, FileStatEntry>>
+  /** 扫描目录下的音频文件；返回遍历统计（跳过目录 / 忽略的非音频数 / 是否被取消） */
+  scanAudioFiles: (folderPath: string) => Promise<ScanAudioResponse>
+  /** 取消当前窗口正在进行的目录扫描（遍历在下一个检查点收尾，已发现结果保留） */
+  cancelScan: () => void
+  /** 批量检查音频文件是否存在，返回 Map<原路径, { 是否存在, mtimeMs, size }>（A3 变更检测 / 清理残留用） */  statFiles: (paths: string[]) => Promise<Map<string, FileStatEntry>>
   readAudioHeader: (filePath: string, bytes?: number) => Promise<ArrayBuffer | null>
   /** 歌曲详情全量标签分析：头 2MB + 尾 128KB + 文件 stat；越权/失败返回 null */
   readAudioTagRegions: (filePath: string) => Promise<{

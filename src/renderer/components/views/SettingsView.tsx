@@ -450,7 +450,10 @@ export function SettingsView() {
               {scanProgress
                 ? `已处理 ${scanProgress.done}/${scanProgress.total} 首（${Math.round((scanProgress.done / Math.max(1, scanProgress.total)) * 100)}%），新歌会边扫边出现在音乐库`
                 : scanTraversal
-                  ? `遍历中：已访问 ${scanTraversal.dirs} 个目录 · 发现 ${scanTraversal.files} 首 · ${scanTraversal.currentDir}`
+                  ? `遍历中：已访问 ${scanTraversal.dirs} 个目录 · 发现 ${scanTraversal.files} 首${
+                      scanTraversal.skippedDirs > 0 ? ` · 跳过 ${scanTraversal.skippedDirs} 个系统目录` : ''
+                    }${scanTraversal.failedDirs > 0 ? ` · ${scanTraversal.failedDirs} 个目录无法读取` : ''
+                    } · ${scanTraversal.currentDir}`
                   : '准备中（正在遍历文件夹）…'}
             </div>
           )}

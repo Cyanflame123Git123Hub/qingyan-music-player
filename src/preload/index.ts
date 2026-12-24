@@ -161,6 +161,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('fs:open-files', defaultPath, filters),
   scanAudioFiles: (folderPath: string) =>
     ipcRenderer.invoke('fs:scan-audio-files', folderPath),
+  /** 取消当前窗口正在进行的目录扫描（遍历在下一个检查点收尾） */
+  cancelScan: () => ipcRenderer.send('fs:cancel-scan'),
   /** 批量检查音频文件是否存在（清理已改名/已删除目录的残留条目） */
   statFiles: (paths: string[]) =>
     ipcRenderer.invoke('fs:stat-files', paths),

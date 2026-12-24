@@ -249,7 +249,20 @@ describe('useLibraryStore', () => {
     statFilesMock.mockReset()
     statFilesMock.mockResolvedValue(new Map())
     ;(window as unknown as { electronAPI: Record<string, unknown> }).electronAPI = {
-      scanAudioFiles: scanMock,
+      // 扫描接口返回遍历统计对象：把数组型 scanMock 包一层（各用例仍只关心文件列表）
+      scanAudioFiles: async (folder: string) => {
+        const files = await scanMock(folder)
+        return {
+          files,
+          dirs: 1,
+          failedDirs: 0,
+          skippedDirs: 0,
+          skippedFiles: 0,
+          cancelled: false,
+          durationMs: 0,
+        }
+      },
+      cancelScan: () => {},
       statFiles: statFilesMock,
     }
   })
@@ -437,7 +450,15 @@ describe('useLibraryStore', () => {
       expect(libMocks.upsertSongs).toHaveBeenCalledTimes(2)
       expect(libMocks.upsertSongs.mock.calls[0][0]).toHaveLength(120)
       expect(libMocks.upsertSongs.mock.calls[1][0]).toHaveLength(10)
-      expect(s.scanResult).toEqual({ scanned: 130, added: 130, existing: 0 })
+      expect(s.scanResult).toEqual({
+        scanned: 130,
+        added: 130,
+        existing: 0,
+        skippedDirs: 0,
+        failedDirs: 0,
+        skippedFiles: 0,
+        cancelled: false,
+      })
     })
 
     it('列表刷新合并：歌曲 Map 写入次数明显少于批次数，但最终全量可见', async () => {
@@ -465,6 +486,56 @@ describe('useLibraryStore', () => {
       expect(mapWrites).toBeGreaterThanOrEqual(1)
       expect(mapWrites).toBeLessThan(5)
       expect(useLibraryStore.getState().songs.size).toBe(600)
+    })
+
+    it('扫描结果携带遍历统计（跳过系统目录 / 忽略非音频 / 失败目录）', async () => {
+      ;(window as unknown as { electronAPI: Record<string, unknown> }).electronAPI = {
+        ...(window as unknown as { electronAPI: Record<string, unknown> }).electronAPI,
+        scanAudioFiles: async () => ({
+          files: [],
+          dirs: 3,
+          failedDirs: 1,
+          skippedDirs: 2,
+          skippedFiles: 7,
+          cancelled: false,
+          durationMs: 1,
+        }),
+      }
+      await useLibraryStore.getState().scanFolder('/empty')
+      const s = useLibraryStore.getState()
+      expect(s.scanning).toBe(false)
+      // 空目录也要给出可解释的结果（此前直接静默返回，UI 无任何反馈）
+      expect(s.scanResult).toMatchObject({
+        scanned: 0,
+        added: 0,
+        skippedDirs: 2,
+        skippedFiles: 7,
+        failedDirs: 1,
+        cancelled: false,
+      })
+    })
+
+    it('cancelScan 在解析阶段停止，已入库部分保留并标记取消', async () => {
+      const paths = Array.from({ length: 300 }, (_, i) => `/music/c-${i}.mp3`)
+      scanMock.mockResolvedValue(paths)
+      statFilesMock.mockResolvedValue(
+        new Map(paths.map((p) => [p, statExists(1, 1)] as [string, StatEntry])),
+      )
+
+      const promise = useLibraryStore.getState().scanFolder('/music')
+      // 等扫描进入解析批次后取消
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      useLibraryStore.getState().cancelScan()
+      await promise
+
+      const s = useLibraryStore.getState()
+      expect(s.scanning).toBe(false)
+      expect(s.scanProgress).toBeNull()
+      expect(s.scanScope).toBeNull()
+      expect(s.scanResult?.cancelled).toBe(true)
+      // 已入库的部分保留（取消不回滚）
+      expect(s.songs.size).toBeGreaterThan(0)
+      expect(s.songs.size).toBeLessThanOrEqual(300)
     })
 
     it('多目录扫描记录范围，结束后清空范围与遍历心跳', async () => {

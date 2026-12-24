@@ -135,6 +135,37 @@ describe('scanAudioFiles 真实目录遍历', () => {
       yieldEvery: 10_000,
     })
     expect(result.files.map(posix).sort()).toEqual(['/mixed/a.mp3', '/mixed/b.FLAC'])
+    // 非音频文件被忽略并计数（「只收音频」对用户可见）
+    expect(result.skippedFiles).toBe(4)
+  })
+
+  it('取消信号置位后提前收尾，返回已发现的部分结果', async () => {
+    const signal = { cancelled: false }
+    let visitedSub = ''
+    const readdir = async (dir: string): Promise<Dirent[]> => {
+      const d = posix(dir)
+      if (d === '/root') {
+        return Array.from({ length: 30 }, (_, i) => dirent(`sub${i}`, 'dir'))
+      }
+      // 进入第一个被弹出的子目录时用户点了取消
+      visitedSub = d
+      signal.cancelled = true
+      return [dirent('a.mp3', 'file'), dirent('b.mp3', 'file')]
+    }
+    const result = await scanAudioFiles('/root', {
+      readdir,
+      realpath: async (p) => p,
+      yieldEvery: 10_000,
+      yieldToEventLoop: async () => {},
+      signal,
+    })
+    expect(result.cancelled).toBe(true)
+    expect(result.files.map(posix).sort()).toEqual([
+      `${visitedSub}/a.mp3`,
+      `${visitedSub}/b.mp3`,
+    ])
+    // 只访问了根与第一个子目录，剩余子目录未遍历
+    expect(result.dirs).toBe(2)
   })
 
   it('系统 / 程序 / 回收站目录直接跳过，不遍历其中内容', async () => {
@@ -243,7 +274,14 @@ describe('scanAudioFiles 心跳节流', () => {
       }
       return [dirent('one.mp3', 'file')]
     }
-    const payloads: { files: number; dirs: number; currentDir: string }[] = []
+    const payloads: {
+      files: number
+      dirs: number
+      skippedDirs: number
+      failedDirs: number
+      skippedFiles: number
+      currentDir: string
+    }[] = []
     const result = await scanAudioFiles('/root', {
       readdir,
       realpath: async (p) => p,
@@ -256,7 +294,14 @@ describe('scanAudioFiles 心跳节流', () => {
     expect(result.files).toHaveLength(50)
     // 首次上报 + 收尾强制上报（中间 49 次被节流）
     expect(payloads).toHaveLength(2)
-    expect(payloads[payloads.length - 1]).toEqual({ files: 50, dirs: 51, currentDir: '/root' })
+    expect(payloads[payloads.length - 1]).toEqual({
+      files: 50,
+      dirs: 51,
+      skippedDirs: 0,
+      failedDirs: 0,
+      skippedFiles: 0,
+      currentDir: '/root',
+    })
   })
 
   it('未提供 onProgress 时不因心跳逻辑报错', async () => {

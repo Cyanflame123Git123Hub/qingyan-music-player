@@ -11,6 +11,7 @@ import { join, extname, dirname, relative, isAbsolute, basename, resolve } from 
 import type { FileStatEntry } from '../renderer/types/api'
 import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
 import { scanAudioFiles } from './scanAudio'
+import type { ScanAudioResult, ScanCancelSignal } from './scanAudio'
 import { checkMusicRootPath, type MusicRootCheck } from '../shared/scanPolicy'
 import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
 import { state } from './state'
@@ -376,20 +377,40 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   })
 
   // 扫描文件夹中的音频文件（遍历实现在 scanAudio.ts，可单测 / 压力测试）
+  // 取消扫描：渲染层点「取消」时置位当前窗口的取消信号，遍历在下一个检查点收尾。
+  // 信号按 webContents.id 隔离：迷你窗口 / 桌面背景窗口无法取消主窗口的扫描。
+  const scanCancelSignals = new Map<number, ScanCancelSignal>()
+  ipcMain.on('fs:cancel-scan', (event) => {
+    if (!isTrustedMainFrameSender(event)) return
+    const signal = scanCancelSignals.get(event.sender.id)
+    if (signal) signal.cancelled = true
+  })
+
   ipcMain.handle('fs:scan-audio-files', async (event, folderPath: string) => {
-    if (!folderPath || typeof folderPath !== 'string') return []
+    const empty: ScanAudioResult = {
+      files: [], dirs: 0, failedDirs: 0, skippedDirs: 0, skippedFiles: 0, cancelled: false, durationMs: 0,
+    }
+    if (!folderPath || typeof folderPath !== 'string') return empty
     // S-01: 扫描根目录必须在允许的目录内，防止越权扫描
-    if (!isPathInAllowedRoot(folderPath)) return []
+    if (!isPathInAllowedRoot(folderPath)) return empty
     // 历史遗留的系统目录 / 整个磁盘：策略不允许，直接返回空（不遍历）
-    if (!checkMusicRootPath(folderPath).ok) return []
-    const result = await scanAudioFiles(folderPath, {
-      // 深层 / 多级目录遍历阶段的可见性：只在结束时返回路径列表会让界面长时间无反馈，
-      // 遍历内部节流 200ms 把「已访问目录数 / 已发现音频数 / 当前目录」推给发起扫描的窗口
-      onProgress: (payload) => safeSend(event.sender, 'fs:scan-audio-progress', payload),
-    })
-    // 该目录已完成首轮入库：把等待纳入监控的新授权根挂上（避免与扫描重复遍历大目录）
-    notifyScanFinished(folderPath)
-    return result.files
+    if (!checkMusicRootPath(folderPath).ok) return empty
+    const signal: ScanCancelSignal = { cancelled: false }
+    scanCancelSignals.set(event.sender.id, signal)
+    try {
+      const result = await scanAudioFiles(folderPath, {
+        // 深层 / 多级目录遍历阶段的可见性：只在结束时返回路径列表会让界面长时间无反馈，
+        // 遍历内部节流 200ms 把「已访问目录数 / 已发现音频数 / 当前目录」推给发起扫描的窗口
+        onProgress: (payload) => safeSend(event.sender, 'fs:scan-audio-progress', payload),
+        signal,
+      })
+      // 该目录已完成首轮入库：把等待纳入监控的新授权根挂上（避免与扫描重复遍历大目录）
+      notifyScanFinished(folderPath)
+      // 返回遍历统计（跳过目录 / 忽略的非音频文件 / 是否取消），供 UI 完整展示扫描结果
+      return result
+    } finally {
+      scanCancelSignals.delete(event.sender.id)
+    }
   })
 
   // 批量检查音频文件是否存在（供渲染进程清理"已改名/已删除目录"的残留条目、A3 变更检测）。

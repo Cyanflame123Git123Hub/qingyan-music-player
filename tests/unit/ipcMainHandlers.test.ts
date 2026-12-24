@@ -123,10 +123,29 @@ vi.mock('@main/scanAudio', () => ({
   AUDIO_EXTS: new Set(['.mp3', '.flac']),
   scanAudioFiles: async (
     root: string,
-    options?: { onProgress?: (p: { files: number; dirs: number; currentDir: string }) => void },
+    options?: {
+      onProgress?: (p: {
+        files: number
+        dirs: number
+        skippedDirs: number
+        failedDirs: number
+        skippedFiles: number
+        currentDir: string
+      }) => void
+    },
   ) => {
-    options?.onProgress?.({ files: 3, dirs: 2, currentDir: root })
-    return { files: [`${root}/a.mp3`], dirs: 2, failedDirs: 0, durationMs: 1 }
+    options?.onProgress?.({
+      files: 3, dirs: 2, skippedDirs: 1, failedDirs: 1, skippedFiles: 4, currentDir: root,
+    })
+    return {
+      files: [`${root}/a.mp3`],
+      dirs: 2,
+      failedDirs: 1,
+      skippedDirs: 1,
+      skippedFiles: 4,
+      cancelled: false,
+      durationMs: 1,
+    }
   },
 }))
 
@@ -575,25 +594,35 @@ describe('文件系统', () => {
     expect(pathAuth.authorizeDirForSession).toHaveBeenCalledWith('/allowed/dir')
   })
 
-  it('fs:scan-audio-files 路径未授权时返回空数组', async () => {
+  it('fs:scan-audio-files 路径未授权时返回空结果', async () => {
     const result = await invoke('fs:scan-audio-files', '/forbidden/folder')
-    expect(result).toEqual([])
+    expect(result).toMatchObject({ files: [], cancelled: false, dirs: 0 })
   })
 
-  it('fs:scan-audio-files 空路径返回空数组', async () => {
+  it('fs:scan-audio-files 空路径返回空结果', async () => {
     const result = await invoke('fs:scan-audio-files', '')
-    expect(result).toEqual([])
+    expect(result).toMatchObject({ files: [], cancelled: false, dirs: 0 })
   })
 
-  it('fs:scan-audio-files 返回遍历结果，并把遍历心跳转发给发起窗口', async () => {
+  it('fs:scan-audio-files 返回遍历结果与统计，并把遍历心跳转发给发起窗口', async () => {
     const win = makeWindow()
     state.mainWindow = win as never
-    const result = await invoke('fs:scan-audio-files', '/allowed/music')
-    expect(result).toEqual(['/allowed/music/a.mp3'])
+    const result = (await invoke('fs:scan-audio-files', '/allowed/music')) as {
+      files: string[]
+      skippedDirs: number
+      skippedFiles: number
+      failedDirs: number
+    }
+    expect(result.files).toEqual(['/allowed/music/a.mp3'])
+    // 统计随结果返回，供 UI 展示「跳过系统目录 / 忽略非音频」
+    expect(result).toMatchObject({ skippedDirs: 1, skippedFiles: 4, failedDirs: 1 })
     const send = (win.webContents as { send: ReturnType<typeof vi.fn> }).send
     expect(send).toHaveBeenCalledWith('fs:scan-audio-progress', {
       files: 3,
       dirs: 2,
+      skippedDirs: 1,
+      failedDirs: 1,
+      skippedFiles: 4,
       currentDir: '/allowed/music',
     })
   })

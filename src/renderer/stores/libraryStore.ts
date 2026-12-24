@@ -170,6 +170,19 @@ async function authorizeExternalDirs(songs: Song[]): Promise<void> {
 // ============================================================================
 let _refreshPromise: Promise<void> | null = null
 
+/**
+ * 扫描取消标志（模块级，单实例）：
+ * - 置位后 scanFolder 在「stat 结束 / 每批解析结束」处收尾；
+ * - 同时经 fs:cancel-scan 通知主进程，让遍历在下一个检查点返回部分结果。
+ * 每次 scanFolder 开始都会重置，无需代际令牌。
+ */
+let _scanCancelRequested = false
+
+/** 供 UI / 测试查询当前是否处于取消请求中 */
+export function isScanCancelRequested(): boolean {
+  return _scanCancelRequested
+}
+
 /** 在互斥锁内执行 refresh 任务：重入时复用当前在途 Promise，避免交错。 */
 function runExclusiveRefresh(task: () => Promise<void>): Promise<void> {
   if (_refreshPromise) return _refreshPromise
@@ -201,14 +214,34 @@ interface LibraryStore {
    */
   scanScope: { index: number; total: number; folder: string } | null
   /**
-   * 遍历阶段心跳（深层 / 多级目录）：已访问目录数、已发现音频数、当前目录。
+   * 遍历阶段心跳（深层 / 多级目录）：已访问目录数、已发现音频数、当前目录，
+   * 以及「跳过的系统目录 / 读取失败目录 / 忽略的非音频文件」计数。
    * 遍历结束后由主进程收尾推送，解析阶段为 null。
    */
-  scanTraversal: { files: number; dirs: number; currentDir: string } | null
+  scanTraversal: {
+    files: number
+    dirs: number
+    skippedDirs: number
+    failedDirs: number
+    skippedFiles: number
+    currentDir: string
+  } | null
   /** P2-#4: 最近一次扫描中"未能读取到 ID3/FLAC 标签、只能用文件名推断"的歌曲数（0 = 无降级） */
   id3Fallback: number
   /** P2-#6: 最近一次扫描结果（已扫过 / 本次新增），用于在 UI 反馈；null 表示尚无结果 */
-  scanResult: { scanned: number; added: number; existing: number } | null
+  scanResult: {
+    scanned: number
+    added: number
+    existing: number
+    /** 跳过（系统 / 程序目录）的目录数 */
+    skippedDirs: number
+    /** 读取失败被跳过的目录数 */
+    failedDirs: number
+    /** 忽略的非音频文件数（只收音频格式的直接证据） */
+    skippedFiles: number
+    /** 是否被用户取消（已入库部分保留） */
+    cancelled: boolean
+  } | null
 
   // Actions
   setSongs: (songs: Song[]) => void
@@ -237,6 +270,11 @@ interface LibraryStore {
   // 持久化操作
   loadLibrary: () => Promise<void>
   scanFolder: (folderPath: string, scope?: { index: number; total: number }) => Promise<void>
+  /**
+   * 取消当前正在进行的扫描：遍历侧经 IPC 让主进程收尾，解析侧在当前批次后停止。
+   * 已入库的歌曲保留（不做回滚），扫描结果标记 cancelled。
+   */
+  cancelScan: () => void
   /** 导入外部转交的音频文件（文件关联双击、命令行参数），返回新增的歌曲 */
   importFiles: (paths: string[]) => Promise<Song[]>
   clearLibrary: () => Promise<void>
@@ -893,11 +931,55 @@ export const useLibraryStore = create<LibraryStore>()(
           scanScope: { index: scope?.index ?? 1, total: scope?.total ?? 1, folder: folderPath },
           scanTraversal: null,
         })
+        _scanCancelRequested = false
         try {
-          // 通过 IPC 扫描文件夹中的音频文件
-          const audioFiles: string[] = await window.electronAPI.scanAudioFiles(folderPath)
+          // 通过 IPC 扫描文件夹中的音频文件（返回遍历统计：跳过目录 / 忽略非音频 / 是否取消）
+          const scan = await window.electronAPI.scanAudioFiles(folderPath)
+          const audioFiles = scan.files
+          /** 遍历统计：结束态与空结果都带上，UI 能解释「为什么只扫到这些」 */
+          const traversal = {
+            skippedDirs: scan.skippedDirs,
+            failedDirs: scan.failedDirs,
+            skippedFiles: scan.skippedFiles,
+          }
+          const finishCancelled = (existing: number): void => {
+            set({
+              scanning: false,
+              scanProgress: null,
+              scanScope: null,
+              scanTraversal: null,
+              scanResult: {
+                scanned: audioFiles.length,
+                added: 0,
+                existing,
+                ...traversal,
+                cancelled: true,
+              },
+            })
+          }
+          /** 该文件夹下已收录的歌曲数（取消时也要给出准确的「已存在」） */
+          const countExistingInFolder = (): number => {
+            const prefix = normalizePath(folderPath).replace(/\/+$/, '') + '/'
+            let count = 0
+            for (const s of get().songs.values()) {
+              if (normalizePath(s.path).startsWith(prefix)) count++
+            }
+            return count
+          }
+
+          // 用户已取消或目录里没有音频：不进入解析，直接给出可解释的结果
+          if (scan.cancelled) {
+            finishCancelled(countExistingInFolder())
+            return
+          }
           if (audioFiles.length === 0) {
-            set({ scanning: false, scanProgress: null, scanScope: null, scanTraversal: null })
+            set({
+              scanning: false,
+              scanProgress: null,
+              scanScope: null,
+              scanTraversal: null,
+              scanResult: { scanned: 0, added: 0, existing: 0, ...traversal, cancelled: false },
+            })
             return
           }
 
@@ -951,7 +1033,13 @@ export const useLibraryStore = create<LibraryStore>()(
           if (toParsePaths.length === 0 && backfillSongs.length === 0) {
             // 无新增 / 变更 / 回填：直接结束并反馈结果，不做 ID3 解析
             set({
-              scanResult: { scanned: audioFiles.length, added: 0, existing: existingInFolder },
+              scanResult: {
+                scanned: audioFiles.length,
+                added: 0,
+                existing: existingInFolder,
+                ...traversal,
+                cancelled: false,
+              },
               lastScanTime: Date.now(),
               scanning: false,
               scanProgress: null,
@@ -1042,6 +1130,8 @@ export const useLibraryStore = create<LibraryStore>()(
             processed += chunk.length
             reportProgress(processed)
             await yieldToRender()
+            // 取消检查点：每批结束后响应「取消扫描」，已入库部分保留
+            if (_scanCancelRequested) break
           }
           // 收尾强制刷新：保证列表拿到本批全部结果再进入回填 / 结束
           flushPendingSongs(true)
@@ -1073,11 +1163,14 @@ export const useLibraryStore = create<LibraryStore>()(
               scanProgress: null,
               scanScope: null,
               scanTraversal: null,
-              // P2-#6: 反馈本次扫描结果（已扫过 / 本次新增）
+              // P2-#6: 反馈本次扫描结果（已扫过 / 本次新增 / 跳过与忽略统计 / 是否取消）
               scanResult: {
                 scanned: audioFiles.length,
-                added: newPaths.length,
+                // 只统计真正新增的（取消时会存在部分解析结果，不能按计划数上报）
+                added: parsedSongs.filter((s) => !existingByPath.has(normalizePath(s.path))).length,
                 existing: existingInFolder,
+                ...traversal,
+                cancelled: _scanCancelRequested,
               },
             }
           })
@@ -1097,6 +1190,17 @@ export const useLibraryStore = create<LibraryStore>()(
             scanTraversal: null,
           })
           throw error
+        }
+      },
+
+      cancelScan: () => {
+        if (!get().scanning) return
+        _scanCancelRequested = true
+        try {
+          // 通知主进程让遍历在下一个检查点收尾（部分结果仍会返回）
+          window.electronAPI.cancelScan?.()
+        } catch {
+          // 通道不可用不影响：解析侧在每批结束后同样会检查该标志
         }
       },
 

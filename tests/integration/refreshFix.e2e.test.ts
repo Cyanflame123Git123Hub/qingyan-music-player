@@ -150,7 +150,20 @@ beforeEach(() => {
   scanMock.mockReset()
   scanMock.mockResolvedValue([])
   ;(window as unknown as { electronAPI: Record<string, unknown> }).electronAPI = {
-    scanAudioFiles: scanMock,
+    // 扫描接口返回遍历统计对象：把数组型 mock 包一层
+    scanAudioFiles: async (folder: string) => {
+      const files = await scanMock(folder)
+      return {
+        files,
+        dirs: 1,
+        failedDirs: 0,
+        skippedDirs: 0,
+        skippedFiles: 0,
+        cancelled: false,
+        durationMs: 0,
+      }
+    },
+    cancelScan: () => {},
     statFiles: statFilesMock,
   }
 })
