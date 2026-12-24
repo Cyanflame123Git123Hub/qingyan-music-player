@@ -138,6 +138,16 @@ interface LibraryStore {
    * 列表保持可见并随分批入库增量刷新，仅用状态条展示进度。
    */
   scanning: boolean
+  /**
+   * 多目录扫描时的范围（第 index / 共 total 个文件夹，folder 为当前路径）。
+   * 单个目录添加时为 1/1；不在扫描时为 null。
+   */
+  scanScope: { index: number; total: number; folder: string } | null
+  /**
+   * 遍历阶段心跳（深层 / 多级目录）：已访问目录数、已发现音频数、当前目录。
+   * 遍历结束后由主进程收尾推送，解析阶段为 null。
+   */
+  scanTraversal: { files: number; dirs: number; currentDir: string } | null
   /** P2-#4: 最近一次扫描中"未能读取到 ID3/FLAC 标签、只能用文件名推断"的歌曲数（0 = 无降级） */
   id3Fallback: number
   /** P2-#6: 最近一次扫描结果（已扫过 / 本次新增），用于在 UI 反馈；null 表示尚无结果 */
@@ -169,7 +179,7 @@ interface LibraryStore {
 
   // 持久化操作
   loadLibrary: () => Promise<void>
-  scanFolder: (folderPath: string) => Promise<void>
+  scanFolder: (folderPath: string, scope?: { index: number; total: number }) => Promise<void>
   /** 导入外部转交的音频文件（文件关联双击、命令行参数），返回新增的歌曲 */
   importFiles: (paths: string[]) => Promise<Song[]>
   clearLibrary: () => Promise<void>
@@ -236,6 +246,8 @@ const initialState = {
   error: null,
   scanProgress: null,
   scanning: false,
+  scanScope: null,
+  scanTraversal: null,
   id3Fallback: 0,
   scanResult: null,
 }
@@ -414,6 +426,24 @@ async function statFilesChunked(paths: string[]): Promise<Map<string, FileStatEn
 /** 让出一帧：使 React 完成本轮渲染再继续下一批，避免长任务挤占主线程 */
 function yieldToRender(): Promise<void> {
   return new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+}
+
+/** 遍历心跳订阅是否已绑定（应用生命周期内只绑定一次） */
+let scanTraversalBound = false
+
+/**
+ * 订阅主进程的遍历心跳（fs:scan-audio-progress）。
+ * 深层 / 多级目录遍历可能持续很久，此前界面只显示「准备中」；绑定后可在
+ * 状态条展示「已访问 N 个目录 · 发现 M 首 · 当前目录」。
+ */
+function ensureScanTraversalListener(): void {
+  if (scanTraversalBound || typeof window === 'undefined') return
+  const api = window.electronAPI
+  if (!api?.onScanTraversalProgress) return
+  scanTraversalBound = true
+  api.onScanTraversalProgress((payload) => {
+    useLibraryStore.setState({ scanTraversal: payload })
+  })
 }
 
 export const useLibraryStore = create<LibraryStore>()(
@@ -773,16 +803,25 @@ export const useLibraryStore = create<LibraryStore>()(
         return { scanned: all.length, updated: updated.length }
       },
 
-      scanFolder: async (folderPath: string) => {
+      scanFolder: async (folderPath: string, scope?: { index: number; total: number }) => {
+        // 订阅遍历心跳（首次扫描时绑定，之后复用）
+        ensureScanTraversalListener()
         // 扫描期间不再置 isLoading：整表切成「加载中...」占位会让界面在长扫描里
         // 长时间不可用（用户反馈的「添加文件夹后主界面卡顿」）。改为列表保持可见、
         // 分批增量入库 + 顶部进度条，用户能边扫边看。
-        set({ scanning: true, error: null, scanProgress: null, scanResult: null })
+        set({
+          scanning: true,
+          error: null,
+          scanProgress: null,
+          scanResult: null,
+          scanScope: { index: scope?.index ?? 1, total: scope?.total ?? 1, folder: folderPath },
+          scanTraversal: null,
+        })
         try {
           // 通过 IPC 扫描文件夹中的音频文件
           const audioFiles: string[] = await window.electronAPI.scanAudioFiles(folderPath)
           if (audioFiles.length === 0) {
-            set({ scanning: false, scanProgress: null })
+            set({ scanning: false, scanProgress: null, scanScope: null, scanTraversal: null })
             return
           }
 
@@ -833,6 +872,8 @@ export const useLibraryStore = create<LibraryStore>()(
               lastScanTime: Date.now(),
               scanning: false,
               scanProgress: null,
+              scanScope: null,
+              scanTraversal: null,
             })
             return
           }
@@ -850,7 +891,8 @@ export const useLibraryStore = create<LibraryStore>()(
             const now = Date.now()
             if (done < total && now - lastEmit < SCAN_PROGRESS_INTERVAL_MS) return
             lastEmit = now
-            set({ scanProgress: { done: Math.min(done, total), total } })
+            // 进入解析阶段即收起遍历心跳：状态条从「已访问目录」切到「已处理 x/y 首」
+            set({ scanProgress: { done: Math.min(done, total), total }, scanTraversal: null })
           }
           // P2-#4: 降级数按批累加（songsFromPaths 每批回一次）
           let fallbackSum = 0
@@ -930,6 +972,8 @@ export const useLibraryStore = create<LibraryStore>()(
               lastScanTime: Date.now(),
               scanning: false,
               scanProgress: null,
+              scanScope: null,
+              scanTraversal: null,
               // P2-#6: 反馈本次扫描结果（已扫过 / 本次新增）
               scanResult: {
                 scanned: audioFiles.length,
@@ -950,6 +994,8 @@ export const useLibraryStore = create<LibraryStore>()(
             error: error instanceof Error ? error.message : '扫描文件夹失败',
             scanning: false,
             scanProgress: null,
+            scanScope: null,
+            scanTraversal: null,
           })
           throw error
         }

@@ -284,6 +284,8 @@ export interface ElectronAPI {
   setDesktopBackgroundEnabled: (enabled: boolean) => void
   /** 权威查询：桌面背景窗口真实启用状态（主进程为真相源） */
   queryDesktopBackgroundEnabled: () => Promise<boolean>
+  /** 订阅扫描遍历进度（深层 / 多级目录遍历期间的心跳：目录数 / 已发现音频数 / 当前目录） */
+  onScanTraversalProgress: (callback: (payload: { files: number; dirs: number; currentDir: string }) => void) => () => void
   /** 订阅主进程广播的桌面背景窗口状态（幂等纠正，无副作用） */
   onDesktopBackgroundVisible: (callback: (visible: boolean) => void) => () => void
   /** 桌面背景订阅：主界面是否在前台（true 时挂起壁纸层绘制，避免与主界面争抢 GPU） */

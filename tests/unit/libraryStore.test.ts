@@ -361,6 +361,19 @@ describe('useLibraryStore', () => {
       expect(libMocks.upsertSongs.mock.calls[1][0]).toHaveLength(10)
       expect(s.scanResult).toEqual({ scanned: 130, added: 130, existing: 0 })
     })
+
+    it('多目录扫描记录范围，结束后清空范围与遍历心跳', async () => {
+      scanMock.mockResolvedValue(['/music/only.mp3'])
+      const scanPromise = useLibraryStore.getState().scanFolder('/music', { index: 2, total: 5 })
+      expect(useLibraryStore.getState().scanScope).toEqual({ index: 2, total: 5, folder: '/music' })
+      expect(useLibraryStore.getState().scanTraversal).toBeNull()
+
+      await scanPromise
+      const s = useLibraryStore.getState()
+      expect(s.scanScope).toBeNull()
+      expect(s.scanTraversal).toBeNull()
+      expect(s.scanning).toBe(false)
+    })
   })
 
   describe('scanFolder A3 文件指纹变更检测', () => {

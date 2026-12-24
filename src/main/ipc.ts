@@ -333,7 +333,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   })
 
   // 扫描文件夹中的音频文件（异步非阻塞，使用 fs.promises）
-  ipcMain.handle('fs:scan-audio-files', async (_event, folderPath: string) => {
+  ipcMain.handle('fs:scan-audio-files', async (event, folderPath: string) => {
     if (!folderPath || typeof folderPath !== 'string') return []
     // S-01: 扫描根目录必须在允许的目录内，防止越权扫描
     if (!isPathInAllowedRoot(folderPath)) return []
@@ -341,6 +341,24 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     const files: string[] = []
     // S-06: 累计计数器，用于周期性让出事件循环并向渲染进程推送进度
     let processedCount = 0
+    // 深层 / 多级目录遍历阶段的可见性：只在结束时返回路径列表会让界面长时间无反馈，
+    // 这里节流 200ms 把「已访问目录数 / 已发现音频数 / 当前目录」推给发起扫描的窗口
+    let dirsVisited = 0
+    let lastProgressAt = 0
+    const pushTraversal = (dir: string, force = false): void => {
+      const now = Date.now()
+      if (!force && now - lastProgressAt < 200) return
+      lastProgressAt = now
+      const sender = event?.sender as
+        | { send?: (...args: unknown[]) => void; isDestroyed?: () => boolean }
+        | undefined
+      if (!sender || typeof sender.send !== 'function' || sender.isDestroyed?.()) return
+      sender.send('fs:scan-audio-progress', {
+        files: files.length,
+        dirs: dirsVisited,
+        currentDir: dir,
+      })
+    }
 
     // 统一使用 realpath 形态的根目录（与 path-auth / chokidar 监控根同源）：
     // Windows 下对话框返回值可能是小写盘符（e:\...），而 realpath/chokidar 返回
@@ -353,10 +371,13 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     const dirStack: string[] = [canonicalRoot]
     while (dirStack.length > 0) {
       const dir = dirStack.pop()!
+      dirsVisited++
       const entries = await fsPromises
         .readdir(dir, { withFileTypes: true })
         .catch(() => null)
       if (!entries) continue
+      // 目录级心跳：空目录树上也能看到遍历在推进（节流在函数内）
+      pushTraversal(dir)
       for (const entry of entries) {
         const fullPath = join(dir, entry.name)
         if (entry.isDirectory()) {
@@ -371,6 +392,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
         }
       }
     }
+    // 收尾必报：保证渲染层拿到最终「发现 N 首」再结束遍历态
+    pushTraversal(canonicalRoot, true)
     return files
   })
 

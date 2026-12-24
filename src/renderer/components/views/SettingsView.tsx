@@ -135,6 +135,8 @@ export function SettingsView() {
   // 扫描状态（与 isLoading 分离）：仅展示进度与结果，不遮挡页面
   const scanning = useLibraryStore((s) => s.scanning)
   const scanProgress = useLibraryStore((s) => s.scanProgress)
+  const scanScope = useLibraryStore((s) => s.scanScope)
+  const scanTraversal = useLibraryStore((s) => s.scanTraversal)
   const scanResult = useLibraryStore((s) => s.scanResult)
 
   // D7：曲库快照导出（供 scripts/verify-library-integrity.cjs 离线校验）
@@ -388,6 +390,10 @@ export function SettingsView() {
             <div key={i} style={folderStyle}>
               <Icon name="FolderOpen" size="xs" style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
               <span style={{ flex: 1, fontSize: 'var(--fs-sm)', wordBreak: 'break-all' }}>{folder}</span>
+              {/* 多目录扫描时标出当前正在扫描的那一个，避免"到底在扫哪个文件夹"的疑惑 */}
+              {scanning && scanScope?.folder === folder && (
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', flexShrink: 0 }}>扫描中</span>
+              )}
               <button
                 onClick={() => handleRemoveFolder(i)}
                 className="glass-btn glass-btn--danger glass-btn--sm"
@@ -432,10 +438,13 @@ export function SettingsView() {
           </button>
           {/* 扫描状态：进度随分批入库推进；完成后展示本次结果，避免"点了没反应" */}
           {scanning && (
-            <div role="status" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>
+            <div role="status" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--accent)', wordBreak: 'break-all' }}>
+              {scanScope && scanScope.total > 1 ? `第 ${scanScope.index}/${scanScope.total} 个文件夹 · ` : ''}
               {scanProgress
-                ? `正在扫描：已处理 ${scanProgress.done}/${scanProgress.total} 首（${Math.round((scanProgress.done / Math.max(1, scanProgress.total)) * 100)}%），新歌会边扫边出现在音乐库`
-                : '正在扫描：准备中（正在遍历文件夹）…'}
+                ? `已处理 ${scanProgress.done}/${scanProgress.total} 首（${Math.round((scanProgress.done / Math.max(1, scanProgress.total)) * 100)}%），新歌会边扫边出现在音乐库`
+                : scanTraversal
+                  ? `遍历中：已访问 ${scanTraversal.dirs} 个目录 · 发现 ${scanTraversal.files} 首 · ${scanTraversal.currentDir}`
+                  : '准备中（正在遍历文件夹）…'}
             </div>
           )}
           {!scanning && scanResult && (

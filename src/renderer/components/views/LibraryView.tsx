@@ -78,7 +78,11 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const [scanning, setScanning] = useState(false)
   // 扫描状态（主进程/设置页触发的扫描同样生效）：扫描期间列表保持可见，只加顶部进度条
   const storeScanning = useLibraryStore((s) => s.scanning)
+  const scanScope = useLibraryStore((s) => s.scanScope)
+  const scanTraversal = useLibraryStore((s) => s.scanTraversal)
   const busyScanning = scanning || storeScanning
+  /** 多目录扫描时的序号前缀：「第 2/5 个文件夹 · 」 */
+  const scanScopeLabel = scanScope ? `第 ${scanScope.index}/${scanScope.total} 个文件夹 · ` : ''
   // P1-#8: 部分文件夹扫描失败时，记录失败项（含原因）并报告给用户
   const [rescanErrors, setRescanErrors] = useState<{ folder: string; reason: string }[]>([])
   // P2-#4: 本地控制"是否隐藏 ID3 降级横幅"（store 里的 id3Fallback 是全局最近值，
@@ -245,9 +249,10 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     try {
       // P1-#8: scanFolder 失败时会 rethrow（已写入 store.error），逐个收集失败文件夹及其原因
       const failedFolders: { folder: string; reason: string }[] = []
-      for (const folder of musicFolders) {
+      for (const [i, folder] of musicFolders.entries()) {
         try {
-          await scanFolder(folder)
+          // 传入序号：多目录扫描时状态条显示「第 2/5 个文件夹」，不再每个目录从 0 重来让人迷惑
+          await scanFolder(folder, { index: i + 1, total: musicFolders.length })
         } catch (e) {
           failedFolders.push({
             folder,
@@ -322,7 +327,9 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
           {storeScanning
             ? (scanProgress
               ? `已处理 ${scanProgress.done}/${scanProgress.total} 首，新歌会边扫边出现`
-              : '正在遍历文件夹，稍候即可看到曲目')
+              : scanTraversal
+                ? `已访问 ${scanTraversal.dirs} 个目录，发现 ${scanTraversal.files} 首音频`
+                : '正在遍历文件夹，稍候即可看到曲目')
             : '请在设置中添加音乐文件夹'}
         </p>
       </div>
@@ -625,10 +632,12 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
               flexShrink: 0,
             }}
           >
-            <span style={{ flex: 1 }}>
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={scanTraversal?.currentDir}>
               {scanProgress
-                ? `扫描中：已处理 ${scanProgress.done}/${scanProgress.total} 首（${Math.round((scanProgress.done / Math.max(1, scanProgress.total)) * 100)}%）· 新歌边扫边入库`
-                : '扫描中：正在遍历文件夹…'}
+                ? `${scanScopeLabel}已处理 ${scanProgress.done}/${scanProgress.total} 首（${Math.round((scanProgress.done / Math.max(1, scanProgress.total)) * 100)}%）· 新歌边扫边入库`
+                : scanTraversal
+                  ? `${scanScopeLabel}遍历中：已访问 ${scanTraversal.dirs} 个目录 · 发现 ${scanTraversal.files} 首 · ${scanTraversal.currentDir}`
+                  : `${scanScopeLabel}正在遍历文件夹…`}
             </span>
           </div>
         )}        {/* P1-#8: 部分文件夹扫描失败 → 内联可关闭横幅（非阻塞，不遮挡列表） */}
