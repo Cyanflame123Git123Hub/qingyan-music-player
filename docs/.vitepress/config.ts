@@ -56,30 +56,66 @@ function writeSitemap(outDir: string): void {
   writeFileSync(join(outDir, 'sitemap.xml'), xml, 'utf-8')
 }
 
+/** 站点副标题/分享摘要：同时用于 <meta name="description"> 与 og/twitter 卡片 */
+const SITE_DESCRIPTION =
+  '青焰音乐日记是一款本地优先的桌面音乐播放器：多目录音乐库与歌词管理、听歌日记、金句卡片（静态图 / 动图 / 实况图 / 带原声短视频）、实时频谱与桌面背景；无需账号，音频不上传。'
+
+/** 结构化数据（schema.org SoftwareApplication）：帮助搜索引擎把站点识别为软件官网 */
+const STRUCTURED_DATA = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: '青焰音乐日记',
+  alternateName: 'Qingyan Music Player',
+  applicationCategory: 'MultimediaApplication',
+  operatingSystem: 'Windows, macOS, Linux',
+  description: SITE_DESCRIPTION,
+  url: SITE_URL,
+  downloadUrl: `${REPO_URL}/releases/latest`,
+  softwareVersion: pkg.version,
+  isAccessibleForFree: true,
+  license: 'https://opensource.org/licenses/MIT',
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+}
+
+/** 构建结束后写入 robots.txt：显式声明站点可抓取并指向 sitemap */
+function writeRobots(outDir: string): void {
+  const content = `User-agent: *\nAllow: /\n\nSitemap: ${absoluteUrl('sitemap.xml')}\n`
+  writeFileSync(join(outDir, 'robots.txt'), content, 'utf-8')
+}
+
 export default defineConfig({
   lang: 'zh-CN',
   title: '青焰音乐日记',
-  description: '本地优先的私人音乐空间：音乐库、歌词、听歌日记与可视化频谱',
+  titleTemplate: ':title | 青焰音乐日记',
+  description: SITE_DESCRIPTION,
   base,
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }],
     ['link', { rel: 'apple-touch-icon', href: `${base}apple-touch-icon.png` }],
     ['meta', { name: 'theme-color', content: '#0e7490' }],
-    ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:site_name', content: '青焰音乐日记' }],
-    ['meta', { property: 'og:title', content: '青焰音乐日记 · 本地优先的私人音乐空间' }],
+    ['meta', { name: 'author', content: 'Music Player Team' }],
     [
       'meta',
       {
-        property: 'og:description',
-        content: '本地优先的私人音乐空间：音乐库、歌词、听歌日记与可视化频谱',
+        name: 'keywords',
+        content:
+          '青焰音乐日记,桌面音乐播放器,本地音乐播放器,音乐库,歌词,听歌日记,歌词卡片,实时频谱,桌面背景,Windows,macOS,Linux',
       },
     ],
+    ['meta', { property: 'og:type', content: 'website' }],
+    ['meta', { property: 'og:site_name', content: '青焰音乐日记' }],
+    ['meta', { property: 'og:locale', content: 'zh_CN' }],
+    ['meta', { property: 'og:title', content: '青焰音乐日记 · 本地优先的桌面音乐播放器' }],
+    ['meta', { property: 'og:description', content: SITE_DESCRIPTION }],
     ['meta', { property: 'og:image', content: absoluteUrl('og-image.png') }],
+    ['meta', { property: 'og:image:alt', content: '青焰音乐日记界面预览' }],
     ['meta', { property: 'og:image:width', content: '1200' }],
     ['meta', { property: 'og:image:height', content: '630' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+    ['meta', { name: 'twitter:title', content: '青焰音乐日记 · 本地优先的桌面音乐播放器' }],
+    ['meta', { name: 'twitter:description', content: SITE_DESCRIPTION }],
     ['meta', { name: 'twitter:image', content: absoluteUrl('og-image.png') }],
+    ['script', { type: 'application/ld+json' }, JSON.stringify(STRUCTURED_DATA)],
   ],
   /** 每页注入 canonical 与 og:url，避免分享不同页面时都指向首页 */
   transformHead({ pageData }) {
@@ -94,6 +130,7 @@ export default defineConfig({
   },
   buildEnd(siteConfig) {
     writeSitemap(siteConfig.outDir)
+    writeRobots(siteConfig.outDir)
   },
   // 只构建 docs/user/，docs/ 下的架构文档与维护说明不会进入站点产物
   srcDir: 'user',

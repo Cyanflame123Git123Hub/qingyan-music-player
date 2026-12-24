@@ -1,5 +1,6 @@
 ---
 title: 快速开始
+description: 青焰音乐日记快速开始：Windows / macOS / Linux 安装步骤、运行环境要求与首次使用流程。
 ---
 # 快速开始
 
