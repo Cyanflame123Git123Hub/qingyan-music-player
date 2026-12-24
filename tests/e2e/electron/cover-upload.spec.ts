@@ -73,8 +73,10 @@ test.describe('歌曲封面上传（多格式）', () => {
     writeFileSync(bmpPath, makeBmp())
 
     // 音乐库行入口 → 歌曲详情（只读），再进入「编辑歌曲」
+    // 行内「查看歌曲详情」按钮已收敛进「更多操作」菜单，定位器随 UI 更新
     const row = mainPage.locator('tr').filter({ hasText: SONG_TITLES[0] })
-    await row.getByRole('button', { name: '查看歌曲详情' }).click()
+    await row.getByRole('button', { name: `更多操作 ${SONG_TITLES[0]}` }).click()
+    await mainPage.getByRole('menu').getByRole('menuitem', { name: '查看歌曲信息' }).click()
     await expect(mainPage.getByRole('dialog', { name: '歌曲详情' })).toBeVisible()
     await mainPage.getByRole('button', { name: '编辑歌曲' }).first().click()
     await expect(mainPage.getByText('编辑歌曲信息').first()).toBeVisible()
@@ -129,7 +131,8 @@ test.describe('歌曲封面上传（多格式）', () => {
     await mainPage.getByRole('button', { name: '保存', exact: true }).click()
     await expect(mainPage.getByText('歌曲详情')).toHaveCount(0, { timeout: 10000 })
 
-    await row.getByRole('button', { name: '查看歌曲详情' }).click()
+    await row.getByRole('button', { name: `更多操作 ${SONG_TITLES[0]}` }).click()
+    await mainPage.getByRole('menu').getByRole('menuitem', { name: '查看歌曲信息' }).click()
     await mainPage.getByRole('button', { name: '编辑歌曲' }).first().click()
     await expect(mainPage.locator('img[alt="封面"]').first()).toBeVisible({ timeout: 10000 })
 

@@ -8,7 +8,7 @@
  * 「+ 添加文件夹」→ openDirectory / authorizeDirectory / scanFolder 完整执行
  * （扫描、指纹、探针、IndexedDB 入库、artists/albums 派生均为生产逻辑）。
  */
-import { mkdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { expect } from './electronApp'
 import { clickNav } from './appHelpers'
@@ -60,11 +60,35 @@ const LRC_A = '[00:00.00] 第一句歌词\n[00:01.00] 第二句歌词\n[00:02.00
 
 let prepared = false
 
+/**
+ * 清掉上次运行遗留的临时文件。
+ *
+ * 背景：data-realtime 会往 .e2e-music 里写 dflt-* / rt-*.wav，正常在用例末尾清理；
+ * 一旦该用例失败/中断，文件会残留。它们按标题排在 e2e-song-* 之前，会把固定夹具
+ * 挤出虚拟列表的渲染窗口，导致其他用例的 `tr` 定位器永远匹配不到。
+ */
+function cleanLeftoverTempFiles(dir: string): void {
+  if (!existsSync(dir)) return
+  try {
+    for (const file of readdirSync(dir)) {
+      if (!/^(dflt|rt)-.*\.(wav|lrc)$/i.test(file) && !/^cover-upload-.*\.(png|bmp)$/i.test(file)) continue
+      try {
+        unlinkSync(join(dir, file))
+      } catch {
+        // 被占用（如上一次 Electron 实例尚未退出）时忽略，不影响本次夹具写入
+      }
+    }
+  } catch {
+    // 目录不可读：交给后续 mkdir/write 报错暴露
+  }
+}
+
 /** 生成测试音频 / 歌词 / 损坏文件（幂等：进程内只生成一次） */
 export function prepareMusicFiles(): void {
   if (prepared) return
   // 目录与文件每次覆盖写入即可（无删除操作）：既保证内容幂等，
   // 也避免部分受限执行环境对递归删除目录的批量删除守卫拦截
+  cleanLeftoverTempFiles(MUSIC_DIR)
   mkdirSync(MUSIC_DIR, { recursive: true })
   const freqs = [440, 523, 659]
   SONG_TITLES.forEach((name, i) => {
