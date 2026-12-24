@@ -297,6 +297,8 @@ export interface ElectronAPI {
   authorizeDirectory: (dirPath: string) => Promise<boolean>
   /** 添加文件夹前的可扫描性预检：返回 { ok } 或 { ok:false, reason }（系统目录 / 整个磁盘 / 不可读） */
   validateMusicRoot: (dirPath: string) => Promise<{ ok: boolean; reason?: string }>
+  /** 渲染进程未捕获错误上报（主进程写入按天日志，生产环境无 DevTools 时的取证通道） */
+  reportRendererError: (message: string) => void
   openFiles: (
     defaultPath?: string,
     filters?: Record<string, string[]>

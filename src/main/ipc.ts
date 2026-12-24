@@ -272,6 +272,14 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     return true
   })
 
+  // 渲染进程未捕获错误 / 未处理 Promise 拒绝上报：生产环境没有 DevTools，
+  // 落盘是按天日志（main-YYYY-MM-DD.log）的唯一来源。只接受有限长度的字符串，
+  // 避免渲染进程用超大载荷把日志撑爆。
+  ipcMain.on('app:report-renderer-error', (_event, message: unknown) => {
+    if (typeof message !== 'string' || !message) return
+    err(`[Renderer] ${message.slice(0, 4000)}`)
+  })
+
   // 添加文件夹前的可扫描性预检：让 UI 直接给出「为什么不能加」的原因
   // （系统目录 / 整个磁盘 / 不存在 / 不可读），而不是选完才在授权阶段失败
   ipcMain.handle('fs:validate-music-root', (event, dirPath: unknown) => {

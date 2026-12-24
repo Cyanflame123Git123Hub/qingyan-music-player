@@ -151,6 +151,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** C3：显式授权目录（持久化），由渲染进程在用户确认后调用 */
   authorizeDirectory: (dirPath: string) =>
     ipcRenderer.invoke('fs:authorize-directory', dirPath),
+  /** 渲染进程未捕获错误上报（落盘到 main-YYYY-MM-DD.log，生产环境唯一取证通道） */
+  reportRendererError: (message: string) =>
+    ipcRenderer.send('app:report-renderer-error', message),
   /** 添加文件夹前的可扫描性预检：系统目录 / 整个磁盘 / 不存在 / 不可读会被拒绝 */
   validateMusicRoot: (dirPath: string) =>
     ipcRenderer.invoke('fs:validate-music-root', dirPath),

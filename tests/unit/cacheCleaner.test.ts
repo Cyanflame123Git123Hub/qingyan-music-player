@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { clearRegenerableCacheFiles } from '@main/cache-cleaner'
+import { dayLogTimestamp, shouldPruneLogFile } from '@main/log-policy'
 
 let root: string
 
@@ -42,7 +43,7 @@ describe('clearRegenerableCacheFiles', () => {
     expect(crashItem?.bytes).toBe(150)
   })
 
-  it('仅删轮转旧日志 *.log.old，保留当前日志', async () => {
+  it('仅删轮转旧日志 *.log.old，保留保留期内的按天日志', async () => {
     const logs = join(root, 'logs')
     mkdirSync(logs, { recursive: true })
     writeFileSync(join(logs, 'main-2026-12-19.log'), 'current')
@@ -52,12 +53,52 @@ describe('clearRegenerableCacheFiles', () => {
     const res = await clearRegenerableCacheFiles({
       crashDumpsDir: join(root, 'crash-missing'),
       logsDir: logs,
+      // 固定「当前时间」，避免测试随真实日期漂移
+      nowMs: Date.UTC(2026, 11, 19, 12),
     })
 
     const remain = readdirSync(logs).sort()
     expect(remain).toEqual(['main-2026-12-19.log'])
     const logItem = res.removedItems.find((i) => i.label === '轮转旧日志')
     expect(logItem).toBeTruthy()
+  })
+
+  it('超出保留期的按天日志被清理，未到期的保留（当天必留）', async () => {
+    const logs = join(root, 'logs')
+    mkdirSync(logs, { recursive: true })
+    writeFileSync(join(logs, 'main-2026-12-25.log'), 'today')
+    writeFileSync(join(logs, 'main-2026-12-20.log'), 'recent')
+    writeFileSync(join(logs, 'main-2026-12-10.log'), 'x'.repeat(10))
+    writeFileSync(join(logs, 'main-2026-11-30.log'), 'y'.repeat(20))
+    // 非本模块命名的文件绝不误删
+    writeFileSync(join(logs, 'notes.txt'), 'keep')
+
+    const res = await clearRegenerableCacheFiles({
+      crashDumpsDir: join(root, 'none'),
+      logsDir: logs,
+      nowMs: Date.UTC(2026, 11, 25, 12),
+      logRetentionDays: 7,
+    })
+
+    expect(readdirSync(logs).sort()).toEqual([
+      'main-2026-12-20.log',
+      'main-2026-12-25.log',
+      'notes.txt',
+    ])
+    const expired = res.removedItems.find((i) => i.label.startsWith('过期日志'))
+    expect(expired?.bytes).toBe(30)
+  })
+
+  it('日志保留策略：轮转产物总是清理，无法解析的文件名不清理', async () => {
+    const now = Date.UTC(2026, 11, 25)
+    expect(shouldPruneLogFile('main-2026-12-25.log.old', now)).toBe(true)
+    expect(shouldPruneLogFile('main-2026-12-25.log', now)).toBe(false)
+    expect(shouldPruneLogFile('main-2026-12-17.log', now)).toBe(true)
+    expect(shouldPruneLogFile('main-2026-12-18.log', now)).toBe(false)
+    expect(shouldPruneLogFile('notes.txt', now)).toBe(false)
+    expect(shouldPruneLogFile('main-bad-name.log', now)).toBe(false)
+    expect(dayLogTimestamp('main-2026-12-25.log')).toBe(Date.UTC(2026, 11, 25))
+    expect(dayLogTimestamp('whatever.log')).toBeNull()
   })
 
   it('目录均不存在时静默返回 0，不抛错', async () => {

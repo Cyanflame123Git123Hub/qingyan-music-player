@@ -3,7 +3,8 @@
  *
  * 范围严格限定「可再生、非用户数据」：
  * - 崩溃转储 crashDumps（ELECTRON_CRASHPAD 崩溃转储，重启后可重新生成）
- * - 轮转旧日志 logs/*.log.old（超限轮转产物；当前 main-YYYY-MM-DD.log 保留）
+ * - 轮转旧日志 logs/*.log.old（超限轮转产物）
+ * - 过期日志 logs/main-YYYY-MM-DD.log（超出保留天数，当天与最近 N 天保留）
  *
  * 明确不碰（用户数据）：封面（userData/covers）、曲库、设置、自动备份（backups）、
  * 授权白名单（allowed-roots.json）。Chromium 磁盘缓存经 session.clearCache() 由
@@ -12,6 +13,7 @@
 
 import { promises as fsp } from 'fs'
 import { join } from 'path'
+import { isRotatedLogFile, shouldPruneLogFile } from './log-policy'
 
 export interface RemovedItem {
   label: string
@@ -52,8 +54,13 @@ async function dirSize(dir: string): Promise<number> {
 export async function clearRegenerableCacheFiles(opts: {
   crashDumpsDir: string
   logsDir: string
+  /** 判定日志过期用的当前时间（测试注入；默认 Date.now()） */
+  nowMs?: number
+  /** 按天日志保留天数（默认 7 天，含当天） */
+  logRetentionDays?: number
 }): Promise<CacheCleanResult> {
   const removedItems: RemovedItem[] = []
+  const nowMs = opts.nowMs ?? Date.now()
 
   // 1) 崩溃转储：清空目录内容（含子目录），保留目录本身
   const crashBytes = await dirSize(opts.crashDumpsDir)
@@ -67,19 +74,29 @@ export async function clearRegenerableCacheFiles(opts: {
     /* 目录不存在 = 无崩溃转储，正常 */
   }
 
-  // 2) 轮转旧日志：仅删 *.log.old（当前 main-YYYY-MM-DD.log 不删）
-  let logsBytes = 0
+  // 2) 旧日志：轮转产物 *.log.old 全删；按天日志只删超出保留期的（当天必留）
+  let rotatedBytes = 0
+  let expiredBytes = 0
+  let expiredCount = 0
   try {
     const files = await fsp.readdir(opts.logsDir)
     for (const name of files) {
-      if (!name.endsWith('.log.old')) continue
       const full = join(opts.logsDir, name)
       const st = await fsp.stat(full).catch(() => null)
-      if (!st) continue
-      logsBytes += st.size
-      await fsp.unlink(full).catch(() => {})
+      if (!st || !st.isFile()) continue
+      if (isRotatedLogFile(name)) {
+        rotatedBytes += st.size
+        await fsp.unlink(full).catch(() => {})
+        continue
+      }
+      if (shouldPruneLogFile(name, nowMs, opts.logRetentionDays)) {
+        expiredBytes += st.size
+        expiredCount++
+        await fsp.unlink(full).catch(() => {})
+      }
     }
-    if (logsBytes > 0) removedItems.push({ label: '轮转旧日志', bytes: logsBytes })
+    if (rotatedBytes > 0) removedItems.push({ label: '轮转旧日志', bytes: rotatedBytes })
+    if (expiredBytes > 0) removedItems.push({ label: `过期日志 ${expiredCount} 份`, bytes: expiredBytes })
   } catch {
     /* logs 目录不存在 = 从未写日志，正常 */
   }

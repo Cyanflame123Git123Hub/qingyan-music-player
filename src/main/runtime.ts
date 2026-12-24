@@ -105,23 +105,36 @@ export function getHTMLPath(filename: string): string {
 
 /**
  * 安全日志：
- * - log / warn：生产环境静默（调试信息，避免泄露内部细节）；
- * - err：生产环境保留 console.error（P1-3 故障可观测性：黑屏/无声/扫描失败时
- *   主进程侧需留取证通道），并异步追加到 userData/logs/main-<day>.log。
+ * - log：生产环境静默（调试信息，避免泄露内部细节）；
+ * - warn：开发环境 console.warn；生产环境落盘为 `[WARN]`（例如「无法判定、保留条目」
+ *   这类扫描/清理告警是排查数据异常的关键线索，不能只有 console）；
+ * - err：开发环境 console.error；生产环境 console.error + 落盘为 `[ERROR]`。
  */
 // eslint-disable-next-line no-console -- 仅开发环境生效，生产环境静默（见上方说明）
 export const log = isDev() ? console.log : (() => {}) as (...args: unknown[]) => void
-export const warn = isDev() ? console.warn : (() => {}) as (...args: unknown[]) => void
 
 const MAX_LOG_SIZE = 5 * 1024 * 1024
+
+/** 统一把任意日志参数转成可读字符串（Error 取栈，对象 JSON 化） */
+function formatLogArgs(args: unknown[]): string {
+  return args
+    .map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : JSON.stringify(a)))
+    .join(' ')
+}
+
+export const warn = isDev()
+  ? console.warn
+  : (...args: unknown[]): void => {
+      appendMainLog(`[WARN] ${formatLogArgs(args)}`)
+    }
 
 /** 生产环境 error 级日志：保留 console.error + 异步落文件（按天轮转，超限旧文件加 .old） */
 export const err = isDev()
   ? console.error
   : (...args: unknown[]): void => {
-      const msg = args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ')
+      const msg = formatLogArgs(args)
       console.error(msg)
-      appendMainLog(msg)
+      appendMainLog(`[ERROR] ${msg}`)
     }
 
 async function appendMainLog(msg: string): Promise<void> {

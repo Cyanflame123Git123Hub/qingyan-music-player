@@ -7,12 +7,23 @@ import './index.css'
 
 // 黑屏诊断：捕获未捕获的 JS 错误与未处理的 Promise 拒绝
 // 直接走 console.error，绕过 helpers.ts 在生产环境对 err 的静默化，
-// 使黑屏时 DevTools / 日志能看到真实错误栈
+// 使黑屏时 DevTools / 日志能看到真实错误栈；
+// 同时上报主进程落盘（生产环境没有 DevTools，日志文件是唯一取证通道）
+function reportToMain(kind: string, detail: unknown): void {
+  try {
+    const text = detail instanceof Error ? detail.stack || detail.message : String(detail)
+    window.electronAPI?.reportRendererError?.(`${kind}: ${text}`.slice(0, 4000))
+  } catch {
+    // 上报失败不影响渲染进程
+  }
+}
 window.addEventListener('error', (e) => {
   console.error('[Renderer] uncaught error:', e.message, e.error?.stack ?? e)
+  reportToMain('uncaught error', e.error ?? e.message)
 })
 window.addEventListener('unhandledrejection', (e) => {
   console.error('[Renderer] unhandled rejection:', e.reason)
+  reportToMain('unhandled rejection', e.reason)
 })
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

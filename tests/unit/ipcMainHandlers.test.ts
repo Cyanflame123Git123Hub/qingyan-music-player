@@ -598,6 +598,23 @@ describe('文件系统', () => {
     })
   })
 
+  it('app:report-renderer-error 把渲染进程错误写入主进程日志（超长截断）', () => {
+    emit('app:report-renderer-error', 'uncaught error: boom')
+    expect(runtimeSpies.err).toHaveBeenCalledWith('[Renderer] uncaught error: boom')
+
+    runtimeSpies.err.mockClear()
+    emit('app:report-renderer-error', 'x'.repeat(10_000))
+    const arg = String(runtimeSpies.err.mock.calls[0][0])
+    expect(arg.startsWith('[Renderer] ')).toBe(true)
+    // 4000 字上限 + 前缀，避免渲染进程把日志撑爆
+    expect(arg.length).toBeLessThanOrEqual(4000 + '[Renderer] '.length)
+
+    // 非字符串载荷静默忽略
+    runtimeSpies.err.mockClear()
+    emit('app:report-renderer-error', 123 as never)
+    expect(runtimeSpies.err).not.toHaveBeenCalled()
+  })
+
   it('fs:stat-files 非数组返回空 Map', async () => {
     const result = (await invoke('fs:stat-files', 'not-array' as never)) as Map<string, { exists: boolean }>
     expect(result instanceof Map).toBe(true)
