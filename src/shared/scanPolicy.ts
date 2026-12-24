@@ -27,13 +27,37 @@ const EXCLUDED_DIR_NAMES: ReadonlySet<string> = new Set([
   'documents and settings', 'program files', 'program files (x86)', 'programdata',
   // 用户配置 / 应用数据（含缓存与数据库）
   'appdata', 'application data', 'local settings',
+  // 常见聊天 / 语音软件目录：里面的音频是语音消息、接收文件，不是音乐
+  'wechat files', 'xwechat_files', 'wechat', 'weixin', 'wxwork', 'wework',
+  'tencent files', 'tencent', 'qq', 'qqnt', 'nt_qq',
+  'dingtalk', 'feishu', 'lark', 'slack', 'discord',
+  'telegram desktop', 'telegram', 'whatsapp', 'signal', 'skype', 'messenger',
+  'aliwangwang',
   // 开发 / 依赖 / 版本控制
   'node_modules', '.git', '.svn', '.hg', 'venv', '__pycache__',
 ])
 
-/** 目录名是否属于「永不扫描」的系统 / 程序目录 */
+/**
+ * 音乐软件目录名（放行名单）：这些目录本身是用户音乐库的一部分，
+ * 即使与上面的排除规则同名也一律按音乐目录对待（例如 QQ 与 QQMusic）。
+ */
+const MUSIC_APP_DIR_NAMES: ReadonlySet<string> = new Set([
+  'qqmusic', 'qq音乐', 'cloudmusic', '网易云音乐', 'netease cloud music',
+  'kugou', 'kgmusic', '酷狗音乐', 'kuwo', 'kwmusic', '酷我音乐',
+  'spotify', 'itunes', 'apple music', 'foobar2000', 'aimp', 'musicbee',
+  'migu', '咪咕音乐', 'music library', 'musiclibrary',
+])
+
+/** 目录名是否属于「永不扫描」的系统 / 程序目录（音乐软件目录优先放行） */
 export function isExcludedDirName(name: string): boolean {
-  return EXCLUDED_DIR_NAMES.has(name.trim().toLowerCase())
+  const key = name.trim().toLowerCase()
+  if (MUSIC_APP_DIR_NAMES.has(key)) return false
+  return EXCLUDED_DIR_NAMES.has(key)
+}
+
+/** 目录名是否属于已知音乐软件目录（放行名单） */
+export function isMusicAppDirName(name: string): boolean {
+  return MUSIC_APP_DIR_NAMES.has(name.trim().toLowerCase())
 }
 
 /** 目录可添加性判定结果 */
