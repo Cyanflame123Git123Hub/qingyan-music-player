@@ -9,8 +9,8 @@ import { useQueueStore } from '@/stores/queueStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
 import { DEFAULT_LIBRARY_COLUMNS, LIBRARY_COLUMN_DEFS, resolveLibraryColumns, toggleLibraryColumn } from '@/utils/libraryColumns'
-import { filterSongs, deriveFilterOptions, activeFilterCount, matchSongQuery } from '@/utils/libraryFilter'
-import type { LibraryFilter } from '@/utils/libraryFilter'
+import { filterSongs, deriveFilterOptions, deriveFolderOptions, activeFilterCount, matchSongQuery } from '@/utils/libraryFilter'
+import type { LibraryFilter, FolderFilterOption } from '@/utils/libraryFilter'
 import { formatDuration } from '@/utils/helpers'
 import { ROW_HEIGHT, OVERSCAN, computeVirtualWindow } from '@/utils/virtualScroll'
 // 保留导出：兼容既有测试与外部引用
@@ -47,7 +47,6 @@ export function playFromLibrary(songs: Song[], index: number): void {
 export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const songs = useLibraryStore((s) => s.songs)
   const isLoading = useLibraryStore((s) => s.isLoading)
-  const scanFolder = useLibraryStore((s) => s.scanFolder)
   const scanProgress = useLibraryStore((s) => s.scanProgress)
   const error = useLibraryStore((s) => s.error)
   const musicFolders = useSettingsStore((s) => s.musicFolders)
@@ -144,8 +143,8 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // 极简模式忽略详细筛选：筛选条被隐藏后用户无清除入口，若沿用上次筛选会看到
   // 「缺了一批歌且无法恢复」的列表；极简模式固定展示完整曲库
   const filteredList = useMemo(
-    () => filterSongs(songList, simple ? {} : libraryFilter),
-    [songList, libraryFilter, simple],
+    () => filterSongs(songList, simple ? {} : libraryFilter, simple ? [] : musicFolders),
+    [songList, libraryFilter, simple, musicFolders],
   )
   const visibleList = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase()
@@ -157,6 +156,11 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // 主线程。useDeferredValue 让 React 跳过中间帧、只在空闲时补算，选项晚一拍无影响。
   const filterOptionsSource = useDeferredValue(songList)
   const filterOptions = useMemo(() => deriveFilterOptions(filterOptionsSource), [filterOptionsSource])
+  // 文件夹筛选选项：按设置里的音乐文件夹归组统计（未归属的归「其他导入」）
+  const folderOptions = useMemo(
+    () => deriveFolderOptions(filterOptionsSource, musicFolders),
+    [filterOptionsSource, musicFolders],
+  )
 
   // ===== 虚拟滚动：只渲染可视区 ± OVERSCAN 行 =====
   // 曲目上千时，整表一次性挂载会在主线程上阻塞数百毫秒到数秒（并占用数百 MB），
@@ -244,27 +248,12 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     setScanning(true)
     setRescanErrors([])
     try {
-      // P1-#8: scanFolder 失败时会 rethrow（已写入 store.error），逐个收集失败文件夹及其原因
-      const failedFolders: { folder: string; reason: string }[] = []
-      for (const [i, folder] of musicFolders.entries()) {
-        try {
-          // 传入序号：多目录扫描时状态条显示「第 2/5 个文件夹」，不再每个目录从 0 重来让人迷惑
-          await scanFolder(folder, { index: i + 1, total: musicFolders.length })
-        } catch (e) {
-          failedFolders.push({
-            folder,
-            reason: e instanceof Error ? e.message : '未知错误',
-          })
-        }
-      }
+      // 与设置面板共用同一入口：逐个扫描、单个失败不中断其余文件夹
+      const { failed } = await useLibraryStore.getState().rescanAllFolders(musicFolders)
       // 有失败文件夹时：清空 store.error（避免单个错误页面遮蔽汇总横幅），
       // 由 rescanErrors 横幅展示全部失败项及原因；全部成功时清除 error
-      if (failedFolders.length > 0) {
-        setRescanErrors(failedFolders)
-        useLibraryStore.getState().setError(null)
-      } else {
-        useLibraryStore.getState().setError(null)
-      }
+      if (failed.length > 0) setRescanErrors(failed)
+      useLibraryStore.getState().setError(null)
       // 清理已失效的歌曲条目（磁盘文件已改名/删除、目录已移除）。
       // 扫描已把新增 / 变更条目增量写入内存与 IndexedDB，故这里不再整表 loadLibrary：
       // 那样会把列表切回「加载中…」占位并触发全库重排，正是重扫结束瞬间的卡顿来源。
@@ -611,6 +600,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
           <LibraryFilterBar
             filter={libraryFilter}
             options={filterOptions}
+            folderOptions={folderOptions}
             activeCount={filterActiveCount}
             onPatch={setLibraryFilter}
             onReset={resetLibraryFilter}
@@ -1027,13 +1017,15 @@ const filterNumberStyle: React.CSSProperties = {
 interface FilterBarProps {
   filter: LibraryFilter
   options: ReturnType<typeof deriveFilterOptions>
+  /** 音乐文件夹选项（含计数）；未配置文件夹时为空数组，不渲染该下拉 */
+  folderOptions: FolderFilterOption[]
   activeCount: number
   onPatch: (patch: Partial<LibraryFilter>) => void
   onReset: () => void
 }
 
-/** 音乐库详细筛选条：格式 / 艺术家 / 流派 / 发行公司 / 发行平台 / 年份 / 时长 / 歌词 */
-function LibraryFilterBar({ filter, options, activeCount, onPatch, onReset }: FilterBarProps) {
+/** 音乐库详细筛选条：文件夹 / 格式 / 艺术家 / 流派 / 发行公司 / 发行平台 / 年份 / 时长 / 歌词 */
+function LibraryFilterBar({ filter, options, folderOptions, activeCount, onPatch, onReset }: FilterBarProps) {
   // 格式多选：点击 chip 切换
   const toggleFormat = (fmt: string) => {
     const cur = filter.formats ?? []
@@ -1058,6 +1050,27 @@ function LibraryFilterBar({ filter, options, activeCount, onPatch, onReset }: Fi
         <Icon name="Filter" size="xs" style={{ color: activeCount > 0 ? 'var(--accent)' : 'var(--text-muted)' }} />
         筛选
       </span>
+
+      {/* 文件夹：只看某个音乐文件夹（含子目录）内的歌曲 */}
+      {folderOptions.length > 0 && (
+        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+          <span style={filterLabelStyle}>文件夹</span>
+          <select
+            value={filter.folder ?? ''}
+            onChange={(e) => onPatch({ folder: e.target.value || undefined })}
+            style={{ ...filterSelectStyle, maxWidth: 260 }}
+            aria-label="筛选音乐文件夹"
+            title={filter.folder ?? ''}
+          >
+            <option value="">全部</option>
+            {folderOptions.map((opt) => (
+              <option key={opt.folder} value={opt.folder}>
+                {opt.label}（{opt.count}）
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* 格式：chip 多选 */}
       {options.formats.length > 0 && (

@@ -40,6 +40,39 @@ export interface LibraryFilter {
   genre?: string
   /** 艺术家（子串匹配，大小写不敏感） */
   artist?: string
+  /**
+   * 音乐文件夹（按路径前缀匹配，含子目录）。
+   * 值为设置里的文件夹路径；`OTHER_FOLDER` 表示「不在任何已配置文件夹内（导入）」
+   */
+  folder?: string
+}
+
+/** 「其他导入」桶：不属于任何已配置音乐文件夹的歌曲 */
+export const OTHER_FOLDER = '__other_folder__'
+
+/**
+ * 归一化文件夹路径用于前缀比较：
+ * - 反斜杠统一为 /
+ * - 去掉末尾分隔符
+ * - Windows 盘符路径降为小写（`E:\Music` 与 `e:\music` 是同一目录）
+ */
+export function normalizeFolderPath(path: string): string {
+  const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '')
+  return /^[a-zA-Z]:\//.test(normalized) ? normalized.toLowerCase() : normalized
+}
+
+/** 判断（已归一化的）歌曲路径是否位于某文件夹内；`/music` 不会误匹配 `/music2` */
+function inFolder(normalizedSongPath: string, normalizedFolder: string): boolean {
+  if (!normalizedFolder) return false
+  return normalizedSongPath === normalizedFolder || normalizedSongPath.startsWith(normalizedFolder + '/')
+}
+
+/** 文件夹筛选项（供下拉框 / 设置面板展示） */
+export interface FolderFilterOption {
+  /** 写回 LibraryFilter.folder 的值（文件夹原始路径或 OTHER_FOLDER） */
+  folder: string
+  label: string
+  count: number
 }
 
 /** 默认筛选状态：全部维度不过滤 */
@@ -60,7 +93,8 @@ export function isFilterActive(f: LibraryFilter): boolean {
     f.maxReleaseDate !== undefined ||
     (f.releasePlatform ?? '').trim() !== '' ||
     (f.genre ?? '').trim() !== '' ||
-    (f.artist ?? '').trim() !== ''
+    (f.artist ?? '').trim() !== '' ||
+    (f.folder ?? '').trim() !== ''
   )
 }
 
@@ -83,8 +117,10 @@ export function matchSongQuery(song: Song, query: string): boolean {
   return key.includes(q)
 }
 
-/** 核心筛选函数：对 songs 数组按 filter 过滤（AND 语义） */
-export function filterSongs(songs: Song[], f: LibraryFilter): Song[] {
+/** 核心筛选函数：对 songs 数组按 filter 过滤（AND 语义）
+ * @param folderRoots 已配置的音乐文件夹（用于 folder=OTHER_FOLDER 的「不在任何文件夹内」判断）
+ */
+export function filterSongs(songs: Song[], f: LibraryFilter, folderRoots: string[] = []): Song[] {
   // 快速路径：筛选未激活时直接返回原数组（避免无谓 O(n) 遍历）
   if (!isFilterActive(f)) return songs
 
@@ -93,6 +129,11 @@ export function filterSongs(songs: Song[], f: LibraryFilter): Song[] {
   const genreQ = f.genre?.trim().toLowerCase() || null
   const companyQ = f.releaseCompany?.trim().toLowerCase() || null
   const platformQ = f.releasePlatform?.trim().toLowerCase() || null
+  const folderQ = f.folder?.trim() || null
+  const folderKey = folderQ && folderQ !== OTHER_FOLDER ? normalizeFolderPath(folderQ) : null
+  const otherRoots = folderQ === OTHER_FOLDER
+    ? folderRoots.map(normalizeFolderPath).filter((r) => r !== '')
+    : null
 
   return songs.filter((s) => {
     // 格式
@@ -140,6 +181,13 @@ export function filterSongs(songs: Song[], f: LibraryFilter): Song[] {
     if (genreQ) {
       if (!s.genre || !s.genre.toLowerCase().includes(genreQ)) return false
     }
+    // 文件夹
+    if (folderKey) {
+      if (!inFolder(normalizeFolderPath(s.path), folderKey)) return false
+    } else if (otherRoots) {
+      const p = normalizeFolderPath(s.path)
+      if (otherRoots.some((root) => inFolder(p, root))) return false
+    }
     // 艺术家
     if (artistQ) {
       if (!s.artist || !s.artist.toLowerCase().includes(artistQ)) return false
@@ -160,6 +208,7 @@ export function activeFilterCount(f: LibraryFilter): number {
   if (f.releasePlatform?.trim()) n++
   if (f.genre?.trim()) n++
   if (f.artist?.trim()) n++
+  if (f.folder?.trim()) n++
   return n
 }
 
@@ -200,4 +249,36 @@ export function deriveFilterOptions(songs: Song[]): {
     releasePlatforms: Array.from(platformSet).sort(sortStr),
     years: Array.from(yearSet).sort((a, b) => a - b),
   }
+}
+
+/**
+ * 按「音乐文件夹」归组统计歌曲数（一次 O(n) 遍历，父目录不影响计数）。
+ *
+ * - 顺序与设置里的文件夹顺序一致（用户可据此判断来源）
+ * - 嵌套文件夹（如 /music 与 /music/sub 同时配置）按先出现者归属，避免重复计数
+ * - 不属于任何配置文件夹的歌曲（文件关联 / 导入）统一归入「其他导入」桶
+ */
+export function deriveFolderOptions(songs: Song[], roots: string[]): FolderFilterOption[] {
+  const entries: Array<{ raw: string; key: string; count: number }> = []
+  const seen = new Set<string>()
+  for (const raw of roots) {
+    const key = normalizeFolderPath(raw)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    entries.push({ raw, key, count: 0 })
+  }
+
+  let other = 0
+  for (const s of songs) {
+    const p = normalizeFolderPath(s.path)
+    const hit = entries.find((e) => inFolder(p, e.key))
+    if (hit) hit.count++
+    else other++
+  }
+
+  const options: FolderFilterOption[] = entries
+    .filter((e) => e.count > 0)
+    .map((e) => ({ folder: e.raw, label: e.raw, count: e.count }))
+  if (other > 0) options.push({ folder: OTHER_FOLDER, label: '其他导入', count: other })
+  return options
 }

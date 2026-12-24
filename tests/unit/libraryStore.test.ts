@@ -1028,8 +1028,50 @@ describe('useLibraryStore', () => {
     })
   })
 
-  describe('竞态守卫（runExclusiveRefresh）', () => {
-    it('多次并发调用 loadLibrary 时 getAll 只执行一次', async () => {
+  describe('rescanAllFolders（多文件夹重扫）', () => {
+    it('单个文件夹失败不中断，其余文件夹继续扫描并汇总失败原因', async () => {
+      scanMock.mockImplementation(async (folder: string) => {
+        if (folder === '/bad') throw new Error('无法读取目录')
+        return []
+      })
+      const { failed } = await useLibraryStore.getState().rescanAllFolders(['/music', '/bad', '/music2'])
+      expect(scanMock).toHaveBeenCalledTimes(3)
+      expect(failed).toHaveLength(1)
+      expect(failed[0].folder).toBe('/bad')
+      expect(failed[0].reason).toBe('无法读取目录')
+    })
+
+    it('全部成功时返回空失败列表', async () => {
+      const { failed } = await useLibraryStore.getState().rescanAllFolders(['/music'])
+      expect(failed).toEqual([])
+    })
+  })
+
+  describe('previewDuplicates（去重前预检）', () => {
+    it('返回将被删除的重复条目，且不删除、不调用 dedupeNow', async () => {
+      // 同名同时长 → 判定重复（保留 addedAt 最早的一条）
+      useLibraryStore.getState().setSongs([
+        makeSong('a', { title: '同一首歌', duration: 180, addedAt: 1 }),
+        makeSong('b', { title: '同一首歌', duration: 180, addedAt: 2 }),
+        makeSong('c', { title: '另一首', duration: 180 }),
+      ])
+      const dupes = await useLibraryStore.getState().previewDuplicates()
+      expect(dupes.map((s) => s.id)).toEqual(['b'])
+      // 只读：曲库仍是 3 首
+      expect(useLibraryStore.getState().songs.size).toBe(3)
+      expect(libMocks.removeDuplicates).not.toHaveBeenCalled()
+    })
+
+    it('无重复时返回空数组', async () => {
+      useLibraryStore.getState().setSongs([
+        makeSong('a', { title: 'A', duration: 100 }),
+        makeSong('b', { title: 'B', duration: 100 }),
+      ])
+      expect(await useLibraryStore.getState().previewDuplicates()).toEqual([])
+    })
+  })
+
+  describe('竞态守卫（runExclusiveRefresh）', () => {    it('多次并发调用 loadLibrary 时 getAll 只执行一次', async () => {
       let called = 0
       libMocks.getAll.mockImplementation(async () => {
         called++

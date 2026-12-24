@@ -14,6 +14,7 @@ import { syncMonitor } from '@/services/governance/realtime'
 import { entityVersion, VersionConflictError } from '@/services/governance/versioning'
 import { requestChangeCleanup } from '@/services/governance/triggers'
 import { applyLockedArtistToSong, lockedArtistNameForPath } from '@/stores/artistCenterStore'
+import { findDuplicateSongs } from '@/utils/songIdentity'
 import { statFilesChunked } from '@/utils/statFilesChunked'
 
 /**
@@ -310,6 +311,13 @@ interface LibraryStore {
   loadLibrary: () => Promise<void>
   scanFolder: (folderPath: string, scope?: { index: number; total: number }) => Promise<void>
   /**
+   * 重新扫描全部音乐文件夹：逐个执行、收集失败但不中断后续文件夹。
+   * 供音乐库页「重新扫描」与音乐库设置面板共用，避免两处各写一套易分叉。
+   */
+  rescanAllFolders: (folders: string[]) => Promise<{
+    failed: Array<{ folder: string; reason: string }>
+  }>
+  /**
    * 取消当前正在进行的扫描：遍历侧经 IPC 让主进程收尾，解析侧在当前批次后停止。
    * 已入库的歌曲保留（不做回滚），扫描结果标记 cancelled。
    */
@@ -330,6 +338,11 @@ interface LibraryStore {
    * 删除重复条目后同步内存 Map、播放队列与当前播放，返回被删条数。
    */
   dedupeNow: () => Promise<{ removed: number }>
+  /**
+   * 预检重复条目（只读，不删除）：按「名称 + 时长」双维度找出将被去重删除的歌曲，
+   * 供设置面板在真正删除前展示确认。基于内存 Map，与列表所见一致。
+   */
+  previewDuplicates: () => Promise<Song[]>
   /**
    * T16：对 duration 仍为 0 的歌曲重新探测时长（<audio> 优先，失败时容器头兜底），
    * 供音乐库设置面板一键重探。返回本次参与探测的歌曲数。
@@ -909,6 +922,9 @@ export const useLibraryStore = create<LibraryStore>()(
         return { removed: removed.length }
       },
 
+      // 去重前预检：只读内存 Map，不写 DB、不动播放队列
+      previewDuplicates: async () => findDuplicateSongs(Array.from(get().songs.values())),
+
       // T16：重探缺失时长——对 duration 仍为 0 的歌曲重新探测（<audio> 优先，失败容器头兜底）
       probeMissingDurations: async () => {
         const library = getLibrary()
@@ -1260,6 +1276,20 @@ export const useLibraryStore = create<LibraryStore>()(
           _scanRunning = false
         }
         })
+      },
+
+      rescanAllFolders: async (folders) => {
+        const failed: Array<{ folder: string; reason: string }> = []
+        for (const [i, folder] of folders.entries()) {
+          try {
+            // 传入序号：状态条显示「第 2/5 个文件夹」，而不是每个目录从 0 重来
+            await get().scanFolder(folder, { index: i + 1, total: folders.length })
+          } catch (e) {
+            // 单个文件夹失败不中断其余文件夹；原因回传给调用方汇总展示
+            failed.push({ folder, reason: e instanceof Error ? e.message : '未知错误' })
+          }
+        }
+        return { failed }
       },
 
       cancelScan: () => {

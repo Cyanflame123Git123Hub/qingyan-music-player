@@ -12,10 +12,12 @@
  * 操作结果以行内状态文案反馈，不阻塞面板关闭。
  */
 
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { deriveFolderOptions } from '@/utils/libraryFilter'
+import type { Song } from '@/types'
 import { Icon, type IconName } from '@/components/Icon'
 
 /** 行内结果提示类型 */
@@ -24,12 +26,29 @@ type ResultMsg = { kind: 'ok' | 'info' | 'warn'; text: string } | null
 export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
   const musicFolders = useSettingsStore((s) => s.musicFolders)
   const id3Fallback = useLibraryStore((s) => s.id3Fallback)
+  const songsMap = useLibraryStore((s) => s.songs)
   const songsCount = useLibraryStore((s) => s.songs.size)
+  const scanning = useLibraryStore((s) => s.scanning)
+  const scanProgress = useLibraryStore((s) => s.scanProgress)
+  const scanScope = useLibraryStore((s) => s.scanScope)
   const resetLibraryFilter = useUIStore((s) => s.resetLibraryFilter)
+  const setLibraryFilter = useUIStore((s) => s.setLibraryFilter)
   const libraryFilter = useUIStore((s) => s.libraryFilter)
 
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<ResultMsg>(null)
+  /** 去重前预检结果：非空时展示确认条（避免直接删歌） */
+  const [dupePreview, setDupePreview] = useState<Song[] | null>(null)
+
+  // 各音乐文件夹歌曲数（含子目录；未归属的归「其他导入」），用于「仅查看」
+  const folderOptions = useMemo(
+    () => deriveFolderOptions(Array.from(songsMap.values()), musicFolders),
+    [songsMap, musicFolders],
+  )
+  /** 扫描进度文案：第 N/M 个文件夹 · 已处理 x/y 首 */
+  const scanText = `${scanScope ? `第 ${scanScope.index}/${scanScope.total} 个文件夹 · ` : ''}${
+    scanProgress ? `已处理 ${scanProgress.done}/${scanProgress.total} 首` : '正在遍历文件夹…'
+  }`
 
   const run = async (key: string, task: () => Promise<ResultMsg>) => {
     setBusy(key)
@@ -46,16 +65,17 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
   const handleRescan = () =>
     run('rescan', async () => {
       if (musicFolders.length === 0) return { kind: 'warn', text: '未配置音乐文件夹，请先在「设置 → 音乐文件夹」添加' } as ResultMsg
-      try {
-        for (const folder of musicFolders) {
-          await useLibraryStore.getState().scanFolder(folder)
+      // 单个文件夹失败不中断其余文件夹，最后汇总失败原因
+      const { failed } = await useLibraryStore.getState().rescanAllFolders(musicFolders)
+      await useLibraryStore.getState().pruneStaleSongs()
+      useLibraryStore.getState().setError(null)
+      if (failed.length > 0) {
+        return {
+          kind: 'warn',
+          text: `${failed.length} 个文件夹扫描失败：${failed.map((f) => `${f.folder}（${f.reason}）`).join('、')}`,
         }
-        await useLibraryStore.getState().pruneStaleSongs()
-        useLibraryStore.getState().setError(null)
-        return { kind: 'ok', text: '已重新扫描并清理失效条目' }
-      } catch (e) {
-        return { kind: 'warn', text: `部分文件夹扫描失败：${e instanceof Error ? e.message : '未知错误'}` }
       }
+      return { kind: 'ok', text: `已重新扫描 ${musicFolders.length} 个文件夹并清理失效条目` }
     })
 
   const handlePrune = () =>
@@ -64,17 +84,31 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
       return { kind: 'ok', text: `已清理失效条目：检查 ${r.checked} 首，删除 ${r.removed} 首` }
     })
 
-  const handleDedupe = () =>
+  // 第一步：预检（只读，不删歌）；有重复时展示确认条
+  const handleDedupePreview = () =>
     run('dedupe', async () => {
+      const dupes = await useLibraryStore.getState().previewDuplicates()
+      setDupePreview(dupes)
+      return dupes.length > 0
+        ? { kind: 'warn', text: `发现 ${dupes.length} 首重复（同名且时长相近），确认后才会删除` }
+        : { kind: 'ok', text: '未发现重复歌曲' }
+    })
+
+  // 第二步：用户确认后再真正删除
+  const handleDedupeConfirm = () =>
+    run('dedupe-confirm', async () => {
       const r = await useLibraryStore.getState().dedupeNow()
-      return { kind: 'ok', text: r.removed > 0 ? `已删除 ${r.removed} 首重复歌曲` : '未发现重复歌曲' }
+      setDupePreview(null)
+      return r.removed > 0
+        ? { kind: 'ok', text: `已删除 ${r.removed} 首重复歌曲` }
+        : { kind: 'ok', text: '未发现重复歌曲' }
     })
 
   const handleProbe = () =>
     run('probe', async () => {
       const n = await useLibraryStore.getState().probeMissingDurations()
       return n > 0
-        ? { kind: 'ok', text: `已对 ${n} 首缺失时长的歌曲重新探测（含容器头兜底）` }
+        ? { kind: 'info', text: `已对 ${n} 首缺失时长的歌曲发起重新探测，完成后列表时长会自动更新` }
         : { kind: 'ok', text: '所有歌曲时长均已就绪，无需重探' }
     })
 
@@ -116,8 +150,8 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
       key: 'dedupe',
       icon: 'CopyMinus',
       title: '手动去重',
-      desc: '按「名称 + 时长」双维度匹配并删除重复歌曲',
-      run: () => void handleDedupe(),
+      desc: '按「名称 + 时长」匹配，先预检再确认删除',
+      run: () => void handleDedupePreview(),
     },
     {
       key: 'probe',
@@ -192,6 +226,79 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
           {id3Fallback > 0 && <span style={{ color: 'var(--accent)' }}>{id3Fallback} 首标签降级</span>}
         </div>
 
+        {/* 扫描进度 + 取消：重扫大目录时可随时中断（已入库部分保留） */}
+        {scanning && (
+          <div
+            role="status"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12,
+              padding: '8px 12px', borderRadius: 8,
+              background: 'var(--accent-light)', border: '1px solid var(--border-accent)',
+              fontSize: 'var(--fs-xs)', color: 'var(--accent)',
+            }}
+          >
+            <Icon name="Loader" size="xs" style={{ animation: 'lsp-spin 1s linear infinite', flexShrink: 0 }} />
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {scanText}
+            </span>
+            <button
+              onClick={() => useLibraryStore.getState().cancelScan()}
+              style={{
+                flexShrink: 0, padding: '2px 10px', fontSize: 'var(--fs-xs)',
+                color: 'var(--accent)', background: 'transparent',
+                border: '1px solid currentColor', borderRadius: 'var(--radius-sm)', cursor: 'pointer',
+              }}
+            >
+              取消扫描
+            </button>
+          </div>
+        )}
+
+        {/* 去重确认条：预检到的重复条目在用户确认后才删除 */}
+        {dupePreview && dupePreview.length > 0 && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: 12, padding: '8px 12px', borderRadius: 8,
+              background: 'var(--warning-bg)', border: '1px solid var(--warning-border)',
+              fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+            }}
+          >
+            <div style={{ marginBottom: 6, maxHeight: 96, overflowY: 'auto', lineHeight: 1.6 }}>
+              {dupePreview.slice(0, 20).map((s) => (
+                <div key={s.id} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  · {s.title} — {s.artist}
+                </div>
+              ))}
+              {dupePreview.length > 20 && <div>· 其余 {dupePreview.length - 20} 首…</div>}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                onClick={() => void handleDedupeConfirm()}
+                disabled={busy !== null}
+                style={{
+                  padding: '4px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
+                  border: '1px solid var(--danger-border)', background: 'var(--danger-bg-strong)',
+                  color: 'var(--danger)', cursor: busy ? 'wait' : 'pointer',
+                }}
+              >
+                确认删除 {dupePreview.length} 首
+              </button>
+              <button
+                onClick={() => { setDupePreview(null); setMsg(null) }}
+                disabled={busy !== null}
+                style={{
+                  padding: '4px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
+                  border: '1px solid var(--border-subtle)', background: 'transparent',
+                  color: 'var(--text-secondary)', cursor: 'pointer',
+                }}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 操作项 */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {items.map((item) => (
@@ -239,6 +346,53 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
             </div>
           )}
         </div>
+
+        {/* 按文件夹查看：每个音乐文件夹的歌曲数 + 一键只看该文件夹 */}
+        {folderOptions.length > 0 && (
+          <div style={{ marginTop: 14 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>按文件夹查看</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {folderOptions.map((opt) => (
+                <div
+                  key={opt.folder}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 10,
+                    padding: '6px 10px', borderRadius: 8,
+                    background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <Icon name="Folder" size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                  <span
+                    title={opt.label}
+                    style={{
+                      flex: 1, minWidth: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {opt.label}
+                  </span>
+                  <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                    {opt.count} 首
+                  </span>
+                  <button
+                    onClick={() => {
+                      // 复用详细筛选的文件夹维度，与搜索 / 其它筛选条件 AND 组合
+                      setLibraryFilter({ folder: opt.folder })
+                      onClose()
+                    }}
+                    style={{
+                      flexShrink: 0, padding: '2px 10px', fontSize: 'var(--fs-xs)',
+                      border: '1px solid var(--border-accent)', background: 'var(--accent-light)',
+                      color: 'var(--accent)', borderRadius: 6, cursor: 'pointer',
+                    }}
+                  >
+                    仅查看
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* ID3 降级说明 */}
         <div style={{
