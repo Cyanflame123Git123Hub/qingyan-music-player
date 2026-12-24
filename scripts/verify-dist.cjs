@@ -62,7 +62,22 @@ let visualizerChunkName = null
 for (const name of assetNames) {
   if (/^app-.*\.js$/.test(name)) mainBundleName = name
   if (/^index-.*\.js$/.test(name)) sharedChunkName = name
-  if (/^SpectrumVisualizer-.*\.js$/.test(name)) visualizerChunkName = name
+}
+
+// 可视化 chunk 按「内容签名」识别，而不是按文件名。
+// 文件名取决于 Rollup 共享产物的归属模块：一旦可视化链旁边新增了共享依赖
+// （例如桌面背景窗口引入歌词缓存），同一 chunk 会被改名为 LyricCache-* ——
+// 文件改名不等于代码缺失，按名字验收会把正常产物误判为坏包。
+function hasVisualizerSignature(text) {
+  return text.includes('renderFx') && text.includes('createFxState') && text.includes('hasAudioSignal')
+}
+for (const name of assetNames) {
+  if (!/\.js$/.test(name)) continue
+  const text = readTextSafe(path.join(assetsDir, name))
+  if (hasVisualizerSignature(text)) {
+    visualizerChunkName = name
+    break
+  }
 }
 
 const mainBundleText = mainBundleName ? readTextSafe(path.join(assetsDir, mainBundleName)) : ''
@@ -74,14 +89,20 @@ const indexHtml = readTextSafe(path.join(rendererDir, 'index.html'))
 const distChecks = [
   ['dist/assets/ 包含主渲染 bundle (app-*.js)', !!mainBundleName],
   ['dist/assets/ 包含共享 chunk (index-*.js)', !!sharedChunkName],
-  ['dist/assets/ 包含可视化 chunk (SpectrumVisualizer-*.js)', !!visualizerChunkName],
+  ['dist/assets/ 包含可视化 chunk（renderFx + createFxState + hasAudioSignal）', !!visualizerChunkName],
   ['dist/src/renderer/index.html 引用可视化 chunk', !!visualizerChunkName && indexHtml.includes(visualizerChunkName)],
   ['主 bundle 引用可视化 chunk', !!visualizerChunkName && mainBundleText.includes(visualizerChunkName)],
   ['可视化 chunk 保留 renderFx', visualizerText.includes('renderFx')],
   ['可视化 chunk 保留 createFxState', visualizerText.includes('createFxState')],
   ['可视化 chunk 保留 hasAudioSignal', visualizerText.includes('hasAudioSignal')],
-  ['音频同源链路保留 readAudioFile', mainBundleText.includes('readAudioFile') || sharedChunkText.includes('readAudioFile')],
-  ['音频同源链路保留 fs:read-audio-file', mainBundleText.includes('fs:read-audio-file') || sharedChunkText.includes('fs:read-audio-file')],
+  [
+    '音频同源链路保留 readAudioFile',
+    [mainBundleText, sharedChunkText, visualizerText].some((t) => t.includes('readAudioFile')),
+  ],
+  [
+    '音频同源链路保留 fs:read-audio-file',
+    [mainBundleText, sharedChunkText, visualizerText].some((t) => t.includes('fs:read-audio-file')),
+  ],
 ]
 
 console.log('\n--- 出包前 dist 级可视化验收 ---')

@@ -144,7 +144,6 @@ let visualizerChunkName = null
 let mainBundleName = null
 let sharedChunkName = null
 for (const n of assetNames) {
-  if (/^SpectrumVisualizer-.*\.js$/.test(n)) visualizerChunkName = n
   if (/^app-.*\.js$/.test(n)) mainBundleName = n
   if (/^index-.*\.js$/.test(n)) sharedChunkName = n
 }
@@ -156,6 +155,18 @@ function readAsarAsset(name) {
   return buf.slice(dataStart, dataStart + entry.size).toString('utf8')
 }
 
+// 可视化 chunk 按内容签名识别（与 verify-dist 同口径）：
+// chunk 文件名随共享产物归属变化（如新增歌词缓存共享依赖时会改名），
+// 名字不能作为「产物缺失」的判据，必须看代码本身。
+for (const n of assetNames) {
+  if (!/\.js$/.test(n)) continue
+  const text = readAsarAsset(n)
+  if (text.includes('renderFx') && text.includes('createFxState') && text.includes('hasAudioSignal')) {
+    visualizerChunkName = n
+    break
+  }
+}
+
 const mainBundleText = readAsarAsset(mainBundleName)
 const visualizerText = readAsarAsset(visualizerChunkName)
 const sharedChunkText = readAsarAsset(sharedChunkName)
@@ -163,13 +174,19 @@ const sharedChunkText = readAsarAsset(sharedChunkName)
 const productionChecks = [
   ['asar 包含主渲染 bundle (app-*.js)', !!mainBundleName],
   ['asar 包含共享 chunk (index-*.js)', !!sharedChunkName],
-  ['asar 包含可视化 chunk (SpectrumVisualizer-*.js)', !!visualizerChunkName],
+  ['asar 包含可视化 chunk（renderFx + createFxState + hasAudioSignal）', !!visualizerChunkName],
   ['主 bundle 引用可视化 chunk', mainBundleText.includes(visualizerChunkName || '\0')],
   ['可视化 chunk 保留 renderFx', visualizerText.includes('renderFx')],
   ['可视化 chunk 保留 createFxState', visualizerText.includes('createFxState')],
   ['可视化 chunk 保留 hasAudioSignal', visualizerText.includes('hasAudioSignal')],
-  ['音频同源链路保留 readAudioFile', mainBundleText.includes('readAudioFile') || sharedChunkText.includes('readAudioFile')],
-  ['音频同源链路保留 fs:read-audio-file', mainBundleText.includes('fs:read-audio-file') || sharedChunkText.includes('fs:read-audio-file')],
+  [
+    '音频同源链路保留 readAudioFile',
+    [mainBundleText, sharedChunkText, visualizerText].some((t) => t.includes('readAudioFile')),
+  ],
+  [
+    '音频同源链路保留 fs:read-audio-file',
+    [mainBundleText, sharedChunkText, visualizerText].some((t) => t.includes('fs:read-audio-file')),
+  ],
   ['asar 不含 docs/ 内部文档', !header.files.docs],
   ['asar 不含 node_modules（构建期依赖不应随包）', !header.files.node_modules],
   [
