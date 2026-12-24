@@ -9,7 +9,8 @@ import Dexie, { type Table } from 'dexie'
 import type { Song, Artist, Album, ValidationIssue, ValidationResult } from '@/types'
 import { inferLyricPath } from '@/utils/inferLyricPath'
 import { toMediaUrl } from '@/utils/helpers'
-import { parseAudioHeader, estimateDurationFromHeader } from '@/parsers/Id3Parser'
+import { parseAudioHeader, parseAudioTailDetailed, estimateDurationFromHeader } from '@/parsers/Id3Parser'
+import { prefersTailTags } from '../../shared/audio-formats'
 import {
   DURATION_TOLERANCE_SEC,
   deduplicateSongs,
@@ -504,20 +505,31 @@ export class MusicLibrary {
 
     const enrichOne = async (song: Song): Promise<void> => {
       let gotTags = false
+      /** 把解析到的字段写回歌曲；无字段返回 false（保持文件名推断值） */
+      const applyMeta = (meta: Record<string, string | number>): boolean => {
+        if (Object.keys(meta).length === 0) return false
+        for (const [key, value] of Object.entries(meta)) {
+          if (key === 'sortKey') continue // 排序键暂不映射到 Song 字段
+          ;(song as unknown as Record<string, unknown>)[key] = value
+        }
+        song.updatedAt = Date.now()
+        return true
+      }
       try {
         // H2 修复：首读提到 16KB（主进程 readAudioHeader 上限）。原 4KB 截断会导致
         // 带大封面/长标签的 MP3（ID3 tag > 4KB）整包解析失败而全部丢失。
         const header = await window.electronAPI?.readAudioHeader(song.path, 16384)
         if (header) {
-          const meta = parseAudioHeader(new Uint8Array(header), song.path)
-          // 仅覆盖 ID3 标签中真实存在的字段（空对象 → 不改动）
-          if (Object.keys(meta).length > 0) {
-            for (const [key, value] of Object.entries(meta)) {
-              if (key === 'sortKey') continue // 排序键暂不映射到 Song 字段
-              ;(song as unknown as Record<string, unknown>)[key] = value
-            }
-            song.updatedAt = Date.now()
-            gotTags = true
+          gotTags = applyMeta(parseAudioHeader(new Uint8Array(header), song.path))
+        }
+        // APE / AIFF / DSF / MKA 的标签通常在文件尾部（APEv2 / 尾部 ID3v2）：
+        // 头部没有标签时回退读一段尾部，避免这些格式全部退化为文件名推断。
+        if (!gotTags && prefersTailTags(song.path)) {
+          const tail = await window.electronAPI?.readAudioTail?.(song.path, 128 * 1024)
+          if (tail) {
+            gotTags = applyMeta(
+              parseAudioTailDetailed(new Uint8Array(tail), { searchId3v2: true }).fields,
+            )
           }
         }
       } catch {

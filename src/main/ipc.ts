@@ -492,6 +492,29 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     }
   })
 
+  // 读取音频文件尾部字节（ID3v1 / APEv2 / 尾部 ID3v2 标签解析用）
+  // APE / AIFF / DSF / Matroska 的标签通常在文件尾部，只读头部拿不到
+  ipcMain.handle('fs:read-audio-tail', async (_event, filePath: string, bytes: number) => {
+    if (!filePath || typeof filePath !== 'string') return null
+    if (!isPathInAllowedRoot(filePath)) return null
+    const size = Math.min(Math.max(bytes || 2048, 128), 128 * 1024)
+    let fd: import('fs').promises.FileHandle | null = null
+    try {
+      const st = await fsPromises.stat(filePath)
+      const length = Math.min(st.size, size)
+      if (length <= 0) return null
+      fd = await fsPromises.open(filePath, 'r')
+      const buf = Buffer.alloc(length)
+      // 从 st.size - length 读起：尾部大小固定，与文件总大小无关
+      const { bytesRead } = await fd.read(buf, 0, length, st.size - length)
+      return buf.buffer.slice(0, bytesRead)
+    } catch {
+      return null
+    } finally {
+      if (fd) await fd.close()
+    }
+  })
+
   // 歌曲详情「全量标签分析」：分段读取头部 2MB + 尾部 128KB（非整文件加载），
   // 覆盖大 ID3v2 标签、尾部 ID3v1 / APEv2 与 moov 后置的 M4A，同时附带文件 stat。
   // 路径白名单校验与 read-audio-header 同口径。

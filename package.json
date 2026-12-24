@@ -88,6 +88,113 @@
       "dist/**/*",
       "assets/**/*"
     ],
+    "fileAssociations": [
+      {
+        "ext": "mp3",
+        "name": "MP3 Audio",
+        "description": "MP3 Audio File",
+        "mimeType": "audio/mpeg",
+        "role": "Viewer"
+      },
+      {
+        "ext": "flac",
+        "name": "FLAC Audio",
+        "description": "FLAC Audio File",
+        "mimeType": "audio/flac",
+        "role": "Viewer"
+      },
+      {
+        "ext": "wav",
+        "name": "WAV Audio",
+        "description": "WAV Audio File",
+        "mimeType": "audio/wav",
+        "role": "Viewer"
+      },
+      {
+        "ext": "ogg",
+        "name": "OGG Audio",
+        "description": "OGG Audio File",
+        "mimeType": "audio/ogg",
+        "role": "Viewer"
+      },
+      {
+        "ext": "m4a",
+        "name": "M4A Audio",
+        "description": "M4A Audio File",
+        "mimeType": "audio/mp4",
+        "role": "Viewer"
+      },
+      {
+        "ext": "aac",
+        "name": "AAC Audio",
+        "description": "AAC Audio File",
+        "mimeType": "audio/aac",
+        "role": "Viewer"
+      },
+      {
+        "ext": "wma",
+        "name": "WMA Audio",
+        "description": "WMA Audio File",
+        "mimeType": "audio/x-ms-wma",
+        "role": "Viewer"
+      },
+      {
+        "ext": "opus",
+        "name": "Opus Audio",
+        "description": "Opus Audio File",
+        "mimeType": "audio/ogg",
+        "role": "Viewer"
+      },
+      {
+        "ext": "ape",
+        "name": "APE Audio",
+        "description": "Monkey's Audio File",
+        "mimeType": "audio/x-ape",
+        "role": "Viewer"
+      },
+      {
+        "ext": "dsf",
+        "name": "DSF Audio",
+        "description": "DSD Stream File",
+        "mimeType": "audio/x-dsf",
+        "role": "Viewer"
+      },
+      {
+        "ext": "dff",
+        "name": "DFF Audio",
+        "description": "DSD Interchange File Format",
+        "mimeType": "audio/x-dff",
+        "role": "Viewer"
+      },
+      {
+        "ext": "aiff",
+        "name": "AIFF Audio",
+        "description": "Audio Interchange File Format",
+        "mimeType": "audio/aiff",
+        "role": "Viewer"
+      },
+      {
+        "ext": "alac",
+        "name": "ALAC Audio",
+        "description": "Apple Lossless Audio File",
+        "mimeType": "audio/mp4",
+        "role": "Viewer"
+      },
+      {
+        "ext": "mka",
+        "name": "MKA Audio",
+        "description": "Matroska Audio File",
+        "mimeType": "audio/x-matroska",
+        "role": "Viewer"
+      },
+      {
+        "ext": "lrc",
+        "name": "LRC Lyrics",
+        "description": "LRC Lyrics File",
+        "mimeType": "text/plain",
+        "role": "Viewer"
+      }
+    ],
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,

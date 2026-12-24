@@ -340,6 +340,8 @@ export interface ElectronAPI {
   cancelScan: () => void
   /** 批量检查音频文件是否存在，返回 Map<原路径, { 是否存在, mtimeMs, size }>（A3 变更检测 / 清理残留用） */  statFiles: (paths: string[]) => Promise<Map<string, FileStatEntry>>
   readAudioHeader: (filePath: string, bytes?: number) => Promise<ArrayBuffer | null>
+  /** 读取音频文件尾部字节（APE / AIFF / DSF 等标签位于尾部的格式） */
+  readAudioTail?: (filePath: string, bytes?: number) => Promise<ArrayBuffer | null>
   /** 歌曲详情全量标签分析：头 2MB + 尾 128KB + 文件 stat；越权/失败返回 null */
   readAudioTagRegions: (filePath: string) => Promise<{
     head: ArrayBuffer

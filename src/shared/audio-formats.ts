@@ -28,6 +28,23 @@ export const AUDIO_EXTS: readonly string[] = [
 const AUDIO_EXT_SET: ReadonlySet<string> = new Set(AUDIO_EXTS)
 
 /**
+ * 白名单的只读集合形式：高频判定（扫描 / 监听）直接 has()，
+ * 调用方复用同一实例，不再各自 new Set 出一份副本。
+ */
+export { AUDIO_EXT_SET }
+
+/**
+ * 标签通常位于文件尾部的格式：APE（APEv2）/ AIFF / DSD（ID3v2 在尾部）/ Matroska。
+ * 这些格式只读 16KB 文件头往往拿不到标签，扫描时需回退读一段尾部。
+ */
+export const TAIL_TAG_EXTS: readonly string[] = ['.ape', '.aiff', '.dsf', '.dff', '.mka']
+
+/** 该文件是否属于「标签通常在尾部」的格式 */
+export function prefersTailTags(filePath: string): boolean {
+  return TAIL_TAG_EXTS.includes(extensionOf(filePath))
+}
+
+/**
  * 取路径的小写扩展名（含点）；无扩展名或纯文件名返回空串。
  * 与 path.extname 语义一致，但不引入 node 模块（渲染层同样可用）。
  */

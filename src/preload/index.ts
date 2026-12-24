@@ -168,6 +168,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('fs:stat-files', paths),
   readAudioHeader: (filePath: string, bytes?: number) =>
     ipcRenderer.invoke('fs:read-audio-header', filePath, bytes),
+  /** 读取音频文件尾部字节（ID3v1 / APEv2 / 尾部 ID3v2：APE / AIFF / DSF 标签多在尾部） */
+  readAudioTail: (filePath: string, bytes?: number) =>
+    ipcRenderer.invoke('fs:read-audio-tail', filePath, bytes),
   /** 歌曲详情全量标签分析：读取头部 2MB + 尾部 128KB + 文件 stat */
   readAudioTagRegions: (filePath: string) =>
     ipcRenderer.invoke('fs:read-audio-tag-regions', filePath),

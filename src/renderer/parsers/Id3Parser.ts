@@ -141,8 +141,73 @@ function detectFormat(data: Uint8Array, filePath: string): string {
     if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) return 'WAV'
     if (data[0] === 0 && data[1] === 0 && data[2] === 0 && data[4] === 0x66 &&
       data[5] === 0x74 && data[6] === 0x79 && data[7] === 0x70) return 'M4A / MP4'
+    // A6/F1 新增格式：APE（Monkey's Audio）/ DSF（DSD）/ MKA（Matroska）
+    if (fourCC(data, 0) === 'MAC ') return 'APE'
+    if (fourCC(data, 0) === 'DSD ') return 'DSF (DSD)'
+    if (data[0] === 0x1a && data[1] === 0x45 && data[2] === 0xdf && data[3] === 0xa3) {
+      return 'MKA (Matroska)'
+    }
   }
+  if (data.length >= 12 && fourCC(data, 0) === 'FORM' &&
+    (fourCC(data, 8) === 'AIFF' || fourCC(data, 8) === 'AIFC')) return 'AIFF'
   return ext || '未知格式'
+}
+
+/**
+ * 读取 8 字节小端无符号整数（DSF 头部的 ID3v2 指针）。
+ * 超出安全整数范围时返回 -1（视为无效指针，不解析）。
+ */
+function readUint64LE(data: Uint8Array, offset: number): number {
+  if (offset + 8 > data.length) return -1
+  let value = 0
+  let scale = 1
+  for (let i = 0; i < 8; i++) {
+    value += data[offset + i] * scale
+    scale *= 256
+  }
+  return Number.isSafeInteger(value) ? value : -1
+}
+
+/**
+ * 遍历 AIFF / AIFC 的 IFF chunk，命中 `ID3 ` 时按 ID3v2 解析。
+ *
+ * AIFF 没有固定的标签位置，ID3 通常作为独立 chunk 挂在音频块之后；
+ * 头部 16KB 内命中就解析，命中不了由扫描侧回退读尾部（见 TAIL_TAG_EXTS）。
+ */
+function parseAiffChunks(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  let offset = 12 // FORM(4) + size(4) + type(4)
+  while (offset + 8 <= data.length) {
+    const id = fourCC(data, offset)
+    const size = readUint32BE(data, offset + 4)
+    const body = offset + 8
+    if (size <= 0 || body > data.length) break
+    if (id === 'ID3 ') {
+      parseId3v2(data.subarray(body, Math.min(data.length, body + size)), result, entries)
+      return
+    }
+    // IFF 规范：chunk 长度为奇数时补 1 字节对齐
+    offset = body + size + (size % 2)
+  }
+}
+
+/**
+ * 解析 DSF 头部：偏移 20 起的 8 字节是 ID3v2 指针（小端）。
+ * 指针落在已读范围内才解析——DSF 的标签通常在文件尾部，
+ * 由扫描侧回退读尾部补上（见 TAIL_TAG_EXTS）。
+ */
+function parseDsfHeader(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  const id3Offset = readUint64LE(data, 20)
+  if (id3Offset > 0 && id3Offset + 10 <= data.length) {
+    parseId3v2(data.subarray(id3Offset), result, entries)
+  }
 }
 
 type EntrySink = AudioTagEntry[] | undefined
@@ -202,6 +267,15 @@ export function parseAudioHeaderDetailed(
       parseOggComment(data, fields, entries); return result
     }
     if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) return result
+    // AIFF / AIFC：ID3v2 作为独立 chunk 挂在容器里
+    if (data.length >= 12 && fourCC(data, 0) === 'FORM' &&
+      (fourCC(data, 8) === 'AIFF' || fourCC(data, 8) === 'AIFC')) {
+      parseAiffChunks(data, fields, entries); return result
+    }
+    // DSF：头部给出 ID3v2 指针（标签本身常在文件尾部）
+    if (fourCC(data, 0) === 'DSD ') {
+      parseDsfHeader(data, fields, entries); return result
+    }
   }
 
   // 降级：按扩展名匹配
@@ -220,6 +294,12 @@ export function parseAudioHeaderDetailed(
     case 'oga':
     case 'opus':
       parseOggComment(data, fields, entries); break
+    // 头部魔数被截断（例如只取到前几字节）时按扩展名兜底
+    case 'aiff':
+    case 'aif':
+      parseAiffChunks(data, fields, entries); break
+    case 'dsf':
+      parseDsfHeader(data, fields, entries); break
     default:
       break
   }
@@ -227,10 +307,16 @@ export function parseAudioHeaderDetailed(
 }
 
 /**
- * 解析文件尾部标签（ID3v1 128 字节 / APEv2 尾部），补齐头部扫描遗漏的数据。
- * tail 应为文件末尾 128–1024 字节；无尾部标签时返回空 entries。
+ * 解析文件尾部标签（ID3v1 128 字节 / APEv2 尾部 / 可选尾部 ID3v2）。
+ *
+ * @param tail 文件末尾一段字节（ID3v1/APEv2 需 ≥128 字节；尾部 ID3v2 建议取 128KB）
+ * @param options.searchId3v2 AIFF / DSF 等容器把 ID3v2 放在文件尾部：
+ *   尾部没有 ID3v1 / APEv2 时，从后往前搜 'ID3' 魔数并解析（默认关闭，扫描侧按格式开启）
  */
-export function parseAudioTailDetailed(tail: Uint8Array): AudioTagParseResult {
+export function parseAudioTailDetailed(
+  tail: Uint8Array,
+  options: { searchId3v2?: boolean } = {},
+): AudioTagParseResult {
   const entries: AudioTagEntry[] = []
   const fields: Record<string, string | number> = {}
   const result: AudioTagParseResult = { fields, entries, format: '' }
@@ -305,6 +391,18 @@ export function parseAudioTailDetailed(tail: Uint8Array): AudioTagParseResult {
           }
         }
       }
+    }
+  }
+  // AIFF / DSF 的 ID3v2 常在文件尾部：没有 ID3v1 / APEv2 时按魔数从后往前找。
+  // 限制尝试次数，避免异常文件（全是 0x49 0x44 0x33 的随机数据）空转。
+  if (options.searchId3v2 && entries.length === 0 && tail.length >= 10) {
+    let attempts = 0
+    for (let idx = tail.length - 10; idx >= 0 && attempts < 16; idx--) {
+      if (tail[idx] !== 0x49 || tail[idx + 1] !== 0x44 || tail[idx + 2] !== 0x33) continue
+      attempts++
+      const before = entries.length
+      parseId3v2(tail.subarray(idx), fields, entries)
+      if (entries.length > before) break
     }
   }
   return result

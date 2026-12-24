@@ -12,10 +12,10 @@ import { promises as fsPromises } from 'fs'
 import { join } from 'path'
 import type { Dirent } from 'fs'
 import { isExcludedDirName } from '../shared/scanPolicy'
-import { AUDIO_EXTS as AUDIO_EXT_LIST, isAudioFile } from '../shared/audio-formats'
+import { AUDIO_EXT_SET, isAudioFile } from '../shared/audio-formats'
 
-/** 音频扩展名白名单（单一真源在 shared/audio-formats） */
-export const AUDIO_EXTS: ReadonlySet<string> = new Set(AUDIO_EXT_LIST)
+/** 音频扩展名白名单（复用单一真源的只读集合，不再维护第二份副本） */
+export const AUDIO_EXTS: ReadonlySet<string> = AUDIO_EXT_SET
 
 /** 默认心跳间隔：过密会灌爆 IPC，过疏界面看起来像卡住 */
 const DEFAULT_PROGRESS_INTERVAL_MS = 200

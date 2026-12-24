@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { parseAudioHeader } from '@/parsers/Id3Parser'
+import { parseAudioHeader, parseAudioHeaderDetailed, parseAudioTailDetailed } from '@/parsers/Id3Parser'
 
 // ============================================================================
 // 辅助：构造 ID3v2.3 头部（指定文本帧）
@@ -299,4 +299,104 @@ describe('parseAudioHeader', () => {
       expect(result).toEqual({})
     })
   })
+
+  // A6/F1：新增白名单格式（APE / AIFF / DSF / MKA）在标签解析链路同样可用
+  describe('新增格式（APE / AIFF / DSF / MKA）', () => {
+    it('按魔数识别容器格式，而不是回退成扩展名 / 未知格式', () => {
+      expect(parseAudioHeaderDetailed(fourCCBytes('MAC ', 64), '/a.ape').format).toBe('APE')
+      expect(parseAudioHeaderDetailed(fourCCBytes('DSD ', 64), '/a.dsf').format).toBe('DSF (DSD)')
+      expect(parseAudioHeaderDetailed(makeAiff(makeId3v23({ TIT2: 'x' })), '/a.aiff').format).toBe('AIFF')
+      expect(
+        parseAudioHeaderDetailed(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]), '/a.mka').format,
+      ).toBe('MKA (Matroska)')
+    })
+
+    it('AIFF：解析 ID3 chunk 里的标题 / 艺术家', () => {
+      const id3 = makeId3v23({ TIT2: 'AiffSong', TPE1: 'AiffArtist' })
+      const result = parseAudioHeader(makeAiff(id3), '/music/a.aiff')
+      expect(result.title).toBe('AiffSong')
+      expect(result.artist).toBe('AiffArtist')
+    })
+
+    it('AIFF：chunk 打头不是 ID3 时按大小跳过，继续找后续 chunk', () => {
+      const id3 = makeId3v23({ TIT2: 'SecondChunk' })
+      const result = parseAudioHeader(makeAiff(id3, { leadingChunk: 'COMM', leadingSize: 18 }), '/a.aif')
+      expect(result.title).toBe('SecondChunk')
+    })
+
+    it('DSF：按头部指针定位 ID3v2', () => {
+      const id3 = makeId3v23({ TIT2: 'DsfSong', TPE1: 'DsfArtist' })
+      const result = parseAudioHeader(makeDsf(id3), '/music/a.dsf')
+      expect(result.title).toBe('DsfSong')
+      expect(result.artist).toBe('DsfArtist')
+    })
+
+    it('DSF：指针指向已读范围之外时返回空（交给尾部回退）', () => {
+      const data = makeDsf(new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0]), { id3Offset: 4096 })
+      expect(parseAudioHeader(data, '/a.dsf')).toEqual({})
+    })
+
+    it('尾部 ID3v2：searchId3v2 开启时能在尾部字节里找到标签', () => {
+      const id3 = makeId3v23({ TIT2: 'TailId3', TPE1: 'TailArtist' })
+      const filler = new Uint8Array(200).fill(0x2a)
+      const tail = new Uint8Array([...filler, ...id3])
+      // 默认不搜（ID3v1/APEv2 才是标准尾部标签）
+      expect(parseAudioTailDetailed(tail).fields).toEqual({})
+      const res = parseAudioTailDetailed(tail, { searchId3v2: true })
+      expect(res.fields.title).toBe('TailId3')
+      expect(res.fields.artist).toBe('TailArtist')
+    })
+  })
 })
+
+/** 构造只带 4 字节魔数的假头部 */
+function fourCCBytes(magic: string, size: number): Uint8Array {
+  const buf = new Uint8Array(size)
+  for (let i = 0; i < magic.length; i++) buf[i] = magic.charCodeAt(i)
+  return buf
+}
+
+/** 构造 AIFF 头部：FORM + AIFF + 可选前置 chunk + ID3 chunk */
+function makeAiff(id3: Uint8Array, options: { leadingChunk?: string; leadingSize?: number } = {}): Uint8Array {
+  const parts: number[] = []
+  if (options.leadingChunk) {
+    const size = options.leadingSize ?? 0
+    for (const c of options.leadingChunk) parts.push(c.charCodeAt(0))
+    parts.push((size >>> 24) & 0xff, (size >>> 16) & 0xff, (size >>> 8) & 0xff, size & 0xff)
+    for (let i = 0; i < size; i++) parts.push(0)
+    if (size % 2 === 1) parts.push(0) // IFF 奇数长度补位
+  }
+  for (const c of 'ID3 ') parts.push(c.charCodeAt(0))
+  const size = id3.length
+  parts.push((size >>> 24) & 0xff, (size >>> 16) & 0xff, (size >>> 8) & 0xff, size & 0xff)
+  parts.push(...id3)
+  const formSize = parts.length + 4 // FORM 头之后的字节数 = type(4) + chunks
+  const head: number[] = []
+  for (const c of 'FORM') head.push(c.charCodeAt(0))
+  head.push((formSize >>> 24) & 0xff, (formSize >>> 16) & 0xff, (formSize >>> 8) & 0xff, formSize & 0xff)
+  for (const c of 'AIFF') head.push(c.charCodeAt(0))
+  return new Uint8Array([...head, ...parts])
+}
+
+/** 构造 DSF 头部：28 字节头 + ID3v2（指针默认指向紧跟头部的位置） */
+function makeDsf(id3: Uint8Array, options: { id3Offset?: number } = {}): Uint8Array {
+  const HEADER = 28
+  const id3Offset = options.id3Offset ?? HEADER
+  const out = new Uint8Array(HEADER + id3.length)
+  const put4 = (str: string, at: number): void => {
+    for (let i = 0; i < str.length; i++) out[at + i] = str.charCodeAt(i)
+  }
+  const putLE64 = (value: number, at: number): void => {
+    let v = value
+    for (let i = 0; i < 8; i++) {
+      out[at + i] = v & 0xff
+      v = Math.floor(v / 256)
+    }
+  }
+  put4('DSD ', 0)
+  putLE64(HEADER, 4) // chunk size
+  putLE64(out.length, 12) // file size
+  putLE64(id3Offset, 20) // metadata 指针
+  out.set(id3, HEADER)
+  return out
+}

@@ -14,15 +14,26 @@ import {
   AUDIO_EXTS,
   AUDIO_MIME,
   CUE_UNSUPPORTED_HINT,
+  TAIL_TAG_EXTS,
   audioMimeOf,
   extensionOf,
   isAudioFile,
   isCueFile,
+  prefersTailTags,
 } from '../../src/shared/audio-formats'
+import { classifyCommandLineFiles } from '@main/open-files'
+import { AUDIO_EXTS as SCAN_AUDIO_EXTS } from '@main/scanAudio'
+import { inferLyricPathCandidates } from '@/utils/inferLyricPath'
+import { inferCoverCandidates } from '@/utils/inferCoverPath'
 
 const pkg = JSON.parse(
   readFileSync(resolve(process.cwd(), 'package.json'), 'utf8'),
-) as { build: { win: { fileAssociations: Array<{ ext: string }> } } }
+) as {
+  build: {
+    fileAssociations: Array<{ ext: string; mimeType?: string }>
+    win: { fileAssociations: Array<{ ext: string }> }
+  }
+}
 
 describe('AUDIO_EXTS 白名单', () => {
   it('覆盖 8 种常见格式与新增 6 种无损 / DSD 格式', () => {
@@ -111,12 +122,60 @@ describe('AUDIO_MIME', () => {
   })
 })
 
-describe('Windows 文件关联与白名单一致', () => {
+describe('尾部标签格式（APE / AIFF / DSF / MKA）', () => {
+  it('标签常驻尾部的格式单独标记，且都属于白名单', () => {
+    for (const ext of ['.ape', '.aiff', '.dsf', '.dff', '.mka'] as const) {
+      expect(TAIL_TAG_EXTS).toContain(ext)
+      expect(AUDIO_EXTS).toContain(ext)
+    }
+    // 头部就能拿到标签的格式不该走尾部回退（避免多一次 I/O）
+    for (const ext of ['.mp3', '.flac', '.m4a', '.ogg']) {
+      expect(prefersTailTags(`/music/a${ext}`)).toBe(false)
+    }
+    expect(prefersTailTags('/music/a.APE')).toBe(true)
+    expect(prefersTailTags('/music/a.aiff')).toBe(true)
+    expect(prefersTailTags('/music/cover.jpg')).toBe(false)
+  })
+})
+
+describe('五链路对新格式一致（扫描 / 双击 / 歌词 / 封面 / 监听）', () => {
+  it('白名单里每个扩展名在全部链路都被当作音频', () => {
+    for (const ext of AUDIO_EXTS) {
+      const path = `E:\\Music\\track${ext}`
+      // 扫描（主进程 scanAudio 直接复用同一只读集合，监听同源）
+      expect(SCAN_AUDIO_EXTS.has(ext)).toBe(true)
+      // 双击 / 命令行打开
+      expect(classifyCommandLineFiles([path]).audio).toEqual([path])
+      // 歌词同名推断
+      expect(inferLyricPathCandidates(path)[0]).toBe(`E:\\Music\\track.lrc`)
+      // 封面同名推断
+      expect(inferCoverCandidates(path)[0]).toBe(`E:\\Music\\track.jpg`)
+    }
+  })
+})
+
+describe('文件关联与白名单一致', () => {
   it('package.json build.win.fileAssociations 的音频 ext 恰好等于 AUDIO_EXTS（另有 .lrc 歌词）', () => {
     const assocExps = pkg.build.win.fileAssociations.map((a) => a.ext.toLowerCase())
     const audioAssoc = assocExps.filter((ext) => ext !== 'lrc').sort()
     const expected = AUDIO_EXTS.map((ext) => ext.slice(1)).sort()
     expect(audioAssoc).toEqual(expected)
     expect(assocExps).toContain('lrc')
+  })
+
+  it('macOS / Linux 的顶层 fileAssociations 与 Windows 完全同源', () => {
+    const top = pkg.build.fileAssociations.map((a) => a.ext.toLowerCase()).sort()
+    const win = pkg.build.win.fileAssociations.map((a) => a.ext.toLowerCase()).sort()
+    expect(top).toEqual(win)
+  })
+
+  it('跨平台 MIME 与 AUDIO_MIME 一致（.lrc 用 text/plain）', () => {
+    for (const assoc of pkg.build.fileAssociations) {
+      if (assoc.ext === 'lrc') {
+        expect(assoc.mimeType).toBe('text/plain')
+        continue
+      }
+      expect(assoc.mimeType).toBe(AUDIO_MIME[`.${assoc.ext.toLowerCase()}`])
+    }
   })
 })
