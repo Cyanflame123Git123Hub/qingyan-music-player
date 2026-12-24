@@ -89,7 +89,18 @@ export function StatusBanner({
         size={compact ? 'xs' : 'sm'}
         style={{ flexShrink: 0, ...(style.spin ? { animation: 'qy-banner-spin 1s linear infinite' } : {}) }}
       />
-      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{children}</span>
+      <div
+        style={{
+          flex: 1,
+          minWidth: 0,
+          // strip 单行（列表顶部状态条）；card 允许换行（面板内的确认说明）
+          ...(isCard
+            ? { wordBreak: 'break-word', lineHeight: 1.6 }
+            : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+        }}
+      >
+        {children}
+      </div>
       {action && (
         <button
           type="button"

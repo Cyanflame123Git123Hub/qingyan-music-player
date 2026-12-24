@@ -19,6 +19,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { deriveFolderOptions, OTHER_FOLDER } from '@/utils/libraryFilter'
 import type { Song } from '@/types'
 import { Icon, type IconName } from '@/components/Icon'
+import { StatusBanner } from '@/components/StatusBanner'
 
 /** 行内结果提示类型 */
 type ResultMsg = { kind: 'ok' | 'info' | 'warn'; text: string } | null
@@ -294,119 +295,61 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
 
         {/* 扫描进度 + 取消：重扫大目录时可随时中断（已入库部分保留） */}
         {scanning && (
-          <div
-            role="status"
-            style={{
-              display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12,
-              padding: '8px 12px', borderRadius: 8,
-              background: 'var(--accent-light)', border: '1px solid var(--border-accent)',
-              fontSize: 'var(--fs-xs)', color: 'var(--accent)',
-            }}
-          >
-            <Icon name="Loader" size="xs" style={{ animation: 'lsp-spin 1s linear infinite', flexShrink: 0 }} />
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {scanText}
-            </span>
-            <button
-              onClick={() => useLibraryStore.getState().cancelScan()}
-              style={{
-                flexShrink: 0, padding: '2px 10px', fontSize: 'var(--fs-xs)',
-                color: 'var(--accent)', background: 'transparent',
-                border: '1px solid currentColor', borderRadius: 'var(--radius-sm)', cursor: 'pointer',
-              }}
+          <div style={{ marginBottom: 12 }}>
+            <StatusBanner
+              tone="loading"
+              shape="card"
+              compact
+              action={{ label: '取消扫描', onClick: () => useLibraryStore.getState().cancelScan() }}
             >
-              取消扫描
-            </button>
+              {scanText}
+            </StatusBanner>
           </div>
         )}
 
         {/* 去重确认条：预检到的重复条目在用户确认后才删除 */}
         {dupePreview && dupePreview.length > 0 && (
-          <div
-            role="alert"
-            style={{
-              marginBottom: 12, padding: '8px 12px', borderRadius: 8,
-              background: 'var(--warning-bg)', border: '1px solid var(--warning-border)',
-              fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
-            }}
-          >
-            <div style={{ marginBottom: 6, maxHeight: 96, overflowY: 'auto', lineHeight: 1.6 }}>
-              {dupePreview.slice(0, 20).map((s) => (
-                <div key={s.id} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  · {s.title} — {s.artist}
-                </div>
-              ))}
-              {dupePreview.length > 20 && <div>· 其余 {dupePreview.length - 20} 首…</div>}
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                onClick={() => void handleDedupeConfirm()}
-                disabled={busy !== null}
-                style={{
-                  padding: '4px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
-                  border: '1px solid var(--danger-border)', background: 'var(--danger-bg-strong)',
-                  color: 'var(--danger)', cursor: busy ? 'wait' : 'pointer',
-                }}
-              >
-                确认删除 {dupePreview.length} 首
-              </button>
-              <button
-                onClick={() => { setDupePreview(null); setMsg(null) }}
-                disabled={busy !== null}
-                style={{
-                  padding: '4px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
-                  border: '1px solid var(--border-subtle)', background: 'transparent',
-                  color: 'var(--text-secondary)', cursor: 'pointer',
-                }}
-              >
-                取消
-              </button>
-            </div>
+          <div style={{ marginBottom: 12 }}>
+            <StatusBanner
+              tone="warning"
+              shape="card"
+              compact
+              action={{ label: `确认删除 ${dupePreview.length} 首`, onClick: () => void handleDedupeConfirm() }}
+              onDismiss={() => { setDupePreview(null); setMsg(null) }}
+            >
+              <div style={{ maxHeight: 96, overflowY: 'auto' }}>
+                {dupePreview.slice(0, 20).map((s) => (
+                  <div key={s.id} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    · {s.title} — {s.artist}
+                  </div>
+                ))}
+                {dupePreview.length > 20 && <div>· 其余 {dupePreview.length - 20} 首…</div>}
+              </div>
+              同名且时长相近的条目将被删除，确认后不可撤销。
+            </StatusBanner>
           </div>
         )}
 
         {/* 失效条目确认条：预检到的缺失文件在用户确认后才移除 */}
         {stalePreview && stalePreview.length > 0 && (
-          <div
-            role="alert"
-            style={{
-              marginBottom: 12, padding: '8px 12px', borderRadius: 8,
-              background: 'var(--warning-bg)', border: '1px solid var(--warning-border)',
-              fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
-            }}
-          >
-            <div style={{ marginBottom: 6, maxHeight: 96, overflowY: 'auto', lineHeight: 1.6 }}>
-              {stalePreview.slice(0, 20).map((s) => (
-                <div key={s.id} title={s.path} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  · {s.title} — {s.path}
-                </div>
-              ))}
-              {stalePreview.length > 20 && <div>· 其余 {stalePreview.length - 20} 首…</div>}
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                onClick={() => void handlePruneConfirm()}
-                disabled={busy !== null}
-                style={{
-                  padding: '4px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
-                  border: '1px solid var(--danger-border)', background: 'var(--danger-bg-strong)',
-                  color: 'var(--danger)', cursor: busy ? 'wait' : 'pointer',
-                }}
-              >
-                确认移除 {stalePreview.length} 首
-              </button>
-              <button
-                onClick={() => { setStalePreview(null); setMsg(null) }}
-                disabled={busy !== null}
-                style={{
-                  padding: '4px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
-                  border: '1px solid var(--border-subtle)', background: 'transparent',
-                  color: 'var(--text-secondary)', cursor: 'pointer',
-                }}
-              >
-                取消
-              </button>
-            </div>
+          <div style={{ marginBottom: 12 }}>
+            <StatusBanner
+              tone="warning"
+              shape="card"
+              compact
+              action={{ label: `确认移除 ${stalePreview.length} 首`, onClick: () => void handlePruneConfirm() }}
+              onDismiss={() => { setStalePreview(null); setMsg(null) }}
+            >
+              <div style={{ maxHeight: 96, overflowY: 'auto' }}>
+                {stalePreview.slice(0, 20).map((s) => (
+                  <div key={s.id} title={s.path} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    · {s.title} — {s.path}
+                  </div>
+                ))}
+                {stalePreview.length > 20 && <div>· 其余 {stalePreview.length - 20} 首…</div>}
+              </div>
+              仅移除文件已确认缺失的条目，文件仍在的歌曲不受影响。
+            </StatusBanner>
           </div>
         )}
 
@@ -477,38 +420,17 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
 
           {/* 新目录授权确认：先明示「将授权读取以下目录」再执行（与设置页同口径） */}
           {pendingDir && (
-            <div
-              role="alert"
-              style={{
-                marginBottom: 8, padding: '8px 10px', borderRadius: 8,
-                background: 'var(--accent-light)', border: '1px solid var(--border-accent)',
-                fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
-              }}
-            >
-              <div style={{ marginBottom: 6, wordBreak: 'break-all' }}>将授权读取并扫描：{pendingDir}</div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  onClick={() => void handleConfirmAddFolder()}
-                  disabled={busy !== null}
-                  style={{
-                    padding: '3px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
-                    border: '1px solid var(--border-accent)', background: 'var(--accent-light)',
-                    color: 'var(--accent)', cursor: busy ? 'wait' : 'pointer',
-                  }}
-                >
-                  确认授权并扫描
-                </button>
-                <button
-                  onClick={() => setPendingDir(null)}
-                  style={{
-                    padding: '3px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
-                    border: '1px solid var(--border-subtle)', background: 'transparent',
-                    color: 'var(--text-secondary)', cursor: 'pointer',
-                  }}
-                >
-                  取消
-                </button>
-              </div>
+            <div style={{ marginBottom: 8 }}>
+              <StatusBanner
+                tone="info"
+                shape="card"
+                compact
+                action={{ label: '确认授权并扫描', onClick: () => void handleConfirmAddFolder() }}
+                onDismiss={() => setPendingDir(null)}
+              >
+                <div style={{ marginBottom: 4 }}>将授权读取并扫描以下目录：</div>
+                <div style={{ wordBreak: 'break-all' }}>{pendingDir}</div>
+              </StatusBanner>
             </div>
           )}
 
@@ -624,19 +546,14 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
 
         {/* 结果反馈 */}
         {msg && (
-          <div
-            role="status"
-            style={{
-              marginTop: 12,
-              padding: '8px 12px',
-              borderRadius: 8,
-              fontSize: 'var(--fs-xs)',
-              background: msg.kind === 'warn' ? 'var(--danger-bg)' : 'var(--glass-base)',
-              border: '1px solid ' + (msg.kind === 'warn' ? 'var(--danger-border)' : 'var(--border-accent)'),
-              color: msg.kind === 'warn' ? 'var(--danger)' : msg.kind === 'ok' ? 'var(--accent)' : 'var(--text-secondary)',
-            }}
-          >
-            {msg.text}
+          <div style={{ marginTop: 12 }}>
+            <StatusBanner
+              tone={msg.kind === 'warn' ? 'error' : msg.kind === 'ok' ? 'success' : 'info'}
+              shape="card"
+              compact
+            >
+              {msg.text}
+            </StatusBanner>
           </div>
         )}
       </div>
