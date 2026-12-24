@@ -261,15 +261,28 @@
 
 /* ---------- 特性卡片 ---------- */
 
-.VPFeature { border: 1px solid var(--qy-border-soft) !important; border-radius: 14px !important; transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease; }
+/* 网格沟槽：VitePress 默认 8px 内边距（≈16px 间距）偏紧，会与下方 20px 间距的
+   平台预览卡不一致；统一成 20px，两张卡片网格在整页里节奏一致 */
+.VPFeatures .items { margin: -10px !important; }
+.VPFeatures .item { padding: 10px !important; }
+
+.VPFeature { display: flex; flex-direction: column; border: 1px solid var(--qy-border-soft) !important; border-radius: 14px !important; transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease; }
 .VPFeature.link:hover { transform: translateY(-2px); border-color: var(--vp-c-brand-1) !important; box-shadow: 0 14px 34px rgba(2, 12, 18, 0.2); }
-.VPFeature .box { padding: 22px 22px 20px !important; }
-.VPFeature .icon { display: flex; align-items: center; justify-content: center; width: 46px; height: 46px; margin-bottom: 14px; border-radius: 12px; background: var(--vp-c-brand-soft); color: var(--vp-c-brand-1); }
+/* 卡片内部留白：图标→标题→描述→了解更多 采用 16 / 10 / 16 的垂直节奏，
+   描述与「了解更多」之间的自适应留白交给 margin-top:auto（同行等高也不松散） */
+.VPFeature .box { display: flex; flex: 1; flex-direction: column; padding: 24px 22px 20px !important; }
+.VPFeature .icon { display: flex; align-items: center; justify-content: center; width: 46px; height: 46px; margin-bottom: 16px; border-radius: 12px; background: var(--vp-c-brand-soft); color: var(--vp-c-brand-1); }
 .VPFeature .icon svg { width: 26px; height: 26px; }
 .VPFeature .title { font-size: 16px !important; font-weight: 700 !important; letter-spacing: 0; }
-.VPFeature .details { padding-top: 8px; font-size: 13.5px !important; line-height: 1.65 !important; font-weight: 400 !important; color: var(--vp-c-text-2) !important; }
-.VPFeature .link-text { margin-top: auto; padding-top: 14px; }
+.VPFeature .details { padding-top: 10px; font-size: 13.5px !important; line-height: 1.65 !important; font-weight: 400 !important; color: var(--vp-c-text-2) !important; }
+.VPFeature .link-text { margin-top: auto; padding-top: 16px; }
 .VPFeature .link-text-value { font-size: 13px !important; font-weight: 600 !important; color: var(--vp-c-brand-1) !important; }
+
+@media (max-width: 640px) {
+  /* 单列时卡片贴边：内边距收紧一档，保持图标与文字的呼吸感 */
+  .VPFeature .box { padding: 20px 18px 18px !important; }
+  .VPFeature .icon { margin-bottom: 14px; }
+}
 
 /* ---------- 底部行动区 ---------- */
 
