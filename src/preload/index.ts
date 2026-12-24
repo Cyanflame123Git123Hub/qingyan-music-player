@@ -369,6 +369,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   showItemInFolder: (filePath: string) =>
     ipcRenderer.invoke('shell:show-item-in-folder', filePath) as Promise<boolean>,
 
+  /** 在系统文件管理器中打开曲库文件夹；路径不在授权曲库内或目录不存在时返回 false */
+  openFolder: (dirPath: string) =>
+    ipcRenderer.invoke('shell:open-folder', dirPath) as Promise<boolean>,
+
   // ===== 曲库快照导出（D7）=====
   /** 导出曲库快照为 JSON（保存对话框由主进程弹出），返回写入路径或 null */
   exportLibrarySnapshot: (data: LibrarySnapshotInput) =>

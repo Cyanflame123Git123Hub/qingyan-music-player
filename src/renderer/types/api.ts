@@ -454,6 +454,9 @@ export interface ElectronAPI {
   /** 在系统文件管理器中定位文件（右键菜单「打开文件所在位置」）；路径未授权或不存在返回 false */
   showItemInFolder: (filePath: string) => Promise<boolean>
 
+  /** 在系统文件管理器中打开曲库文件夹（音乐库设置「打开目录」）；未授权或目录不存在返回 false */
+  openFolder?: (dirPath: string) => Promise<boolean>
+
   // ===== 曲库快照导出（D7）=====
   /**
    * 导出当前曲库快照为 JSON 文件（弹出保存对话框，由用户选择落盘位置）。

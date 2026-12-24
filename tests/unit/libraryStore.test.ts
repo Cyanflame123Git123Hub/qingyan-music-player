@@ -867,6 +867,28 @@ describe('useLibraryStore', () => {
     })
   })
 
+  describe('previewStaleSongs（清理前预检）', () => {
+    it('返回文件已缺失的条目，且不删除任何歌曲', async () => {
+      const a = makeSong('a', { path: '/music/a.mp3' })
+      const b = makeSong('b', { path: '/music/b.mp3' })
+      useLibraryStore.getState().setSongs([a, b])
+      statFilesMock.mockResolvedValue(new Map<string, StatEntry>([
+        ['/music/a.mp3', statExists()],
+        ['/music/b.mp3', statMissing()],
+      ]))
+      const stale = await useLibraryStore.getState().previewStaleSongs()
+      expect(stale.map((s) => s.id)).toEqual(['b'])
+      // 只读：曲库不变，未调用持久层删除
+      expect(useLibraryStore.getState().songs.size).toBe(2)
+      expect(libMocks.removeStaleSongs).not.toHaveBeenCalled()
+    })
+
+    it('空库直接返回空数组，不发起 stat', async () => {
+      expect(await useLibraryStore.getState().previewStaleSongs()).toEqual([])
+      expect(statFilesMock).not.toHaveBeenCalled()
+    })
+  })
+
   describe('pruneStaleSongs', () => {
     it('失效清理同步过滤 interrupt，并停止被移除的在播插队曲', async () => {
       const a = makeSong('a')

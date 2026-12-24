@@ -334,6 +334,11 @@ interface LibraryStore {
    */
   pruneStaleSongs: () => Promise<{ checked: number; removed: number }>
   /**
+   * 预检失效条目（只读，不删除）：批量 stat 后返回「主进程明确判定文件缺失」的歌曲，
+   * 供设置面板在清理前展示确认。判定口径与 pruneStaleSongs 完全一致。
+   */
+  previewStaleSongs: () => Promise<Song[]>
+  /**
    * T16：手动去重（名称 + 时长双维度），供音乐库设置面板一键调用。
    * 删除重复条目后同步内存 Map、播放队列与当前播放，返回被删条数。
    */
@@ -859,6 +864,20 @@ export const useLibraryStore = create<LibraryStore>()(
        * 时才删除。权限拒绝、I/O 错误、网络盘断连、越权以及未返回条目的路径都视为
        * “无法判定”，一律保留，避免暂态故障把整个曲库元数据误删。
        */
+      // 清理前预检：只读 stat，返回「文件确实缺失」的条目，不写 DB、不动队列
+      previewStaleSongs: async () => {
+        const songs = Array.from(get().songs.values())
+        if (songs.length === 0) return []
+        try {
+          const stats = await statFilesChunked(songs.map((s) => s.path))
+          // 全部批次失败 / 无回执：与 pruneStaleSongs 同口径视为无法判定，返回空
+          if (stats.size === 0) return []
+          return songs.filter((s) => stats.get(s.path)?.missing === true)
+        } catch {
+          return []
+        }
+      },
+
       pruneStaleSongs: async () => {
         const songs = Array.from(get().songs.values())
         if (songs.length === 0) return { checked: 0, removed: 0 }

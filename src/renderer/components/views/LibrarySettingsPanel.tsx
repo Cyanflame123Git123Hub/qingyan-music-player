@@ -16,7 +16,7 @@ import React, { useMemo, useState } from 'react'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { deriveFolderOptions } from '@/utils/libraryFilter'
+import { deriveFolderOptions, OTHER_FOLDER } from '@/utils/libraryFilter'
 import type { Song } from '@/types'
 import { Icon, type IconName } from '@/components/Icon'
 
@@ -39,6 +39,13 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
   const [msg, setMsg] = useState<ResultMsg>(null)
   /** 去重前预检结果：非空时展示确认条（避免直接删歌） */
   const [dupePreview, setDupePreview] = useState<Song[] | null>(null)
+  /** 清理失效前预检结果：非空时展示确认条（避免直接删条目） */
+  const [stalePreview, setStalePreview] = useState<Song[] | null>(null)
+  /** 新增文件夹的待授权目录（先明示「将授权读取以下目录」再执行） */
+  const [pendingDir, setPendingDir] = useState<string | null>(null)
+  /** 移除文件夹的二次确认（防误点） */
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
+  const lastScanTime = useLibraryStore((s) => s.lastScanTime)
 
   // 各音乐文件夹歌曲数（含子目录；未归属的归「其他导入」），用于「仅查看」
   const folderOptions = useMemo(
@@ -78,11 +85,69 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
       return { kind: 'ok', text: `已重新扫描 ${musicFolders.length} 个文件夹并清理失效条目` }
     })
 
-  const handlePrune = () =>
+  // 第一步：预检失效条目（只读 stat，不删条目）
+  const handlePrunePreview = () =>
     run('prune', async () => {
+      const stale = await useLibraryStore.getState().previewStaleSongs()
+      setStalePreview(stale)
+      return stale.length > 0
+        ? { kind: 'warn', text: `发现 ${stale.length} 首文件已缺失，确认后才会移除` }
+        : { kind: 'ok', text: '未发现失效条目（文件均存在）' }
+    })
+
+  // 第二步：确认后再真正清理（内部按 missing===true 才删，保守保留不可判定项）
+  const handlePruneConfirm = () =>
+    run('prune-confirm', async () => {
       const r = await useLibraryStore.getState().pruneStaleSongs()
+      setStalePreview(null)
       return { kind: 'ok', text: `已清理失效条目：检查 ${r.checked} 首，删除 ${r.removed} 首` }
     })
+
+  /** 添加音乐文件夹：选目录 → 可扫描性预检 → 明示授权范围 → 确认后授权并扫描 */
+  const handleAddFolder = () =>
+    run('add-folder', async () => {
+      const api = window.electronAPI
+      if (!api?.openDirectory) return { kind: 'warn', text: '该功能仅在桌面应用中可用' }
+      const dir = await api.openDirectory()
+      if (!dir) return null
+      const check = await api.validateMusicRoot?.(dir)
+      if (check && !check.ok) return { kind: 'warn', text: check.reason ?? '该文件夹不能添加为音乐库' }
+      if (musicFolders.includes(dir)) return { kind: 'warn', text: '该文件夹已在列表中，无需重复添加' }
+      setPendingDir(dir)
+      return { kind: 'info', text: '确认授权后将扫描该文件夹' }
+    })
+
+  const handleConfirmAddFolder = () =>
+    run('add-folder-confirm', async () => {
+      const dir = pendingDir
+      if (!dir) return null
+      setPendingDir(null)
+      const authorized = await window.electronAPI.authorizeDirectory(dir)
+      if (!authorized) return { kind: 'warn', text: '授权未通过：请重新从系统对话框选择目录' }
+      const folders = [...musicFolders, dir]
+      useSettingsStore.getState().setMusicFolders(folders)
+      useLibraryStore.getState().setFolders(new Map(folders.map((f) => [f, []])))
+      await useLibraryStore.getState().scanFolder(dir, { index: folders.length, total: folders.length })
+      return { kind: 'ok', text: `已添加并扫描：${dir}` }
+    })
+
+  /** 移除音乐文件夹：只解除归属，不动已入库歌曲（可用「清理失效条目」回收） */
+  const handleRemoveFolder = (dir: string) => {
+    if (confirmRemove !== dir) {
+      setConfirmRemove(dir)
+      return
+    }
+    setConfirmRemove(null)
+    const folders = musicFolders.filter((f) => f !== dir)
+    useSettingsStore.getState().setMusicFolders(folders)
+    useLibraryStore.getState().setFolders(new Map(folders.map((f) => [f, []])))
+    setMsg({ kind: 'info', text: `已移除文件夹（歌曲仍保留，可再用「清理失效条目」回收）：${dir}` })
+  }
+
+  const handleOpenFolder = async (dir: string) => {
+    const ok = await window.electronAPI?.openFolder?.(dir)
+    if (!ok) setMsg({ kind: 'warn', text: '无法打开该文件夹（可能已被移动或未授权）' })
+  }
 
   // 第一步：预检（只读，不删歌）；有重复时展示确认条
   const handleDedupePreview = () =>
@@ -143,8 +208,8 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
       key: 'prune',
       icon: 'Trash2',
       title: '清理失效条目',
-      desc: '检查文件是否已改名/删除，移除曲库中失效的歌曲',
-      run: () => void handlePrune(),
+      desc: '检查文件是否已改名/删除，先预检再确认移除',
+      run: () => void handlePrunePreview(),
     },
     {
       key: 'dedupe',
@@ -223,6 +288,7 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
           display: 'flex', gap: 10, marginBottom: 14, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
         }}>
           <span>当前 {songsCount} 首</span>
+          <span>最后扫描：{lastScanTime ? new Date(lastScanTime).toLocaleString('zh-CN', { hour12: false }) : '尚未扫描'}</span>
           {id3Fallback > 0 && <span style={{ color: 'var(--accent)' }}>{id3Fallback} 首标签降级</span>}
         </div>
 
@@ -299,6 +365,51 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
+        {/* 失效条目确认条：预检到的缺失文件在用户确认后才移除 */}
+        {stalePreview && stalePreview.length > 0 && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: 12, padding: '8px 12px', borderRadius: 8,
+              background: 'var(--warning-bg)', border: '1px solid var(--warning-border)',
+              fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+            }}
+          >
+            <div style={{ marginBottom: 6, maxHeight: 96, overflowY: 'auto', lineHeight: 1.6 }}>
+              {stalePreview.slice(0, 20).map((s) => (
+                <div key={s.id} title={s.path} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  · {s.title} — {s.path}
+                </div>
+              ))}
+              {stalePreview.length > 20 && <div>· 其余 {stalePreview.length - 20} 首…</div>}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                onClick={() => void handlePruneConfirm()}
+                disabled={busy !== null}
+                style={{
+                  padding: '4px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
+                  border: '1px solid var(--danger-border)', background: 'var(--danger-bg-strong)',
+                  color: 'var(--danger)', cursor: busy ? 'wait' : 'pointer',
+                }}
+              >
+                确认移除 {stalePreview.length} 首
+              </button>
+              <button
+                onClick={() => { setStalePreview(null); setMsg(null) }}
+                disabled={busy !== null}
+                style={{
+                  padding: '4px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
+                  border: '1px solid var(--border-subtle)', background: 'transparent',
+                  color: 'var(--text-secondary)', cursor: 'pointer',
+                }}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 操作项 */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {items.map((item) => (
@@ -347,52 +458,160 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
           )}
         </div>
 
-        {/* 按文件夹查看：每个音乐文件夹的歌曲数 + 一键只看该文件夹 */}
-        {folderOptions.length > 0 && (
-          <div style={{ marginTop: 14 }}>
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>按文件夹查看</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {folderOptions.map((opt) => (
-                <div
-                  key={opt.folder}
+        {/* 音乐文件夹：计数 / 仅查看 / 打开目录 / 移除 / 添加 */}
+        <div style={{ marginTop: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+            <span style={{ flex: 1, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>音乐文件夹</span>
+            <button
+              onClick={() => void handleAddFolder()}
+              disabled={busy !== null}
+              style={{
+                padding: '3px 10px', fontSize: 'var(--fs-xs)', borderRadius: 6,
+                border: '1px solid var(--border-accent)', background: 'var(--accent-light)',
+                color: 'var(--accent)', cursor: busy ? 'wait' : 'pointer',
+              }}
+            >
+              添加文件夹
+            </button>
+          </div>
+
+          {/* 新目录授权确认：先明示「将授权读取以下目录」再执行（与设置页同口径） */}
+          {pendingDir && (
+            <div
+              role="alert"
+              style={{
+                marginBottom: 8, padding: '8px 10px', borderRadius: 8,
+                background: 'var(--accent-light)', border: '1px solid var(--border-accent)',
+                fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+              }}
+            >
+              <div style={{ marginBottom: 6, wordBreak: 'break-all' }}>将授权读取并扫描：{pendingDir}</div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  onClick={() => void handleConfirmAddFolder()}
+                  disabled={busy !== null}
                   style={{
-                    display: 'flex', alignItems: 'center', gap: 10,
+                    padding: '3px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
+                    border: '1px solid var(--border-accent)', background: 'var(--accent-light)',
+                    color: 'var(--accent)', cursor: busy ? 'wait' : 'pointer',
+                  }}
+                >
+                  确认授权并扫描
+                </button>
+                <button
+                  onClick={() => setPendingDir(null)}
+                  style={{
+                    padding: '3px 12px', borderRadius: 6, fontSize: 'var(--fs-xs)',
+                    border: '1px solid var(--border-subtle)', background: 'transparent',
+                    color: 'var(--text-secondary)', cursor: 'pointer',
+                  }}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {musicFolders.length === 0 && (
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>尚未添加音乐文件夹</div>
+            )}
+            {musicFolders.map((folder) => {
+              const count = folderOptions.find((o) => o.folder === folder)?.count ?? 0
+              const removing = confirmRemove === folder
+              return (
+                <div
+                  key={folder}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 8,
                     padding: '6px 10px', borderRadius: 8,
                     background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
                   }}
                 >
                   <Icon name="Folder" size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
                   <span
-                    title={opt.label}
+                    title={folder}
                     style={{
                       flex: 1, minWidth: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
                       overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     }}
                   >
-                    {opt.label}
+                    {folder}
                   </span>
-                  <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-                    {opt.count} 首
-                  </span>
+                  <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{count} 首</span>
                   <button
                     onClick={() => {
                       // 复用详细筛选的文件夹维度，与搜索 / 其它筛选条件 AND 组合
-                      setLibraryFilter({ folder: opt.folder })
+                      setLibraryFilter({ folder })
                       onClose()
                     }}
                     style={{
-                      flexShrink: 0, padding: '2px 10px', fontSize: 'var(--fs-xs)',
+                      flexShrink: 0, padding: '2px 8px', fontSize: 'var(--fs-xs)',
                       border: '1px solid var(--border-accent)', background: 'var(--accent-light)',
                       color: 'var(--accent)', borderRadius: 6, cursor: 'pointer',
                     }}
                   >
                     仅查看
                   </button>
+                  <button
+                    onClick={() => void handleOpenFolder(folder)}
+                    title="在系统文件管理器中打开"
+                    style={{
+                      flexShrink: 0, padding: '2px 8px', fontSize: 'var(--fs-xs)',
+                      border: '1px solid var(--border-subtle)', background: 'transparent',
+                      color: 'var(--text-secondary)', borderRadius: 6, cursor: 'pointer',
+                    }}
+                  >
+                    打开
+                  </button>
+                  <button
+                    onClick={() => handleRemoveFolder(folder)}
+                    title="仅解除归属，不删除已入库歌曲"
+                    style={{
+                      flexShrink: 0, padding: '2px 8px', fontSize: 'var(--fs-xs)',
+                      border: '1px solid ' + (removing ? 'var(--danger-border)' : 'var(--border-subtle)'),
+                      background: removing ? 'var(--danger-bg)' : 'transparent',
+                      color: removing ? 'var(--danger)' : 'var(--text-secondary)',
+                      borderRadius: 6, cursor: 'pointer',
+                    }}
+                  >
+                    {removing ? '确认移除' : '移除'}
+                  </button>
+                </div>
+              )
+            })}
+            {/* 「其他导入」：不在任何配置文件夹内的歌曲（文件关联 / 手动导入） */}
+            {folderOptions
+              .filter((o) => o.folder === OTHER_FOLDER)
+              .map((opt) => (
+                <div
+                  key={opt.folder}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 8,
+                    padding: '6px 10px', borderRadius: 8,
+                    background: 'var(--glass-subtle)', border: '1px dashed var(--border-subtle)',
+                  }}
+                >
+                  <Icon name="Folder" size="xs" style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{opt.label}</span>
+                  <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{opt.count} 首</span>
+                  <button
+                    onClick={() => {
+                      setLibraryFilter({ folder: opt.folder })
+                      onClose()
+                    }}
+                    style={{
+                      flexShrink: 0, padding: '2px 8px', fontSize: 'var(--fs-xs)',
+                      border: '1px solid var(--border-subtle)', background: 'transparent',
+                      color: 'var(--text-secondary)', borderRadius: 6, cursor: 'pointer',
+                    }}
+                  >
+                    仅查看
+                  </button>
                 </div>
               ))}
-            </div>
           </div>
-        )}
+        </div>
 
         {/* ID3 降级说明 */}
         <div style={{

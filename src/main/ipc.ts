@@ -162,6 +162,21 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     void shell.openExternal(parsed.toString()).catch((e) => warn('[Main] shell.openExternal failed:', e))
     return true
   })
+  // 在系统文件管理器中打开授权曲库文件夹（音乐库设置「打开目录」）：
+  // 与 show-item-in-folder 同口径只放行授权目录内、确实存在的目录
+  ipcMain.handle('shell:open-folder', async (_event, dirPath: unknown) => {
+    if (typeof dirPath !== 'string' || !dirPath) return false
+    if (!isPathInAllowedRoot(dirPath)) return false
+    try {
+      const stat = await fsPromises.stat(dirPath)
+      if (!stat.isDirectory()) return false
+    } catch {
+      return false
+    }
+    // shell.openPath 成功返回空字符串，失败返回错误描述
+    const failure = await shell.openPath(dirPath)
+    return failure === ''
+  })
   // 启动上下文：渲染层首帧询问是否由外部文件唤起（是则跳过欢迎页）
   ipcMain.handle('app:launch-context', () => ({ externalFiles: isExternalLaunch() }))
   // 在系统文件管理器中定位文件（歌曲右键菜单「打开文件所在位置」）：
