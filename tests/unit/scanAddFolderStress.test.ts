@@ -10,7 +10,7 @@
  * 注：不走 mock，直接读真实临时目录，才能覆盖 realpath / opendir / 让出点等真实行为。
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtemp, mkdir, writeFile, rm } from 'fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, readdir } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { scanAudioFiles } from '@main/scanAudio'
@@ -83,13 +83,18 @@ describe('添加目录扫描压力 / 稳定', () => {
 
   it('遍历中途取消：返回部分结果且必为全集子集', async () => {
     const signal = { cancelled: false }
+    let readCount = 0
+    // 取消在「目录边界」检查：注入 readdir 在读满 5 个目录后置位，
+    // 下一次循环即收尾。这样不依赖机器速度（CI 上全量遍历仅 20ms，
+    // 靠 onProgress 计时触发会在毫秒级扫描里几乎必然错过）。
     const partial = await scanAudioFiles(root, {
-      progressIntervalMs: 20,
-      yieldEvery: 100,
+      progressIntervalMs: 1000,
+      yieldEvery: 1,
       signal,
-      onProgress: (payload) => {
-        // 发现足够多文件后再取消：确保取消发生在遍历中途而不是开始前
-        if (payload.files >= 500) signal.cancelled = true
+      readdir: async (dir) => {
+        readCount++
+        if (readCount === 5) signal.cancelled = true
+        return readdir(dir, { withFileTypes: true })
       },
     })
     expect(partial.cancelled).toBe(true)
