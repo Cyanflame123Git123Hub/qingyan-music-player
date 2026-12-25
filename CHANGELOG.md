@@ -14,7 +14,7 @@
 
 ## [2.5.20] - 2026-12-26
 
-> 提交：[`5abaa4c`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/5abaa4c)
+> 提交：[`5abaa4c`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/5abaa4c) · 标签 `v2.5.20`
 
 ### Fixed
 - 修复点击底部播放器封面仅切到音乐库、未真正滚动到当前播放歌曲行的问题（虚拟列表 DOM 滚动位置未同步）
