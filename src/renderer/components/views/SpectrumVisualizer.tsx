@@ -18,7 +18,7 @@ import React, { useEffect, useRef, useCallback } from 'react'
 import { getAudioService, useAudioStore } from '@/stores/audioStore'
 import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { themeInk } from '@/theme/themeInk'
+import { themeInk, resolveTheme } from '@/theme/themeInk'
 import { Icon } from '@/components/Icon'
 import {
   createFxState,
@@ -123,6 +123,7 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
       countdownLabel: isPlaying && currentSong?.id && duration > 0 ? formatCountdown(remainingSec) : undefined,
       barCount,
       ink: themeInk(theme),
+      dark: resolveTheme(theme) === 'dark',
     }
   }, [currentSong?.title, currentSong?.id, currentTimeSec, duration, isPlaying, barCount, theme])
 

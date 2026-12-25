@@ -47,6 +47,8 @@ export interface FxOptions {
   /** 中性墨色（星星/粒子高光/标题/中心文字/峰值帽等中性元素）：
       随主题深浅由 themeInk 传入，深底近白 / 浅底近黑；缺省近白（深色默认，不回归） */
   ink?: string
+  /** 是否深色主题（星球明暗/阴影/条纹按深浅分别调色；缺省 true） */
+  dark?: boolean
 }
 
 /** 缺省中性墨色（深色背景）：近白，保持既有观感 */
@@ -84,6 +86,8 @@ export interface FxState {
   stars: PStar[]
   asteroids: PAsteroid[]
   planetAngle: number
+  /** 平滑后的自转角速度（rad/s） */
+  planetSpeed: number
   // ④ 火焰
   fire: PFire[]
   fireAcc: number
@@ -125,6 +129,7 @@ export function createFxState(): FxState {
       s: 0.8 + Math.random() * 1.8,
     })),
     planetAngle: 0,
+    planetSpeed: 0.08,
     fire: [],
     fireAcc: 0,
     butterflies: Array.from({ length: 7 }, (_, i) => ({
@@ -268,18 +273,23 @@ function renderWaterfall(
 
 function renderPlanet(
   ctx: CanvasRenderingContext2D, w: number, h: number, color: string,
-  t: number, active: boolean, e: number, state: FxState, opts: FxOptions,
+  dt: number, t: number, active: boolean, e: number, state: FxState, opts: FxOptions,
 ): void {
   const cx = w / 2
   const cy = h / 2
   const R = Math.min(w, h) * 0.22
-  // 自转：播放时转速随低频加快（每帧小增量，30fps 下条纹滑移适中）
-  state.planetAngle += active ? 0.004 + e * 0.04 : 0.0015
-  // T-可见度审核：星星/陨石/轨道改中性墨色（随主题深浅），亮色主题下不再不可见
+  const dark = opts.dark !== false
   const ink = resolveInk(opts)
-  // 星空（闪烁）
+
+  // 自转：角速度按 dt 归一化并平滑过渡，播放时随低频能量加速，暂停时缓慢自转
+  const targetSpeed = active ? 0.24 + e * 1.1 : 0.08
+  state.planetSpeed += (targetSpeed - state.planetSpeed) * Math.min(1, dt / 260)
+  state.planetAngle = (state.planetAngle + (state.planetSpeed * dt) / 1000) % (Math.PI * 2)
+
+  // 星空（闪烁）：浅色下降低亮度，避免压过星球主体
+  const starAlpha = dark ? 1 : 0.7
   for (const s of state.stars) {
-    const a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * s.tw + s.ph))
+    const a = starAlpha * (0.22 + 0.5 * (0.5 + 0.5 * Math.sin(t * s.tw + s.ph)))
     ctx.globalAlpha = a
     ctx.fillStyle = ink
     ctx.beginPath()
@@ -287,60 +297,103 @@ function renderPlanet(
     ctx.fill()
   }
   ctx.globalAlpha = 1
-  // 陨石的轨道椭圆（3D 透视：y 向压扁）
+
+  // 陨石轨道椭圆（3D 透视：y 向压扁）
   ctx.save()
   ctx.translate(cx, cy)
   ctx.scale(1, 0.34)
-  ctx.strokeStyle = withAlpha(ink, 0.18)
+  ctx.strokeStyle = withAlpha(ink, dark ? 0.18 : 0.14)
   ctx.lineWidth = 1
   ctx.beginPath()
   ctx.arc(0, 0, R * 1.9, 0, Math.PI * 2)
   ctx.stroke()
   ctx.restore()
-  // 陨石（沿轨道运动，播放时加速；每帧增量，30fps 下完整周期 ≈ 30s）
-  const oSpeed = active ? 0.004 * (1 + e * 3) : 0.0018
-  for (const o of state.asteroids) {
-    o.a += oSpeed
-    const or_ = R * 1.9
-    const ox = cx + Math.cos(o.a) * or_
-    const oy = cy + Math.sin(o.a) * or_ * 0.34
-    const depth = (Math.sin(o.a) + 1) / 2 // 0(远)→1(近)
-    ctx.globalAlpha = 0.3 + depth * 0.7
-    ctx.fillStyle = ink
-    ctx.beginPath()
-    ctx.arc(ox, oy, 0.8 + depth * 2, 0, Math.PI * 2)
-    ctx.fill()
+
+  // 陨石沿轨道推进（dt 归一化，播放时加速）
+  const oSpeed = ((active ? 0.12 * (1 + e * 3) : 0.055) * dt) / 1000
+  for (const o of state.asteroids) o.a = (o.a + oSpeed) % (Math.PI * 2)
+  const or_ = R * 1.9
+  const drawAsteroids = (near: boolean) => {
+    for (const o of state.asteroids) {
+      const isNear = Math.sin(o.a) >= 0
+      if (isNear !== near) continue
+      const depth = (Math.sin(o.a) + 1) / 2 // 0(远)→1(近)
+      ctx.globalAlpha = (near ? 0.42 : 0.16) + depth * 0.5
+      ctx.fillStyle = ink
+      ctx.beginPath()
+      ctx.arc(cx + Math.cos(o.a) * or_, cy + Math.sin(o.a) * or_ * 0.34, o.s * (0.5 + depth * 0.7), 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.globalAlpha = 1
   }
-  ctx.globalAlpha = 1
-  // 星球本体（径向渐变 + 自转暗面）
-  const grad = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.35, R * 0.1, cx, cy, R)
-  grad.addColorStop(0, shade(color, 46))
+  // 远侧陨石先画 → 星球遮挡 → 近侧陨石，形成前后纵深
+  drawAsteroids(false)
+
+  // 大气外晕（浅色下更柔和，深色下带发光边缘）
+  const halo = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 1.28)
+  halo.addColorStop(0, withAlpha(color, dark ? 0.24 : 0.14))
+  halo.addColorStop(1, withAlpha(color, 0))
+  ctx.fillStyle = halo
+  ctx.beginPath()
+  ctx.arc(cx, cy, R * 1.28, 0, Math.PI * 2)
+  ctx.fill()
+
+  // 星球本体：深浅两套明暗色阶（浅底抬高暗面，避免黑洞感）
+  const grad = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.35, R * 0.08, cx, cy, R)
+  grad.addColorStop(0, shade(color, dark ? 46 : 70))
   grad.addColorStop(0.55, color)
-  grad.addColorStop(1, shade(color, -120))
+  grad.addColorStop(1, shade(color, dark ? -120 : -55))
   ctx.fillStyle = grad
   ctx.beginPath()
   ctx.arc(cx, cy, R, 0, Math.PI * 2)
   ctx.fill()
-  // 表面条纹（随 planetAngle 移动，伪 3D 自转）
+
+  // 球面纹理：纬向云带 + 经向弧线随 planetAngle 在可见半球滑动，形成球体自转
   ctx.save()
   ctx.beginPath()
   ctx.arc(cx, cy, R, 0, Math.PI * 2)
   ctx.clip()
-  ctx.globalAlpha = 0.18
-  ctx.fillStyle = '#000000'
-  for (let i = 0; i < 5; i++) {
-    const off = ((state.planetAngle * 40 + i * 37) % (R * 2.6)) - R * 1.3
-    ctx.fillRect(cx - R + off * 0.6, cy - R * (0.75 - i * 0.28), R * 1.5, R * 0.13)
+  ctx.fillStyle = withAlpha(ink, dark ? 0.12 : 0.08)
+  for (let i = 0; i < 4; i++) {
+    const bandY = cy - R * 0.62 + i * R * 0.4 + Math.sin(state.planetAngle + i) * R * 0.025
+    ctx.beginPath()
+    ctx.ellipse(cx, bandY, R * 1.05, R * (0.06 + 0.012 * (i % 2)), 0, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  // cos(lon) > 0 表示朝向观察者：投影宽度随 cos 收缩、边缘渐隐
+  const meridians = 6
+  ctx.lineWidth = Math.max(1, R * 0.018)
+  for (let i = 0; i < meridians; i++) {
+    const lon = state.planetAngle + (i * Math.PI * 2) / meridians
+    const facing = Math.cos(lon)
+    if (facing <= 0) continue
+    const x = cx + Math.sin(lon) * R
+    ctx.strokeStyle = withAlpha(ink, (dark ? 0.2 : 0.13) * facing)
+    ctx.beginPath()
+    ctx.ellipse(x, cy, Math.max(0.5, facing * R * 0.32), R, 0, 0, Math.PI * 2)
+    ctx.stroke()
   }
   ctx.restore()
-  // 夜侧阴影
-  const shade2 = ctx.createRadialGradient(cx + R * 0.55, cy + R * 0.15, R * 0.2, cx + R * 0.35, cy, R * 1.15)
+
+  // 夜侧阴影：深色保留深邃层次，浅色仅轻压右下角
+  const shade2 = ctx.createRadialGradient(cx + R * 0.5, cy + R * 0.15, R * 0.15, cx + R * 0.35, cy, R * 1.15)
   shade2.addColorStop(0, 'rgba(0,0,0,0)')
-  shade2.addColorStop(1, 'rgba(0,0,0,0.6)')
+  shade2.addColorStop(1, dark ? 'rgba(0,0,0,0.6)' : withAlpha(ink, 0.22))
   ctx.fillStyle = shade2
   ctx.beginPath()
   ctx.arc(cx, cy, R, 0, Math.PI * 2)
   ctx.fill()
+
+  // 浅色下补一圈细描边，保证星球轮廓与浅背景分离
+  if (!dark) {
+    ctx.strokeStyle = withAlpha(ink, 0.14)
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(cx, cy, R, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
+  drawAsteroids(true)
 }
 
 /** 颜色明暗调整（hex ± 亮度，非 hex 输入原样返回） */
@@ -897,7 +950,7 @@ export function renderFx(
   switch (mode) {
     case 'particles': renderParticles(ctx, w, h, color, dt, t, active, e, state, opts); break
     case 'waterfall': renderWaterfall(ctx, w, h, color, dt, t, data, active, e, state, opts); break
-    case 'planet': renderPlanet(ctx, w, h, color, t, active, e, state, opts); break
+    case 'planet': renderPlanet(ctx, w, h, color, dt, t, active, e, state, opts); break
     case 'fire': renderFire(ctx, w, h, color, dt, t, active, e, state, opts); break
     case 'butterfly': renderButterfly(ctx, w, h, color, dt, t, active, e, state, opts); break
     case 'radar': renderRadar(ctx, w, h, color, t, active, e, state, opts, data); break

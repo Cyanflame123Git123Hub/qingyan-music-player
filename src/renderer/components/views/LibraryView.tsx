@@ -658,7 +658,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
           </>
           )}
         </div>
-        {/* T15：详细筛选条（格式/时长/年份/歌词/发行信息/流派/艺术家）；极简模式隐藏 */}
+        {/* T15：详细筛选条（格式多选下拉/年份/歌词/发行信息/流派/艺术家）；极简模式隐藏 */}
         {!simple && (
           <LibraryFilterBar
             filter={libraryFilter}
@@ -668,7 +668,8 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
             onPatch={setLibraryFilter}
             onReset={resetLibraryFilter}
           />
-        )}        {/* 扫描进行中：不遮挡列表，仅顶部轻量状态条（分批入库，新歌陆续出现）。
+        )}
+        {/* 扫描进行中：不遮挡列表，仅顶部轻量状态条（分批入库，新歌陆续出现）。
             批 2：极简视图同样保留进度与「取消扫描」（用 compact 收敛尺寸）——空库首次扫描时
             用户最需要取消，隐藏它属于功能缺失，不只是样式差异。 */}
         {storeScanning && (
@@ -976,7 +977,7 @@ const filterLabelStyle: React.CSSProperties = {
   whiteSpace: 'nowrap',
 }
 
-/** 数字输入框样式（年份 / 时长） */
+/** 数字输入框样式（年份） */
 const filterNumberStyle: React.CSSProperties = {
   width: 56,
   background: 'var(--glass-subtle)',
@@ -986,6 +987,111 @@ const filterNumberStyle: React.CSSProperties = {
   fontSize: 'var(--fs-xs)',
   padding: '4px 6px',
   outline: 'none',
+}
+
+/** 格式筛选固定候选 */
+const FORMAT_FILTER_OPTIONS = ['aac', 'flac', 'mp3', 'ogg', 'wav'] as const
+
+/** 格式多选下拉：收敛筛选条占用空间，浮层视口定位避免被标题栏遮挡 */
+function FormatMultiSelect({
+  selected,
+  onPatch,
+}: {
+  selected: string[]
+  onPatch: (patch: Partial<LibraryFilter>) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  const panelW = 148
+  const panelH = FORMAT_FILTER_OPTIONS.length * 30 + 40
+
+  useEscapeClose(open ? () => setOpen(false) : null)
+
+  const toggle = (fmt: string) => {
+    const next = selected.includes(fmt) ? selected.filter((x) => x !== fmt) : [...selected, fmt]
+    onPatch({ formats: next.length > 0 ? next : undefined })
+  }
+
+  const count = selected.length
+  return (
+    <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+      <span style={filterLabelStyle}>格式</span>
+      <button
+        ref={btnRef}
+        type="button"
+        aria-haspopup="true"
+        aria-expanded={open}
+        onClick={() => {
+          if (open) { setOpen(false); return }
+          const r = btnRef.current?.getBoundingClientRect()
+          if (!r) return
+          const p = computeAnchoredPosition(
+            { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+            { width: panelW, height: panelH },
+            { width: window.innerWidth, height: window.innerHeight },
+          )
+          setPos({ left: p.left, top: p.top })
+          setOpen(true)
+        }}
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 6,
+          padding: '4px 9px', borderRadius: 6, fontSize: 'var(--fs-xs)',
+          border: `1px solid ${count > 0 ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+          background: count > 0 ? 'var(--accent-light)' : 'var(--glass-subtle)',
+          color: count > 0 ? 'var(--accent)' : 'var(--text-secondary)',
+          cursor: 'pointer',
+        }}
+      >
+        {count > 0 ? `已选 ${count} 项` : '全部'}
+        <span>▾</span>
+      </button>
+      {open && pos && createPortal(
+        <>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 1199 }} onClick={() => setOpen(false)} />
+          <div style={{
+            position: 'fixed', left: pos.left, top: pos.top, width: panelW, zIndex: 1200,
+            padding: 6, borderRadius: 10,
+            border: '1px solid var(--border-glass, var(--border-subtle))',
+            background: 'var(--glass-panel, var(--bg-secondary))',
+            backdropFilter: 'blur(var(--blur-md, 12px))',
+            WebkitBackdropFilter: 'blur(var(--blur-md, 12px))',
+            boxShadow: '0 12px 32px var(--shadow-deep)',
+            display: 'flex', flexDirection: 'column', gap: 2,
+          }}>
+            {FORMAT_FILTER_OPTIONS.map((fmt) => (
+              <label key={fmt} style={{
+                display: 'flex', alignItems: 'center', gap: 8, padding: '5px 6px',
+                borderRadius: 5, cursor: 'pointer', fontSize: 'var(--fs-xs)',
+                color: 'var(--text-primary)', textTransform: 'uppercase',
+              }}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(fmt)}
+                  onChange={() => toggle(fmt)}
+                  style={{ accentColor: 'var(--accent)', width: 13, height: 13 }}
+                />
+                {fmt}
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={() => { onPatch({ formats: undefined }); setOpen(false) }}
+              disabled={count === 0}
+              style={{
+                marginTop: 4, padding: '4px 6px', borderRadius: 5, border: 'none',
+                background: 'transparent', color: count > 0 ? 'var(--accent)' : 'var(--text-muted)',
+                fontSize: 'var(--fs-xs)', cursor: count > 0 ? 'pointer' : 'default', textAlign: 'left',
+              }}
+            >
+              清除格式筛选
+            </button>
+          </div>
+        </>,
+        document.body,
+      )}
+    </div>
+  )
 }
 
 interface FilterBarProps {
@@ -998,15 +1104,8 @@ interface FilterBarProps {
   onReset: () => void
 }
 
-/** 音乐库详细筛选条：文件夹 / 格式 / 艺术家 / 流派 / 发行公司 / 发行平台 / 年份 / 时长 / 歌词 */
+/** 音乐库详细筛选条：文件夹 / 格式 / 艺术家 / 流派 / 发行公司 / 发行平台 / 年份 / 歌词 */
 function LibraryFilterBar({ filter, options, folderOptions, activeCount, onPatch, onReset }: FilterBarProps) {
-  // 格式多选：点击 chip 切换
-  const toggleFormat = (fmt: string) => {
-    const cur = filter.formats ?? []
-    const next = cur.includes(fmt) ? cur.filter((x) => x !== fmt) : [...cur, fmt]
-    onPatch({ formats: next.length > 0 ? next : undefined })
-  }
-
   return (
     <div
       style={{
@@ -1014,7 +1113,7 @@ function LibraryFilterBar({ filter, options, folderOptions, activeCount, onPatch
         borderBottom: '1px solid var(--border-subtle)',
         display: 'flex',
         flexWrap: 'wrap',
-        gap: '8px 14px',
+        gap: '8px 12px',
         alignItems: 'center',
         flexShrink: 0,
         background: 'var(--glass-base)',
@@ -1046,30 +1145,8 @@ function LibraryFilterBar({ filter, options, folderOptions, activeCount, onPatch
         </div>
       )}
 
-      {/* 格式：chip 多选 */}
-      {options.formats.length > 0 && (
-        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={filterLabelStyle}>格式</span>
-          {options.formats.map((fmt) => {
-            const on = filter.formats?.includes(fmt) ?? false
-            return (
-              <button
-                key={fmt}
-                onClick={() => toggleFormat(fmt)}
-                style={{
-                  padding: '2px 8px', borderRadius: 10, fontSize: 'var(--fs-xs)',
-                  border: '1px solid ' + (on ? 'var(--border-accent)' : 'var(--border-subtle)'),
-                  background: on ? 'var(--accent-light)' : 'transparent',
-                  color: on ? 'var(--accent)' : 'var(--text-secondary)',
-                  cursor: 'pointer', textTransform: 'uppercase',
-                }}
-              >
-                {fmt}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      {/* 格式：下拉多选（aac / flac / mp3 / ogg / wav） */}
+      <FormatMultiSelect selected={filter.formats ?? []} onPatch={onPatch} />
 
       {/* 艺术家 */}
       {options.artists.length > 0 && (
@@ -1158,27 +1235,6 @@ function LibraryFilterBar({ filter, options, folderOptions, activeCount, onPatch
           />
         </div>
       )}
-
-      {/* 时长范围（秒） */}
-      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-        <span style={filterLabelStyle}>时长(s)</span>
-        <input
-          type="number"
-          placeholder="最短"
-          value={filter.minDurationSec ?? ''}
-          onChange={(e) => onPatch({ minDurationSec: e.target.value ? Number(e.target.value) : undefined })}
-          style={filterNumberStyle}
-          aria-label="最短时长（秒）"
-        />
-        <input
-          type="number"
-          placeholder="最长"
-          value={filter.maxDurationSec ?? ''}
-          onChange={(e) => onPatch({ maxDurationSec: e.target.value ? Number(e.target.value) : undefined })}
-          style={filterNumberStyle}
-          aria-label="最长时长（秒）"
-        />
-      </div>
 
       {/* 歌词 */}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>

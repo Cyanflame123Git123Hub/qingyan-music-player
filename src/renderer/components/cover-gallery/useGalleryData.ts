@@ -27,6 +27,8 @@ export interface GalleryItem extends CoverFileInfo {
   matchedSong: Song | null
   /** 关联索引中引用该文件的歌曲 songId 列表（失效文件名已剔除） */
   refSongIds: string[]
+  /** 关联状态：linked（索引真值）/ inferred（仅同名推断，待确认）/ unlinked（无关联） */
+  linkState: 'linked' | 'inferred' | 'unlinked'
 }
 
 /** 按歌曲聚合的一组封面（一首歌 → 它的多张关联封面，时间轴排序） */
@@ -166,7 +168,8 @@ export function useGalleryData(
       // 匹配优先级：关联索引单引用（真值）> songId 直接匹配 > 基名同名归一化匹配
       const inferred = byId.get(baseName) ?? normalizedTitles.get(normalizeName(baseName)) ?? null
       const matchedSong = refSongIds.length === 1 ? (byId.get(refSongIds[0]) ?? inferred) : inferred
-      return { ...c, baseName, matchedSong, refSongIds }
+      const linkState: GalleryItem['linkState'] = refSongIds.length > 0 ? 'linked' : matchedSong ? 'inferred' : 'unlinked'
+      return { ...c, baseName, matchedSong, refSongIds, linkState }
     })
     const q = searchQuery.trim().toLowerCase()
     const filtered = q ? result.filter((it) => it.baseName.toLowerCase().includes(q) || it.matchedSong?.title.toLowerCase().includes(q)) : result

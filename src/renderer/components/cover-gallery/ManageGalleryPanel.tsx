@@ -220,17 +220,53 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
           </div>
         )}
 
-        {/* 关联状态：展示全部已关联歌曲（多歌共享时不再只显示第一首） */}
-        <div style={{ fontSize: 'var(--fs-xs)', color: item.matchedSong ? 'var(--accent)' : 'var(--text-muted)', lineHeight: 1.5 }}>
-          {ownerNames.length > 0
-            ? `已关联：${ownerNames.slice(0, 2).join('、')}${ownerNames.length > 2 ? ` 等 ${ownerNames.length} 首` : ''}`
-            : item.matchedSong ? `已关联：${item.matchedSong.title}` : '未关联歌曲'}
-        </div>
-
-        {/* 共享引用冲突提示：同一文件被多首歌曲引用 */}
-        {item.refSongIds.length > 1 && (
-          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>
-            ⚠ 共享：{item.refSongIds.length} 首歌曲引用
+        {/* 关联状态三态：已关联（索引真值）/ 同名推断（待确认）/ 未关联，推断态不再冒充真关联 */}
+        {item.linkState === 'linked' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span style={{
+              alignSelf: 'flex-start', padding: '1px 6px', borderRadius: 8,
+              fontSize: 'var(--fs-xs)', fontWeight: 600,
+              background: 'var(--accent-light)', color: 'var(--accent)',
+              border: '1px solid var(--border-accent)',
+            }}>
+              已关联{item.refSongIds.length > 1 ? ` · ${item.refSongIds.length} 首共享` : ''}
+            </span>
+            <span title={ownerNames.join('、')} style={{
+              fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.5,
+              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+            }}>
+              {ownerNames.length > 0 ? ownerNames.join('、') : '关联歌曲已不在曲库'}
+            </span>
+          </div>
+        ) : item.linkState === 'inferred' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span style={{
+              alignSelf: 'flex-start', padding: '1px 6px', borderRadius: 8,
+              fontSize: 'var(--fs-xs)',
+              background: 'var(--glass-subtle)', color: 'var(--text-secondary)',
+              border: '1px solid var(--border-subtle)',
+            }}>
+              同名推断 · 待确认
+            </span>
+            <span title={`疑似对应「${item.matchedSong?.title ?? ''}」，点击「关联歌曲」确认`} style={{
+              fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5,
+              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+            }}>
+              疑似：{item.matchedSong?.title}（需手动确认）
+            </span>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span style={{
+              alignSelf: 'flex-start', padding: '1px 6px', borderRadius: 8,
+              fontSize: 'var(--fs-xs)', color: 'var(--text-muted)',
+              border: '1px dashed var(--border-subtle)',
+            }}>
+              未关联
+            </span>
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+              点击「关联歌曲」绑定
+            </span>
           </div>
         )}
 
