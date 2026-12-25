@@ -18,6 +18,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.14',
+    date: '2026-12',
+    added: [],
+    improved: [],
+    fixed: [
+      '音乐库标题表头降序生效，表头与列表方向一致',
+      '设置页主动拉取全局快捷键注册结果，首启即可显示被占用提示',
+      '音频引擎初始化提示不再误清真实播放错误',
+      '主窗口关闭时写回最终几何，重启恢复位置更准确',
+    ],
+  },
+  {
     version: '2.5.13',
     date: '2026-12',
     added: [
