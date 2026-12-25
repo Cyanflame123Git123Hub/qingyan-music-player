@@ -175,7 +175,10 @@ describe('MusicLibrary 纯函数', () => {
       expect(song.addedAt).toBeGreaterThan(0)
       expect(song.updatedAt).toBeGreaterThan(0)
       expect(song.id).toBe(generateSafeId('/Music/song.mp3'))
-      expect(song.lyricPath).toBe('/Music/song.lrc')
+      // L3 口径修正：入库不再写入「按同名推断」的 lyricPath（不查磁盘，对全部受支持
+      // 音频恒有值，会误导统计/筛选成「全部有歌词」）。lyricPath 仅承载用户手动
+      // 关联路径；歌词真实存在性统一由 lyricExistence（LyricExistenceService）维护。
+      expect(song.lyricPath).toBeUndefined()
     })
 
     it('文件名含 "Artist - Title" 时解析艺术家名', async () => {
@@ -333,11 +336,13 @@ describe('MusicLibrary 纯函数', () => {
       expect(win.title).toBe('track')
     })
 
-    it('标题去掉 " - 后缀" 后推断歌词路径', async () => {
+    it('标题去掉 " - 后缀" 后不写入假 lyricPath（L3 口径修正）', async () => {
       const [song] = await MusicLibrary.songsFromPaths(['/Music/Artist - Song.mp3'])
       expect(song.title).toBe('Artist - Song')
-      // 同名 LRC 路径优先（inferLyricPath 恒等变体为最高优先级）
-      expect(song.lyricPath).toBe('/Music/Artist - Song.lrc')
+      // L3 修正：入库不再按同名推断写 lyricPath（该值不查磁盘，会误导统计成「全部有歌词」）。
+      // 歌词真实存在性统一由 lyricExistence（LyricExistenceService）维护；
+      // lyricPath 仅承载用户手动关联路径，入库初值为 undefined。
+      expect(song.lyricPath).toBeUndefined()
     })
 
     it('不同路径生成不同且稳定的 id', async () => {

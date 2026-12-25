@@ -7,7 +7,6 @@
 
 import Dexie, { type Table } from 'dexie'
 import type { Song, Artist, Album, ValidationIssue, ValidationResult } from '@/types'
-import { inferLyricPath } from '@/utils/inferLyricPath'
 import { toMediaUrl } from '@/utils/helpers'
 import { parseAudioHeader, parseAudioTailDetailed, estimateDurationFromHeader } from '@/parsers/Id3Parser'
 import { prefersTailTags } from '../../shared/audio-formats'
@@ -470,7 +469,12 @@ export class MusicLibrary {
         duration: 0,
         addedAt: Date.now(),
         updatedAt: Date.now(),
-        lyricPath: inferLyricPath(path),
+        // L3 口径修正：入库不再写入「按同名推断」的 lyricPath——该值不查磁盘，
+        // 对全部受支持音频恒有值，会误导统计/筛选成「全部有歌词」。
+        // 歌词真实存在性统一由 lyricExistence（LyricExistenceService，文件监听/手动关联失效）维护。
+        // lyricPath 仅承载用户手动关联路径（updateSong({lyricPath}) 写入）。
+        // 注：历史入库数据可能仍残留推断 lyricPath，消费方一律经 lyricExistence 判定，不受影响。
+        lyricPath: undefined,
         _folder: folder,
         // M3：生成检索键（小写拼接），enrichWithId3Tags 覆盖 title/artist/album 后会重算
         searchKey: generateSearchKey(nameOnly, artist, nameOnly),

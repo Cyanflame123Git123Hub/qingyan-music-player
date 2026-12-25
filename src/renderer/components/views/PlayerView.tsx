@@ -69,6 +69,9 @@ export function PlayerView() {
   const songs = useMemo(() => selectSortedSongs(songsMap), [songsMap])
   const isLoading = useLibraryStore((s) => s.isLoading)
   const loadLibrary = useLibraryStore((s) => s.loadLibrary)
+  // L3：歌词真实存在性（曲库级缓存）——统计卡「歌词 N 首」据此计算，与音乐库筛选同口径
+  const lyricExistence = useLibraryStore((s) => s.lyricExistence)
+  const refreshLyricExistence = useLibraryStore((s) => s.refreshLyricExistence)
   const searchQuery = useUIStore((s) => s.searchQuery)
   const setSearchQuery = useUIStore((s) => s.setSearchQuery)
   /** 歌曲右键菜单（与音乐库同一套动作）：null 表示关闭 */
@@ -85,10 +88,17 @@ export function PlayerView() {
 
   // 歌曲相关数据速览（迁移自日记页）：曲库总数 / 歌词数 / 累计播放 / 累计收听 / 今日收听
   const [overview, setOverview] = useState(() => readPlayerOverviewStats())
+  // 真实态歌词缓存就绪后重算统计卡（lyricCount 由恒真推断改为 lyricExistence status==='has'）
   useEffect(() => {
     const id = setTimeout(() => setOverview(readPlayerOverviewStats()), 0)
     return () => clearTimeout(id)
-  }, [songsMap])
+  }, [songsMap, lyricExistence])
+
+  // 进入播放页补一次歌词真实态刷新（服务层按候选路径缓存，无重复 IPC）：
+  // 若用户启动后直进播放页（未经 LibraryView），缓存可能为空，统计卡会显示 0
+  useEffect(() => {
+    void refreshLyricExistence()
+  }, [refreshLyricExistence])
 
   // 搜索过滤：useDeferredValue 将搜索词与输入解耦，每 keystroke 不再触发全表 O(n) filter 重渲染
   // React 自动调度：低优先级时跳过中间帧，仅最终稳定值触发过滤
@@ -214,9 +224,13 @@ export function PlayerView() {
             style={{ width: '100%' }}
           />
         </div>
-        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
-          {filteredSongs.length} 首
-        </span>
+        {/* 搜索数量提示：仅在有搜索词时显示「匹配 N 首」；空词时全库总数已由「曲库 N 首」
+            统计卡呈现，此处再渲染会与其同屏重复 */}
+        {deferredQuery.trim() && (
+          <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', flexShrink: 0 }}>
+            匹配 {filteredSongs.length} 首
+          </span>
+        )}
       </div>
       {/* 歌曲列表（左）：虚拟滚动；flex:1 占主宽。底部避让已由 Shell 的 main padding-bottom 统一承担 */}
       <div

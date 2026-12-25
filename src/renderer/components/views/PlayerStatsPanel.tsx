@@ -16,7 +16,6 @@ import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { Icon } from '@/components/Icon'
 import type { DiarySongRef, Song } from '@/types'
-import { inferLyricPath } from '@/utils/inferLyricPath'
 import { PluginManager } from '@/plugins/PluginManager'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 
@@ -25,7 +24,8 @@ const DISPLAY_COUNT = 10
 /** 歌曲相关数据速览（迁移自日记页）：曲库总数 / 歌词数 / 累计播放 / 累计收听 / 今日收听 */
 export interface PlayerOverviewStats {
   songCount: number
-  lyricCount: number | null
+  /** 真实态「有歌词」歌曲数（lyricExistence status==='has'；与音乐库筛选、歌词库计数同口径） */
+  lyricCount: number
   totalPlays: number
   totalTime: number
   mostPlayed: string | null
@@ -37,8 +37,11 @@ export function readPlayerOverviewStats(): PlayerOverviewStats {
   const songsMap = useLibraryStore.getState().songs
   const today = useDiaryStore.getState().dailyRecords[todayKey()]
 
-  // 歌词数：统计有歌词文件的歌曲数（手动关联优先，否则同名推断）
-  const lyricCount = Array.from(songsMap.values()).filter((s) => Boolean(s.lyricPath || inferLyricPath(s.path))).length
+  // L3 口径统一：歌词数 = lyricExistence 中 status==='has' 的歌曲数（真实存在性，
+  // 非入库时按同名推断写入的 lyricPath 假关联；unknown/missing 不计入）。
+  // 缓存未探测完时该数字偏低，由 PlayerView 挂载时触发 refreshLyricExistence 补全。
+  const lyricExistence = useLibraryStore.getState().lyricExistence
+  const lyricCount = Array.from(lyricExistence.values()).filter((e) => e.status === 'has').length
 
   // 累计播放统计（StatsPlugin；未启用时降级为 0）
   let totalPlays = 0
