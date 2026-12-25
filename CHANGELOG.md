@@ -14,7 +14,10 @@
 
 ## [2.5.18] - 2026-12-26
 
-> 提交：[`10dfd95`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/10dfd95b5c42093bb4332ed23864ef966aefcfe4)
+> 提交：[`10dfd95`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/10dfd95b5c42093bb4332ed23864ef966aefcfe4) · [`a8ec58a`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/a8ec58a)
+
+### Changed
+- **启动卡顿 P1**：合并双套启动计时为单一真源并落盘 `[STARTUP]` 行；非首屏视图与沉浸层改为 `React.lazy` 按需分包；启动全库校验与治理清理延后到首帧后空闲；快捷键占用日志收敛汇总；修复统计卡歌词数在空库时漏刷
 
 ### Fixed
 - **启动卡顿 P0**：路径白名单校验的同步 `realpathSync.native` 改为缓存 + 异步并发，批量 `fs:stat-files` 不再阻塞主进程事件循环

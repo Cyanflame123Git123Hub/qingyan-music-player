@@ -21,7 +21,9 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: '2.5.18',
     date: '2026-12',
     added: [],
-    improved: [],
+    improved: [
+      '启动分段计时统一落盘、非首屏视图按需分包，启动全库校验与治理清理延后到首屏空闲',
+    ],
     fixed: [
       '优化启动路径校验：realpath 缓存 + 异步并发，批量文件状态检查不再阻塞主进程',
       '文件监控延后到首帧后空闲启动，并跳过整盘与系统卷目录，减少启动期磁盘遍历',
