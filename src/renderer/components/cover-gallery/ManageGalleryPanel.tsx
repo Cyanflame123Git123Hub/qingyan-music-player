@@ -8,12 +8,12 @@
  * 全部 IPC / store 交互经由 galleryService 统一接口，数据派生经由 useGalleryData。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { Icon, type IconName } from '@/components/Icon'
 import type { CoverFileInfo, Song } from '@/types'
-import { useGalleryData, type GalleryItem, type SongGroup } from './useGalleryData'
+import { useGalleryData, type GalleryItem, type GalleryLinkFilter, type SongGroup } from './useGalleryData'
 import { galleryApi, convergeOwnersAfterDelete, updateSongCover } from './galleryService'
 import type { ViewerImage } from './CoverViewer'
 
@@ -535,7 +535,11 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   const updateSong = useLibraryStore((s) => s.updateSong)
   const songsMap = useLibraryStore((s) => s.songs)
   const [uploading, setUploading] = useState(false)
-  const [filterUnlinked, setFilterUnlinked] = useState(false)
+  /** 关联状态筛选：首页默认已关联；三态切换覆盖全量 / 仅未关联 / 仅已关联 */
+  const [linkFilter, setLinkFilter] = useState<GalleryLinkFilter>('linked')
+  /** 图库独立搜索词（与音乐库/歌词库全局搜索解耦，支持文件名 / 关联歌曲名与歌手） */
+  const [galleryQuery, setGalleryQuery] = useState('')
+  const deferredGalleryQuery = useDeferredValue(galleryQuery)
   /** 视图模式：timeline（默认，按歌曲聚合多封面的时间轴列表）/ grid（全量封面网格） */
   const [viewMode, setViewMode] = useState<'timeline' | 'grid'>('timeline')
   /** 按歌曲筛选：空串 = 全部歌曲（网格模式）；songId = 单歌曲管理模式 */
@@ -557,8 +561,8 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   const {
     items, associations, loading, refresh,
     songCovers, songLoading, loadSongMode,
-    songGroups,
-  } = useGalleryData(updateSong, filterUnlinked)
+    songGroups, linkCounts,
+  } = useGalleryData(updateSong, linkFilter, deferredGalleryQuery)
 
   const songs = useMemo(() => Array.from(songsMap.values()), [songsMap])
 
@@ -848,8 +852,34 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0, fontSize: 'var(--fs-lg)' }}>封面图库</h2>
         <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)' }}>
-          {songFilter ? `${songCovers.length} 张` : `${items.length} 张`}
+          {songFilter ? `${songCovers.length} 张` : `${viewMode === 'timeline' ? songGroups.length : items.length} 张`}
         </span>
+        {/* 图库独立搜索：匹配封面文件名、关联歌曲名/歌手，与音乐库搜索互不干扰 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <input
+            value={galleryQuery}
+            onChange={(e) => setGalleryQuery(e.target.value)}
+            placeholder="搜索封面 / 关联歌曲…"
+            title="搜索封面文件名、关联歌曲名或歌手"
+            aria-label="搜索封面图库"
+            style={{
+              background: 'var(--glass-strong)', border: '1px solid var(--border-subtle)', borderRadius: 8,
+              color: 'var(--text-primary)', fontSize: 'var(--fs-sm)', padding: '6px 8px', outline: 'none',
+              width: 180,
+            }}
+          />
+          {galleryQuery && (
+            <button
+              type="button"
+              onClick={() => setGalleryQuery('')}
+              title="清除搜索"
+              aria-label="清除封面图库搜索"
+              style={{ ...btnS, padding: '4px 7px' }}
+            >
+              ✕
+            </button>
+          )}
+        </div>
         {/* 按歌曲筛选：选中歌曲进入单歌曲管理模式。
             歌曲多时（上千）原生 <select> 渲染全部 option 是首帧卡顿来源，
             改为输入过滤：默认占位，输入歌名/歌手后才渲染匹配项（≤30 条）。 */}
@@ -888,22 +918,41 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
           <Icon name="Upload" size="xs" />
           {uploading ? '上传中…' : '上传封面'}
         </button>
-        <button
-          onClick={() => setFilterUnlinked((v) => !v)}
-          aria-pressed={filterUnlinked}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 4,
-            background: filterUnlinked ? 'var(--accent-light)' : 'var(--glass-subtle)',
-            border: `1px solid ${filterUnlinked ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
-            color: filterUnlinked ? 'var(--accent)' : 'var(--text-secondary)',
-            borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontSize: 'var(--fs-sm)',
-            transition: 'all var(--transition-fast)',
-          }}
-          title="只显示未关联歌曲的封面"
-        >
-          <Icon name="Unlink" size="xs" />
-          未关联
-        </button>
+        {/* 关联状态三态筛选：全部 / 未关联 / 已关联（首页默认已关联） */}
+        <div style={{ display: 'flex', gap: 4 }} role="group" aria-label="关联状态筛选">
+          {([
+            { key: 'all', label: '全部', count: linkCounts.all, title: '全部封面（含同名推断待确认）' },
+            { key: 'unlinked', label: '未关联', count: linkCounts.unlinked, title: '仅显示无关联且无同名推断的封面' },
+            { key: 'linked', label: '已关联', count: linkCounts.linked, title: '仅显示已建立关联索引的封面（默认）' },
+          ] as const).map((opt) => {
+            const on = linkFilter === opt.key
+            return (
+              <button
+                key={opt.key}
+                onClick={() => {
+                  setLinkFilter(opt.key)
+                  // 时间轴仅含已关联歌曲；选中「未关联」时自动切到网格视图直接呈现结果
+                  if (opt.key === 'unlinked' && viewMode === 'timeline') setViewMode('grid')
+                }}
+                aria-pressed={on}
+                title={opt.title}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 4,
+                  background: on ? 'var(--accent-light)' : 'var(--glass-subtle)',
+                  border: `1px solid ${on ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+                  color: on ? 'var(--accent)' : 'var(--text-secondary)',
+                  borderRadius: 8, padding: '6px 10px', cursor: 'pointer', fontSize: 'var(--fs-sm)',
+                  transition: 'all var(--transition-fast)',
+                }}
+              >
+                {opt.label}
+                <span style={{ fontSize: 'var(--fs-xs)', color: on ? 'var(--accent)' : 'var(--text-muted)' }}>
+                  {opt.count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
         {/* 视图切换：时间轴（默认，按歌曲聚合多封面）/ 网格（全量封面）；单歌曲管理时隐藏 */}
         {!songFilter && (
           <div style={{ display: 'flex', gap: 4 }} role="group" aria-label="视图切换">
@@ -1184,10 +1233,20 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载封面图库…</div>
           ) : items.length === 0 ? (
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
-              <div>图库为空</div>
+              <div>{galleryQuery || linkFilter !== 'all' ? '当前筛选下没有封面' : '图库为空'}</div>
               <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>
-                点击「上传封面」添加图片；文件名与歌曲同名会自动关联，也可在卡片中点击「关联歌曲」手动关联
+                {galleryQuery || linkFilter !== 'all'
+                  ? '可清除搜索或切换到「全部」查看其余封面'
+                  : '点击「上传封面」添加图片；文件名与歌曲同名会自动关联，也可在卡片中点击「关联歌曲」手动关联'}
               </div>
+              {(galleryQuery || linkFilter !== 'all') && (
+                <button
+                  onClick={() => { setGalleryQuery(''); setLinkFilter('all') }}
+                  style={{ ...accentBtnS, margin: '12px auto 0' }}
+                >
+                  查看全部封面
+                </button>
+              )}
             </div>
           ) : (
             <div style={{
@@ -1218,10 +1277,37 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载封面图库…</div>
           ) : songGroups.length === 0 ? (
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
-              <div>暂无已关联歌曲的封面</div>
-              <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>
-                上传封面并在「网格」视图卡片中点击「关联歌曲」后，此处将按歌曲聚合、时间轴列出其全部封面
-              </div>
+              {linkFilter === 'unlinked' ? (
+                <>
+                  <div>「未关联」封面不显示在时间轴</div>
+                  <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>
+                    时间轴按歌曲聚合已关联封面；请切换到「网格」视图查看未关联封面
+                  </div>
+                  <button
+                    onClick={() => setViewMode('grid')}
+                    style={{ ...accentBtnS, margin: '12px auto 0' }}
+                  >
+                    切到网格视图
+                  </button>
+                </>
+              ) : galleryQuery ? (
+                <>
+                  <div>没有匹配的关联歌曲封面</div>
+                  <button
+                    onClick={() => setGalleryQuery('')}
+                    style={{ ...accentBtnS, margin: '12px auto 0' }}
+                  >
+                    清除搜索
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div>暂无已关联歌曲的封面</div>
+                  <div style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>
+                    上传封面并在「网格」视图卡片中点击「关联歌曲」后，此处将按歌曲聚合、时间轴列出其全部封面
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column' }}>

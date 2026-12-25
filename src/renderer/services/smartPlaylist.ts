@@ -13,13 +13,21 @@
  */
 
 import type { Song } from '@/types'
-import { filterSongs, isFilterActive } from '@/utils/libraryFilter'
+import { filterSongs, isFilterActive, type LyricStatusResolver } from '@/utils/libraryFilter'
 import { isSmartPlaylist, type SmartRule, type SmartSortKey } from '@/types/playlist'
+import type { LyricExistenceEntry } from '@/services/LyricExistenceService'
 import { PluginManager } from '@/plugins/PluginManager'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 
 /** 最近播放序：songId → 时间戳（越大越新）；缺省时 recent 排序退化 */
 export type RecentOrder = Map<string, number> | Record<string, number>
+
+/** 由曲库级歌词真实态缓存构造 filterSongs 的解析器（与音乐库/歌词库同口径） */
+export function lyricStatusFromExistence(
+  existence: Map<string, LyricExistenceEntry>,
+): LyricStatusResolver {
+  return (song) => existence.get(song.id)?.status
+}
 
 function toRecentMap(order?: RecentOrder): Map<string, number> | undefined {
   if (!order) return undefined
@@ -40,6 +48,8 @@ function recencyWeight(song: Song, recent?: Map<string, number>): number {
  * @param songs 当前曲库全量（调用方已排序与否皆可，引擎内部按 rule.sort 重排）
  * @param rule  智能规则
  * @param recent 可选"最近播放"序（songId → 时间戳）
+ * @param folderRoots 授权音乐文件夹根（与 LibraryView 同源）
+ * @param lyricStatus 歌词真实态解析器；有歌词/无歌词规则必传，否则回退旧的 lyricPath 字段导致误判
  * @returns 命中的 Song[]（已按 rule.sort 排序；limit 截断）
  */
 export function deriveSmartSongs(
@@ -47,11 +57,14 @@ export function deriveSmartSongs(
   rule: SmartRule,
   recent?: RecentOrder,
   folderRoots: string[] = [],
+  lyricStatus?: LyricStatusResolver,
 ): Song[] {
   // 筛选（AND 语义；未激活时快速路径返回原数组）
   // folderRoots 与 LibraryView 同源传入：folder=OTHER_FOLDER 的「其他导入」判断才能一致
   const filter = rule.filter ?? {}
-  const filtered = isFilterActive(filter) ? filterSongs(songs, filter, folderRoots) : songs
+  const filtered = isFilterActive(filter)
+    ? filterSongs(songs, filter, folderRoots, lyricStatus)
+    : songs
 
   const sortKey: SmartSortKey = rule.sort ?? 'recent'
   const recentMap = toRecentMap(recent)
@@ -130,10 +143,11 @@ export function resolvePlaylistSongs(
   allSongs: Song[],
   recent?: RecentOrder,
   folderRoots: string[] = [],
+  lyricStatus?: LyricStatusResolver,
 ): Song[] {
   if (!playlist) return []
   if (isSmartPlaylist(playlist)) {
-    return deriveSmartSongs(allSongs, playlist.rule!, recent, folderRoots)
+    return deriveSmartSongs(allSongs, playlist.rule!, recent, folderRoots, lyricStatus)
   }
   const byId = new Map(allSongs.map((s) => [s.id, s]))
   return playlist.songIds.map((id) => byId.get(id)).filter((s): s is Song => s !== undefined)

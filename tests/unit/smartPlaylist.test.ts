@@ -79,6 +79,31 @@ describe('deriveSmartSongs', () => {
     expect(out.map((s) => s.id)).toEqual(['a', 'b'])
   })
 
+  it('有歌词规则使用歌词真实态解析器，而非 song.lyricPath 推断字段', () => {
+    const withLegacyPath = [
+      mkSong({ id: 'a', title: 'Alpha', lyricPath: 'E:/Music/Alpha.lrc' }),
+      mkSong({ id: 'b', title: 'Bravo', lyricPath: 'E:/Music/Bravo.lrc' }),
+      mkSong({ id: 'c', title: 'Charlie' }),
+    ]
+    const status = (s: Song) => (s.id === 'b' ? 'has' : s.id === 'a' ? 'missing' : 'unknown')
+    const out = deriveSmartSongs(
+      withLegacyPath,
+      { filter: { hasLyric: true }, sort: 'title' },
+      undefined,
+      [],
+      status,
+    )
+    expect(out.map((s) => s.id)).toEqual(['b'])
+    const noLyric = deriveSmartSongs(
+      withLegacyPath,
+      { filter: { noLyric: true }, sort: 'title' },
+      undefined,
+      [],
+      status,
+    )
+    expect(noLyric.map((s) => s.id)).toEqual(['a'])
+  })
+
   it('文件夹维度与 folderRoots 同源：OTHER_FOLDER 仅命中不在已配置文件夹内的歌曲', () => {
     const located = [
       mkSong({ id: 'in', title: 'In', path: 'E:/Music/a.mp3' }),

@@ -30,6 +30,7 @@ import {
   deriveSmartSongs,
   resolvePlaylistSongs,
   toRecentOrderById,
+  lyricStatusFromExistence,
 } from '@/services/smartPlaylist'
 
 interface PlaylistStore {
@@ -157,7 +158,13 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
             if (!isSmartPlaylist(pl)) return pl.songIds.length
             let n = cache.get(pl.id)
             if (n === undefined) {
-              n = deriveSmartSongs(allSongs, pl.rule!, recent, folderRoots).length
+              n = deriveSmartSongs(
+                allSongs,
+                pl.rule!,
+                recent,
+                folderRoots,
+                lyricStatusFromExistence(useLibraryStore.getState().lyricExistence),
+              ).length
               cache.set(pl.id, n)
             }
             return n
@@ -342,7 +349,13 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
       // 与列表同源传入最近播放序 + 文件夹根，保证播放队列顺序 = 列表所见顺序。
       const recentOrder = toRecentOrderById(buildRecentOrder(), allSongs)
       const folderRoots = useSettingsStore.getState().musicFolders
-      const playlistSongs = resolvePlaylistSongs(playlist, allSongs, recentOrder, folderRoots)
+      const playlistSongs = resolvePlaylistSongs(
+        playlist,
+        allSongs,
+        recentOrder,
+        folderRoots,
+        lyricStatusFromExistence(useLibraryStore.getState().lyricExistence),
+      )
       if (playlistSongs.length === 0) return
 
       const startIndexActual = Math.min(startIndex, playlistSongs.length - 1)

@@ -15,9 +15,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLibraryStore } from '@/stores/libraryStore'
-import { useUIStore } from '@/stores/uiStore'
 import type { CoverAssociationEntry, CoverFileInfo, Song } from '@/types'
 import { normalizeName, fetchGalleryData, fetchSongCovers, convergeSongCover } from './galleryService'
+
+/** 关联状态筛选：全部 / 未关联 / 已关联（首页默认已关联） */
+export type GalleryLinkFilter = 'all' | 'unlinked' | 'linked'
 
 /** 网格条目：封面文件 + 关联推断结果 */
 export interface GalleryItem extends CoverFileInfo {
@@ -43,7 +45,7 @@ export interface SongGroup {
 }
 
 export interface GalleryData {
-  /** 图库网格条目（已应用搜索 + 未关联筛选） */
+  /** 图库网格条目（已应用搜索 + 关联状态筛选） */
   items: GalleryItem[]
   /** 全量封面列表 */
   covers: CoverFileInfo[]
@@ -58,18 +60,94 @@ export interface GalleryData {
   loadSongMode: (songId: string, isAlive?: () => boolean) => Promise<void>
   /** 按歌曲聚合的全部关联封面组（时间轴列表视图数据源：每首歌一组，组内封面按修改时间升序） */
   songGroups: SongGroup[]
+  /** 各关联状态总数（不受搜索词影响，供三态筛选按钮显示计数） */
+  linkCounts: { all: number; linked: number; unlinked: number }
 }
 
 /** 模块级缓存：跨组件挂载/卸载保留，打开页面即同步命中 */
 let cachedCovers: CoverFileInfo[] = []
 let cachedAssociations: Record<string, CoverAssociationEntry> = {}
 
+/** 图库网格条目派生 + 搜索 + 关联状态筛选（纯函数，可单测） */
+export function deriveGalleryItems(
+  covers: CoverFileInfo[],
+  associations: Record<string, CoverAssociationEntry>,
+  songs: Song[],
+  query: string,
+  linkFilter: GalleryLinkFilter,
+): GalleryItem[] {
+  const coverNames = new Set(covers.map((c) => c.name))
+  // 关联映射：文件基名 → 引用歌曲 id 列表；order 中不在 covers 列表的文件名视为失效剔除
+  const refsByFile = new Map<string, string[]>()
+  for (const [songId, entry] of Object.entries(associations)) {
+    for (const f of entry.order) {
+      if (!coverNames.has(f)) continue
+      const list = refsByFile.get(f)
+      if (list) list.push(songId)
+      else refsByFile.set(f, [songId])
+    }
+  }
+  const byId = new Map(songs.map((s) => [s.id, s]))
+  const normalizedTitles = new Map<string, Song>()
+  for (const s of songs) normalizedTitles.set(normalizeName(s.title), s)
+  const result = covers.map((c) => {
+    const dot = c.name.lastIndexOf('.')
+    const baseName = dot > 0 ? c.name.slice(0, dot) : c.name
+    const refSongIds = refsByFile.get(c.name) ?? []
+    // 匹配优先级：关联索引单引用（真值）> songId 直接匹配 > 基名同名归一化匹配
+    const inferred = byId.get(baseName) ?? normalizedTitles.get(normalizeName(baseName)) ?? null
+    const matchedSong = refSongIds.length === 1 ? (byId.get(refSongIds[0]) ?? inferred) : inferred
+    const linkState: GalleryItem['linkState'] = refSongIds.length > 0 ? 'linked' : matchedSong ? 'inferred' : 'unlinked'
+    return { ...c, baseName, matchedSong, refSongIds, linkState }
+  })
+  const q = query.trim().toLowerCase()
+  const searched = q
+    ? result.filter((it) => {
+        const hay = [
+          it.baseName,
+          it.name,
+          it.matchedSong?.title,
+          it.matchedSong?.artist,
+          ...it.refSongIds.flatMap((id) => {
+            const s = byId.get(id)
+            return s ? [s.title, s.artist] : []
+          }),
+        ]
+        return hay.some((v) => v && v.toLowerCase().includes(q))
+      })
+    : result
+  return searched.filter((it) =>
+    linkFilter === 'all' ||
+    (linkFilter === 'linked' && it.linkState === 'linked') ||
+    (linkFilter === 'unlinked' && it.linkState === 'unlinked'),
+  )
+}
+
+/** 时间轴分组搜索 + 关联筛选（时间轴仅含真关联歌曲，未关联态恒为空） */
+export function filterSongGroups(
+  groups: SongGroup[],
+  query: string,
+  linkFilter: GalleryLinkFilter,
+): SongGroup[] {
+  if (linkFilter === 'unlinked') return []
+  const q = query.trim().toLowerCase()
+  if (!q) return groups
+  return groups.filter((g) => {
+    const hay = [
+      g.song?.title,
+      g.song?.artist,
+      ...g.covers.map((c) => c.name),
+    ]
+    return hay.some((v) => v && v.toLowerCase().includes(q))
+  })
+}
+
 export function useGalleryData(
   updateSong: (id: string, updates: Partial<Song>) => Promise<void>,
-  filterUnlinked: boolean,
+  linkFilter: GalleryLinkFilter,
+  query: string,
 ): GalleryData {
   const songsMap = useLibraryStore((s) => s.songs)
-  const searchQuery = useUIStore((s) => s.searchQuery)
 
   // 初始化即取缓存（同步，零首帧等待）；无缓存时为空 + loading
   const [covers, setCovers] = useState<CoverFileInfo[]>(cachedCovers)
@@ -146,36 +224,10 @@ export function useGalleryData(
   }, [])
 
   // 自动关联推断：关联索引反向映射 / songId 直接匹配 / 基名与歌曲标题同名归一化匹配
-  const items = useMemo<GalleryItem[]>(() => {
-    const coverNames = new Set(covers.map((c) => c.name))
-    // 关联映射：文件基名 → 引用歌曲 id 列表；order 中不在 covers 列表的文件名视为失效剔除
-    const refsByFile = new Map<string, string[]>()
-    for (const [songId, entry] of Object.entries(associations)) {
-      for (const f of entry.order) {
-        if (!coverNames.has(f)) continue
-        const list = refsByFile.get(f)
-        if (list) list.push(songId)
-        else refsByFile.set(f, [songId])
-      }
-    }
-    const byId = new Map(songs.map((s) => [s.id, s]))
-    const normalizedTitles = new Map<string, Song>()
-    for (const s of songs) normalizedTitles.set(normalizeName(s.title), s)
-    const result = covers.map((c) => {
-      const dot = c.name.lastIndexOf('.')
-      const baseName = dot > 0 ? c.name.slice(0, dot) : c.name
-      const refSongIds = refsByFile.get(c.name) ?? []
-      // 匹配优先级：关联索引单引用（真值）> songId 直接匹配 > 基名同名归一化匹配
-      const inferred = byId.get(baseName) ?? normalizedTitles.get(normalizeName(baseName)) ?? null
-      const matchedSong = refSongIds.length === 1 ? (byId.get(refSongIds[0]) ?? inferred) : inferred
-      const linkState: GalleryItem['linkState'] = refSongIds.length > 0 ? 'linked' : matchedSong ? 'inferred' : 'unlinked'
-      return { ...c, baseName, matchedSong, refSongIds, linkState }
-    })
-    const q = searchQuery.trim().toLowerCase()
-    const filtered = q ? result.filter((it) => it.baseName.toLowerCase().includes(q) || it.matchedSong?.title.toLowerCase().includes(q)) : result
-    // 仅看未关联：无匹配歌曲且关联索引中无任何歌曲引用
-    return filterUnlinked ? filtered.filter((it) => !it.matchedSong && it.refSongIds.length === 0) : filtered
-  }, [covers, associations, songs, searchQuery, filterUnlinked])
+  const items = useMemo<GalleryItem[]>(
+    () => deriveGalleryItems(covers, associations, songs, query, linkFilter),
+    [covers, associations, songs, query, linkFilter],
+  )
 
   /** 按歌曲聚合：遍历关联索引，把每首歌的全部关联封面归为一组（时间轴列表视图的默认数据）。
    *  仅保留在 covers 列表中真实存在的文件（磁盘缺失剔除）；无有效封面的歌曲组不出现。 */
@@ -192,17 +244,27 @@ export function useGalleryData(
       })
       .filter((g) => g.covers.length > 0)
     // 时间轴：按每组最早封面修改时间升序（最早关联的歌曲在上）；同时间按歌名兜底
-    return groups.sort((a, b) => {
+    const sorted = groups.sort((a, b) => {
       const at = a.covers[0]?.mtime ?? 0
       const bt = b.covers[0]?.mtime ?? 0
       if (at !== bt) return at - bt
       return (a.song?.title ?? a.songId).localeCompare(b.song?.title ?? b.songId, 'zh')
     })
+    return filterSongGroups(sorted, query, linkFilter)
+  }, [covers, associations, songs, query, linkFilter])
+
+  const linkCounts = useMemo(() => {
+    const all = deriveGalleryItems(covers, associations, songs, '', 'all')
+    return {
+      all: all.length,
+      linked: all.filter((it) => it.linkState === 'linked').length,
+      unlinked: all.filter((it) => it.linkState === 'unlinked').length,
+    }
   }, [covers, associations, songs])
 
   return {
     items, covers, associations, loading, refresh,
     songCovers, songLoading, loadSongMode,
-    songGroups,
+    songGroups, linkCounts,
   }
 }

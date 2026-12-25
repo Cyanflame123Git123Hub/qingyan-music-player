@@ -22,7 +22,7 @@ import { formatDuration } from '@/utils/helpers'
 import { summarizeSmartRule } from '@/utils/smartRule'
 import type { Playlist, SmartRule } from '@/types/playlist'
 import { isSmartPlaylist } from '@/types/playlist'
-import { deriveSmartSongs, buildRecentOrder, toRecentOrderById } from '@/services/smartPlaylist'
+import { deriveSmartSongs, buildRecentOrder, toRecentOrderById, lyricStatusFromExistence } from '@/services/smartPlaylist'
 import { Icon } from '@/components/Icon'
 import { EmptyState } from '@/components/EmptyState'
 import { Modal } from '@/components/Modal'
@@ -70,6 +70,8 @@ export function PlaylistView() {
 
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
+  const lyricExistence = useLibraryStore((s) => s.lyricExistence)
+  const lyricStatus = useMemo(() => lyricStatusFromExistence(lyricExistence), [lyricExistence])
   // 工具栏"从音乐库添加"需要稳定的曲库顺序（避免 Map 哈希序）；歌单内顺序仍按 songIds
   // selectSortedSongs：增量排序，扫描期避免每次刷新都全库重排
   const allSongs = useMemo(() => selectSortedSongs(songsMap), [songsMap])
@@ -93,23 +95,23 @@ export function PlaylistView() {
   const activePlaylist = playlists.find((p) => p.id === activeId)
   const activeIsSmart = activePlaylist ? isSmartPlaylist(activePlaylist) : false
   // 手动歌单：Map.get O(1) 按 songIds 取歌；智能歌单：按 rule 实时派生（动态视图）
-  // 与音乐库筛选同源传 folderRoots：「其他导入」桶与文件夹维度判定一致
+  // 与音乐库筛选同源传 folderRoots 与歌词真实态解析器，保证「有/无歌词」规则口径一致
   const activeSongs = activePlaylist
     ? (isSmartPlaylist(activePlaylist)
-        ? deriveSmartSongs(allSongs, activePlaylist.rule!, recentOrder, folderRoots)
+        ? deriveSmartSongs(allSongs, activePlaylist.rule!, recentOrder, folderRoots, lyricStatus)
         : activePlaylist.songIds.map((id) => songsMap.get(id)).filter((s): s is Song => s !== undefined))
     : []
 
-  // 侧栏智能歌单派生歌曲数（供「自动 · N 首」展示；随曲库 + 最近播放变化自动更新）
+  // 侧栏智能歌单派生歌曲数（供「自动 · N 首」展示；随曲库 + 歌词真实态 + 最近播放变化自动更新）
   const smartCounts = useMemo(() => {
     const m = new Map<string, number>()
     for (const pl of playlists) {
       if (isSmartPlaylist(pl)) {
-        m.set(pl.id, deriveSmartSongs(allSongs, pl.rule!, recentOrder, folderRoots).length)
+        m.set(pl.id, deriveSmartSongs(allSongs, pl.rule!, recentOrder, folderRoots, lyricStatus).length)
       }
     }
     return m
-  }, [playlists, allSongs, recentOrder, folderRoots])
+  }, [playlists, allSongs, recentOrder, folderRoots, lyricStatus])
 
   // ===== 虚拟滚动：只渲染可视区 ± OVERSCAN 行 =====
   // 歌单内歌曲可能非常多（全曲库导入时），整表一次性挂载会阻塞主线程，
@@ -163,7 +165,7 @@ export function PlaylistView() {
     // 播放入参歌单（侧边栏点击的歌单可能并非当前选中项），而非恒取 activeSongs。
     // 手动歌单：Map.get O(1) 取歌；智能歌单：按 rule 派生（不读恒空的 songIds）。
     const targetSongs = isSmartPlaylist(pl)
-      ? deriveSmartSongs(allSongs, pl.rule!, recentOrder, folderRoots)
+      ? deriveSmartSongs(allSongs, pl.rule!, recentOrder, folderRoots, lyricStatus)
       : pl.songIds.map((id) => songsMap.get(id)).filter((s): s is Song => s !== undefined)
     if (targetSongs.length === 0) return
     setQueue(targetSongs, 0)

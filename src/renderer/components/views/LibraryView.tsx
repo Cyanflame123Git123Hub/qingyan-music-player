@@ -268,6 +268,8 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
 
   const [locateFlash, setLocateFlash] = useState(false)
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastLocateRequestRef = useRef(0)
+  const pendingLocateRef = useRef(false)
   useEffect(() => () => {
     if (rafId.current !== null) cancelAnimationFrame(rafId.current)
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
@@ -275,7 +277,9 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
 
   // 筛选条件或排序维度 / 方向变化时回到列表顶部（合并为同一 effect，
   // 避免排序回顶 effect 早于 pendingScrollTop / rafId 声明触发 React Hooks immutability）
+  // 封面定位清除筛选后的接续定位期间跳过回顶，避免与定位滚动竞争
   useEffect(() => {
+    if (pendingLocateRef.current) return
     pendingScrollTop.current = 0
     if (rafId.current !== null) cancelAnimationFrame(rafId.current)
     rafId.current = requestAnimationFrame(() => {
@@ -312,15 +316,20 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // 直接派生而非 effect + setState，避免额外渲染与 react-hooks/set-state-in-effect
   const showLocateFab = playingIndex >= 0 && !isCurrentSongInView
 
-  // 定位到当前歌曲：滚动到目标行并短暂高亮（用 pendingScrollTop 走 rAF 合并通道，与正常滚动一致）
+  // 定位到当前歌曲：同步驱动 DOM 滚动容器的 scrollTop（虚拟列表依赖真实 DOM 滚动位置），
+  // 并走 rAF 合并通道回填 React 状态，短暂高亮目标行
   const scrollToCurrentSong = useCallback(() => {
     if (playingIndex < 0) return
-    const targetTop = Math.max(0, playingIndex * ROW_HEIGHT - Math.floor((viewportHeight - ROW_HEIGHT) / 2))
-    pendingScrollTop.current = targetTop
+    const headerH = scrollRef.current?.querySelector('thead')?.clientHeight ?? 0
+    const targetTop = Math.max(0, headerH + playingIndex * ROW_HEIGHT - Math.floor((viewportHeight - ROW_HEIGHT) / 2))
     if (rafId.current !== null) cancelAnimationFrame(rafId.current)
     rafId.current = requestAnimationFrame(() => {
       rafId.current = null
-      setScrollTop(pendingScrollTop.current)
+      const el = scrollRef.current
+      if (el) el.scrollTop = targetTop
+      const actual = el?.scrollTop ?? targetTop
+      pendingScrollTop.current = actual
+      setScrollTop(actual)
       // 与滚动同帧触发短暂高亮，避免在 effect 内同步 setState
       setLocateFlash(true)
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
@@ -329,8 +338,6 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   }, [playingIndex, viewportHeight])
 
   // 底部封面点击定位：切页由 uiStore.requestLocateCurrentSong 完成，这里负责清除遮挡条件并滚动居中
-  const lastLocateRequestRef = useRef(0)
-  const pendingLocateRef = useRef(false)
   useEffect(() => {
     const reqChanged = locateCurrentSongRequest !== lastLocateRequestRef.current
     if (!reqChanged && !pendingLocateRef.current) return

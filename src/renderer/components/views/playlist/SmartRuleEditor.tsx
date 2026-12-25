@@ -19,7 +19,8 @@ import {
   formatRuleDate,
   validateSmartRule,
 } from '@/utils/smartRule'
-import { deriveSmartSongs } from '@/services/smartPlaylist'
+import { deriveSmartSongs, lyricStatusFromExistence } from '@/services/smartPlaylist'
+import { useLibraryStore } from '@/stores/libraryStore'
 import { Icon } from '@/components/Icon'
 import { Modal } from '@/components/Modal'
 
@@ -165,6 +166,7 @@ export function SmartRuleEditor({
   onClose,
 }: SmartRuleEditorProps) {
   const isEdit = initialRule !== undefined
+  const lyricExistence = useLibraryStore((s) => s.lyricExistence)
   const options: FilterOptions = useMemo(() => deriveFilterOptions(allSongs), [allSongs])
   const folderOptions: FolderFilterOption[] = useMemo(
     () => deriveFolderOptions(allSongs, folderRoots),
@@ -186,9 +188,9 @@ export function SmartRuleEditor({
       sort: draft.sort,
       limit: undefined,
     }
-    const hits = deriveSmartSongs(allSongs, rule, recentOrder, folderRoots)
+    const hits = deriveSmartSongs(allSongs, rule, recentOrder, folderRoots, lyricStatusFromExistence(lyricExistence))
     return { count: hits.length, top: hits.slice(0, 3).map((s) => s.title) }
-  }, [draft, allSongs, recentOrder, folderRoots])
+  }, [draft, allSongs, recentOrder, folderRoots, lyricExistence])
 
   const activeDims = activeFilterCount(filterFromDraft(draft, true))
   const canSubmit = draft.name.trim().length > 0 && !submitting
