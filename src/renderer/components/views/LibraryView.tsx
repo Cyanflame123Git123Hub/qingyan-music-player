@@ -1003,8 +1003,9 @@ function FormatMultiSelect({
   const [open, setOpen] = useState(false)
   const btnRef = useRef<HTMLButtonElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
-  const panelW = 148
-  const panelH = FORMAT_FILTER_OPTIONS.length * 30 + 40
+  // 触发按钮与浮层同宽，右边缘对齐；固定宽度避免「全部 / 已选 N 项」切换时筛选条抖动
+  const dropdownW = 128
+  const panelH = FORMAT_FILTER_OPTIONS.length * 28 + 46
 
   useEscapeClose(open ? () => setOpen(false) : null)
 
@@ -1028,15 +1029,15 @@ function FormatMultiSelect({
           if (!r) return
           const p = computeAnchoredPosition(
             { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
-            { width: panelW, height: panelH },
+            { width: dropdownW, height: panelH },
             { width: window.innerWidth, height: window.innerHeight },
           )
           setPos({ left: p.left, top: p.top })
           setOpen(true)
         }}
         style={{
-          display: 'inline-flex', alignItems: 'center', gap: 6,
-          padding: '4px 9px', borderRadius: 6, fontSize: 'var(--fs-xs)',
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
+          width: dropdownW, padding: '4px 9px', borderRadius: 6, fontSize: 'var(--fs-xs)',
           border: `1px solid ${count > 0 ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
           background: count > 0 ? 'var(--accent-light)' : 'var(--glass-subtle)',
           color: count > 0 ? 'var(--accent)' : 'var(--text-secondary)',
@@ -1050,7 +1051,7 @@ function FormatMultiSelect({
         <>
           <div style={{ position: 'fixed', inset: 0, zIndex: 1199 }} onClick={() => setOpen(false)} />
           <div style={{
-            position: 'fixed', left: pos.left, top: pos.top, width: panelW, zIndex: 1200,
+            position: 'fixed', left: pos.left, top: pos.top, width: dropdownW, zIndex: 1200,
             padding: 6, borderRadius: 10,
             border: '1px solid var(--border-glass, var(--border-subtle))',
             background: 'var(--glass-panel, var(--bg-secondary))',
