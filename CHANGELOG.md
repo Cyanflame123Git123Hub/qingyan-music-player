@@ -14,6 +14,8 @@
 
 ## [2.5.20] - 2026-12-26
 
+> 提交：[`5abaa4c`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/5abaa4c)
+
 ### Fixed
 - 修复点击底部播放器封面仅切到音乐库、未真正滚动到当前播放歌曲行的问题（虚拟列表 DOM 滚动位置未同步）
 - 修复智能歌单「有歌词」预设（及有/无歌词规则）回退 `song.lyricPath` 导致命中全部歌曲的问题，统一使用歌词磁盘真实态
