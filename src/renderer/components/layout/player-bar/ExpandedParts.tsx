@@ -19,6 +19,8 @@ export interface UpbSongInfoProps {
   artist: string
   isPlaying: boolean
   cover?: string
+  /** 点击封面定位到音乐库当前播放歌曲 */
+  onCoverClick?: () => void
 }
 
 export interface UpbControlsProps {
@@ -45,17 +47,34 @@ export interface UpbVolumeProps {
 // 子组件：歌曲信息
 // ============================================================================
 
-export const UpbSongInfo = React.memo(function UpbSongInfo({ title, artist, cover, isPlaying }: UpbSongInfoProps) {
+export const UpbSongInfo = React.memo(function UpbSongInfo({ title, artist, cover, isPlaying, onCoverClick }: UpbSongInfoProps) {
+  const coverStyle: React.CSSProperties = {
+    width: 48, height: 48, borderRadius: 8, objectFit: 'cover',
+    boxShadow: 'var(--shadow-accent)', flexShrink: 0, display: 'block',
+  }
   return (
     // 宽度可收缩（0 1 200px）：窄窗下让出空间给中央控制区，避免右侧控件被卡片 overflow 裁切
     <div className="upb-song" style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '0 1 200px' }}>
-      {cover ? (
-        <img src={cover} alt="" style={{ width: 48, height: 48, borderRadius: 8, objectFit: 'cover', boxShadow: 'var(--shadow-accent)', flexShrink: 0 }} />
-      ) : (
-        <div style={{ width: 48, height: 48, borderRadius: 8, background: 'var(--glass-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Icon name="Music" size="md" style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
-        </div>
-      )}
+      <button
+        type="button"
+        onClick={onCoverClick}
+        title="定位到音乐库中正在播放的歌曲"
+        aria-label="定位到音乐库中正在播放的歌曲"
+        style={{
+          padding: 0, border: 'none', background: 'transparent', cursor: 'pointer',
+          borderRadius: 8, flexShrink: 0, display: 'flex', transition: 'transform var(--transition-fast)',
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.transform = 'scale(1.04)' }}
+        onMouseLeave={(e) => { e.currentTarget.style.transform = 'scale(1)' }}
+      >
+        {cover ? (
+          <img src={cover} alt="" style={coverStyle} />
+        ) : (
+          <div style={{ ...coverStyle, background: 'var(--glass-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="Music" size="md" style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
+          </div>
+        )}
+      </button>
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{
           fontSize: 'var(--fs-md)', fontWeight: 600, color: isPlaying ? 'var(--accent)' : 'var(--text-primary)',

@@ -53,6 +53,7 @@ export function UnifiedPlayerBar() {
   const setQueueMode = useQueueStore((s) => s.setQueueMode)
   const playerCollapsed = useUIStore((s) => s.playerCollapsed)
   const togglePlayerCollapsed = useUIStore((s) => s.togglePlayerCollapsed)
+  const requestLocateCurrentSong = useUIStore((s) => s.requestLocateCurrentSong)
   // R5：引擎未连接（mpv 冷启动 1-3s）时显示「正在初始化音频引擎…」，避免首启/首播无反馈
   const engineReady = useAudioStore((s) => s.engineReady)
   const pushAudioError = useUIStore((s) => s.pushAudioError)
@@ -110,6 +111,11 @@ export function UnifiedPlayerBar() {
     if (isPlaying) pause()
     else play()
   }, [isPlaying, play, pause])
+
+  // 点击封面：切到音乐库并定位当前播放歌曲（无歌曲时不响应）
+  const handleCoverClick = useCallback(() => {
+    if (currentSong) requestLocateCurrentSong()
+  }, [currentSong, requestLocateCurrentSong])
 
   // ── 播放列表边界反馈（Toast 提示） ──
   const edgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -237,9 +243,9 @@ export function UnifiedPlayerBar() {
         <div style={{ flex: '0 1 200px', minWidth: 0, display: 'flex', alignItems: 'center' }}>
           {currentSong ? (
             playerCollapsed ? (
-              <CollapsedSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} />
+              <CollapsedSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} onCoverClick={handleCoverClick} />
             ) : (
-              <UpbSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} />
+              <UpbSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} onCoverClick={handleCoverClick} />
             )
           ) : playerCollapsed ? null : (
             <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-md)' }}>未选择歌曲</span>

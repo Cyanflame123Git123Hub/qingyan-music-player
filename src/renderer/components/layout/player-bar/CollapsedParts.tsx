@@ -13,18 +13,36 @@ import { PLAY_MODE_META } from './modeMeta'
 // 折叠态歌曲信息（40px 高）
 // ============================================================================
 
-export function CollapsedSongInfo({ title, artist, cover, isPlaying }: {
+export function CollapsedSongInfo({ title, artist, cover, isPlaying, onCoverClick }: {
   title: string; artist: string; cover?: string; isPlaying: boolean
+  /** 点击封面定位到音乐库当前播放歌曲 */
+  onCoverClick?: () => void
 }) {
+  const coverStyle: React.CSSProperties = {
+    width: 28, height: 28, borderRadius: 4, objectFit: 'cover', flexShrink: 0, display: 'block',
+  }
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '0 0 160px' }}>
-      {cover ? (
-        <img src={cover} alt="" style={{ width: 28, height: 28, borderRadius: 4, objectFit: 'cover', flexShrink: 0 }} />
-      ) : (
-        <div style={{ width: 28, height: 28, borderRadius: 4, background: 'var(--glass-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Icon name="Music" size="xs" style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
-        </div>
-      )}
+      <button
+        type="button"
+        onClick={onCoverClick}
+        title="定位到音乐库中正在播放的歌曲"
+        aria-label="定位到音乐库中正在播放的歌曲"
+        style={{
+          padding: 0, border: 'none', background: 'transparent', cursor: 'pointer',
+          borderRadius: 4, flexShrink: 0, display: 'flex', transition: 'transform var(--transition-fast)',
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.transform = 'scale(1.06)' }}
+        onMouseLeave={(e) => { e.currentTarget.style.transform = 'scale(1)' }}
+      >
+        {cover ? (
+          <img src={cover} alt="" style={coverStyle} />
+        ) : (
+          <div style={{ ...coverStyle, background: 'var(--glass-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="Music" size="xs" style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
+          </div>
+        )}
+      </button>
       <div style={{ minWidth: 0, overflow: 'hidden' }}>
         <div style={{
           fontSize: 'var(--fs-sm)', fontWeight: 600, color: isPlaying ? 'var(--accent)' : 'var(--text-primary)',

@@ -2,7 +2,7 @@
  * LibraryView - 音乐库视图
  */
 
-import React, { useRef, useEffect, useLayoutEffect, useMemo, useState, useDeferredValue } from 'react'
+import React, { useRef, useEffect, useLayoutEffect, useMemo, useState, useDeferredValue, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
@@ -208,6 +208,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // useDeferredValue 把搜索词与输入解耦，keystroke 不触发全表重算（与播放页同口径）。
   const searchQuery = useUIStore((s) => s.searchQuery)
   const setSearchQuery = useUIStore((s) => s.setSearchQuery)
+  const locateCurrentSongRequest = useUIStore((s) => s.locateCurrentSongRequest)
   const deferredQuery = useDeferredValue(searchQuery)
   // 极简模式忽略详细筛选：筛选条被隐藏后用户无清除入口，若沿用上次筛选会看到
   // 「缺了一批歌且无法恢复」的列表；极简模式固定展示完整曲库
@@ -265,8 +266,11 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     return () => observer.disconnect()
   }, [hasSongs])
 
+  const [locateFlash, setLocateFlash] = useState(false)
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => {
     if (rafId.current !== null) cancelAnimationFrame(rafId.current)
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
   }, [])
 
   // 筛选条件或排序维度 / 方向变化时回到列表顶部（合并为同一 effect，
@@ -309,7 +313,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const showLocateFab = playingIndex >= 0 && !isCurrentSongInView
 
   // 定位到当前歌曲：滚动到目标行并短暂高亮（用 pendingScrollTop 走 rAF 合并通道，与正常滚动一致）
-  const scrollToCurrentSong = () => {
+  const scrollToCurrentSong = useCallback(() => {
     if (playingIndex < 0) return
     const targetTop = Math.max(0, playingIndex * ROW_HEIGHT - Math.floor((viewportHeight - ROW_HEIGHT) / 2))
     pendingScrollTop.current = targetTop
@@ -317,8 +321,37 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     rafId.current = requestAnimationFrame(() => {
       rafId.current = null
       setScrollTop(pendingScrollTop.current)
+      // 与滚动同帧触发短暂高亮，避免在 effect 内同步 setState
+      setLocateFlash(true)
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+      flashTimerRef.current = setTimeout(() => setLocateFlash(false), 1400)
     })
-  }
+  }, [playingIndex, viewportHeight])
+
+  // 底部封面点击定位：切页由 uiStore.requestLocateCurrentSong 完成，这里负责清除遮挡条件并滚动居中
+  const lastLocateRequestRef = useRef(0)
+  const pendingLocateRef = useRef(false)
+  useEffect(() => {
+    const reqChanged = locateCurrentSongRequest !== lastLocateRequestRef.current
+    if (!reqChanged && !pendingLocateRef.current) return
+    if (reqChanged) {
+      lastLocateRequestRef.current = locateCurrentSongRequest
+      if (locateCurrentSongRequest === 0) return
+      if (playingIndex < 0) {
+        // 当前歌曲被搜索/筛选排除：先清空条件，待 visibleList 更新后再由本 effect 接续定位
+        if (searchQuery || activeFilterCount(libraryFilter) > 0) {
+          setSearchQuery('')
+          resetLibraryFilter()
+          pendingLocateRef.current = true
+        }
+        return
+      }
+    }
+    // 视图刚挂载时 viewportHeight 尚未测量，等 ResizeObserver 回填后再居中
+    if (playingIndex < 0 || viewportHeight <= 0) return
+    pendingLocateRef.current = false
+    scrollToCurrentSong()
+  }, [locateCurrentSongRequest, playingIndex, viewportHeight, scrollToCurrentSong, searchQuery, libraryFilter, setSearchQuery, resetLibraryFilter])
 
   // 全部播放（按筛选后的列表）
   const handlePlayAll = () => {
@@ -772,7 +805,11 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
                   style={{
                     ...trStyle, height: ROW_HEIGHT,
                     background: isCurrent ? 'var(--accent-light)' : undefined,
-                    boxShadow: isCurrent ? 'inset 3px 0 0 var(--accent)' : undefined,
+                    boxShadow: isCurrent
+                      ? (locateFlash
+                        ? `inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--accent), 0 0 14px var(--accent-glow)`
+                        : 'inset 3px 0 0 var(--accent)')
+                      : undefined,
                   }}
                   onContextMenu={(event) => {
                     // 行级右键：与竖三点菜单同一套动作，锚定在鼠标位置

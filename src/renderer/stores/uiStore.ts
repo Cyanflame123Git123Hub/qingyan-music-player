@@ -62,6 +62,11 @@ interface UIStore {
    * 由小窗「在歌词页打开 / 去关联歌词」或歌词页内手动点击分段设置，离开歌词页时清空。
    */
   lyricTabOverride: 'lyrics' | 'library' | 'cards' | null
+  /**
+   * 定位当前播放歌曲的请求计数（单调递增，纯运行时）。
+   * 点击底部播放器封面时递增：切到音乐库并驱动 LibraryView 滚动到当前歌曲行。
+   */
+  locateCurrentSongRequest: number
 
   // Actions
   setTab: (tab: ViewKey) => void
@@ -93,6 +98,8 @@ interface UIStore {
   setLyricPreview: (preview: { song: Song; x: number; y: number } | null) => void
   /** L7：设置歌词页分段 tab 覆盖（null 恢复跟随播放态自动） */
   setLyricTabOverride: (tab: 'lyrics' | 'library' | 'cards' | null) => void
+  /** 请求定位到音乐库中当前播放歌曲（同时切到音乐库视图） */
+  requestLocateCurrentSong: () => void
 }
 
 const SPECTRUM_MODES: SpectrumMode[] = ['particles', 'waterfall', 'planet', 'fire', 'butterfly', 'radar', 'clock', 'bars', 'wave', 'circle']
@@ -126,8 +133,12 @@ export const useUIStore = create<UIStore>()(
       lyricFocusSong: null,
       lyricPreview: null,
       lyricTabOverride: null,
+      locateCurrentSongRequest: 0,
 
       setTab: (tab) => set({ activeTab: tab }),
+
+      requestLocateCurrentSong: () =>
+        set((s) => ({ activeTab: 'library', locateCurrentSongRequest: s.locateCurrentSongRequest + 1 })),
 
       toggleSidebar: () =>
         set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
