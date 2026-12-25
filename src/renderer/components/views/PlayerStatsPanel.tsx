@@ -41,7 +41,11 @@ export function readPlayerOverviewStats(): PlayerOverviewStats {
   // 非入库时按同名推断写入的 lyricPath 假关联；unknown/missing 不计入）。
   // 缓存未探测完时该数字偏低，由 PlayerView 挂载时触发 refreshLyricExistence 补全。
   const lyricExistence = useLibraryStore.getState().lyricExistence
-  const lyricCount = Array.from(lyricExistence.values()).filter((e) => e.status === 'has').length
+  // 按当前曲库 songsMap 过滤，而非遍历 lyricExistence.values()：
+  // 即使缓存中残留已删歌曲条目，也不会把统计卡「歌词 N 首」抬高
+  const lyricCount = Array.from(songsMap.values()).filter(
+    (s) => lyricExistence.get(s.id)?.status === 'has',
+  ).length
 
   // 累计播放统计（StatsPlugin；未启用时降级为 0）
   let totalPlays = 0

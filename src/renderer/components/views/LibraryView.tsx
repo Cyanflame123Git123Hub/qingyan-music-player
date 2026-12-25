@@ -198,18 +198,6 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // duration / addedAt 在标题序基础上做一次稳定重排（缺值排末尾，同级标题序兜底）
   const sortedSongList = useMemo(() => applyLibrarySort(songList, librarySort), [songList, librarySort])
 
-  // 切换排序维度 / 方向时回顶部（与筛选变化同口径，避免停留在旧位置看到错位列表）
-  // pendingScrollTop / rafId 在下方虚拟滚动区声明；闭包晚求值，此处仅注册依赖
-  useEffect(() => {
-    pendingScrollTop.current = 0
-    if (rafId.current !== null) cancelAnimationFrame(rafId.current)
-    rafId.current = requestAnimationFrame(() => {
-      rafId.current = null
-      setScrollTop(0)
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [librarySort.key, librarySort.dir])
-
   // T15：详细筛选——在排序全量列表上按 uiStore.libraryFilter 过滤（AND 语义）。
   // 虚拟滚动 / 行渲染 / 播放队列 / 定位索引全部基于筛选后的 visibleList。
   const libraryFilter = useUIStore((s) => s.libraryFilter)
@@ -281,7 +269,8 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     if (rafId.current !== null) cancelAnimationFrame(rafId.current)
   }, [])
 
-  // T15：筛选条件变化时回到列表顶部，避免停留在旧的滚动位置看到「空区」
+  // 筛选条件或排序维度 / 方向变化时回到列表顶部（合并为同一 effect，
+  // 避免排序回顶 effect 早于 pendingScrollTop / rafId 声明触发 React Hooks immutability）
   useEffect(() => {
     pendingScrollTop.current = 0
     if (rafId.current !== null) cancelAnimationFrame(rafId.current)
@@ -289,7 +278,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
       rafId.current = null
       setScrollTop(0)
     })
-  }, [libraryFilter])
+  }, [libraryFilter, librarySort.key, librarySort.dir])
 
   // 滚动用 rAF 合并、最新值胜出：一帧内多次滚动只触发一次重渲染
   const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {

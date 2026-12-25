@@ -712,7 +712,10 @@ export const useLibraryStore = create<LibraryStore>()(
           // 删除成功后同步清掉失效标记，避免已移除条目继续占用 staleIds
           const staleIds = new Set(s.staleIds)
           for (const id of ids) staleIds.delete(id)
-          return { songs: newSongs, staleIds, lastScanTime: Date.now() }
+          // L3：同步清掉已删歌曲的歌词真实态条目，避免缓存残留影响统计与筛选
+          const lyricExistence = new Map(s.lyricExistence)
+          for (const id of ids) lyricExistence.delete(id)
+          return { songs: newSongs, staleIds, lyricExistence, lastScanTime: Date.now() }
         })
         removeSongsFromPlayback(idSet)
         const remaining = Array.from(get().songs.values())
@@ -1426,6 +1429,7 @@ export const useLibraryStore = create<LibraryStore>()(
           artists: new Map(),
           albums: new Map(),
           folders: new Map(),
+          lyricExistence: new Map(),
           lastScanTime: null,
         })
         // 清理队列中所有歌曲引用（避免播放时访问孤儿条目），history 同为 Song 引用需一并清空

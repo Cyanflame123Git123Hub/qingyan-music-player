@@ -83,6 +83,20 @@ describe('readPlayerOverviewStats - 歌词数按 lyricExistence 真实态统计'
     expect(stats.lyricCount).toBe(0)
   })
 
+  it('lyricExistence 残留已删歌曲的 has 条目时不计入歌词数', () => {
+    const songs = [makeSong('a', '/m/a.mp3')]
+    useLibraryStore.setState({
+      songs: new Map(songs.map((s) => [s.id, s])),
+      lyricExistence: new Map<string, LyricExistenceEntry>([
+        ['a', { status: 'has', path: '/m/a.lrc' }],
+        ['deleted', { status: 'has', path: '/m/deleted.lrc' }],
+      ]),
+    })
+    const stats = readPlayerOverviewStats()
+    expect(stats.songCount).toBe(1)
+    expect(stats.lyricCount).toBe(1)
+  })
+
   it('lyricCount 类型收敛为 number（非 null）', () => {
     const stats = readPlayerOverviewStats()
     expect(typeof stats.lyricCount).toBe('number')
