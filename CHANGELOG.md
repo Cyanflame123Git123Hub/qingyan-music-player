@@ -14,6 +14,8 @@
 
 ## [2.5.19] - 2026-12-26
 
+> 提交：[`f5a84e1`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/f5a84e1)
+
 ### Added
 - 点击底部播放器封面可直接切换到音乐库并定位到当前播放歌曲；若该曲被搜索/筛选排除，自动清除筛选条件后滚动居中并短暂高亮
 
