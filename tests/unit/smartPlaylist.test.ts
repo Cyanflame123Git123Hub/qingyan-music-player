@@ -13,7 +13,7 @@ import { deriveSmartSongs, resolvePlaylistSongs, toRecentOrderById } from '@/ser
 vi.mock('@/plugins/PluginManager', () => ({
   PluginManager: { getInstance: () => ({ isEnabled: () => false, getPlugin: () => null }) },
 }))
-import { EMPTY_FILTER } from '@/utils/libraryFilter'
+import { EMPTY_FILTER, OTHER_FOLDER } from '@/utils/libraryFilter'
 
 function mkSong(over: Partial<Song> & { id: string; title: string }): Song {
   return {
@@ -77,6 +77,27 @@ describe('deriveSmartSongs', () => {
   it('limit 截断取前 N', () => {
     const out = deriveSmartSongs(songs, { filter: EMPTY_FILTER, sort: 'title', limit: 2 })
     expect(out.map((s) => s.id)).toEqual(['a', 'b'])
+  })
+
+  it('文件夹维度与 folderRoots 同源：OTHER_FOLDER 仅命中不在已配置文件夹内的歌曲', () => {
+    const located = [
+      mkSong({ id: 'in', title: 'In', path: 'E:/Music/a.mp3' }),
+      mkSong({ id: 'out', title: 'Out', path: 'E:/Other/b.mp3' }),
+    ]
+    const other = deriveSmartSongs(
+      located,
+      { filter: { folder: OTHER_FOLDER }, sort: 'title' },
+      undefined,
+      ['E:/Music'],
+    )
+    expect(other.map((s) => s.id)).toEqual(['out'])
+    const inFolder = deriveSmartSongs(
+      located,
+      { filter: { folder: 'E:/Music' }, sort: 'title' },
+      undefined,
+      ['E:/Music'],
+    )
+    expect(inFolder.map((s) => s.id)).toEqual(['in'])
   })
 })
 

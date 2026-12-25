@@ -15,6 +15,7 @@ import { useUIStore } from '@/stores/uiStore'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import type { Song } from '@/types'
 import type { Playlist } from '@/types/playlist'
+import type { SmartRule } from '@/types/playlist'
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -152,6 +153,37 @@ describe('SongContextMenu', () => {
     await act(async () => { (item as HTMLElement).click() })
     expect(addSong).toHaveBeenCalledWith('p1', target)
     expect(useUIStore.getState().infoMessage).toContain('我的歌单')
+  })
+
+  it('「添加到歌单」不列出智能歌单（只能手动加入手动歌单）', () => {
+    const target = makeSong('x')
+    const smart: Playlist = {
+      ...makePlaylist('p2', '智能歌单'),
+      rule: { filter: {} } as SmartRule,
+    }
+    usePlaylistStore.setState({
+      playlists: [makePlaylist('p1', '手动歌单'), smart],
+      activeId: null,
+      isLoading: false,
+    })
+    renderMenu(target)
+
+    clickByLabel('添加到歌单')
+    const texts = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent)
+    expect(texts).toContain('手动歌单')
+    expect(texts).not.toContain('智能歌单')
+  })
+
+  it('仅有智能歌单时「添加到歌单」给出无法手动添加的说明', () => {
+    usePlaylistStore.setState({
+      playlists: [{ ...makePlaylist('p2', '智能歌单'), rule: { filter: {} } as SmartRule }],
+      activeId: null,
+      isLoading: false,
+    })
+    renderMenu(makeSong('x'))
+
+    clickByLabel('添加到歌单')
+    expect(document.body.textContent).toContain('暂无可手动添加的歌单')
   })
 
   it('无 Electron 桥时「打开文件所在位置」给出仅桌面可用提示', () => {

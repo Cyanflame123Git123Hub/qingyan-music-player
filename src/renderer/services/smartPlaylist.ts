@@ -42,9 +42,16 @@ function recencyWeight(song: Song, recent?: Map<string, number>): number {
  * @param recent 可选"最近播放"序（songId → 时间戳）
  * @returns 命中的 Song[]（已按 rule.sort 排序；limit 截断）
  */
-export function deriveSmartSongs(songs: Song[], rule: SmartRule, recent?: RecentOrder): Song[] {
+export function deriveSmartSongs(
+  songs: Song[],
+  rule: SmartRule,
+  recent?: RecentOrder,
+  folderRoots: string[] = [],
+): Song[] {
   // 筛选（AND 语义；未激活时快速路径返回原数组）
-  const filtered = isFilterActive(rule.filter) ? filterSongs(songs, rule.filter) : songs
+  // folderRoots 与 LibraryView 同源传入：folder=OTHER_FOLDER 的「其他导入」判断才能一致
+  const filter = rule.filter ?? {}
+  const filtered = isFilterActive(filter) ? filterSongs(songs, filter, folderRoots) : songs
 
   const sortKey: SmartSortKey = rule.sort ?? 'recent'
   const recentMap = toRecentMap(recent)
@@ -122,10 +129,11 @@ export function resolvePlaylistSongs(
   playlist: { songIds: string[]; rule?: SmartRule } | undefined,
   allSongs: Song[],
   recent?: RecentOrder,
+  folderRoots: string[] = [],
 ): Song[] {
   if (!playlist) return []
   if (isSmartPlaylist(playlist)) {
-    return deriveSmartSongs(allSongs, playlist.rule!, recent)
+    return deriveSmartSongs(allSongs, playlist.rule!, recent, folderRoots)
   }
   const byId = new Map(allSongs.map((s) => [s.id, s]))
   return playlist.songIds.map((id) => byId.get(id)).filter((s): s is Song => s !== undefined)

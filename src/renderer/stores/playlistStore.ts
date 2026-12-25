@@ -15,14 +15,22 @@
 import { create } from 'zustand'
 import type { Song } from '@/types'
 import { getPlaylistService } from '@/services/PlaylistService'
-import type { Playlist, PlaylistSort, SmartRule } from '@/types/playlist'
+import { isSmartPlaylist, type Playlist, type PlaylistSort, type SmartRule } from '@/types/playlist'
 import { useQueueStore } from './queueStore'
 import { useAudioStore } from './audioStore'
+import { useLibraryStore } from './libraryStore'
+import { useSettingsStore } from './settingsStore'
 import { err } from '@/utils/helpers'
+import { sanitizeSmartRule } from '@/utils/smartRule'
 import { syncMonitor } from '@/services/governance/realtime'
 import { entityVersion, VersionConflictError } from '@/services/governance/versioning'
 import { requestChangeCleanup } from '@/services/governance/triggers'
-import { resolvePlaylistSongs } from '@/services/smartPlaylist'
+import {
+  buildRecentOrder,
+  deriveSmartSongs,
+  resolvePlaylistSongs,
+  toRecentOrderById,
+} from '@/services/smartPlaylist'
 
 interface PlaylistStore {
   // State
@@ -44,11 +52,15 @@ interface PlaylistStore {
   createSmartPlaylist: (name: string, rule: SmartRule) => Promise<void>
   renamePlaylist: (id: string, name: string) => Promise<void>
   deletePlaylist: (id: string) => Promise<void>
+  /** 修改智能歌单规则（仅智能歌单；CAS 持久化，实时派生列表随之更新） */
+  updateSmartRule: (id: string, rule: SmartRule) => Promise<void>
   addSong: (playlistId: string, song: Song) => Promise<void>
+  /** 批量加入歌曲（去重、一次 CAS 写入；仅手动歌单） */
+  addSongs: (playlistId: string, songs: Song[]) => Promise<void>
   removeSong: (playlistId: string, songId: string) => Promise<void>
   moveSong: (playlistId: string, songId: string, toIndex: number) => Promise<void>
   playPlaylist: (playlistId: string, songs: Song[], startIndex?: number) => Promise<void>
-  setSortBy: (sort: PlaylistSort) => void
+  setSortBy: (sortBy: PlaylistSort) => Promise<void>
   setCreateFormVisible: (visible: boolean) => void
   startEdit: (id: string, name: string) => void
   setEditingName: (name: string) => void
@@ -133,7 +145,25 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
       set({ isLoading: true })
       try {
         const svc = getPlaylistService()
-        const playlists = await svc.getAll(get().sortBy)
+        const sortBy = get().sortBy
+        // 按歌曲数排序时：智能歌单 songIds 恒空，须用实时派生数量参与比较
+        let smartCountOf: ((pl: Playlist) => number) | undefined
+        if (sortBy === 'songCount') {
+          const allSongs = Array.from(useLibraryStore.getState().songs.values())
+          const recent = toRecentOrderById(buildRecentOrder(), allSongs)
+          const folderRoots = useSettingsStore.getState().musicFolders
+          const cache = new Map<string, number>()
+          smartCountOf = (pl: Playlist) => {
+            if (!isSmartPlaylist(pl)) return pl.songIds.length
+            let n = cache.get(pl.id)
+            if (n === undefined) {
+              n = deriveSmartSongs(allSongs, pl.rule!, recent, folderRoots).length
+              cache.set(pl.id, n)
+            }
+            return n
+          }
+        }
+        const playlists = await svc.getAll(sortBy, smartCountOf)
         set({ playlists, isLoading: false })
       } catch (e) {
         err('[PlaylistStore] load failed:', e)
@@ -205,7 +235,28 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
       }
     },
 
+    updateSmartRule: async (id, rule) => {
+      const cur = currentById(id)
+      if (!cur || !isSmartPlaylist(cur)) return
+      // 先校验：非法规则不进入乐观更新（抛给调用方展示原因）
+      const safeRule = sanitizeSmartRule(rule)
+      await commitMutation(
+        id,
+        'update',
+        (playlist) => ({
+          ...playlist,
+          rule: safeRule,
+          updatedAt: Date.now(),
+          version: entityVersion(playlist) + 1,
+        }),
+        (expected) => getPlaylistService().updateRule(id, safeRule, expected),
+      )
+    },
+
     addSong: async (playlistId, song) => {
+      // 智能歌单为规则派生视图，songIds 恒为空：守卫在 store 层直接拦下无效写入
+      const cur = currentById(playlistId)
+      if (!cur || isSmartPlaylist(cur)) return
       await commitMutation(
         playlistId,
         'add',
@@ -221,7 +272,32 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
       )
     },
 
+    addSongs: async (playlistId, songs) => {
+      const cur = currentById(playlistId)
+      if (!cur || isSmartPlaylist(cur) || songs.length === 0) return
+      const ids = songs.map((s) => s.id)
+      await commitMutation(
+        playlistId,
+        'add',
+        (playlist) => {
+          const merged = [...playlist.songIds]
+          for (const sid of ids) {
+            if (!merged.includes(sid)) merged.push(sid)
+          }
+          return {
+            ...playlist,
+            songIds: merged,
+            updatedAt: Date.now(),
+            version: entityVersion(playlist) + 1,
+          }
+        },
+        (expected) => getPlaylistService().addSongs(playlistId, ids, expected),
+      )
+    },
+
     removeSong: async (playlistId, songId) => {
+      const cur = currentById(playlistId)
+      if (!cur || isSmartPlaylist(cur)) return
       await commitMutation(
         playlistId,
         'remove',
@@ -236,6 +312,8 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
     },
 
     moveSong: async (playlistId, songId, toIndex) => {
+      const cur = currentById(playlistId)
+      if (!cur || isSmartPlaylist(cur)) return
       await commitMutation(
         playlistId,
         'reorder',
@@ -261,7 +339,10 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
 
       // 手动/智能统一经 resolvePlaylistSongs：智能歌单按 rule 派生、手动歌单按 songIds。
       // 智能歌单 songIds 恒空，故旧版「songIds.length===0 早退」已不适用（空态由 UI 判定）。
-      const playlistSongs = resolvePlaylistSongs(playlist, allSongs)
+      // 与列表同源传入最近播放序 + 文件夹根，保证播放队列顺序 = 列表所见顺序。
+      const recentOrder = toRecentOrderById(buildRecentOrder(), allSongs)
+      const folderRoots = useSettingsStore.getState().musicFolders
+      const playlistSongs = resolvePlaylistSongs(playlist, allSongs, recentOrder, folderRoots)
       if (playlistSongs.length === 0) return
 
       const startIndexActual = Math.min(startIndex, playlistSongs.length - 1)
@@ -270,7 +351,11 @@ export const usePlaylistStore = create<PlaylistStore>()((set, get) => {
       useAudioStore.getState().play()
     },
 
-    setSortBy: (sortBy) => set({ sortBy }),
+    setSortBy: async (sortBy) => {
+      if (get().sortBy === sortBy) return
+      set({ sortBy })
+      await get().loadPlaylists()
+    },
 
     setCreateFormVisible: (createFormVisible) => set({ createFormVisible }),
 

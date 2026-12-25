@@ -12,6 +12,7 @@ import { isSmartPlaylist } from '@/types/playlist'
 import { Icon } from '@/components/Icon'
 import { SmartRuleEditor } from './SmartRuleEditor'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { buildRecentOrder, toRecentOrderById } from '@/services/smartPlaylist'
 
 interface PlaylistSidebarProps {
@@ -26,9 +27,9 @@ interface PlaylistSidebarProps {
   onStartEdit: (id: string, name: string) => void
   onCancelEdit: () => void
   onFinishEdit: (id: string) => void
-  onCreate: (name: string) => void
+  onCreate: (name: string) => Promise<void> | void
   /** 新建智能歌单（动态视图）；缺省时隐藏智能入口（保持纯手动现状） */
-  onCreateSmart?: (name: string, rule: SmartRule) => void
+  onCreateSmart?: (name: string, rule: SmartRule) => Promise<void> | void
   onSortChange: (sort: 'name' | 'createdAt' | 'songCount') => void
   editingId: string | null
   editingName: string
@@ -44,11 +45,13 @@ export function PlaylistSidebar({
 }: PlaylistSidebarProps) {
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
+  const [createError, setCreateError] = useState<string | null>(null)
   const [showSmartCreate, setShowSmartCreate] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // 全 8 维智能规则编辑器弹窗数据源：当前曲库 + 真「最近播放」序（StatsPlugin）
+  // 全 10 维智能规则编辑器弹窗数据源：当前曲库 + 真「最近播放」序（StatsPlugin）+ 文件夹根
   const songsMap = useLibraryStore((s) => s.songs)
+  const folderRoots = useSettingsStore((s) => s.musicFolders)
   const allSongs = React.useMemo(() => [...songsMap.values()], [songsMap])
   const recentOrder = React.useMemo(() => toRecentOrderById(buildRecentOrder(), allSongs), [allSongs])
 
@@ -56,11 +59,20 @@ export function PlaylistSidebar({
     if (showCreate && inputRef.current) inputRef.current.focus()
   }, [showCreate])
 
-  const handleCreate = () => {
-    if (!newName.trim()) return
-    onCreate(newName.trim())
-    setNewName('')
-    setShowCreate(false)
+  const handleCreate = async () => {
+    const name = newName.trim()
+    if (!name) {
+      setCreateError('歌单名称不能为空')
+      return
+    }
+    try {
+      await onCreate(name)
+      setNewName('')
+      setCreateError(null)
+      setShowCreate(false)
+    } catch (e) {
+      setCreateError(e instanceof Error ? e.message : '创建失败，请重试')
+    }
   }
 
   /** 侧栏展示的歌曲数：手动取 songIds、智能取派生数（缺省「自动」） */
@@ -72,13 +84,15 @@ export function PlaylistSidebar({
     return `${pl.songIds.length} 首`
   }
 
-  // 排序按钮
-  const sortBtn = (label: string, key: 'name' | 'createdAt' | 'songCount') => (
+  // 排序按钮（全量三个维度：名称 / 最近创建 / 歌曲数）
+  const sortBtn = (label: string, title: string, key: 'name' | 'createdAt' | 'songCount') => (
     <button
       key={key}
       onClick={() => onSortChange(key)}
+      title={title}
+      aria-pressed={sortBy === key}
       style={{
-        padding: '3px 8px',
+        padding: '2px 7px',
         borderRadius: 6,
         border: 'none',
         background: sortBy === key ? 'var(--accent-light)' : 'transparent',
@@ -87,6 +101,7 @@ export function PlaylistSidebar({
         fontSize: 'var(--fs-xs)',
         fontWeight: sortBy === key ? 600 : 400,
         transition: 'all var(--transition-fast)',
+        whiteSpace: 'nowrap',
       }}
     >{label}</button>
   )
@@ -110,7 +125,7 @@ export function PlaylistSidebar({
         <div style={{ display: 'flex', gap: 2 }}>
           {/* 新建歌单按钮 - 使用独立的 onclick 而非 sortBtn，避免绑定到排序 key */}
           <button
-            onClick={() => setShowCreate(true)}
+            onClick={() => { setShowCreate(true); setCreateError(null) }}
             style={{
               padding: '3px 8px',
               borderRadius: 6,
@@ -125,8 +140,15 @@ export function PlaylistSidebar({
             onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)'; (e.currentTarget as HTMLButtonElement).style.background = 'var(--accent-light)' }}
             onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)'; (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
           >新建</button>
-          {sortBtn('名称', 'name')}
         </div>
+      </div>
+
+      {/* 排序：名称 / 最近创建 / 歌曲数（智能歌单按实时派生数量参与排序） */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginTop: -8, marginBottom: 8 }}>
+        <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginRight: 2 }}>排序</span>
+        {sortBtn('名称', '按名称排序', 'name')}
+        {sortBtn('最新', '按创建时间（最新在前）', 'createdAt')}
+        {sortBtn('歌曲数', '按歌曲数量（多在前）', 'songCount')}
       </div>
 
       {/* 歌单列表 */}
@@ -234,38 +256,45 @@ export function PlaylistSidebar({
       {/* 创建按钮：手动 / 智能 */}
       <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 6 }}>
         {showCreate ? (
-          <div style={{ display: 'flex', gap: 4 }}>
-            <input
-              ref={inputRef}
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="歌单名称"
-              onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
-              style={{
-                flex: 1,
-                padding: '5px 8px',
-                borderRadius: 6,
-                border: '1px solid var(--border-glass)',
-                background: 'var(--glass-subtle)',
-                color: 'var(--text-primary)',
-                fontSize: 'var(--fs-sm)',
-                outline: 'none',
-              }}
-            />
-            <button onClick={handleCreate} style={smallBtn(true)}><Icon name="Check" size="xs" /></button>
-            <button onClick={() => { setShowCreate(false); setNewName('') }} style={smallBtn(false)}><Icon name="X" size="xs" /></button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <input
+                ref={inputRef}
+                value={newName}
+                onChange={(e) => { setNewName(e.target.value); setCreateError(null) }}
+                placeholder="歌单名称"
+                onKeyDown={(e) => e.key === 'Enter' && void handleCreate()}
+                style={{
+                  flex: 1,
+                  padding: '5px 8px',
+                  borderRadius: 6,
+                  border: `1px solid ${createError ? 'var(--danger)' : 'var(--border-glass)'}`,
+                  background: 'var(--glass-subtle)',
+                  color: 'var(--text-primary)',
+                  fontSize: 'var(--fs-sm)',
+                  outline: 'none',
+                  minWidth: 0,
+                }}
+              />
+              <button onClick={() => void handleCreate()} style={smallBtn(true)} aria-label="确认创建"><Icon name="Check" size="xs" /></button>
+              <button onClick={() => { setShowCreate(false); setNewName(''); setCreateError(null) }} style={smallBtn(false)} aria-label="取消创建"><Icon name="X" size="xs" /></button>
+            </div>
+            {createError && (
+              <span role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{createError}</span>
+            )}
           </div>
         ) : showSmartCreate && onCreateSmart ? (
           <SmartRuleEditor
             allSongs={allSongs}
             recentOrder={recentOrder}
+            folderRoots={folderRoots}
             onClose={() => setShowSmartCreate(false)}
-            onCreate={onCreateSmart}
+            onSubmit={async (name, rule) => { await onCreateSmart(name, rule) }}
           />
         ) : (
           <div style={{ display: 'flex', gap: 6 }}>
             <button
-              onClick={() => setShowCreate(true)}
+              onClick={() => { setShowCreate(true); setCreateError(null) }}
               style={{
                 flex: 1, padding: '7px 0', borderRadius: 8, border: '1px dashed var(--border-glass)',
                 background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 'var(--fs-sm)', transition: 'all var(--transition-fast)',

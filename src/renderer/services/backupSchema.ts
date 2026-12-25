@@ -12,6 +12,7 @@
 
 import type { Song } from '@/types/base'
 import type { Playlist } from '@/types/playlist'
+import { validateSmartRule } from '@/utils/smartRule'
 import {
   BACKUP_FORMAT,
   BACKUP_STORAGE_KEYS,
@@ -157,8 +158,15 @@ function normalizePlaylist(raw: unknown, path: string, issues: IssueCollector): 
   if (!isFiniteNumber(raw.createdAt)) issues.add(`${path}.createdAt`, '期望有限数字')
   if (!isFiniteNumber(raw.updatedAt)) issues.add(`${path}.updatedAt`, '期望有限数字')
   if (raw.version !== undefined && !isFiniteNumber(raw.version)) issues.add(`${path}.version`, '期望有限数字')
-  if (raw.rule !== undefined && raw.rule !== null && !isPlainObject(raw.rule)) {
-    issues.add(`${path}.rule`, '期望智能规则对象')
+  // 智能规则：白名单字段校验 + 规范化（未知字段丢弃；非法区间/上限整份拒绝）
+  let normalizedRule: Playlist['rule']
+  if (raw.rule !== undefined && raw.rule !== null) {
+    const result = validateSmartRule(raw.rule)
+    if (!result.ok) {
+      issues.add(`${path}.rule`, result.errors[0] ?? '智能规则无效')
+    } else {
+      normalizedRule = result.rule
+    }
   }
   if (issues.issues.length !== before) return null
 
@@ -170,7 +178,7 @@ function normalizePlaylist(raw: unknown, path: string, issues: IssueCollector): 
     updatedAt: raw.updatedAt,
   }
   if (raw.version !== undefined) playlist.version = raw.version
-  if (isPlainObject(raw.rule)) playlist.rule = raw.rule
+  if (normalizedRule) playlist.rule = normalizedRule
   return playlist as unknown as Playlist
 }
 

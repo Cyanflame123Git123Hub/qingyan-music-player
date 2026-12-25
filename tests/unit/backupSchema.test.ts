@@ -149,3 +149,59 @@ describe('validateBackupPayload 畸形输入整份拒绝', () => {
     expect(result.issues[result.issues.length - 1].message).toContain('未列出')
   })
 })
+
+describe('validateBackupPayload 智能歌单规则白名单', () => {
+  const basePlaylist = { id: 'p1', name: '智能', songIds: [], createdAt: 1, updatedAt: 2 }
+
+  it('合法规则保留规范化字段并丢弃未知字段', () => {
+    const result = validateBackupPayload(
+      fullBackup({
+        playlists: [{
+          ...basePlaylist,
+          rule: {
+            filter: { genre: ' pop ', minYear: 2000, unknown: 'x' },
+            sort: 'title',
+            limit: 5,
+            extra: 'drop-me',
+          },
+        }],
+      }),
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.backup.playlists[0].rule).toEqual({
+      filter: { genre: 'pop', minYear: 2000 },
+      sort: 'title',
+      limit: 5,
+    })
+  })
+
+  it('非法规则（年份区间倒置 / 上限为负）整份拒绝并定位 playlists[0].rule', () => {
+    const badRange = validateBackupPayload(
+      fullBackup({
+        playlists: [{ ...basePlaylist, rule: { filter: { minYear: 2024, maxYear: 2000 } } }],
+      }),
+    )
+    expect(badRange.ok).toBe(false)
+    if (badRange.ok) return
+    expect(badRange.issues.map((i) => i.path)).toContain('playlists[0].rule')
+
+    const badLimit = validateBackupPayload(
+      fullBackup({
+        playlists: [{ ...basePlaylist, rule: { filter: {}, limit: -3 } }],
+      }),
+    )
+    expect(badLimit.ok).toBe(false)
+    if (badLimit.ok) return
+    expect(badLimit.issues.map((i) => i.path)).toContain('playlists[0].rule')
+  })
+
+  it('rule 非对象（字符串）整份拒绝', () => {
+    const result = validateBackupPayload(
+      fullBackup({ playlists: [{ ...basePlaylist, rule: 'pop' }] }),
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.issues.map((i) => i.path)).toContain('playlists[0].rule')
+  })
+})

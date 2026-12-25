@@ -16,14 +16,20 @@ import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { useQueueStore } from '@/stores/queueStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useUIStore } from '@/stores/uiStore'
 import { formatDuration } from '@/utils/helpers'
+import { summarizeSmartRule } from '@/utils/smartRule'
 import type { Playlist, SmartRule } from '@/types/playlist'
 import { isSmartPlaylist } from '@/types/playlist'
 import { deriveSmartSongs, buildRecentOrder, toRecentOrderById } from '@/services/smartPlaylist'
 import { Icon } from '@/components/Icon'
 import { EmptyState } from '@/components/EmptyState'
+import { Modal } from '@/components/Modal'
 import { PlaylistSidebar } from './playlist/PlaylistSidebar'
 import { SongRow } from './playlist/SongRow'
+import { SmartRuleEditor } from './playlist/SmartRuleEditor'
+import { AddSongsModal } from './playlist/AddSongsModal'
 import { SongContextMenu } from '@/components/SongContextMenu'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
 import { requestNextPlay } from '@/utils/requestNextPlay'
@@ -42,7 +48,9 @@ export function PlaylistView() {
   const loadPlaylists = usePlaylistStore((s) => s.loadPlaylists)
   const setActiveId = usePlaylistStore((s) => s.setActiveId)
   const createPlaylist = usePlaylistStore((s) => s.createPlaylist)
-  const addSong = usePlaylistStore((s) => s.addSong)
+  const deletePlaylist = usePlaylistStore((s) => s.deletePlaylist)
+  const updateSmartRule = usePlaylistStore((s) => s.updateSmartRule)
+  const addSongs = usePlaylistStore((s) => s.addSongs)
   const removeSong = usePlaylistStore((s) => s.removeSong)
   const moveSong = usePlaylistStore((s) => s.moveSong)
   const setSortBy = usePlaylistStore((s) => s.setSortBy)
@@ -53,6 +61,12 @@ export function PlaylistView() {
   const createSmartPlaylist = usePlaylistStore((s) => s.createSmartPlaylist)
   /** 行右键菜单（与音乐库/播放页同一套歌曲操作） */
   const [songMenu, setSongMenu] = useState<{ song: Song; x: number; y: number } | null>(null)
+  /** 弹窗：手动歌单批量添加歌曲 / 智能歌单编辑规则 / 删除确认 */
+  const [showAddSongs, setShowAddSongs] = useState(false)
+  const [showEditRule, setShowEditRule] = useState(false)
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const folderRoots = useSettingsStore((s) => s.musicFolders)
 
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
@@ -77,10 +91,12 @@ export function PlaylistView() {
     [allSongs, currentSong, isPlaying])
 
   const activePlaylist = playlists.find((p) => p.id === activeId)
+  const activeIsSmart = activePlaylist ? isSmartPlaylist(activePlaylist) : false
   // 手动歌单：Map.get O(1) 按 songIds 取歌；智能歌单：按 rule 实时派生（动态视图）
+  // 与音乐库筛选同源传 folderRoots：「其他导入」桶与文件夹维度判定一致
   const activeSongs = activePlaylist
     ? (isSmartPlaylist(activePlaylist)
-        ? deriveSmartSongs(allSongs, activePlaylist.rule!, recentOrder)
+        ? deriveSmartSongs(allSongs, activePlaylist.rule!, recentOrder, folderRoots)
         : activePlaylist.songIds.map((id) => songsMap.get(id)).filter((s): s is Song => s !== undefined))
     : []
 
@@ -88,10 +104,12 @@ export function PlaylistView() {
   const smartCounts = useMemo(() => {
     const m = new Map<string, number>()
     for (const pl of playlists) {
-      if (isSmartPlaylist(pl)) m.set(pl.id, deriveSmartSongs(allSongs, pl.rule!, recentOrder).length)
+      if (isSmartPlaylist(pl)) {
+        m.set(pl.id, deriveSmartSongs(allSongs, pl.rule!, recentOrder, folderRoots).length)
+      }
     }
     return m
-  }, [playlists, allSongs, recentOrder])
+  }, [playlists, allSongs, recentOrder, folderRoots])
 
   // ===== 虚拟滚动：只渲染可视区 ± OVERSCAN 行 =====
   // 歌单内歌曲可能非常多（全曲库导入时），整表一次性挂载会阻塞主线程，
@@ -145,7 +163,7 @@ export function PlaylistView() {
     // 播放入参歌单（侧边栏点击的歌单可能并非当前选中项），而非恒取 activeSongs。
     // 手动歌单：Map.get O(1) 取歌；智能歌单：按 rule 派生（不读恒空的 songIds）。
     const targetSongs = isSmartPlaylist(pl)
-      ? deriveSmartSongs(allSongs, pl.rule!)
+      ? deriveSmartSongs(allSongs, pl.rule!, recentOrder, folderRoots)
       : pl.songIds.map((id) => songsMap.get(id)).filter((s): s is Song => s !== undefined)
     if (targetSongs.length === 0) return
     setQueue(targetSongs, 0)
@@ -153,16 +171,42 @@ export function PlaylistView() {
     play()
   }
 
-  /** 新建智能歌单（动态视图）：规则 = 流派/艺术家（可空）+ 最近播放排序 */
-  const handleCreateSmart = (name: string, rule: SmartRule) => {
-    createSmartPlaylist(name, rule)
+  /** 新建智能歌单（动态视图）：名称/规则校验由服务层统一负责，错误抛回编辑器展示 */
+  const handleCreateSmart = async (name: string, rule: SmartRule) => {
+    await createSmartPlaylist(name, rule)
   }
 
-  const handleAddFromLibrary = (song: Song) => {
+  /** 修改当前智能歌单规则（CAS 落库 → 派生列表即时更新） */
+  const handleUpdateSmartRule = async (_name: string, rule: SmartRule) => {
     if (!activeId) return
-    // 智能歌单内容派生、不可手动增删：仅手动歌单允许添加
-    if (activePlaylist && isSmartPlaylist(activePlaylist)) return
-    addSong(activeId, song)
+    await updateSmartRule(activeId, rule)
+  }
+
+  /** 批量添加歌曲到当前手动歌单（一次 CAS） */
+  const handleAddSongs = async (songs: Song[]) => {
+    if (!activeId || activeIsSmart) return
+    await addSongs(activeId, songs)
+  }
+
+  /** 重命名：校验失败（重名等）时给出提示并退出编辑态 */
+  const handleFinishEdit = async (id: string) => {
+    try {
+      await finishEdit(id)
+    } catch (e) {
+      useUIStore.getState().pushInfoMessage(e instanceof Error ? e.message : '重命名失败')
+      cancelEdit()
+    }
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!activeId || deleting) return
+    setDeleting(true)
+    try {
+      await deletePlaylist(activeId)
+      setShowDeleteConfirm(false)
+    } finally {
+      setDeleting(false)
+    }
   }
 
   const totalDuration = activeSongs.reduce((sum, s) => sum + (s.duration || 0), 0)
@@ -181,10 +225,10 @@ export function PlaylistView() {
         onSelect={setActiveId}
         onStartEdit={startEdit}
         onCancelEdit={cancelEdit}
-        onFinishEdit={finishEdit}
+        onFinishEdit={handleFinishEdit}
         onCreate={createPlaylist}
         onCreateSmart={handleCreateSmart}
-        onSortChange={setSortBy}
+        onSortChange={(next) => { void setSortBy(next) }}
         editingId={editingId}
         editingName={editingName}
         setEditingName={setEditingName}
@@ -203,14 +247,55 @@ export function PlaylistView() {
             {/* 歌单头部 */}
             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, marginBottom: 16, paddingBottom: 14, borderBottom: '1px solid var(--border-subtle)' }}>
               <div style={{ width: 64, height: 64, borderRadius: 10, background: 'var(--hero-gradient)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 'var(--fs-2xl)', flexShrink: 0, boxShadow: '0 4px 16px var(--accent-glow)' }}>
-                <Icon name="Music" size="lg" />
+                <Icon name={activeIsSmart ? 'Sparkles' : 'Music'} size="lg" />
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>{activePlaylist.name}</div>
+                <div style={{ fontSize: 'var(--fs-xl)', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={activePlaylist.name}>{activePlaylist.name}</div>
                 <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)' }}>
                   {activeSongs.length} 首歌曲 · {formatDuration(totalDuration)}
+                  {activeIsSmart && <span style={{ color: 'var(--accent)', marginLeft: 8 }}>智能歌单 · 实时派生</span>}
                 </div>
+                {activeIsSmart && activePlaylist.rule && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                    {summarizeSmartRule(activePlaylist.rule).map((chip, i) => (
+                      <span key={`${i}-${chip}`} style={ruleChipStyle}>{chip}</span>
+                    ))}
+                  </div>
+                )}
               </div>
+              {activeIsSmart && (
+                <button
+                  onClick={() => setShowEditRule(true)}
+                  title="编辑智能歌单规则"
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 5,
+                    padding: '8px 14px', borderRadius: 20,
+                    border: '1px solid var(--border-accent)',
+                    background: 'var(--accent-light)', color: 'var(--accent)',
+                    fontSize: 'var(--fs-sm)', fontWeight: 600, cursor: 'pointer',
+                    whiteSpace: 'nowrap', transition: 'all var(--transition-fast)',
+                  }}
+                >
+                  <Icon name="SlidersHorizontal" size="xs" /> 编辑规则
+                </button>
+              )}
+              <button
+                onClick={() => setShowDeleteConfirm(true)}
+                title="删除歌单"
+                aria-label="删除歌单"
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 5,
+                  padding: '8px 12px', borderRadius: 20,
+                  border: '1px solid var(--border-subtle)',
+                  background: 'transparent', color: 'var(--text-muted)',
+                  fontSize: 'var(--fs-sm)', cursor: 'pointer',
+                  whiteSpace: 'nowrap', transition: 'all var(--transition-fast)',
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--danger)'; e.currentTarget.style.borderColor = 'var(--danger)' }}
+                onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.borderColor = 'var(--border-subtle)' }}
+              >
+                <Icon name="Trash2" size="xs" /> 删除
+              </button>
               <button
                 onClick={() => handlePlayAll(activePlaylist, [])}
                 disabled={activeSongs.length === 0}
@@ -225,6 +310,7 @@ export function PlaylistView() {
                   cursor: activeSongs.length > 0 ? 'pointer' : 'not-allowed',
                   transition: 'all var(--transition-fast)',
                   boxShadow: activeSongs.length > 0 ? 'var(--shadow-accent)' : 'none',
+                  whiteSpace: 'nowrap',
                 }}
               >
                 播放全部
@@ -232,42 +318,38 @@ export function PlaylistView() {
             </div>
 
             {/* 工具栏：从音乐库添加（智能歌单内容派生，不显示手动添加工具） */}
-            {!isSmartPlaylist(activePlaylist) ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>从音乐库添加:</span>
-              {allSongs.slice(0, 5).map((song) => (
-                <button
-                  key={song.id}
-                  onClick={() => handleAddFromLibrary(song)}
-                  title={`添加到「${activePlaylist.name}」`}
-                  style={{
-                    padding: '3px 10px',
-                    borderRadius: 12,
-                    border: '1px solid var(--border-subtle)',
-                    background: 'var(--glass-base)',
-                    color: 'var(--text-secondary)',
-                    cursor: 'pointer',
-                    fontSize: 'var(--fs-xs)',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    maxWidth: 140,
-                    transition: 'all var(--transition-fast)',
-                  }}
-                  onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-accent)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--accent)' }}
-                  onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border-subtle)'; (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-secondary)' }}
-                >
-                  + {song.title}
-                </button>
-              ))}
-              {allSongs.length === 0 && (
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>音乐库为空，请先扫描音乐文件夹</span>
-              )}
+            {!activeIsSmart ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+              <button
+                onClick={() => setShowAddSongs(true)}
+                disabled={allSongs.length === 0}
+                title={allSongs.length === 0 ? '音乐库为空，请先扫描音乐文件夹' : '搜索并从曲库批量添加歌曲'}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 5,
+                  padding: '5px 12px', borderRadius: 8,
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--glass-base)',
+                  color: allSongs.length > 0 ? 'var(--text-primary)' : 'var(--text-muted)',
+                  cursor: allSongs.length > 0 ? 'pointer' : 'not-allowed',
+                  fontSize: 'var(--fs-sm)', transition: 'all var(--transition-fast)',
+                }}
+                onMouseEnter={(e) => { if (allSongs.length > 0) { e.currentTarget.style.borderColor = 'var(--border-accent)'; e.currentTarget.style.color = 'var(--accent)' } }}
+                onMouseLeave={(e) => { if (allSongs.length > 0) { e.currentTarget.style.borderColor = 'var(--border-subtle)'; e.currentTarget.style.color = 'var(--text-primary)' } }}
+              >
+                <Icon name="Plus" size="xs" /> 添加歌曲
+              </button>
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                {allSongs.length === 0 ? '音乐库为空，请先扫描音乐文件夹' : `从曲库搜索并多选批量加入（曲库 ${allSongs.length} 首）`}
+              </span>
             </div>
             ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
                 <Icon name="Sparkles" size="xs" style={{ color: 'var(--accent)' }} />
                 智能歌单：内容按规则从曲库实时派生，曲库变化自动更新，无需手动管理
+                <button
+                  onClick={() => setShowEditRule(true)}
+                  style={{ padding: '2px 8px', borderRadius: 8, border: '1px solid var(--border-subtle)', background: 'transparent', color: 'var(--accent)', fontSize: 'var(--fs-xs)', cursor: 'pointer', marginLeft: 4 }}
+                >修改规则</button>
               </div>
             )}
 
@@ -313,15 +395,16 @@ export function PlaylistView() {
                           isActive={currentSong?.id === song.id && isPlaying}
                           onPlay={handlePlaySong}
                           onPlayNext={requestNextPlay}
-                          onRemove={(sid) => removeSong(activeId!, sid)}
+                          onRemove={(sid) => { if (!activeIsSmart && activeId) void removeSong(activeId, sid) }}
                           onDragStart={(i2) => setDragIdx(i2)}
                           onDrop={(dropIdx2) => {
-                            if (dragIdx !== null && dragIdx !== dropIdx2 && activeId) {
-                              moveSong(activeId, activeSongs[dragIdx].id, dropIdx2)
+                            if (!activeIsSmart && dragIdx !== null && dragIdx !== dropIdx2 && activeId) {
+                              void moveSong(activeId, activeSongs[dragIdx].id, dropIdx2)
                             }
                             setDragIdx(null)
                           }}
                           rowHeight={ROW_HEIGHT}
+                          readOnly={activeIsSmart}
                           onContextMenu={(target, x, y) => setSongMenu({ song: target, x, y })}
                         />
                       )
@@ -347,6 +430,65 @@ export function PlaylistView() {
         onClose={() => setSongMenu(null)}
       />
     )}
+    {showEditRule && activePlaylist && activeIsSmart && (
+      <SmartRuleEditor
+        key={activePlaylist.id}
+        allSongs={allSongs}
+        recentOrder={recentOrder}
+        folderRoots={folderRoots}
+        initialName={activePlaylist.name}
+        initialRule={activePlaylist.rule!}
+        onSubmit={handleUpdateSmartRule}
+        onClose={() => setShowEditRule(false)}
+      />
+    )}
+    {showAddSongs && activePlaylist && !activeIsSmart && (
+      <AddSongsModal
+        playlistName={activePlaylist.name}
+        allSongs={allSongs}
+        existingIds={activePlaylist.songIds}
+        onAdd={handleAddSongs}
+        onClose={() => setShowAddSongs(false)}
+      />
+    )}
+    {showDeleteConfirm && activePlaylist && (
+      <Modal
+        onClose={() => { if (!deleting) setShowDeleteConfirm(false) }}
+        ariaLabel="删除歌单确认"
+        zIndex={1500}
+        panelStyle={{
+          width: 'min(380px, 92vw)', padding: 18,
+          background: 'var(--glass-panel)', border: '1px solid var(--border-glass)',
+          borderRadius: 14, boxShadow: 'var(--shadow-glass-lg)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+          <Icon name="Trash2" size="sm" style={{ color: 'var(--danger)' }} />
+          <span style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>删除歌单</span>
+        </div>
+        <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 16 }}>
+          确定删除歌单「{activePlaylist.name}」吗？
+          {activeIsSmart
+            ? `当前规则命中 ${activeSongs.length} 首歌曲（只删除歌单，不影响曲库）。`
+            : `歌单内 ${activePlaylist.songIds.length} 首歌曲（只删除歌单，不影响曲库）。`}
+          <span style={{ color: 'var(--danger)' }}>此操作不可撤销。</span>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button
+            type="button"
+            onClick={() => setShowDeleteConfirm(false)}
+            disabled={deleting}
+            style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)', color: 'var(--text-secondary)', cursor: deleting ? 'wait' : 'pointer', fontSize: 'var(--fs-sm)' }}
+          >取消</button>
+          <button
+            type="button"
+            onClick={() => void handleConfirmDelete()}
+            disabled={deleting}
+            style={{ padding: '7px 16px', borderRadius: 8, border: 'none', background: 'var(--danger)', color: 'var(--text-on-accent, #fff)', cursor: deleting ? 'wait' : 'pointer', fontSize: 'var(--fs-sm)', fontWeight: 600, opacity: deleting ? 0.7 : 1 }}
+          >{deleting ? '删除中…' : '确认删除'}</button>
+        </div>
+      </Modal>
+    )}
     </>
   )
 }
@@ -364,6 +506,18 @@ const thStyle: React.CSSProperties = {
   position: 'sticky',
   top: 0,
   zIndex: 1,
+}
+
+/** 智能规则摘要 chip */
+const ruleChipStyle: React.CSSProperties = {
+  padding: '1px 7px',
+  borderRadius: 8,
+  border: '1px solid var(--border-subtle)',
+  background: 'var(--glass-subtle)',
+  color: 'var(--text-secondary)',
+  fontSize: 'var(--fs-xs)',
+  lineHeight: 1.6,
+  whiteSpace: 'nowrap',
 }
 
 /** 虚拟滚动占位行单元格：不能有 padding/border，否则占位行会被撑高 */

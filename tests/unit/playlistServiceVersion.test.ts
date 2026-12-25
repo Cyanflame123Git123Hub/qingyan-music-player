@@ -125,6 +125,24 @@ describe('PlaylistService 版本号（CAS）', () => {
     )
   })
 
+  it('updateRule 走 CAS：正确版本递增，过期版本抛 VersionConflictError 且不覆盖规则', async () => {
+    const playlist = await service.createSmart('智能', { filter: { genre: 'pop' } })
+    const updated = await service.updateRule(playlist.id, { filter: { genre: 'rock' } }, 1)
+    expect(updated?.version).toBe(2)
+    expect(updated?.rule?.filter.genre).toBe('rock')
+    await expect(
+      service.updateRule(playlist.id, { filter: { genre: 'jazz' } }, 1),
+    ).rejects.toBeInstanceOf(VersionConflictError)
+    expect((await service.getById(playlist.id))?.rule?.filter.genre).toBe('rock')
+  })
+
+  it('智能歌单歌曲写入守卫不触发版本冲突 / 版本漂移', async () => {
+    const playlist = await service.createSmart('智能', { filter: {} })
+    const updated = await service.addSong(playlist.id, 's1', 1)
+    expect(updated?.version).toBe(1)
+    expect(updated?.songIds).toEqual([])
+  })
+
   it('restore 以快照完整对象覆盖，保留快照版本号', async () => {
     const playlist = await service.create('歌单', ['s1'])
     const before = { ...playlist, songIds: ['s1', 's2'], version: 5, updatedAt: 123 }

@@ -2,6 +2,7 @@
  * SongRow - 歌单内歌曲行
  *
  * 从 PlaylistView 抽出：拖拽排序、播放、从歌单移除，hover 时显示操作按钮。
+ * readOnly（智能歌单）：内容由规则派生，隐藏拖拽手柄与移除按钮，禁止拖放写入。
  */
 
 import React, { useState } from 'react'
@@ -22,9 +23,11 @@ interface SongRowProps {
   rowHeight?: number
   /** 行右键：交给外层弹出统用的歌曲操作菜单（下一首播放 / 歌单 / 信息 / 歌词 / 定位文件） */
   onContextMenu?: (song: Song, x: number, y: number) => void
+  /** 只读行（智能歌单）：禁止拖拽排序与移除 */
+  readOnly?: boolean
 }
 
-export const SongRow = React.memo(function SongRow({ song, index, isActive, onPlay, onPlayNext, onRemove, onDragStart, onDrop, rowHeight, onContextMenu }: SongRowProps) {
+export const SongRow = React.memo(function SongRow({ song, index, isActive, onPlay, onPlayNext, onRemove, onDragStart, onDrop, rowHeight, onContextMenu, readOnly = false }: SongRowProps) {
   const [isHovered, setIsHovered] = useState(false)
   return (
     <tr
@@ -39,14 +42,18 @@ export const SongRow = React.memo(function SongRow({ song, index, isActive, onPl
         event.preventDefault()
         onContextMenu(song, event.clientX, event.clientY)
       }}
-      onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move' }}
-      onDrop={() => onDrop(index)}
+      onDragOver={(e) => {
+        if (readOnly) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+      }}
+      onDrop={() => { if (!readOnly) onDrop(index) }}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
       {/* 拖拽手柄 */}
       <td style={{ ...tdStyle, width: 28, textAlign: 'center', color: 'var(--text-muted)', userSelect: 'none' }}>
-        {isHovered && (
+        {isHovered && !readOnly && (
           <span draggable onDragStart={() => onDragStart(index)} style={{ cursor: 'grab', fontSize: 'var(--fs-sm)' }}><Icon name="GripVertical" size="xs" /></span>
         )}
       </td>
@@ -82,12 +89,14 @@ export const SongRow = React.memo(function SongRow({ song, index, isActive, onPl
               aria-label={`下一首播放 ${song.title}`}
               style={iconBtnStyle}
             ><Icon name="ListPlus" size="xs" /></button>
-            <button
-              onClick={() => onRemove(song.id)}
-              title="从歌单移除"
-              aria-label={`从歌单移除 ${song.title}`}
-              style={{ ...iconBtnStyle, color: 'var(--danger)' }}
-            ><Icon name="X" size="xs" /></button>
+            {!readOnly && (
+              <button
+                onClick={() => onRemove(song.id)}
+                title="从歌单移除"
+                aria-label={`从歌单移除 ${song.title}`}
+                style={{ ...iconBtnStyle, color: 'var(--danger)' }}
+              ><Icon name="X" size="xs" /></button>
+            )}
           </div>
         )}
       </td>

@@ -19,6 +19,7 @@ import { createPortal } from 'react-dom'
 import type { Song } from '@/types'
 import { Icon } from '@/components/Icon'
 import { usePlaylistStore } from '@/stores/playlistStore'
+import { isSmartPlaylist } from '@/types/playlist'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -42,6 +43,9 @@ interface SongContextMenuProps {
 
 export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongContextMenuProps) {
   const playlists = usePlaylistStore((s) => s.playlists)
+  // 只有手动歌单可手动加歌：智能歌单内容由规则实时派生，songIds 恒为空
+  const manualPlaylists = playlists.filter((p) => !isSmartPlaylist(p))
+  const hasSmartPlaylists = manualPlaylists.length !== playlists.length
   // 该条目是否已被判定「磁盘文件缺失」（由预检 / 清理的全库 stat 结论写入）
   const stale = useLibraryStore((s) => s.staleIds.has(song.id))
   const removeSongsByIds = useLibraryStore((s) => s.removeSongsByIds)
@@ -90,6 +94,8 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
   }, [song, onClose])
 
   const handleAddToPlaylist = useCallback(async (playlistId: string, playlistName: string) => {
+    const target = usePlaylistStore.getState().playlists.find((p) => p.id === playlistId)
+    if (!target || isSmartPlaylist(target)) return
     setBusy(true)
     try {
       await usePlaylistStore.getState().addSong(playlistId, song)
@@ -204,12 +210,14 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
       />
       {playlistOpen && (
         <div style={{ maxHeight: 180, overflowY: 'auto', margin: '2px 0 4px', borderTop: '1px solid var(--border-subtle)', paddingTop: 4 }}>
-          {playlists.length === 0 ? (
-            <div style={{ padding: '6px 10px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-              暂无歌单，请先在歌单页创建
+          {manualPlaylists.length === 0 ? (
+            <div style={{ padding: '6px 10px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', whiteSpace: 'normal', lineHeight: 1.5 }}>
+              {playlists.length === 0
+                ? '暂无歌单，请先在歌单页创建'
+                : '暂无可手动添加的歌单（智能歌单按规则实时派生，无需手动添加）'}
             </div>
           ) : (
-            playlists.map((p) => (
+            manualPlaylists.map((p) => (
               <button
                 key={p.id}
                 role="menuitem"
@@ -230,6 +238,11 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
               </button>
             ))
           )}
+        </div>
+      )}
+      {playlistOpen && hasSmartPlaylists && manualPlaylists.length > 0 && (
+        <div style={{ padding: '0 10px 4px 30px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', whiteSpace: 'normal', lineHeight: 1.5 }}>
+          智能歌单按规则自动派生，不在手动添加列表
         </div>
       )}
       <MenuItem icon="Info" label="查看歌曲信息" onClick={handleShowDetail} />
