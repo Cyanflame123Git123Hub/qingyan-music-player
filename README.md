@@ -101,6 +101,13 @@ pnpm test:coverage # 覆盖率报告
 pnpm test:e2e
 ```
 
+## 发布流程
+
+- 推送 `vX.Y.Z` 标签触发 `.github/workflows/release.yml`：版本一致性 gate → Windows / macOS / Linux 三平台构建 → 上传产物；仓库 Variables 设置 `ENABLE_CI_RELEASE=true` 才会自动创建 GitHub Release（默认仅构建不发布）。
+- 标签版本必须与 `package.json` 的 `version` 一致；发布前运行 `pnpm verify:version` 与 `pnpm verify:public-docs`。
+- 标签须显式推送（`git push origin vX.Y.Z`）：`git push --follow-tags` 只推 annotated tag，不推 lightweight tag。
+- 自动更新默认关闭：需在运行时配置 `MUSIC_PLAYER_ENABLE_AUTO_UPDATE=1` 与 https 的 `MUSIC_PLAYER_UPDATE_FEED_URL`；发布 workflow 当前不注入这两个变量。
+
 ## 插件开发
 
 创建新插件只需三步：
@@ -332,7 +339,7 @@ MIT
 |------|------|------|
 | macOS 托盘菜单 | 原生菜单栏与自定义托盘存在兼容性差异，部分版本 macOS 上需额外配置 | 已知 |
 | WMA 格式支持 | 部分 WMA 编码文件元数据读取异常，播放可能失败 | 已知 |
-| 自动更新 | 需配置 `MUSIC_PLAYER_UPDATE_FEED_URL`（必须是 https，http 源会被拒绝）与 `MUSIC_PLAYER_ENABLE_AUTO_UPDATE=1`；未签名构建会跳过安装包签名校验并在日志中告警 | 已知 |
+| 自动更新 | 默认关闭；启用需运行时配置 `MUSIC_PLAYER_UPDATE_FEED_URL`（必须是 https，http 源会被拒绝）与 `MUSIC_PLAYER_ENABLE_AUTO_UPDATE=1`，且 `app-update.yml` 含 `publisherName` 才启用安装包签名校验；未签名构建会跳过校验并在日志中告警 | 已知 |
 | 快捷方式写入 | 少数被组策略限制或桌面目录被重定向的环境下系统拒绝写 `.lnk`，应用会如实提示失败原因并保留原入口 | 已知 |
 
 ---
