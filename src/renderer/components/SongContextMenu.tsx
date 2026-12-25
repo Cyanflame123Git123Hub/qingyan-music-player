@@ -5,7 +5,7 @@
  * - 下一首播放：只入队不切歌（requestNextPlay 共享动作）
  * - 添加到歌单：展开当前歌单列表，点击即加入
  * - 查看歌曲信息：就地弹出 SongDetailView（不关闭菜单宿主，关闭详情后一起收起）
- * - 查看歌词：跳到歌词页并聚焦该曲（不改变播放）
+ * - 查看歌词：就地弹出歌词小窗预览（不跳页、不改变播放）；小窗内再选「在歌词页打开」
  * - 打开文件所在位置：经主进程 shell.showItemInFolder 定位（受授权目录限制）
  *
  * 实现要点：
@@ -109,11 +109,10 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
   }, [song, onClose])
 
   const handleShowLyrics = useCallback(() => {
-    // 聚焦到该曲但不切歌：歌词页只读展示它的歌词
-    useUIStore.getState().setLyricFocusSong(song)
-    useUIStore.getState().setTab('lyrics')
+    // L7：就地弹出歌词小窗（只读预览），不切换 tab、不改播放；锚点为菜单弹出位置
+    useUIStore.getState().setLyricPreview({ song, x, y })
     onClose()
-  }, [song, onClose])
+  }, [song, x, y, onClose])
 
   const handleRevealInFolder = useCallback(async () => {
     const api = window.electronAPI

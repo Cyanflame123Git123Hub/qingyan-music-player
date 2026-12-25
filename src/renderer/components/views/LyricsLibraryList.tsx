@@ -50,12 +50,20 @@ function effectiveLyricPath(song: Song, foundPath?: string | null): string | nul
  * 不接 props：数据全部从 store 读取，作为歌词页无歌曲时的默认视图挂载。
  * 可选 onPlayAfter：点击某行播放后回调（父级据此切回歌词 tab，实现管理→播放闭环）。
  */
-export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } = {}) {
+export function LyricsLibraryList({
+  onPlayAfter,
+  query = '',
+  onlyMissing = false,
+}: {
+  onPlayAfter?: () => void
+  /** L9：搜索词由父级标题行提供（uiStore.searchQuery 单一真源），列表只消费 */
+  query?: string
+  /** L9：仅看缺失开关由父级标题行提供 */
+  onlyMissing?: boolean
+} = {}) {
   const songs = useLibraryStore((s) => s.songs)
   const updateSong = useLibraryStore((s) => s.updateSong)
 
-  const [query, setQuery] = useState('')
-  const [onlyMissing, setOnlyMissing] = useState(false)
   // T24：有效歌词路径 → 是否存在（批量 stat 探测全部候选后填充；未探测完为 unknown）
   const [statusMap, setStatusMap] = useState<Map<string, LyricStatus>>(new Map())
   /** song.id → 该歌首个「存在」的歌词候选路径（编辑目标 / 徽标 tooltip） */
@@ -108,20 +116,21 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
 
   // 排序 + 搜索 + 筛选（搜索统一走 matchSongQuery：与播放页/音乐库同一匹配口径，
   // 空词不过滤；旧数据无 searchKey 时内部 fallback 临时拼接，与入库口径一致）
+  const sortedSongs = useMemo(() => selectSortedSongs(songs), [songs])
   const songList = useMemo(() => {
-    const all = selectSortedSongs(songs)
     let list = query.trim()
-      ? all.filter((s) => matchSongQuery(s, query))
-      : all
+      ? sortedSongs.filter((s) => matchSongQuery(s, query))
+      : sortedSongs
     if (onlyMissing) {
       list = list.filter((s) => statusMap.get(s.id) !== 'has')
     }
     return list
-  }, [songs, query, onlyMissing, statusMap])
+  }, [sortedSongs, query, onlyMissing, statusMap])
 
+  // 全库缺失歌词数量（不随搜索/仅看缺失变化，供标题行下方计数行展示）
   const missingCount = useMemo(
-    () => songList.filter((s) => statusMap.get(s.id) !== 'has').length,
-    [songList, statusMap],
+    () => sortedSongs.filter((s) => statusMap.get(s.id) !== 'has').length,
+    [sortedSongs, statusMap],
   )
 
   // 播放列表中第 index 首（与 LibraryView.playFromLibrary 同口径：队列与当前歌曲同时设置）
@@ -181,49 +190,19 @@ export function LyricsLibraryList({ onPlayAfter }: { onPlayAfter?: () => void } 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* 工具栏：搜索 + 筛选 + 计数 */}
+      {/* L9：搜索与「仅看缺失」已上移到歌词页标题行；此处仅保留计数行 */}
       <div style={{
-        padding: '12px 20px',
-        borderBottom: '1px solid var(--border)',
+        padding: '8px 20px',
+        borderBottom: '1px solid var(--border-subtle)',
         display: 'flex',
         alignItems: 'center',
-        gap: 10,
-        flexWrap: 'wrap',
+        gap: 8,
+        fontSize: 'var(--fs-xs)',
+        color: 'var(--text-muted)',
       }}>
-        <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
-          <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', opacity: 0.5, pointerEvents: 'none', color: 'var(--text-muted)' }} />
-          <input
-            data-search-input
-            className="search-input has-icon"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索歌曲 / 歌手 / 专辑…"
-            aria-label="搜索歌词"
-            style={{ width: '100%' }}
-          />
-        </div>
-        <button
-          onClick={() => setOnlyMissing((v) => !v)}
-          aria-pressed={onlyMissing}
-          title="仅显示缺失歌词的歌曲"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '6px 12px',
-            borderRadius: 8,
-            border: onlyMissing ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
-            background: onlyMissing ? 'var(--accent-light)' : 'transparent',
-            color: onlyMissing ? 'var(--accent)' : 'var(--text-secondary)',
-            cursor: 'pointer',
-            fontSize: 'var(--fs-sm)',
-          }}
-        >
-          <Icon name="FileQuestion" size="xs" /> 仅看缺失
-        </button>
-        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-          共 {songList.length} 首 · 缺 {missingCount}
-        </span>
+        <span>共 {songList.length} 首 · 缺 {missingCount} 首</span>
+        {query.trim() && <span>· 搜索「{query.trim()}」</span>}
+        {onlyMissing && <span style={{ color: 'var(--accent)' }}>· 仅看缺失</span>}
       </div>
 
       {/* 歌曲列表 */}

@@ -1,7 +1,7 @@
 /**
  * 歌曲操作菜单（竖三点 / 右键共用）与歌词聚焦单测
  *
- * 覆盖：五项菜单齐全、下一首播放走共享入队动作、查看歌词只切页不改播放、
+ * 覆盖：五项菜单齐全、下一首播放走共享入队动作、查看歌词开小窗不改播放不切页、
  * 添加到歌单按歌单名展示并调用 store、无 Electron 桥时「打开文件所在位置」给出提示。
  */
 
@@ -86,7 +86,7 @@ describe('SongContextMenu', () => {
       activeInterrupt: null,
     })
     useAudioStore.setState({ currentSong: null, isPlaying: false })
-    useUIStore.setState({ infoMessage: null, audioError: null, activeTab: 'library', lyricFocusSong: null })
+    useUIStore.setState({ infoMessage: null, audioError: null, activeTab: 'library', lyricFocusSong: null, lyricPreview: null, lyricTabOverride: null })
     usePlaylistStore.setState({ playlists: [], activeId: null, isLoading: false })
     onClose.mockClear()
     container = document.createElement('div')
@@ -125,7 +125,7 @@ describe('SongContextMenu', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
-  it('点击「查看歌词」切到歌词页并聚焦该曲，不改播放', () => {
+  it('点击「查看歌词」打开歌词小窗预览：不切页、不改播放，锚点为菜单位置', () => {
     const current = makeSong('current')
     const target = makeSong('x')
     useAudioStore.setState({ currentSong: current, isPlaying: true })
@@ -133,8 +133,9 @@ describe('SongContextMenu', () => {
 
     clickByLabel('查看歌词')
 
-    expect(useUIStore.getState().activeTab).toBe('lyrics')
-    expect(useUIStore.getState().lyricFocusSong?.id).toBe('x')
+    expect(useUIStore.getState().activeTab).toBe('library')
+    expect(useUIStore.getState().lyricPreview).toEqual({ song: target, x: 20, y: 20 })
+    expect(useUIStore.getState().lyricFocusSong).toBeNull()
     expect(useAudioStore.getState().currentSong?.id).toBe('current')
     expect(onClose).toHaveBeenCalled()
   })

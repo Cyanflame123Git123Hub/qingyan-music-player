@@ -24,9 +24,9 @@ export interface LibraryFilter {
   minYear?: number
   /** 年份上限；undefined = 不限 */
   maxYear?: number
-  /** 仅显示有歌词文件的歌曲 */
+  /** 仅显示有歌词的歌曲（传入歌词真实态解析器时按磁盘存在性判定，否则回退 lyricPath 字段） */
   hasLyric?: boolean
-  /** 仅显示无歌词文件的歌曲 */
+  /** 仅显示无歌词的歌曲（传入解析器时仅「已探测缺失」命中，未检测 / 无候选不误判） */
   noLyric?: boolean
   /** 发行公司（子串匹配，大小写不敏感） */
   releaseCompany?: string
@@ -117,10 +117,22 @@ export function matchSongQuery(song: Song, query: string): boolean {
   return key.includes(q)
 }
 
+/**
+ * 歌词真实态解析器（L3）：由曲库级存在性缓存注入。
+ * 返回 'has' | 'missing' | 'unknown'；不传时回退旧的 song.lyricPath 字段判定。
+ */
+export type LyricStatusResolver = (song: Song) => 'has' | 'missing' | 'unknown' | undefined
+
 /** 核心筛选函数：对 songs 数组按 filter 过滤（AND 语义）
  * @param folderRoots 已配置的音乐文件夹（用于 folder=OTHER_FOLDER 的「不在任何文件夹内」判断）
+ * @param lyricStatus 歌词文件真实存在性解析器；缺省时回退 lyricPath 字段
  */
-export function filterSongs(songs: Song[], f: LibraryFilter, folderRoots: string[] = []): Song[] {
+export function filterSongs(
+  songs: Song[],
+  f: LibraryFilter,
+  folderRoots: string[] = [],
+  lyricStatus?: LyricStatusResolver,
+): Song[] {
   // 快速路径：筛选未激活时直接返回原数组（避免无谓 O(n) 遍历）
   if (!isFilterActive(f)) return songs
 
@@ -156,9 +168,22 @@ export function filterSongs(songs: Song[], f: LibraryFilter, folderRoots: string
     if (f.maxYear !== undefined) {
       if (s.year === undefined || s.year > f.maxYear) return false
     }
-    // 歌词
-    if (f.hasLyric && !s.lyricPath) return false
-    if (f.noLyric && s.lyricPath) return false
+    // 歌词：有真实态解析器时按磁盘文件存在性判定（与歌词页同口径），否则回退字段
+    if (f.hasLyric) {
+      if (lyricStatus) {
+        if (lyricStatus(s) !== 'has') return false
+      } else if (!s.lyricPath) {
+        return false
+      }
+    }
+    if (f.noLyric) {
+      if (lyricStatus) {
+        // 仅「已探测缺失」算无歌词；unknown（无法推断 / 未探测）不误判为无歌词
+        if (lyricStatus(s) !== 'missing') return false
+      } else if (s.lyricPath) {
+        return false
+      }
+    }
     // 发行公司
     if (companyQ) {
       if (!s.releaseCompany || !s.releaseCompany.toLowerCase().includes(companyQ)) return false

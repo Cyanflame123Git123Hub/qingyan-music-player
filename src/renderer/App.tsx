@@ -42,6 +42,7 @@ import { ThemeView } from '@/components/views/ThemeView'
 import { UnifiedPlayerBar } from '@/components/layout/UnifiedPlayerBar'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { SpectrumImmersiveOverlay } from '@/components/SpectrumImmersiveOverlay'
+import { LyricPreviewPopover } from '@/components/LyricPreviewPopover'
 
 export function App() {
   const activeTab = useUIStore((s) => s.activeTab)
@@ -308,6 +309,8 @@ export function App() {
         </Shell>
         {/* 统一底部播放控制栏（含歌词展开功能） */}
         <UnifiedPlayerBar />
+        {/* L7：歌词小窗（右键「查看歌词」就地预览，挂 body 顶层视口定位） */}
+        <LyricPreviewPopover />
         {/* 可视化全屏沉浸模式：隐藏所有 UI，仅保留背景化频谱画布 + 轻量控制层 */}
         <SpectrumImmersiveOverlay />
       </>

@@ -16,7 +16,16 @@ import { requestChangeCleanup } from '@/services/governance/triggers'
 import { applyLockedArtistToSong, lockedArtistNameForPath } from '@/stores/artistCenterStore'
 import { findDuplicateSongs } from '@/utils/songIdentity'
 import { statFilesChunked } from '@/utils/statFilesChunked'
+import {
+  refreshLyricExistence as refreshLyricExistenceService,
+  invalidateLyricExistencePaths,
+  isLyricFilePath,
+  type LyricExistenceEntry,
+} from '@/services/LyricExistenceService'
 import { isAudioFile } from '../../shared/audio-formats'
+
+/** L3：歌词存在性刷新代际令牌（并发刷新只采纳最后一次发起的结果） */
+let lyricExistenceSeq = 0
 
 /**
  * MusicLibrary 单例：Dexie 数据库连接池有限（每个实例都打开一个 DB 连接），
@@ -285,6 +294,14 @@ interface LibraryStore {
     cancelled: boolean
   } | null
 
+  /**
+   * L3：曲库级歌词文件真实存在性（songId → has/missing/unknown + 命中路径）。
+   * 由 refreshLyricExistence 批量 stat 候选文件增量维护，供音乐库有/无歌词筛选与界面徽标使用。
+   */
+  lyricExistence: Map<string, LyricExistenceEntry>
+  /** L3：刷新歌词真实存在性（已探测路径走缓存，仅 stat 新候选） */
+  refreshLyricExistence: () => Promise<void>
+
   // Actions
   setSongs: (songs: Song[]) => void
   addSongs: (songs: Song[]) => void
@@ -404,6 +421,7 @@ const initialState = {
    * 列表据此显示「文件缺失」标识，右键菜单据此提供「移除失效条目」。
    */
   staleIds: new Set<string>(),
+  lyricExistence: new Map<string, LyricExistenceEntry>(),
   isLoading: false,
   lastScanTime: null,
   error: null,
@@ -777,6 +795,12 @@ export const useLibraryStore = create<LibraryStore>()(
         // 否则 artists/albums 会残留编辑前的旧名称
         void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
         requestChangeCleanup('mutation')
+
+        // L3：歌词关联路径变更 → 失效路径缓存并刷新真实存在性（关联立即可被筛选命中）
+        if (updates.lyricPath !== undefined) {
+          invalidateLyricExistencePaths(updates.lyricPath ? [updates.lyricPath] : undefined)
+          void get().refreshLyricExistence()
+        }
 
         // T13：跨列表同步——编辑后同步刷新「持有独立 Song 副本」的位置。
         // 播放页/歌单/歌词/封面直接读 songs Map（已随上方 set 自动重渲染）；
@@ -1488,6 +1512,15 @@ export const useLibraryStore = create<LibraryStore>()(
           tx.commit(result.removedCount + result.addedCount)
         }
 
+        // L3：歌词文件（.lrc/.txt）或目录级变更 → 失效对应候选缓存并增量刷新歌词真实存在性
+        const lyricTouched = [...payload.added, ...payload.removed, ...payload.changed].filter(
+          (p) => isLyricFilePath(p) || !isAudioFile(p),
+        )
+        if (lyricTouched.length > 0) {
+          invalidateLyricExistencePaths(lyricTouched)
+          void get().refreshLyricExistence()
+        }
+
         // 结构变更已全部反映到渲染数据源：立即返回，调用方据此提交 100ms SLA 采样。
         // 以下持久化 / ID3 补全 / changed enrich 全部放入后台旁路，不阻塞首次可见刷新，
         // 也不计入 detectedAt → qy:fs-applied 的结构同步延迟。
@@ -1605,6 +1638,18 @@ export const useLibraryStore = create<LibraryStore>()(
         }
 
         return result
+      },
+
+      /**
+       * L3：刷新曲库级歌词文件真实存在性（候选文件批量 stat，已探测路径走缓存）。
+       * 代际守卫：并发触发时只采纳最后一次发起的结果，避免旧结果覆盖新状态。
+       */
+      refreshLyricExistence: async () => {
+        const songs = Array.from(get().songs.values())
+        const seq = ++lyricExistenceSeq
+        const next = await refreshLyricExistenceService(songs, (paths) => statFilesChunked(paths))
+        if (seq !== lyricExistenceSeq) return
+        set({ lyricExistence: next })
       },
 
       /**

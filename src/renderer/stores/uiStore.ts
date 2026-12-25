@@ -52,6 +52,16 @@ interface UIStore {
    * null = 跟随当前播放曲目。
    */
   lyricFocusSong: Song | null
+  /**
+   * L7：歌词小窗（右键「查看歌词」就地预览，不切页）。
+   * null = 关闭；打开期间不改动 activeTab，关闭即清理。
+   */
+  lyricPreview: { song: Song; x: number; y: number } | null
+  /**
+   * L7：歌词页分段 tab 覆盖（歌词库 / 歌词卡 / 歌词）；null = 跟随播放态自动。
+   * 由小窗「在歌词页打开 / 去关联歌词」或歌词页内手动点击分段设置，离开歌词页时清空。
+   */
+  lyricTabOverride: 'lyrics' | 'library' | 'cards' | null
 
   // Actions
   setTab: (tab: ViewKey) => void
@@ -79,6 +89,10 @@ interface UIStore {
   resetLibraryFilter: () => void
   setPreviewLyricPath: (path: string | null) => void
   setLyricFocusSong: (song: Song | null) => void
+  /** L7：打开 / 关闭歌词小窗（传入 null 关闭） */
+  setLyricPreview: (preview: { song: Song; x: number; y: number } | null) => void
+  /** L7：设置歌词页分段 tab 覆盖（null 恢复跟随播放态自动） */
+  setLyricTabOverride: (tab: 'lyrics' | 'library' | 'cards' | null) => void
 }
 
 const SPECTRUM_MODES: SpectrumMode[] = ['particles', 'waterfall', 'planet', 'fire', 'butterfly', 'radar', 'clock', 'bars', 'wave', 'circle']
@@ -110,6 +124,8 @@ export const useUIStore = create<UIStore>()(
       libraryFilter: EMPTY_FILTER,
       previewLyricPath: null,
       lyricFocusSong: null,
+      lyricPreview: null,
+      lyricTabOverride: null,
 
       setTab: (tab) => set({ activeTab: tab }),
 
@@ -163,6 +179,10 @@ export const useUIStore = create<UIStore>()(
       setPreviewLyricPath: (previewLyricPath) => set({ previewLyricPath }),
 
       setLyricFocusSong: (lyricFocusSong) => set({ lyricFocusSong }),
+
+      setLyricPreview: (lyricPreview) => set({ lyricPreview }),
+
+      setLyricTabOverride: (lyricTabOverride) => set({ lyricTabOverride }),
     }),
     {
       name: 'qingyan-ui',
