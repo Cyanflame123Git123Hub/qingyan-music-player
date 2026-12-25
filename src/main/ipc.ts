@@ -20,6 +20,7 @@ import { getLaunchPrefs, setLaunchPrefs } from './launch-prefs'
 import { isExternalLaunch } from './open-files'
 import { rebuildTrayMenu } from './tray'
 import { decodeLyricBuffer } from './lyrics/textDecode'
+import { syncPowerDeviceFingerprint } from './power-monitor'
 import { startFsWatcher, refreshFsWatcher, restartFsWatcher, notifyScanFinished } from './fs-watcher'
 import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
@@ -118,6 +119,11 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   })
   // R10：设置页挂载时主动拉取（不依赖一次性广播时序）
   ipcMain.handle('shortcut:get-register-results', () => state.shortcutRegisterResults)
+  // R13：标题栏挂载时拉取真实最大化态（与 window:maximized-change 广播互补）
+  ipcMain.handle('window:get-maximized', () => {
+    const main = state.mainWindow
+    return !!main && !main.isDestroyed() && main.isMaximized()
+  })
   // 窗口控制
   ipcMain.on('window:minimize', () => state.mainWindow?.minimize())
   ipcMain.on('window:maximize', () => {
@@ -587,10 +593,12 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   ipcMain.on('tray:set-playing', (_event, isPlaying: boolean) => {
     // 记录最近播放态：品牌图标设置/清除时 applyBranding 据此选择回落图标；
     // 迷你播放器「后台播放才主动显示」也依赖它，故必须在托盘守卫之前更新
+    const trayPlayingChanged = state.trayIsPlaying !== isPlaying
     state.trayIsPlaying = isPlaying
     syncMiniWithPlayback()
-    // R15：播放态翻转时同步重建菜单（「播放/暂停」项 label 随播放态切换，与图标态一致）
-    rebuildTrayMenu(isPlaying)
+    // R15：仅播放态翻转时重建菜单（「播放/暂停」项 label 随播放态切换）；
+    // 订阅 store 任意变化都会发本 IPC，未翻转时重建是当前菜单的冗余开销
+    if (trayPlayingChanged) rebuildTrayMenu(isPlaying)
     // 双重守卫：trayInstance 为 null（托盘创建失败）或已 destroy（will-quit 竞态期
     // 渲染层仍在发广播）时静默跳过，避免对已销毁 Tray 调 setImage 产生噪音
     const tray = state.trayInstance
@@ -1315,6 +1323,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   ipcMain.handle('mpv:set-audio-output', async (event, options: unknown) => {
     if (!mpvGuard(event) || !options || typeof options !== 'object') return null
     await getMpvManager().setAudioOutput(options as MpvAudioOutputOptions)
+    // R1：运行中主动切换输出设备后同步指纹基线，避免下次休眠恢复误判设备变化
+    syncPowerDeviceFingerprint()
     return getMpvManager().getState()
   })
 }

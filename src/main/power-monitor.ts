@@ -21,6 +21,8 @@ import { log, warn } from './runtime'
 
 /** 恢复前设备指纹（设备 id join('|') 字符串，比较时无 JSON 序列化开销） */
 let lastDeviceFingerprint = ''
+/** 已注册标记：避免重复调用 startPowerMonitor 挂载多个 resume 监听 */
+let powerMonitorStarted = false
 
 /** 记录当前可用设备指纹（设备列表 join，变化才触发重启链路） */
 function snapshotDevices(): void {
@@ -34,14 +36,21 @@ function snapshotDevices(): void {
 /**
  * app ready 时调用：注册电源事件监听。
  * 首次进入即记录设备指纹，作为 resume 后的比较基线。
- * 幂等：重复调用安全（powerMonitor.on 重复注册同一事件无害，但避免多次调用）。
+ * 幂等：重复调用直接返回，不重复注册 powerMonitor.on('resume')。
  */
 export function startPowerMonitor(): void {
+  if (powerMonitorStarted) return
+  powerMonitorStarted = true
   snapshotDevices()
 
   powerMonitor.on('resume', () => {
     void onSystemResume()
   })
+}
+
+/** 主动切换输出设备后刷新指纹基线，避免下次 resume 把已生效的切换误判为「设备变化」 */
+export function syncPowerDeviceFingerprint(): void {
+  snapshotDevices()
 }
 
 /** 系统休眠恢复后的修复链路（异步，不阻塞主线程消息泵） */

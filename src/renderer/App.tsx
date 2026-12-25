@@ -272,13 +272,11 @@ export function App() {
   }, [])
 
   // 同步播放状态到托盘图标（浏览器模式无 electronAPI：可选链守卫避免白屏）
+  // R15：selector 订阅 isPlaying，仅播放态翻转时发一次 IPC，不再随 store 任意变化高频推送
+  const isPlaying = useAudioStore((s) => s.isPlaying)
   useEffect(() => {
-    const { isPlaying } = useAudioStore.getState()
     window.electronAPI?.setTrayPlayingState(isPlaying)
-    return useAudioStore.subscribe((s) => {
-      window.electronAPI?.setTrayPlayingState(s.isPlaying)
-    })
-  }, [])
+  }, [isPlaying])
 
   const renderView = () => {
     // 极简模式：主界面固定为歌曲列表（隐藏侧边栏导航后不再有其它视图入口）

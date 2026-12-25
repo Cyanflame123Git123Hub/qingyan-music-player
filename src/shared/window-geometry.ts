@@ -5,7 +5,7 @@
  * - serialize / restore 纯逻辑（可单测）；持久化读写分离，避免与 electron app 耦合；
  * - 夹紧策略：恢复时校验坐标是否落在任一显示器 workArea 内，越界回落主显示器居中，
  *   处理「拔显示器 / 改分辨率后旧坐标失效」的场景；
- * - 主窗口 save 挂在 resize / maximize / unmaximize / closed（不挂 hide：隐藏不改变几何）。
+ * - 主窗口 save 挂在 resize / maximize / unmaximize / close（不挂 hide：隐藏不改变几何）。
  */
 
 import { join } from 'path'
@@ -58,10 +58,12 @@ export function clampToBounds(
   const width = Math.max(minWidth, Math.round(geom.width))
   const height = Math.max(minHeight, Math.round(geom.height))
 
-  // 找与候选 (x, y) 中心点有重叠的 workArea；找不到则用第一个（主显示器）
+  // 找与候选 (x, y) 中心点有重叠的 workArea；找不到则用第一个（主显示器）。
+  // R3：显示器枚举失败 / 无可用 workArea 时回落到原点等大虚拟区（x/y 夹紧为 0），
+  // 避免 target 为 undefined 触发 TypeError 并被上层静默吞掉
   const cx = Math.round(geom.x + width / 2)
   const cy = Math.round(geom.y + height / 2)
-  let target = workAreas[0]
+  let target = workAreas[0] ?? { x: 0, y: 0, width, height }
   for (const wa of workAreas) {
     if (
       cx >= wa.x &&

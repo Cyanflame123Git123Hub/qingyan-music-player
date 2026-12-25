@@ -94,7 +94,7 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
     } else {
       main.setBounds({ x: clamped.x, y: clamped.y, width: clamped.width, height: clamped.height })
     }
-  }).catch(() => {})
+  }).catch((e) => warn('[Main] 主窗口几何恢复失败:', e))
 
   // R3：几何变化时写回（resize / maximize / unmaximize / close；不挂 hide，隐藏不改几何）
   // 用闭包 win 而非 state.mainWindow：后者在 closed 回调里已置 null，且 closed 时
@@ -110,9 +110,14 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
       // 窗口已销毁 / 显示器已移除：忽略最终几何写入
     }
   }
+  // R13：标题栏最大化图标由主进程广播真实 isMaximized() 驱动，渲染层不再用
+  // screen.availWidth/Height 近似（多屏 / 全宽手拉 / 任务栏差异会误判）
+  const broadcastMaximized = (): void => {
+    if (!win.isDestroyed()) safeSend(win.webContents, 'window:maximized-change', win.isMaximized())
+  }
   win.on('resize', () => saveGeometry(win))
-  win.on('maximize', () => saveGeometry(win))
-  win.on('unmaximize', () => saveGeometry(win))
+  win.on('maximize', () => { saveGeometry(win); broadcastMaximized() })
+  win.on('unmaximize', () => { saveGeometry(win); broadcastMaximized() })
   win.on('close', () => saveGeometry(win))
 
   hardenNavigation(win)
@@ -127,6 +132,8 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
   win.webContents.on('did-finish-load', () => {
     // R17：首帧加载耗时（窗口创建 → 页面加载完成），启动卡顿时用于定位
     log(`[Main] index.html loaded (${Math.round(performance.now() - MAIN_WINDOW_T0)}ms after window create)`)
+    // R13：恢复最大化态时首帧同步一次，避免标题栏在挂载竞态中漏收广播
+    broadcastMaximized()
   })
 
   // 运行时设置任务栏图标（覆盖 Windows 11 的默认行为）

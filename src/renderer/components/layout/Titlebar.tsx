@@ -31,24 +31,18 @@ export function Titlebar() {
     readName()
     // T19 被动刷新：品牌名称变更（set/reset）后主进程广播，页面内标题栏即时跟随，无需手动重载
     const off = window.electronAPI?.onBrandingChanged?.(() => { if (!cancelled) readName() })
-    // R13：窗口最大化态翻转时同步图标。Electron 无边框窗口 maximize/unmaximize 无渲染层事件，
-    // 以「视口是否占满 workArea」近似判定。workArea 不含任务栏，渲染层用 screen.availWidth/Height
-    // 近似（多数系统 avail = workArea）；用 screen.width/Height 会含任务栏导致最大化时判为 false。
-    // resize 事件在 maximize/unmaximize 后都会触发，足够驱动图标翻转。
-    const syncMaxState = () => {
-      if (cancelled) return
-      const w = window.innerWidth, h = window.innerHeight
-      const aw = window.screen.availWidth || window.screen.width
-      const ah = window.screen.availHeight || window.screen.height
-      // 1px 容差：最大化边界偶有亚像素舍入
-      setIsMaximized(Math.abs(w - aw) <= 1 || Math.abs(h - ah) <= 1)
-    }
-    syncMaxState()
-    window.addEventListener('resize', syncMaxState)
+    // R13：最大化态由主进程广播真实 isMaximized()（挂载时主动拉取一次），
+    // 不再用 screen.availWidth/Height 视口近似：全宽手拉 / 多屏 / 任务栏差异不再误判
+    void window.electronAPI?.getWindowMaximized?.()
+      .then((maximized) => { if (!cancelled) setIsMaximized(!!maximized) })
+      .catch(() => {})
+    const offMax = window.electronAPI?.onMaximizedChange?.((maximized) => {
+      if (!cancelled) setIsMaximized(!!maximized)
+    })
     return () => {
       cancelled = true
       off?.()
-      window.removeEventListener('resize', syncMaxState)
+      offMax?.()
     }
   }, [])
 

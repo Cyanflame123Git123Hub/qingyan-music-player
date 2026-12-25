@@ -547,6 +547,11 @@ export interface ElectronAPI {
   // 托盘事件
   onTrayAction: (callback: (action: string) => void) => () => void
   setTrayPlayingState: (isPlaying: boolean) => void
+  /** R13：主窗口最大化态拉取（标题栏挂载时同步真实状态） */
+  getWindowMaximized: () => Promise<boolean>
+  /** R13：主窗口最大化态广播（maximize/unmaximize 时翻转图标） */
+  onMaximizedChange: (callback: (maximized: boolean) => void) => () => void
+
   /** R10：主进程全局快捷键注册结果拉取（设置页挂载时主动调用） */
   getShortcutRegisterResults: () => Promise<Array<{ label: string; ok: boolean; primary: string; fallback: string | null }>>
   /** R10：主进程全局快捷键注册结果回报（设置页展示「被占用 / 注册失败」提示） */

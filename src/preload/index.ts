@@ -250,6 +250,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setTrayPlayingState: (isPlaying: boolean) =>
     ipcRenderer.send('tray:set-playing', isPlaying),
 
+  /** R13：主窗口最大化态拉取（标题栏挂载时同步真实状态） */
+  getWindowMaximized: () => ipcRenderer.invoke('window:get-maximized'),
+
+  /** R13：主窗口最大化态广播（maximize/unmaximize 时翻转标题栏图标） */
+  onMaximizedChange: (callback: (maximized: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, maximized: boolean) => callback(maximized)
+    ipcRenderer.on('window:maximized-change', handler)
+    return () => { ipcRenderer.removeListener('window:maximized-change', handler) }
+  },
+
   /** R10：主进程全局快捷键注册结果拉取（设置页挂载时调用，避免广播时序丢失） */
   getShortcutRegisterResults: () => ipcRenderer.invoke('shortcut:get-register-results'),
 
