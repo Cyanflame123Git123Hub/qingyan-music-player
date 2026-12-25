@@ -38,6 +38,7 @@ const mpvApi: MpvApi = {
   onEnded: (callback) => onMpvChannel('mpv:ended', callback),
   onError: (callback) => onMpvChannel('mpv:error', callback),
   onSpectrumFrame: (callback) => onMpvChannel<MpvSpectrumFrame>('mpv:spectrum', callback),
+  onLoadFailed: (callback) => onMpvChannel<{ path: string; reason: string }>('mpv:load-failed', callback),
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -248,6 +249,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   setTrayPlayingState: (isPlaying: boolean) =>
     ipcRenderer.send('tray:set-playing', isPlaying),
+
+  /** R10：主进程全局快捷键注册结果回报（设置页展示「被占用 / 注册失败」） */
+  onShortcutRegisterResults: (callback: (results: Array<{ label: string; ok: boolean; primary: string; fallback: string | null }>) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, results: Array<{ label: string; ok: boolean; primary: string; fallback: string | null }>) => callback(results)
+    ipcRenderer.on('shortcut:register-results', handler)
+    return () => { ipcRenderer.removeListener('shortcut:register-results', handler) }
+  },
 
   // ===== 应用事件 =====
   /** 由操作系统转交的音频文件（双击文件关联、命令行参数），统一以数组形式投递 */

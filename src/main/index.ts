@@ -30,6 +30,7 @@ import { CUE_UNSUPPORTED_HINT } from '../shared/audio-formats'
 import { resolveUpdateSecurity } from './update-config'
 import { stopFsWatcher } from './fs-watcher'
 import { stopInspection } from './inspection'
+import { startPowerMonitor } from './power-monitor'
 import { shutdownMpvManager } from './mpv/MpvManager'
 
 /**
@@ -41,6 +42,23 @@ import { shutdownMpvManager } from './mpv/MpvManager'
 const APP_USER_MODEL_ID = 'com.qingyan.musicplayer'
 
 // ============================================================================
+// R17：启动分段计时
+// 各阶段记 performance.now() 相对毫秒，便于定位「启动卡 3 秒」落在
+// asar 解压 / whenReady 等待 / 窗口创建 / 首帧加载哪一段。
+// ============================================================================
+const STARTUP_T0 = performance.now()
+const startupMarks: Record<string, number> = {}
+function startupMark(name: string): void {
+  startupMarks[name] = Math.round(performance.now() - STARTUP_T0)
+}
+function startupSummary(): string {
+  return Object.entries(startupMarks).map(([k, v]) => `${k}=${v}ms`).join(' ')
+}
+function startupSummaryLog(label: string): void {
+  log(`[Main] ${label}`, startupSummary())
+}
+
+// ============================================================================
 // 主进程全局异常兜底
 //
 // 主进程此前无任何 uncaughtException / unhandledRejection 处理器：任何一次未捕获
@@ -50,6 +68,12 @@ const APP_USER_MODEL_ID = 'com.qingyan.musicplayer'
 // isDestroyed 守卫兜住后续状态。必须在模块加载期（早于 app ready）挂上。
 // ============================================================================
 function installGlobalProcessGuards(): void {
+  // R19：两层兜底说明——外层 try/catch 覆盖 err 内部任何同步异常，包括：
+  //   1) app ready 前 err 落盘调 app.getPath('userData') 失败（见 runtime.ts）；
+  //   2) formatLogArgs 里 JSON.stringify 遇循环引用 / 不可序列化对象抛错。
+  // 这两类异常都落在同一 try 内被接住并降级 console.error，取证通道不会反向
+  // 崩掉主进程。重构时若拆出 formatLogArgs / 落盘逻辑，必须保持该 try 覆盖范围
+  // 不缩小，否则 stringify 循环引用会把 uncaughtException 处理器本身再炸一次。
   process.on('uncaughtException', (error: unknown) => {
     // err 在 app ready 之前调用 app.getPath 会失败，故再包一层兜底到 console.error
     try {
@@ -125,6 +149,9 @@ function installCrashDiagnostics(): void {
 }
 
 installCrashDiagnostics()
+
+// R17：模块加载完成（主进程 bundle 执行完毕，早于 app ready 的任何等待）
+startupMark('moduleLoaded')
 
 // 必须在 app ready 之前声明自定义媒体协议（见 media-protocol.ts）
 registerMediaScheme()
@@ -240,6 +267,7 @@ if (!isFirstInstance) {
 }
 
 app.whenReady().then(async () => {
+  startupMark('whenReady')
   // 尽早设置 AUMID（在创建窗口/显示通知之前），开发模式与打包后均生效
   if (process.platform === 'win32') {
     try {
@@ -256,6 +284,7 @@ app.whenReady().then(async () => {
   loadLaunchPrefs()
   // 先恢复已授权的音乐库目录，再注册 IPC 与媒体协议，避免首帧读取被误拒
   await loadAuthorizedRoots()
+  startupMark('authorizedRootsLoaded')
   registerMediaProtocolHandler()
 
   // P1-2：权限请求纵深防御。渲染层 CSP + sandbox 已为主要防线，此处为兜底：
@@ -284,6 +313,7 @@ app.whenReady().then(async () => {
     openFileQueue.markReady()
     openLyricQueue.markReady()
   })
+  startupMark('ipcRegistered')
   setupAutoUpdater()
 
   // ===== 全局快捷键 =====
@@ -307,6 +337,8 @@ app.whenReady().then(async () => {
     { key: '5', event: 'global-shortcut:nav-settings' },
   ]
 
+  // 收集快捷键注册结果，供设置页 UI 展示「被占用 / 注册失败」提示（R10）
+  const shortcutResults: Array<{ label: string; ok: boolean; primary: string; fallback: string | null }> = []
   // S-05: 注册失败时尝试备用加速键，提高在不同系统/已占用快捷键场景下的可用性
   const registerWithFallback = (
     primary: string,
@@ -314,12 +346,15 @@ app.whenReady().then(async () => {
     callback: () => void,
     label: string
   ): void => {
-    if (globalShortcut.register(primary, callback)) return
-    warn(`[Main] Failed to register primary shortcut ${label} (${primary})`)
-    if (fallback && globalShortcut.register(fallback, callback)) return
-    warn(
-      `[Main] Failed to register fallback shortcut ${label} (${fallback ?? 'none'}) — giving up`
-    )
+    let ok = false
+    if (globalShortcut.register(primary, callback)) {
+      ok = true
+    } else {
+      warn(`[Main] Failed to register primary shortcut ${label} (${primary})`)
+      if (fallback && globalShortcut.register(fallback, callback)) ok = true
+      else warn(`[Main] Failed to register fallback shortcut ${label} (${fallback ?? 'none'}) — giving up`)
+    }
+    shortcutResults.push({ label, ok, primary, fallback })
   }
 
   const registerShortcuts = () => {
@@ -337,22 +372,37 @@ app.whenReady().then(async () => {
       const accel = process.platform === 'darwin'
         ? `CommandOption+${key}`   // Cmd+Option+数字
         : `Alt+${key}`            // Alt+数字
-      registerWithFallback(accel, null, () => {
+      // R10：导航键此前无回落（fallback:null），被系统占用即静默失效；
+      // 补一组 CmdOrCtrl+Alt 组合的备用键（macOS 用 Cmd+Option 已被主键占用，改用 CmdOrCtrl+数字）
+      const navFallback = process.platform === 'darwin'
+        ? `CmdOrCtrl+Alt+${key}`
+        : `CmdOrCtrl+Alt+${key}`
+      registerWithFallback(accel, navFallback, () => {
         safeSend(state.mainWindow?.webContents, event)
       }, `nav-${key}`)
     }
 
     // 全局唤起/隐藏迷你播放器（主进程直接切换，不依赖主窗口渲染层）
-    registerWithFallback(process.platform === 'darwin' ? 'Cmd+Option+M' : 'Alt+M', null, () => {
+    const miniPrimary = process.platform === 'darwin' ? 'Cmd+Option+M' : 'Alt+M'
+    // R10：Alt+M 此前无回落；补 CmdOrCtrl+M 备用
+    const miniFallback = 'CmdOrCtrl+M'
+    registerWithFallback(miniPrimary, miniFallback, () => {
       toggleMiniWindow()
     }, 'mini-toggle')
+
+    // R10：把注册结果回报渲染层（设置页展示「哪些快捷键被占用 / 注册失败」）
+    safeSend(state.mainWindow?.webContents, 'shortcut:register-results', shortcutResults)
   }
 
   registerShortcuts()
 
-  // S-05: before-quit 兜底清理，确保 will-quit 处理失败时快捷键仍会被释放
+  // R1：系统休眠/恢复后重探设备并重启音频与频谱链路（见 power-monitor.ts）
+  startPowerMonitor()
+
+  // S-05: before-quit 兜底清理，确保 will-quit 处理失败时快捷键仍会被释放。
+  // R4：mpv 优雅停止在 will-quit 里 fire-and-forget 发起（不 preventDefault 拦截，
+  // 避免 Playwright E2E app.close() 等不到主进程 exit 而 60s 超时）；这里不重复发。
   app.on('before-quit', () => {
-    void shutdownMpvManager().catch((e) => warn(`[Main] before-quit mpv shutdown failed: ${e}`))
     try {
       globalShortcut.unregisterAll()
     } catch (e) {
@@ -365,6 +415,15 @@ app.whenReady().then(async () => {
       createMainWindow()
     }
   })
+
+  // R17：首帧加载完成后输出分段耗时汇总（moduleLoaded/whenReady/… 各锚点）
+  const mainWindowRef = state.mainWindow
+  if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+    mainWindowRef.webContents.once('did-finish-load', () => {
+      startupMark('firstFrame')
+      startupSummaryLog('[Main] startup timing')
+    })
+  }
 })
 
 app.on('window-all-closed', () => {
@@ -373,10 +432,43 @@ app.on('window-all-closed', () => {
   }
 })
 
+// ============================================================================
+// R4：退出时序 —— 让 mpv 优雅停止与进程退出重叠进行，避免孤儿 mpv 进程
+//
+// 关键约束（Playwright E2E 行为，playwright-core 43906-43911）：
+//   app.close() 经 setCustomCloseHandler 调主进程 app.quit()，断开 node 连接后
+//   只等 Electron onExit（主进程真正退出）才 resolve。因此 will-quit 一旦
+//   preventDefault 拦住 quit，E2E 收尾就卡在「二次 app.quit() 才放行」上；若放行
+//   路径上还有任一 ref 句柄未清空（IPC socket / 未 unref 定时器 / watcher），
+//   主进程退不出，onExit 永不触发 → 60s 超时（曾致 49 个用例全挂收尾）。
+//
+// 方案：will-quit 不 preventDefault，一次 quit 走完 → onExit 正常。mpv 优雅停止
+// 用 fire-and-forget：controller.stop() 内部「quit 命令 → QUIT_GRACE_MS(1s) 强杀
+// 兜底」有界，且其强杀定时器 unref（见 MpvController.stop），故不挂事件循环；
+// 进程退出的最后一瞬 mpv 子进程或已退出、或被 1s 强杀。孤儿风险收敛到「主进程
+// 已 exit 而 mpv 仍在收尾」的亚秒级窗口，Windows 上由 Job Object / 句柄继承随父
+// 进程回收，可接受。同步清理（watcher / 巡检 / 快捷键）在 will-quit 内完成，
+// 托盘 / 桌面背景同帧销毁。
+//
+// 幂等：mpvQuitStarted 保证重复 will-quit 不重复清理；shutdownMpvManager 内部
+// 单例置 null 后再次调用为 no-op。
+// ============================================================================
+let mpvQuitStarted = false
+
 app.on('will-quit', () => {
+  if (mpvQuitStarted) return // 幂等：重复 will-quit 不重复清理
+  mpvQuitStarted = true
+
+  // mpv 优雅停止（fire-and-forget，有界）：stop() 内部 quit→1s 强杀兜底，
+  // 强杀定时器已 unref，不阻断事件循环排空；主进程退出前 mpv 即已收尾
+  void shutdownMpvManager().catch((e) => warn(`[Main] will-quit mpv shutdown failed: ${e}`))
+
+  // 同步释放 watcher / 巡检 / 快捷键（stopFsWatcher 清掉 deferredRoots 等
+  // ref 定时器；deferredRoots 的定时器本身已 unref，双重保险）
   globalShortcut.unregisterAll()
   stopFsWatcher()
   stopInspection()
+
   // 桌面背景窗口退出前销毁（避免透明窗口残留到进程结束）
   const desktopBg = state.desktopBackgroundWindow
   if (desktopBg && !desktopBg.isDestroyed()) desktopBg.destroy()

@@ -7,6 +7,7 @@ import { persist } from 'zustand/middleware'
 import type { AppSettings, ThemeMode } from '@/types'
 import { clampFontSize } from '@/theme/fontScale'
 import { DEFAULT_LIBRARY_COLUMNS, normalizeLibraryColumns } from '@/utils/libraryColumns'
+import { normalizeLibrarySort } from '@/utils/librarySort'
 
 interface SettingsStore extends AppSettings {
   // Actions
@@ -52,6 +53,7 @@ const defaultSettings: AppSettings = {
   mpvDirectMode: false,
   mpvSpectrumEnabled: true,
   libraryColumns: [...DEFAULT_LIBRARY_COLUMNS],
+  librarySort: { key: 'title', dir: 'asc' },
   simpleMode: false,
 }
 
@@ -101,6 +103,7 @@ export const useSettingsStore = create<SettingsStore>()(
         mpvDirectMode: s.mpvDirectMode,
         mpvSpectrumEnabled: s.mpvSpectrumEnabled,
         libraryColumns: s.libraryColumns,
+        librarySort: s.librarySort,
         simpleMode: s.simpleMode,
       }),
       // 旧持久化数据缺少 autoBackup*/baseFontSize 字段：rehydrate 时补齐默认值，避免 undefined 污染
@@ -126,8 +129,9 @@ export const useSettingsStore = create<SettingsStore>()(
           showWelcome: typeof saved.showWelcome === 'boolean' ? saved.showWelcome : current.showWelcome,
           // 字号钳位 10-20 并取整：手改 localStorage / 旧版本数据的非法值一律收敛到合法区间
           baseFontSize: clampFontSize(saved.baseFontSize),
-          // E2：旧持久化数据缺音质字段时补默认值，非法值收敛
-          audioEngine: saved.audioEngine === 'legacy' ? 'legacy' : 'mpv',
+          // E2：旧持久化数据缺音质字段时补默认值，非法值收敛（R14 白名单式：
+          // 未来新增引擎只需扩展该白名单，避免旧实现 `=== 'legacy' ? ... : 'mpv'` 吞掉新值）
+          audioEngine: saved.audioEngine === 'legacy' || saved.audioEngine === 'mpv' ? saved.audioEngine : 'mpv',
           mpvAudioOutput: saved.mpvAudioOutput && typeof saved.mpvAudioOutput === 'object'
             ? saved.mpvAudioOutput : current.mpvAudioOutput,
           mpvDirectMode: typeof saved.mpvDirectMode === 'boolean' ? saved.mpvDirectMode : current.mpvDirectMode,
@@ -135,6 +139,8 @@ export const useSettingsStore = create<SettingsStore>()(
             ? saved.mpvSpectrumEnabled : current.mpvSpectrumEnabled,
           // B-3：旧数据无列配置时用默认列；有则以清洗结果为准（非法键/重复项在此收敛）
           libraryColumns: normalizeLibraryColumns(saved.libraryColumns),
+          // R9：排序偏好旧数据缺失 / 非法值收敛到默认标题升序
+          librarySort: normalizeLibrarySort(saved.librarySort),
           simpleMode: typeof saved.simpleMode === 'boolean' ? saved.simpleMode : current.simpleMode,
         }
       },

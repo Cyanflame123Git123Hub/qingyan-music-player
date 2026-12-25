@@ -17,6 +17,7 @@ function makeHarness() {
   const stateListeners = new Set<(s: MpvStateSnapshot) => void>()
   const endedListeners = new Set<(p: string | null) => void>()
   const errorListeners = new Set<(m: string) => void>()
+  const loadFailedListeners = new Set<(p: string, r: string) => void>()
   const frameListeners = new Set<(f: SpectrumFrame) => void>()
   const broadcast = vi.fn()
 
@@ -25,6 +26,7 @@ function makeHarness() {
     onStateChange: (cb: (s: MpvStateSnapshot) => void) => { stateListeners.add(cb); return () => stateListeners.delete(cb) },
     onEnded: (cb: (p: string | null) => void) => { endedListeners.add(cb); return () => endedListeners.delete(cb) },
     onError: (cb: (m: string) => void) => { errorListeners.add(cb); return () => errorListeners.delete(cb) },
+    onLoadFailed: (cb: (p: string, r: string) => void) => { loadFailedListeners.add(cb); return () => loadFailedListeners.delete(cb) },
     load: vi.fn(async () => true),
     play: vi.fn(async () => {}),
     pause: vi.fn(async () => {}),
@@ -45,7 +47,7 @@ function makeHarness() {
     bridge: bridge as unknown as SpectrumBridge,
     broadcast,
   })
-  return { manager, controller, bridge, broadcast, stateListeners, endedListeners, errorListeners, frameListeners }
+  return { manager, controller, bridge, broadcast, stateListeners, endedListeners, errorListeners, frameListeners, loadFailedListeners }
 }
 
 describe('MpvManager（E1 主进程编排）', () => {

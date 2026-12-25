@@ -65,10 +65,10 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
           overflow: 'hidden',
           padding: simpleMode ? `10px 10px ${mainPaddingBottom}px` : `16px 16px ${mainPaddingBottom}px`,
           background: 'var(--glass-base)',
-          // 频谱背景层持续动画时，大面积 backdrop-filter 会让合成器每帧重算模糊；
-          // 在无 GPU / 低端设备上会显著拖慢输入响应与实时事件处理。开启频谱背景时
-          // 保留 --glass-base 半透明玻璃底色但不做 backdrop 模糊，让画布直接透出。
-          ...(spectrumBg && !simpleMode
+          // 任一背景层（频谱 / 封面模糊）持续动画时，大面积 backdrop-filter 会让合成器
+          // 每帧重算模糊；在无 GPU / 低端设备上会显著拖慢输入响应与实时事件处理。
+          // 开启任一背景时保留 --glass-base 半透明玻璃底色但不做 backdrop 模糊，让画布/背景直接透出。
+          ...((spectrumBg || dynamicBg) && !simpleMode
             ? {}
             : { backdropFilter: 'blur(var(--blur-xs))', WebkitBackdropFilter: 'blur(var(--blur-xs))' }),
           transition: 'padding-bottom var(--transition-normal)',

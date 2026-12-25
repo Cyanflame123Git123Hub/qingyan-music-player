@@ -39,6 +39,8 @@ vi.mock('electron', () => {
       send: vi.fn(),
       openDevTools: vi.fn(),
       isDestroyed: vi.fn(() => false),
+      // R7：桌面背景窗口 createDesktopBackgroundWindow 会调用 webContents.setBackgroundThrottling(false)
+      setBackgroundThrottling: vi.fn(),
     }
     hide = vi.fn(() => { this.visible = false })
     show = vi.fn(() => { this.visible = true })

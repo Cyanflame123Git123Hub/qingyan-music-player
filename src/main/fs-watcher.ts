@@ -68,7 +68,11 @@ const deferredRoots = new Map<string, { raw: string; timer: ReturnType<typeof se
 const DEFER_ADD_TIMEOUT_MS = 20_000
 
 function deferRoot(key: string, raw: string): void {
+  // R4：unref —— 本定时器是「新根等首轮扫描收尾后提前纳入监控」的优化路径，
+  // 非关键：它挂着会让 Node 事件循环在 app.quit() 时无法清空（Playwright app.close()
+  // 60s 等不到进程退出的根因之一）。unref 后它照常 20s 触发，但不再阻止进程退出。
   const timer = setTimeout(() => applyDeferredRoot(key), DEFER_ADD_TIMEOUT_MS)
+  timer.unref?.()
   deferredRoots.set(key, { raw, timer })
 }
 

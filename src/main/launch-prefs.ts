@@ -55,7 +55,15 @@ function sanitize(raw: unknown): LaunchPrefs {
   }
 }
 
-/** 在 app.whenReady 早期调用：同步读盘，保证创建窗口前偏好已生效 */
+/**
+ * 在 app.whenReady 早期调用：同步读盘，保证创建窗口前偏好已生效。
+ *
+ * R18：本读盘是同步的（readFileSync），会短暂阻塞 whenReady 回调链。
+ * 该假设：userData 目录位于本地磁盘（默认 %APPDATA% / 用户配置目录），
+ * 同步读一个几十字节的 JSON 毫秒级完成，不构造成长阻塞。
+ * 若未来 userData 落到网络盘 / 映射驱动器，应改为异步读并在 createMainWindow
+ * 前 await（loadLaunchPrefs 需返回 Promise），当前不改时序以免牵涉多处消费点。
+ */
 export function loadLaunchPrefs(): LaunchPrefs {
   try {
     const file = getPrefsFile()

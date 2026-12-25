@@ -815,6 +815,12 @@ export class AudioService implements IAudioService {
     return !!this._audioSrc
   }
 
+  /** R5：旧 Web Audio 引擎始终视为已连接（无独立子进程） */
+  isEngineConnected(): boolean { return true }
+
+  /** R5：旧 Web Audio 引擎无连接态翻转（恒已连接），提供 no-op 订阅以对齐契约 */
+  onStateChange(_callback: () => void): () => void { return () => {} }
+
   /**
    * 可视化诊断探针：供可视化页把「静默/空白」变成可自查状态。
    *

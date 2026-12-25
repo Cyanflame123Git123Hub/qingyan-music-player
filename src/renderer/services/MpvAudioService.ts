@@ -56,6 +56,10 @@ export class MpvAudioService implements IAudioService {
   private timeUpdateListeners = new Set<(currentTime: number, duration: number) => void>()
   private errorListeners = new Set<(error: string) => void>()
   private bufferingListeners = new Set<(buffering: boolean) => void>()
+  /** R5：引擎连接态变化订阅（首启冷启动 / 休眠恢复等场景驱动 UI 提示） */
+  private stateChangeListeners = new Set<() => void>()
+  /** R5：上次已派发过的连接态（仅翻转时派发，避免每次广播都触发 UI） */
+  private lastConnected = false
   private lastTimeEmitAt = 0
 
   constructor() {
@@ -73,6 +77,8 @@ export class MpvAudioService implements IAudioService {
       api.onEnded(() => this.handleEnded()),
       api.onError((message) => this.dispatch('onError', this.errorListeners, message)),
       api.onSpectrumFrame((frame) => this.applySpectrumFrame(frame)),
+      // R2：加载失败终态事件——仅当失败路径是当前加载目标时才复位，避免旧曲目被顶替时误报
+      api.onLoadFailed(({ path }) => this.handleLoadFailed(path)),
     )
     const requestSeq = this.stateSeq
     const requestRevision = this.localRevision
@@ -115,6 +121,11 @@ export class MpvAudioService implements IAudioService {
     this.bufferingListeners.add(callback)
     return () => { this.bufferingListeners.delete(callback) }
   }
+  /** R5：引擎连接态变化订阅（mpv IPC 建立 / 断开时触发），旧引擎恒已连接可忽略 */
+  onStateChange(callback: () => void): () => void {
+    this.stateChangeListeners.add(callback)
+    return () => { this.stateChangeListeners.delete(callback) }
+  }
 
   private dispatch<A extends unknown[]>(
     label: string,
@@ -144,6 +155,17 @@ export class MpvAudioService implements IAudioService {
     this._isPlaying = state.isPlaying
     this._isBuffering = state.buffering
 
+    // R5：仅连接态真正翻转（false→true / true→false）才通知订阅者，
+    // 避免每次状态广播（mpv time-pos 事件密集）都派发触发无谓 UI 重渲染
+    if (this._connected !== this.lastConnected) {
+      this.lastConnected = this._connected
+      if (this.stateChangeListeners.size > 0) {
+        for (const cb of [...this.stateChangeListeners]) {
+          try { cb() } catch { /* 订阅者异常隔离 */ }
+        }
+      }
+    }
+
     if (!wasBuffering && this._isBuffering) this.dispatch('onBuffering', this.bufferingListeners, true)
     if (wasBuffering && !this._isBuffering) this.dispatch('onBuffering', this.bufferingListeners, false)
 
@@ -164,6 +186,16 @@ export class MpvAudioService implements IAudioService {
     this.dispatch('onPause', this.pauseListeners)
     const ended = this._currentSong
     if (ended) this.dispatch('onEnded', this.endedListeners, ended)
+  }
+
+  /** R2：加载失败——复位播放态，避免「UI 显示播放中但实际未加载」的幽灵态 */
+  private handleLoadFailed(path: string): void {
+    // 仅当前加载目标失败才复位；旧曲目被新 load 顶替时不得改写新请求状态
+    if (this._currentSong?.path !== path) return
+    this._isPlaying = false
+    this._audioSrcReady = false
+    this._isBuffering = false
+    this.dispatch('onPause', this.pauseListeners)
   }
 
   private applySpectrumFrame(frame: MpvSpectrumFrame): void {
@@ -334,6 +366,9 @@ export class MpvAudioService implements IAudioService {
   get isBuffering(): boolean { return this._isBuffering }
   get bufferedAhead(): number { return 0 }
 
+  /** R5：mpv 进程是否已建立 IPC 连接（首启冷启动期为 false） */
+  isEngineConnected(): boolean { return this._connected }
+
   getBufferStats(): AudioBufferStats {
     return {
       throughput: 0,
@@ -377,6 +412,7 @@ export class MpvAudioService implements IAudioService {
     this.timeUpdateListeners.clear()
     this.errorListeners.clear()
     this.bufferingListeners.clear()
+    this.stateChangeListeners.clear()
     this._freqBuffer = null
     this._waveBuffer = null
     this._audioSrcReady = false

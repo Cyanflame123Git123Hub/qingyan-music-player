@@ -18,6 +18,7 @@ import { state } from './state'
 import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, hideMiniWindow, syncMiniWithPlayback, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
 import { getLaunchPrefs, setLaunchPrefs } from './launch-prefs'
 import { isExternalLaunch } from './open-files'
+import { rebuildTrayMenu } from './tray'
 import { decodeLyricBuffer } from './lyrics/textDecode'
 import { startFsWatcher, refreshFsWatcher, restartFsWatcher, notifyScanFinished } from './fs-watcher'
 import { clearRegenerableCacheFiles } from './cache-cleaner'
@@ -582,6 +583,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     // 迷你播放器「后台播放才主动显示」也依赖它，故必须在托盘守卫之前更新
     state.trayIsPlaying = isPlaying
     syncMiniWithPlayback()
+    // R15：播放态翻转时同步重建菜单（「播放/暂停」项 label 随播放态切换，与图标态一致）
+    rebuildTrayMenu(isPlaying)
     // 双重守卫：trayInstance 为 null（托盘创建失败）或已 destroy（will-quit 竞态期
     // 渲染层仍在发广播）时静默跳过，避免对已销毁 Tray 调 setImage 产生噪音
     const tray = state.trayInstance

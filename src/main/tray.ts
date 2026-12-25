@@ -27,6 +27,52 @@ function liveMainWindow() {
   return win
 }
 
+/**
+ * 构建托盘菜单（R15：「播放 / 暂停」项随播放态动态切换 label，与图标态一致）。
+ * isPlaying 为播放中时文案是「暂停」（点击执行暂停），否则是「播放」。
+ */
+function buildTrayMenu(isPlaying: boolean): Electron.Menu {
+  return Menu.buildFromTemplate([
+    {
+      label: isPlaying ? '暂停' : '播放',
+      click: () => safeSend(state.mainWindow?.webContents, 'tray:play-pause'),
+    },
+    {
+      label: '上一首',
+      click: () => safeSend(state.mainWindow?.webContents, 'tray:prev'),
+    },
+    {
+      label: '下一首',
+      click: () => safeSend(state.mainWindow?.webContents, 'tray:next'),
+    },
+    { type: 'separator' },
+    {
+      label: '显示主窗口',
+      click: () => liveMainWindow()?.show(),
+    },
+    {
+      label: '迷你模式',
+      click: () => toggleMiniWindow(),
+    },
+    { type: 'separator' },
+    {
+      label: '退出',
+      click: () => app.quit(),
+    },
+  ])
+}
+
+/** 按播放态重建托盘菜单（ipc.ts tray:set-playing 在播放态翻转时调用） */
+export function rebuildTrayMenu(isPlaying: boolean): void {
+  const tray = state.trayInstance
+  if (!tray || (typeof tray.isDestroyed === 'function' && tray.isDestroyed())) return
+  try {
+    tray.setContextMenu(buildTrayMenu(isPlaying))
+  } catch (e) {
+    warn(`[Main] rebuild tray menu failed: ${(e as Error).message}`)
+  }
+}
+
 export function createTray(): Tray | null {
   try {
     // 托盘统一走 getCustomTrayIcon：自定义图标（24×24 PNG 副本优先）全程生效，
@@ -41,34 +87,7 @@ export function createTray(): Tray | null {
       return null
     }
 
-    const trayMenu = Menu.buildFromTemplate([
-      {
-        label: '播放',
-        click: () => safeSend(state.mainWindow?.webContents, 'tray:play-pause'),
-      },
-      {
-        label: '上一首',
-        click: () => safeSend(state.mainWindow?.webContents, 'tray:prev'),
-      },
-      {
-        label: '下一首',
-        click: () => safeSend(state.mainWindow?.webContents, 'tray:next'),
-      },
-      { type: 'separator' },
-      {
-        label: '显示主窗口',
-        click: () => liveMainWindow()?.show(),
-      },
-      {
-        label: '迷你模式',
-        click: () => toggleMiniWindow(),
-      },
-      { type: 'separator' },
-      {
-        label: '退出',
-        click: () => app.quit(),
-      },
-    ])
+    const trayMenu = buildTrayMenu(state.trayIsPlaying)
 
     state.trayInstance = new Tray(trayIconPath)
     // 托盘 tooltip 跟随品牌名（未自定义 = 默认「青焰音乐日记」）

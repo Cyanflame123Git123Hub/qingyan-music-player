@@ -17,6 +17,8 @@ const _webkitNoDrag: DragStyle = { WebkitAppRegion: 'no-drag' }
 export function Titlebar() {
   // 应用名：品牌自定义优先（安装后可在设置里改），未获取到时回落默认名
   const [appName, setAppName] = useState('青焰音乐日记')
+  // R13：窗口最大化态（主进程 window:maximize 切换时广播，渲染层据此翻转按钮图标）
+  const [isMaximized, setIsMaximized] = useState(false)
   // 极简模式开关（持久化）：主界面只留歌曲列表与播放栏
   const simpleMode = useSettingsStore((s) => s.simpleMode)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
@@ -29,14 +31,33 @@ export function Titlebar() {
     readName()
     // T19 被动刷新：品牌名称变更（set/reset）后主进程广播，页面内标题栏即时跟随，无需手动重载
     const off = window.electronAPI?.onBrandingChanged?.(() => { if (!cancelled) readName() })
-    return () => { cancelled = true; off?.() }
+    // R13：窗口最大化态翻转时同步图标。Electron 无边框窗口 maximize/unmaximize 无渲染层事件，
+    // 以「视口是否占满 workArea」近似判定。workArea 不含任务栏，渲染层用 screen.availWidth/Height
+    // 近似（多数系统 avail = workArea）；用 screen.width/Height 会含任务栏导致最大化时判为 false。
+    // resize 事件在 maximize/unmaximize 后都会触发，足够驱动图标翻转。
+    const syncMaxState = () => {
+      if (cancelled) return
+      const w = window.innerWidth, h = window.innerHeight
+      const aw = window.screen.availWidth || window.screen.width
+      const ah = window.screen.availHeight || window.screen.height
+      // 1px 容差：最大化边界偶有亚像素舍入
+      setIsMaximized(Math.abs(w - aw) <= 1 || Math.abs(h - ah) <= 1)
+    }
+    syncMaxState()
+    window.addEventListener('resize', syncMaxState)
+    return () => {
+      cancelled = true
+      off?.()
+      window.removeEventListener('resize', syncMaxState)
+    }
   }, [])
 
   return (
     <div
       className="titlebar"
       style={{
-        height: '38px',
+        // R21：高度由 --titlebar-height 单一驱动（index.css :root），避免内联值与 CSS 变量脱钩
+        height: 'var(--titlebar-height)',
         background: 'var(--glass-subtle)',
         backdropFilter: 'blur(var(--blur-xs))',
         WebkitBackdropFilter: 'blur(var(--blur-xs))',
@@ -109,9 +130,9 @@ export function Titlebar() {
           tooltip="最小化"
         />
         <WindowBtn
-          icon="Square"
+          icon={isMaximized ? 'Restore' : 'Square'}
           onClick={() => window.electronAPI.maximizeWindow()}
-          tooltip="最大化"
+          tooltip={isMaximized ? '还原' : '最大化'}
         />
         <WindowBtn
           icon="X"
@@ -142,7 +163,8 @@ function WindowBtn({
       aria-label={tooltip}
       style={{
         width: '46px',
-        height: '38px',
+        // R21：按钮高度同样由 --titlebar-height 驱动，与标题栏容器等高
+        height: 'var(--titlebar-height)',
         border: 'none',
         background: accent ? 'var(--danger)' : 'transparent',
         color: accent ? 'var(--text-on-accent)' : 'var(--text-primary)',

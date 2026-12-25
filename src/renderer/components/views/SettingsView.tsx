@@ -151,6 +151,17 @@ export function SettingsView() {
   // 数据备份：导出/导入/自动备份 反馈与最近自动备份时间
   const [backupMsg, setBackupMsg] = React.useState<string | null>(null)
   const [lastAutoBackupMs, setLastAutoBackupMs] = React.useState<number | null>(null)
+
+  // R10：全局快捷键注册结果（主进程回报：哪些组合被占用 / 注册失败）
+  const [shortcutResults, setShortcutResults] = React.useState<
+    Array<{ label: string; ok: boolean; primary: string; fallback: string | null }>
+  >([])
+  React.useEffect(() => {
+    const off = window.electronAPI?.onShortcutRegisterResults?.(setShortcutResults)
+    return () => off?.()
+  }, [])
+  const failedShortcuts = shortcutResults.filter((r) => !r.ok)
+
   React.useEffect(() => {
     let cancelled = false
     void window.electronAPI?.listAutoBackups?.()
@@ -385,6 +396,23 @@ export function SettingsView() {
             />
             <span style={{ flex: 1 }}>托盘图标单击打开播放器主界面（勾选则改用迷你播放器；Alt+M 全局唤起）</span>
           </label>
+          {/* R10：全局快捷键注册结果——被系统占用 / 注册失败的组合在此明示，避免静默失效 */}
+          {failedShortcuts.length > 0 && (
+            <div style={{
+              fontSize: 'var(--fs-xs)', color: 'var(--warning, #f5a524)',
+              display: 'flex', flexDirection: 'column', gap: 3,
+              padding: '8px 10px', borderRadius: 8,
+              border: '1px solid color-mix(in srgb, var(--warning, #f5a524) 35%, transparent)',
+              background: 'color-mix(in srgb, var(--warning, #f5a524) 8%, transparent)',
+            }}>
+              <span style={{ fontWeight: 600 }}>部分全局快捷键未能注册（可能被其他程序占用）：</span>
+              {failedShortcuts.map((r) => (
+                <span key={r.label} style={{ wordBreak: 'break-all' }}>
+                  {r.label}：{r.primary}{r.fallback ? `（备用 ${r.fallback}）` : ''} 均不可用
+                </span>
+              ))}
+            </div>
+          )}
         </>
       ),
     },

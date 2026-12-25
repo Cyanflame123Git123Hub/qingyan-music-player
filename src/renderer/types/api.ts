@@ -122,6 +122,21 @@ export type LibraryColumnKey =
   | 'releaseCompany'
   | 'copyright'
 
+/**
+ * R9：音乐库列表排序维度。
+ * - title：默认标题序（selectSortedSongs 的增量缓存序，点标题表头即回到该序）；
+ * - duration / addedAt：数值列，表头点击切换升降序（默认降序：长曲 / 新歌在前）。
+ */
+export type LibrarySortKey = 'title' | 'duration' | 'addedAt'
+
+/** 音乐库排序偏好（持久化到设置，与 libraryColumns 同口径跨会话生效） */
+export interface LibrarySort {
+  key: LibrarySortKey
+  dir: 'asc' | 'desc'
+}
+
+export const DEFAULT_LIBRARY_SORT: LibrarySort = { key: 'title', dir: 'asc' }
+
 export interface AppSettings {
   theme: ThemeMode
   /** 主题预设，默认 default（紫夜空） */
@@ -168,6 +183,8 @@ export interface AppSettings {
   mpvSpectrumEnabled: boolean
   /** 音乐库列表自定义列（默认仅艺术家 + 专辑；年份 / 流派默认隐藏） */
   libraryColumns: LibraryColumnKey[]
+  /** R9 · 音乐库列表排序（标题默认升序；时长 / 加入时间点击表头切换，默认降序） */
+  librarySort: LibrarySort
   /**
    * 极简模式：主界面只保留歌曲列表与底部播放栏，
    * 隐藏侧边栏 / 统计 / 筛选条 / 背景动效等装饰性内容
@@ -243,6 +260,8 @@ export interface MpvApi {
   onEnded: (callback: (payload: { path: string | null }) => void) => () => void
   onError: (callback: (message: string) => void) => () => void
   onSpectrumFrame: (callback: (frame: MpvSpectrumFrame) => void) => () => void
+  /** R2：加载失败终态事件（拒绝授权 / 命令失败 / 超时 / 解码错误），渲染层据此复位播放态 */
+  onLoadFailed: (callback: (payload: { path: string; reason: string }) => void) => () => void
 }
 
 /**
@@ -528,6 +547,8 @@ export interface ElectronAPI {
   // 托盘事件
   onTrayAction: (callback: (action: string) => void) => () => void
   setTrayPlayingState: (isPlaying: boolean) => void
+  /** R10：主进程全局快捷键注册结果回报（设置页展示「被占用 / 注册失败」提示） */
+  onShortcutRegisterResults: (callback: (results: Array<{ label: string; ok: boolean; primary: string; fallback: string | null }>) => void) => () => void
 
   // 全局快捷键事件
   onGlobalShortcut: (callback: (action: string) => void) => () => void

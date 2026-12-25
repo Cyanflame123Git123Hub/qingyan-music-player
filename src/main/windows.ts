@@ -11,6 +11,7 @@ import { MAIN_DIR, getHTMLPath, getTaskbarIconPath, isDev, log, warn, err, safeS
 import { getEffectiveAppName } from './branding'
 import { getLaunchPrefs } from './launch-prefs'
 import { state } from './state'
+import { MAIN_WINDOW_T0 } from './startup-timing'
 import {
   MINI_WIN_WIDTH as SHARED_MINI_WIN_WIDTH,
   MINI_WIN_HEIGHT_COLLAPSED as SHARED_MINI_WIN_HEIGHT_COLLAPSED,
@@ -21,6 +22,14 @@ import {
   DESKTOP_BG_ALWAYS_ON_TOP,
   DESKTOP_BG_SKIP_TASKBAR,
 } from '../shared/desktopBackgroundGeometry'
+import {
+  clampMiniPosition,
+  clampToBounds,
+  MAIN_WINDOW_DEFAULT_GEOMETRY,
+  readMainWindowGeometry,
+  writeMainWindowGeometry,
+  type MainWindowGeometry,
+} from '../shared/window-geometry'
 
 /**
  * 迷你播放器让位规则（主界面优先）
@@ -48,9 +57,14 @@ function hardenNavigation(win: BrowserWindow): void {
 
 /** 文件关联冷启动可隐藏主窗口：渲染层仍加载并持有音频链路，仅不显示 */
 export function createMainWindow(options: { show?: boolean } = {}): BrowserWindow {
+  // R3：恢复上一次窗口几何（持久化 → 按显示器 workArea 夹紧 → 最大化态）
+  const userDataDir = app.getPath('userData')
+  const savedGeometryPromise = readMainWindowGeometry(userDataDir)
+  const defaultGeom = MAIN_WINDOW_DEFAULT_GEOMETRY
+
   const win = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    width: defaultGeom.width,
+    height: defaultGeom.height,
     minWidth: 900,
     minHeight: 600,
     show: options.show ?? true,
@@ -70,6 +84,32 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
   // 品牌变更/清除时同步 setTitle，这里补启动即生效的第一帧）
   win.setTitle(getEffectiveAppName())
 
+  // R3：恢复后应用持久化的位置 / 尺寸 / 最大化态；越界回落默认
+  void savedGeometryPromise.then((savedGeom) => {
+    const main = state.mainWindow
+    if (!main || main.isDestroyed()) return
+    const clamped = clampToBounds(savedGeom ?? defaultGeom, allWorkAreas())
+    if (clamped.maximized) {
+      main.maximize()
+    } else {
+      main.setBounds({ x: clamped.x, y: clamped.y, width: clamped.width, height: clamped.height })
+    }
+  }).catch(() => {})
+
+  // R3：几何变化时写回（resize / maximize / unmaximize / closed；不挂 hide，隐藏不改几何）
+  const saveGeometry = (): void => {
+    const target = state.mainWindow
+    if (!target || target.isDestroyed()) return
+    const maximized = target.isMaximized()
+    const bounds = target.getBounds()
+    // 最大化时 getBounds 返回的是最大化后的屏幕尺寸，持久化前记 maximized=true，
+    // 恢复时先 maximize() 让系统接管位置，避免「先 setBounds 再 maximize」的抖动
+    void writeMainWindowGeometry(userDataDir, { ...bounds, maximized } as MainWindowGeometry)
+  }
+  win.on('resize', saveGeometry)
+  win.on('maximize', saveGeometry)
+  win.on('unmaximize', saveGeometry)
+
   hardenNavigation(win)
 
   win.loadURL(getHTMLPath('index.html'))
@@ -80,7 +120,8 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
     err(`[Main] did-fail-load code=${code} desc=${desc} url=${url}`)
   })
   win.webContents.on('did-finish-load', () => {
-    log('[Main] index.html loaded')
+    // R17：首帧加载耗时（窗口创建 → 页面加载完成），启动卡顿时用于定位
+    log(`[Main] index.html loaded (${Math.round(performance.now() - MAIN_WINDOW_T0)}ms after window create)`)
   })
 
   // 运行时设置任务栏图标（覆盖 Windows 11 的默认行为）
@@ -99,6 +140,8 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
 
   win.on('closed', () => {
     state.mainWindow = null
+    // R3：窗口销毁前再写一次最终几何（closed 时 getBounds 仍可读）
+    saveGeometry()
   })
 
   // 迷你播放器让位：主界面成为前台（显示 / 从最小化恢复 / 被点击激活）即收起，
@@ -119,6 +162,15 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
   win.on('restore', broadcastMainActiveToDesktopBg)
 
   return win
+}
+
+/** 所有显示器 workArea 列表（用于几何夹紧）；无显示器时返回空数组 */
+function allWorkAreas(): Array<{ x: number; y: number; width: number; height: number }> {
+  try {
+    return screen.getAllDisplays().map((d) => d.workArea)
+  } catch {
+    return []
+  }
 }
 
 async function getSavedMiniPos(): Promise<{ x: number; y: number } | null> {
@@ -195,10 +247,14 @@ export function createMiniWindow(): BrowserWindow {
   hardenNavigation(win)
 
   posPromise.then((saved) => {
-    if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
-      state.miniWindow?.setPosition(Math.round(saved.x), Math.round(saved.y))
+    // R3：加载时越界校验——保存位置若已落在拔插后的显示器之外，回落主显示器居中
+    const savedPos = saved
+      ? clampMiniPosition(saved, allWorkAreas())
+      : null
+    if (savedPos) {
+      state.miniWindow?.setPosition(savedPos.x, savedPos.y)
     } else {
-      // 无保存位置时，把迷你窗口放到「主显示器工作区」正中（上下左右都居中）。
+      // 无保存位置或越界：把迷你窗口放到「主显示器工作区」正中（上下左右都居中）。
       // Electron 默认创建位置偏屏幕左上区，不居中会让悬浮卡片视觉贴靠上方边缘。
       // 取工作区中心减去窗口尺寸一半即中心对齐；move 监听仍按 INSET 兜底夹紧。
       const win = state.miniWindow
@@ -337,6 +393,13 @@ export function createDesktopBackgroundWindow(): BrowserWindow {
   win.setAlwaysOnTop(false)
   win.setFocusable(false)
 
+  // R7：桌面背景窗口长期处于「后台」（focusable:false 不抢焦点），Chromium 默认会对
+  // 非前台窗口降帧节流，即便渲染层未挂起也可能被系统压到 1fps，导致频谱动画不顺。
+  // 显式禁用后台节流让 rAF 循环在显示期间保持目标帧率；隐藏时（hideDesktopBackgroundWindow）
+  // 恢复默认节流，避免隐藏窗口仍空耗 GPU。与 main-active 挂起逻辑正交：节流控制「是否被系统降帧」，
+  // 挂起控制「本窗口是否主动停帧」。
+  win.webContents.setBackgroundThrottling(false)
+
   // 与迷你窗口一致的导航加固：阻止页面自发导航与弹出
   hardenNavigation(win)
 
@@ -382,6 +445,8 @@ export function showDesktopBackgroundWindow(): void {
     win.showInactive()
     win.setIgnoreMouseEvents(true)
     win.setAlwaysOnTop(false)
+    // R7：重新显示时恢复「不禁后台节流」，避免隐藏期间被系统降帧后恢复仍停留在低帧率
+    win.webContents.setBackgroundThrottling(false)
     // 重新显示时补发一次前台状态，避免挂起 / 恢复状态停留在上次
     broadcastMainActiveToDesktopBg()
   } else {
@@ -399,6 +464,8 @@ export function hideDesktopBackgroundWindow(): void {
   const win = state.desktopBackgroundWindow
   if (win && !win.isDestroyed()) {
     win.hide()
+    // R7：隐藏时恢复默认后台节流（被系统降帧），避免隐藏窗口仍持续空耗 GPU
+    win.webContents.setBackgroundThrottling(true)
   }
   state.desktopBackground.enabled = false
   broadcastDesktopBackgroundState()

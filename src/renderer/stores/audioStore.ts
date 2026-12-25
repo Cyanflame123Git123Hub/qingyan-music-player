@@ -105,6 +105,13 @@ function bindAudioEvents(): void {
     useAudioStore.getState().onTimeUpdate(currentTime, duration)
   })
 
+  // R5：引擎连接态翻转（首启冷启动 1-3s）时更新 store.engineReady
+  const syncEngineReady = () => {
+    useAudioStore.setState({ engineReady: svc.isEngineConnected() })
+  }
+  syncEngineReady()
+  svc.onStateChange?.(syncEngineReady)
+
   svc.onError((error) => {
     err('[AudioService] playback error:', error)
     useAudioStore.getState().onPause()
@@ -149,6 +156,8 @@ interface AudioStore extends PlayingState {
   seek: (time: number) => void
   setVolume: (volume: number) => void
   toggleMute: () => void
+  /** R5：mpv 引擎是否已连接（首启冷启动期 false，UI 据此提示「正在初始化音频引擎…」） */
+  engineReady: boolean
   /** 播放下一首（从队列获取）；manual=true 为用户手动切歌（P4：单曲循环下切到下一首） */
   playNext: (options?: { manual?: boolean }) => void
   /** 播放上一首（从队列获取）；manual=true 为用户手动切歌（P7：单曲循环下回退上一首） */
@@ -181,6 +190,8 @@ export const useAudioStore = create<AudioStore>()(
       crossfadeDuration: 0,
       _playNextAttempts: 0,
       queueExhausted: false,
+      // R5：引擎连接态，首启冷启动期为 false，mpv IPC 建立后翻转
+      engineReady: false,
 
       // P3（播放模式审核）：用户主动点歌时复位 queueExhausted——此前该标志仅在
       // playNext 成功后清零，残留 true 期间下一次自然队尾不会重现「播放列表已结束」Toast

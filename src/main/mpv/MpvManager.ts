@@ -59,6 +59,11 @@ export class MpvManager {
       this.broadcast('mpv:ended', { path })
     })
     this.controller.onError((message) => this.broadcast('mpv:error', message))
+    // R2：加载失败终态事件（拒绝授权 / 命令失败 / 超时 / 解码错误），
+    // 渲染层据此复位播放态，避免「UI 显示播放中但实际未加载」的幽灵态
+    this.controller.onLoadFailed((path, reason) => {
+      this.broadcast('mpv:load-failed', { path, reason })
+    })
     this.bridge.onFrame((frame: SpectrumFrame) => {
       if (this.spectrumEnabled) this.broadcast('mpv:spectrum', frame)
     })
@@ -159,6 +164,23 @@ export class MpvManager {
     this.bridge.stop()
     this.activePath = null
     await this.controller.stop()
+  }
+
+  /**
+   * 重启频谱支路（R1：系统休眠/恢复后，频谱 mpv 编码子进程会随宿主进程一起失效，
+   * 需重对齐解码）。仅当频谱开启且有活动曲目时重建；无活动曲目时仅停旧支路。
+   * 与 controller 的设备/进程重启解耦：本方法不触碰主 mpv 实例，只重建解码支路。
+   */
+  restartSpectrumBridge(): void {
+    if (!this.spectrumEnabled) {
+      this.bridge.stop()
+      return
+    }
+    if (this.activePath) {
+      this.bridge.start(this.activePath, () => this.controller.getState().currentTime)
+    } else {
+      this.bridge.stop()
+    }
   }
 }
 

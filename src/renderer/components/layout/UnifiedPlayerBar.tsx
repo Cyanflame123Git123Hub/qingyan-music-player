@@ -51,7 +51,10 @@ export function UnifiedPlayerBar() {
   const setQueueMode = useQueueStore((s) => s.setQueueMode)
   const playerCollapsed = useUIStore((s) => s.playerCollapsed)
   const togglePlayerCollapsed = useUIStore((s) => s.togglePlayerCollapsed)
-  // 居中收窄播放栏需避开左侧导航：侧边栏宽度随折叠态变化（展开 200 / 折叠 104，
+  // R5：引擎未连接（mpv 冷启动 1-3s）时显示「正在初始化音频引擎…」，避免首启/首播无反馈
+  const engineReady = useAudioStore((s) => s.engineReady)
+  const pushAudioError = useUIStore((s) => s.pushAudioError)
+  // 侧边栏宽度随折叠态变化（展开 200 / 折叠 104，
   // 与 Sidebar 的 width 口径一致；折叠宽 104＝完整显示「迷你播放器」的最小宽）
   const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed)
   const sidebarW = sidebarCollapsed ? 104 : 200
@@ -167,6 +170,16 @@ export function UnifiedPlayerBar() {
     const id = setTimeout(() => clearInfoMessage(), 3000)
     return () => clearTimeout(id)
   }, [infoMessage, clearInfoMessage])
+
+  // R5：mpv 引擎未连接（首启冷启动 1-3s）时给出可见反馈，避免首播/首启「无响应」错觉
+  useEffect(() => {
+    if (!engineReady) {
+      pushAudioError('正在初始化音频引擎…')
+      // 连接建立后由 audioStore.engineReady 翻转 → 下一遍 effect 自动清除
+      const id = setTimeout(() => clearAudioError(), 4000)
+      return () => clearTimeout(id)
+    }
+  }, [engineReady, pushAudioError, clearAudioError])
 
   return (
     // 外层定位区：全宽透明，仅用于在「侧边栏右侧的剩余空间」内水平居中播放栏卡片。

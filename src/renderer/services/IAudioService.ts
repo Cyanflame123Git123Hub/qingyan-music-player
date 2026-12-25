@@ -32,6 +32,8 @@ export interface IAudioService {
   onTimeUpdate(callback: (currentTime: number, duration: number) => void): () => void
   onError(callback: (error: string) => void): () => void
   onBuffering(callback: (buffering: boolean) => void): () => void
+  /** R5：引擎连接态变化（mpv IPC 建立/断开）；旧 Web Audio 引擎可返回 no-op 订阅 */
+  onStateChange?: (callback: () => void) => () => void
 
   // 播放控制
   setCrossfadeDuration(duration: number): void
@@ -52,6 +54,8 @@ export interface IAudioService {
   getBufferStats(): AudioBufferStats
   resetBufferStats(): void
   audioSrcReady(): boolean
+  /** R5：引擎是否已连接（mpv 进程已建立 IPC；首启冷启动期为 false，渲染层据此提示「正在初始化音频引擎…」） */
+  isEngineConnected(): boolean
   getVisualizerDiagnostic(): VisualizerDiagnostic
   destroy(): void
 

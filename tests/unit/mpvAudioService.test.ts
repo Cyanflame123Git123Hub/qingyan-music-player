@@ -31,6 +31,7 @@ function makeHarness(overrides: Partial<MpvApi> = {}) {
     ended: new Set<(p: { path: string | null }) => void>(),
     error: new Set<(m: string) => void>(),
     spectrum: new Set<(f: MpvSpectrumFrame) => void>(),
+    loadFailed: new Set<(p: { path: string; reason: string }) => void>(),
   }
   const api: MpvApi = {
     getState: vi.fn(async () => makeState()),
@@ -49,6 +50,7 @@ function makeHarness(overrides: Partial<MpvApi> = {}) {
     onEnded: (cb) => { handlers.ended.add(cb); return () => { handlers.ended.delete(cb) } },
     onError: (cb) => { handlers.error.add(cb); return () => { handlers.error.delete(cb) } },
     onSpectrumFrame: (cb) => { handlers.spectrum.add(cb); return () => { handlers.spectrum.delete(cb) } },
+    onLoadFailed: (cb) => { handlers.loadFailed.add(cb); return () => { handlers.loadFailed.delete(cb) } },
     ...overrides,
   }
   ;(window as unknown as { electronAPI: { mpv: MpvApi } }).electronAPI = { mpv: api }

@@ -185,6 +185,13 @@ interface LoadWaiter {
   settled: boolean
 }
 
+/** 加载失败原因：渲染层据此复位播放态（避免幽灵播放） */
+export type LoadFailReason =
+  | 'unauthorized'
+  | 'command_failed'
+  | 'timeout'
+  | 'decode_error'
+
 export class MpvController {
   private child: ChildProcess | null = null
   private ipc: MpvIpcClient
@@ -193,6 +200,7 @@ export class MpvController {
   private listeners = new Set<(state: MpvStateSnapshot) => void>()
   private endedListeners = new Set<(path: string | null) => void>()
   private errorListeners = new Set<(message: string) => void>()
+  private loadFailedListeners = new Set<(path: string, reason: LoadFailReason) => void>()
   private intentionalStop = false
   private restartCount = 0
   private restartTimer: ReturnType<typeof setTimeout> | null = null
@@ -263,6 +271,27 @@ export class MpvController {
   onEnded(listener: (path: string | null) => void): () => void {
     this.endedListeners.add(listener)
     return () => this.endedListeners.delete(listener)
+  }
+
+  /**
+   * R2：加载失败监听。四类终态失败（拒绝授权 / loadfile 抛错 / 超时 / 解码错误）
+   * 统一经此派发；被新 load 顶替的旧请求不派发（与 settleLoadWaiter 同守卫）。
+   */
+  onLoadFailed(listener: (path: string, reason: LoadFailReason) => void): () => void {
+    this.loadFailedListeners.add(listener)
+    return () => this.loadFailedListeners.delete(listener)
+  }
+
+  /** 派发 load-failed：仅当 waiter 仍指向目标文件（未被顶替）时广播 */
+  private emitLoadFailed(path: string, reason: LoadFailReason): void {
+    if (!path) return
+    for (const listener of this.loadFailedListeners) {
+      try {
+        listener(path, reason)
+      } catch {
+        // 订阅者异常隔离，不阻断其余分发
+      }
+    }
   }
 
   onError(listener: (message: string) => void): () => void {
@@ -498,13 +527,15 @@ export class MpvController {
   }
 
   /** 终止当前加载等待：新 load 顶替旧请求时以 false 收尾，旧调用方据此判定已过期 */
-  private settleLoadWaiter(ok: boolean): void {
+  private settleLoadWaiter(ok: boolean, failReason?: LoadFailReason): void {
     const waiter = this.loadWaiter
     if (!waiter || waiter.settled) return
     waiter.settled = true
     if (waiter.timer) clearTimeout(waiter.timer)
     waiter.timer = null
     this.loadWaiter = null
+    // R2：仅失败且带原因时广播（成功或「被顶替」不派发，避免误报旧曲目失败）
+    if (!ok && failReason) this.emitLoadFailed(waiter.filePath, failReason)
     waiter.resolve(ok)
   }
 
@@ -521,6 +552,7 @@ export class MpvController {
       waiter.timer = null
       this.loadWaiter = null
       this.emitError(`mpv 加载超时: ${filePath}`)
+      this.emitLoadFailed(filePath, 'timeout')
       waiter.resolve(false)
     }, LOAD_TIMEOUT_MS)
     this.loadWaiter = waiter
@@ -590,6 +622,7 @@ export class MpvController {
         const target = this.loadWaiter?.filePath ?? endedPath ?? '音频文件'
         const detail = typeof event.error === 'string' && event.error ? `（${event.error}）` : ''
         this.emitError(`无法加载 ${target}${detail}`)
+        if (this.loadWaiter?.filePath === target) this.emitLoadFailed(target, 'decode_error')
         this.settleLoadWaiter(false)
         return
       }
@@ -613,6 +646,7 @@ export class MpvController {
   async load(filePath: string, options: { preservePaused?: boolean } = {}): Promise<boolean> {
     if (!this.isPathAllowed(filePath)) {
       this.emitError(`拒绝加载未授权路径: ${filePath}`)
+      this.emitLoadFailed(filePath, 'unauthorized')
       return false
     }
     if (!options.preservePaused) this.desiredPaused = false
@@ -628,7 +662,10 @@ export class MpvController {
     try {
       await this.ipc.command(['loadfile', filePath, 'replace'])
     } catch (err) {
-      if (this.loadWaiter === waiter) this.settleLoadWaiter(false)
+      if (this.loadWaiter === waiter) {
+        this.settleLoadWaiter(false)
+        this.emitLoadFailed(filePath, 'command_failed')
+      }
       this.emitError(err instanceof Error ? err.message : String(err))
       return false
     }
@@ -750,6 +787,21 @@ export class MpvController {
     }
   }
 
+  /**
+   * 调度 mpv 崩溃自愈的退避重启（handleUnexpectedExit 用）。
+   * 定时器 unref，避免「待重启定时器」在应用退出阶段把 Node 事件循环挂住，
+   * 导致 Playwright app.close() 60s 内等不到进程退出（E2E 收尾超时的根因）。
+   * stop() 仍会 clearTimeout 该定时器，正常退出语义不变。
+   */
+  private scheduleRestart(delayMs: number, task: () => Promise<void>): void {
+    const t: ReturnType<typeof setTimeout> = setTimeout(() => {
+      this.restartTimer = null
+      void task()
+    }, delayMs)
+    t.unref?.()
+    this.restartTimer = t
+  }
+
   /** 非预期退出：清理 IPC 并按退避策略重启、恢复上次曲目 */
   private handleUnexpectedExit(reason: string): void {
     // child 已置空说明同一次退出的 error/exit/IPC 关闭事件已处理过，防重入
@@ -770,9 +822,8 @@ export class MpvController {
     if (this.restartTimer) clearTimeout(this.restartTimer)
     const delay = this.restartDelayMs * (this.restartCount + 1)
     this.restartCount++
-    this.restartTimer = setTimeout(() => {
-      this.restartTimer = null
-      void this.start()
+    this.scheduleRestart(delay, () =>
+      this.start()
         .then(async () => {
           if (this.lastPath && this.isPathAllowed(this.lastPath)) {
             // 恢复曲目与进度：load 会把 lastTime 归零，先捕获再 seek；保留崩溃前的暂停意图
@@ -783,8 +834,8 @@ export class MpvController {
         })
         .catch(() => {
           // start() 内部已上报错误并再次触发自愈
-        })
-    }, delay)
+        }),
+    )
   }
 
   /** 优雅停止：先发 quit，超时后强杀；不触发自愈 */
@@ -815,10 +866,18 @@ export class MpvController {
     }
     this.ipc.close()
     await new Promise<void>((resolve) => {
-      this.quitTimer = setTimeout(() => {
+      // unref：强杀兜底定时器不挂住事件循环。will-quit 路径下 shutdownMpvManager
+      // 是 fire-and-forget（R4 不 preventDefault 拦截），主进程可在 1s 兜底跑完前
+      // 正常退出；mpv 子进程随父进程退出被 OS 回收（Windows Job Object / 句柄继承）。
+      // E2E 场景 child 通常已随 quit 命令退出（exit 事件先触发 clearTimeout），
+      // 不会真的用到 1s 强杀，更不影响收尾速度。
+      const t: ReturnType<typeof setTimeout> = setTimeout(() => {
         if (child.exitCode === null) child.kill()
+        this.quitTimer = null
         resolve()
       }, QUIT_GRACE_MS)
+      t.unref?.()
+      this.quitTimer = t
       child.once('exit', () => {
         if (this.quitTimer) clearTimeout(this.quitTimer)
         this.quitTimer = null

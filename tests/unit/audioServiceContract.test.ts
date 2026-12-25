@@ -29,13 +29,14 @@ describe('IAudioService 契约双引擎对齐（E3）', () => {
   const audioProto = Object.getOwnPropertyNames(AudioService.prototype)
   const mpvProto = Object.getOwnPropertyNames(MpvAudioService.prototype)
 
-  it('契约成员解析完整（22 方法 + 8 只读状态）', () => {
-    expect(members.length).toBe(30)
+  it('契约成员解析完整（含 R2/R5 新增的 isEngineConnected；onStateChange 为可选成员不计数）', () => {
+    expect(members.length).toBe(31)
     expect(members).toContain('play')
     expect(members).toContain('setPreset')
     expect(members).toContain('getVisualizerDiagnostic')
     expect(members).toContain('isPlaying')
     expect(members).toContain('bufferedAhead')
+    expect(members).toContain('isEngineConnected')
   })
 
   it('AudioService（旧引擎）实现全部契约成员', () => {

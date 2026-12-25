@@ -10,6 +10,8 @@ import { useQueueStore } from '@/stores/queueStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
 import { DEFAULT_LIBRARY_COLUMNS, LIBRARY_COLUMN_DEFS, resolveLibraryColumns, toggleLibraryColumn } from '@/utils/libraryColumns'
+import { librarySortComparator } from '@/utils/librarySort'
+import type { LibrarySort } from '@/types/api'
 import { filterSongs, deriveFilterOptions, deriveFolderOptions, activeFilterCount, matchSongQuery } from '@/utils/libraryFilter'
 import type { LibraryFilter, FolderFilterOption } from '@/utils/libraryFilter'
 import { formatDuration } from '@/utils/helpers'
@@ -58,10 +60,49 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const musicFolders = useSettingsStore((s) => s.musicFolders)
   // B-3：自定义显示列（序号 / 标题 / 时长 / 操作固定；年份、流派默认隐藏）
   const libraryColumns = useSettingsStore((s) => s.libraryColumns)
+  // R9：列表排序偏好（标题默认；时长 / 加入时间点击表头切换升降序，持久化到设置）
+  const librarySort = useSettingsStore((s) => s.librarySort)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
   const columnDefs = useMemo(() => resolveLibraryColumns(libraryColumns), [libraryColumns])
   /** 列数：序号 + 标题 + 自选列 + 时长 + 操作（虚拟滚动占位行 colSpan 必须同步） */
   const totalColumns = 4 + columnDefs.length
+
+  // R9：表头排序点击：同列再点翻转方向；新列切到该列默认方向（标题升序，数值列降序）
+  const toggleSort = (key: LibrarySort['key']) => {
+    if (librarySort.key === key) {
+      updateSetting('librarySort', { key, dir: librarySort.dir === 'asc' ? 'desc' : 'asc' })
+    } else {
+      updateSetting('librarySort', { key, dir: key === 'title' ? 'asc' : 'desc' })
+    }
+  }
+  /** 表头排序按钮：当前激活列显示方向箭头，未激活列中性图标 */
+  const sortHeaderButton = (key: LibrarySort['key'], label: string) => {
+    const active = librarySort.key === key
+    return (
+      <button
+        type="button"
+        onClick={() => toggleSort(key)}
+        title={active
+          ? `按${label}排序：${librarySort.dir === 'asc' ? '升序' : '降序'}（点击翻转）`
+          : `按${label}排序`}
+        aria-label={`按${label}排序`}
+        aria-pressed={active}
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 4,
+          border: 'none', background: 'transparent', cursor: 'pointer',
+          color: active ? 'var(--accent)' : 'inherit',
+          font: 'inherit', letterSpacing: 'inherit',
+          padding: '2px 4px', borderRadius: 4,
+          transition: 'color var(--transition-fast), background var(--transition-fast)',
+        }}
+        onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)' }}
+        onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
+      >
+        {label}
+        <Icon name={active ? (librarySort.dir === 'asc' ? 'ArrowUp' : 'ArrowDown') : 'ArrowUpDown'} size="xs" />
+      </button>
+    )
+  }
   const [showColumnMenu, setShowColumnMenu] = useState(false)
   // 列自定义浮层：挂载到 body（position: fixed + 视口定位），避免被标题栏/列表容器裁剪
   const columnBtnRef = useRef<HTMLButtonElement>(null)
@@ -153,6 +194,26 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // 增量排序（selectSortedSongs）：扫描期每批只重定位变动条目，不再全库重排
   const songList = useMemo(() => selectSortedSongs(songs), [songs])
 
+  // R9：用户排序维度。title 直接复用增量缓存的标题序（零成本）；
+  // duration / addedAt 在标题序基础上做一次稳定重排（缺值排末尾，同级标题序兑底）
+  const sortedSongList = useMemo(() => {
+    const cmp = librarySortComparator(librarySort)
+    if (!cmp) return songList
+    return songList.slice().sort(cmp)
+  }, [songList, librarySort])
+
+  // 切换排序维度 / 方向时回顶部（与筛选变化同口径，避免停留在旧位置看到错位列表）
+  // pendingScrollTop / rafId 在下方虚拟滚动区声明；闭包晚求值，此处仅注册依赖
+  useEffect(() => {
+    pendingScrollTop.current = 0
+    if (rafId.current !== null) cancelAnimationFrame(rafId.current)
+    rafId.current = requestAnimationFrame(() => {
+      rafId.current = null
+      setScrollTop(0)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [librarySort.key, librarySort.dir])
+
   // T15：详细筛选——在排序全量列表上按 uiStore.libraryFilter 过滤（AND 语义）。
   // 虚拟滚动 / 行渲染 / 播放队列 / 定位索引全部基于筛选后的 visibleList。
   const libraryFilter = useUIStore((s) => s.libraryFilter)
@@ -176,12 +237,12 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   }, [songs])
   const filteredList = useMemo(
     () => filterSongs(
-      songList,
+      sortedSongList,
       simple ? {} : libraryFilter,
       simple ? [] : musicFolders,
       (s) => lyricExistence.get(s.id)?.status,
     ),
-    [songList, libraryFilter, simple, musicFolders, lyricExistence],
+    [sortedSongList, libraryFilter, simple, musicFolders, lyricExistence],
   )
   const visibleList = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase()
@@ -683,7 +744,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
             <thead>
               <tr style={{ position: 'sticky', top: 0, background: 'var(--bg-secondary)', zIndex: 1 }}>
                 <th style={{ ...thStyle, width: 36, textAlign: 'center' }}></th>
-                <th style={{ ...thStyle, minWidth: 160 }}>标题</th>
+                <th style={{ ...thStyle, minWidth: 160 }}>{sortHeaderButton('title', '标题')}</th>
                 {columnDefs.map((def) => (
                   <th
                     key={def.key}
@@ -694,10 +755,12 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
                       textAlign: def.align ?? 'left',
                     }}
                   >
-                    {def.label}
+                    {def.key === 'addedAt'
+                      ? sortHeaderButton('addedAt', def.label)
+                      : def.label}
                   </th>
                 ))}
-                <th style={{ ...thStyle, width: 60, textAlign: 'right' }}>时长</th>
+                <th style={{ ...thStyle, width: 60, textAlign: 'right' }}>{sortHeaderButton('duration', '时长')}</th>
                 <th style={{ ...thStyle, width: 56, textAlign: 'center' }}>操作</th>
               </tr>
             </thead>

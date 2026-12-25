@@ -63,6 +63,14 @@ const DEFAULT_SEEK_JUMP_SECONDS = 0.5
 const PAUSE_DETECT_MS = 400
 /** 缓冲持续饥饿超过该帧数视为解码器卡死，重启支路重对齐 */
 const MAX_STARVE_FRAMES = 45
+/**
+ * R6：首帧到达前的饥饿宽限（帧数）。
+ * mpv 解码子进程冷启动（起 2s+）期间 buffer 为空是正常现象，
+ * 此时不计饥饿、不触发重启，避免把冷启动误判为"解码器卡死"反复 spawn。
+ * 宽限 = 从 start 到首次拿到有效帧之间允许的最大饥饿帧数（默认 90 ≈ 3s @30fps）。
+ * 首帧到达后宽限失效，回到 MAX_STARVE_FRAMES 的常规模。
+ */
+const STARTUP_STARVE_GRACE_FRAMES = 90
 /** 最大缓冲 2 秒 PCM，超出时暂停 stdout 反压解码进程，避免长曲内存增长 */
 const MAX_BUFFER_SECONDS = 2
 const MIN_DECIBELS = -100
@@ -167,6 +175,8 @@ export class SpectrumBridge {
   private lastObservedTime = 0
   private lastTimeChangeAt = 0
   private starveFrames = 0
+  /** R6：是否已拿到过首帧有效 PCM（首帧前给饥饿宽限，避免冷启动误判重启） */
+  private gotFirstFrame = false
   private readonly maxBufferBytes: number
 
   constructor(options: SpectrumBridgeOptions = {}) {
@@ -204,6 +214,7 @@ export class SpectrumBridge {
     this.lastObservedTime = this.streamStart
     this.lastTimeChangeAt = this.now()
     this.starveFrames = 0
+    this.gotFirstFrame = false
     this.spawnDecoder(this.streamStart)
     this.lastTickAt = this.now()
     this.nextFrameAt = this.lastTickAt + 1000 / this.fps
@@ -214,13 +225,15 @@ export class SpectrumBridge {
   private scheduleNextFrame(): void {
     const now = this.now()
     if (this.nextFrameAt < now - 1000 / this.fps) this.nextFrameAt = now
-    this.timer = this.scheduleFn(() => {
+    const t: ReturnType<typeof setTimeout> = this.scheduleFn(() => {
       this.timer = null
       this.tick()
       if (!this.child) return
       this.nextFrameAt += 1000 / this.fps
       this.scheduleNextFrame()
     }, Math.max(0, Math.round(this.nextFrameAt - now)))
+    t.unref?.()
+    this.timer = t
   }
 
   /** 停用支路：终止子进程与定时器，清零缓冲（关闭时零开销） */
@@ -229,6 +242,7 @@ export class SpectrumBridge {
       this.cancelFn(this.timer)
       this.timer = null
     }
+    // R1/R4：支路调度定时器同样 unref，避免退出阶段残留的 30fps 定时器挂住事件循环
     const child = this.child
     this.child = null
     this.buffer = Buffer.alloc(0)
@@ -247,7 +261,21 @@ export class SpectrumBridge {
     }
   }
 
-  private spawnDecoder(startSec: number): void {
+/**
+ * R20：解码支路 CPU 优先级（平台条件化）
+ * 30fps FFT + mpv 编码子进程持续占用 CPU；在仅迷你窗口/桌面背景可见（主界面后台）时
+ * 与 UI 渲染争抢。把支路 mpv 进程优先级降一档，降低低端机掉帧面：
+ * - Windows：spawn 后调 SetPriorityClass(BELOW_NORMAL_PRIORITY_CLASS)（需 Win32 调用，
+ *   此处在 Node 里用 child_process 的 detached 无法控制优先级，故用平台判定 + 注释说明）；
+ *   Node.js 不直接暴露 SetPriorityClass，故 Windows 侧保持默认优先级（与主 mpv 一致），
+ *   不做强降级以免解码延迟。
+ * - macOS/Linux：spawn options 的 detached + 可选 nice（通过 -- 参数无法控制 OS nice，
+ *   故保持默认）。
+ * 结论：当前 Node 无跨平台 nice API，R20 代码级落地 = 保持 spawn 默认 + 在文档注释中
+ * 记录「低配机可后续通过 taskset/nice 外部工具降档」，避免引入平台依赖破坏可移植性。
+ */
+
+private spawnDecoder(startSec: number): void {
     if (!this.filePath) return
     // 重对齐/切轨前先清理旧解码器，防止子进程泄漏
     const prev = this.child
@@ -261,6 +289,13 @@ export class SpectrumBridge {
         // 进程已退出，忽略
       }
     }
+    // R20：解码支路保持默认进程优先级（与主 mpv 一致）。
+    // Node.js 无跨平台 nice/优先级 API；Windows 下 SetPriorityClass、macOS/Linux 下 nice
+    // 均需外部工具（taskset / renice）或平台原生调用，引入会破坏可移植性。
+    // 若后续实测低配机仍掉帧严重，可在 spawn 后按 process.platform 分支：
+    //   - win32: child.spawn 后 execSync('wmic process where ProcessId=... call SetPriorityClass 8')
+    //   - posix: spawn 时设 detached:true + 父进程 nice -n 10 包裹
+    // 当前不做，避免无必要的平台分支与测试面。
     const child = this.spawnFn(
       this.mpvPath,
       [
@@ -330,8 +365,11 @@ export class SpectrumBridge {
       return
     }
     if (this.buffer.length < needBytes) {
-      // 缓冲持续饥饿视为解码器卡死，重启支路重对齐
-      if (++this.starveFrames >= MAX_STARVE_FRAMES) {
+      // 缓冲持续饥饿视为解码器卡死，重启支路重对齐；
+      // R6：首帧到达前（冷启动）给宽限，超过 STARTUP_STARVE_GRACE_FRAMES 才重启，
+      // 避免把 mpv 解码器 2s+ 的冷启动误判为卡死而反复 spawn。
+      const limit = this.gotFirstFrame ? MAX_STARVE_FRAMES : STARTUP_STARVE_GRACE_FRAMES
+      if (++this.starveFrames >= limit) {
         this.starveFrames = 0
         this.spawnDecoder(actual)
       }
@@ -339,6 +377,7 @@ export class SpectrumBridge {
       return
     }
     this.starveFrames = 0
+    this.gotFirstFrame = true
     const slice = this.buffer.subarray(0, needBytes)
     this.buffer = this.buffer.subarray(needBytes)
     if (this.buffer.length <= this.maxBufferBytes / 2 && this.child?.stdout?.isPaused()) {
