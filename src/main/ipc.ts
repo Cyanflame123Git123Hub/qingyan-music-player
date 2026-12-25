@@ -9,7 +9,7 @@ import { ipcMain, dialog, BrowserWindow, app, shell, session } from 'electron'
 import { existsSync, promises as fsPromises } from 'fs'
 import { join, extname, dirname, relative, isAbsolute, basename, resolve } from 'path'
 import type { FileStatEntry } from '../renderer/types/api'
-import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot } from './path-auth'
+import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot, isPathInAllowedRootAsync } from './path-auth'
 import { scanAudioFiles } from './scanAudio'
 import type { ScanAudioResult, ScanCancelSignal } from './scanAudio'
 import { checkMusicRootPath, type MusicRootCheck } from '../shared/scanPolicy'
@@ -21,7 +21,7 @@ import { isExternalLaunch } from './open-files'
 import { rebuildTrayMenu } from './tray'
 import { decodeLyricBuffer } from './lyrics/textDecode'
 import { syncPowerDeviceFingerprint } from './power-monitor'
-import { startFsWatcher, refreshFsWatcher, restartFsWatcher, notifyScanFinished } from './fs-watcher'
+import { refreshFsWatcher, restartFsWatcher, notifyScanFinished } from './fs-watcher'
 import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
@@ -322,9 +322,9 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     return checkDirScannable(dirPath)
   })
 
-  // 启动 chokidar 监控：在 IPC 处理器注册完成后立即启动，
-  // 使渲染进程打开即监听已授权目录的文件变更
-  startFsWatcher()
+  // chokidar 监控由主进程入口在首帧后空闲调度启动（scheduleFsWatcherStart），
+  // 避免 IPC 注册阶段同步递归遍历授权目录拖慢启动；用户主动添加目录时
+  // refreshFsWatcher 仍可立即启动监控。
 
   // 启动数据一致性定时巡检（D6）：注册 inspect:result 处理器 + 30min 周期触发
   startInspection()
@@ -465,7 +465,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     const worker = async (): Promise<void> => {
       while (head < paths.length) {
         const p = paths[head++]
-        if (typeof p !== 'string' || !isPathInAllowedRoot(p)) {
+        if (typeof p !== 'string' || !(await isPathInAllowedRootAsync(p))) {
           result.set(p, { exists: false, mtimeMs: 0, size: 0, missing: false, error: 'unauthorized' })
           continue
         }

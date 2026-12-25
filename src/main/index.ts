@@ -28,7 +28,7 @@ import { getLaunchPrefs, loadLaunchPrefs } from './launch-prefs'
 import { classifyCommandLineFiles, createOpenFileQueue, markExternalLaunch } from './open-files'
 import { CUE_UNSUPPORTED_HINT } from '../shared/audio-formats'
 import { resolveUpdateSecurity } from './update-config'
-import { stopFsWatcher } from './fs-watcher'
+import { scheduleFsWatcherStart, stopFsWatcher } from './fs-watcher'
 import { stopInspection } from './inspection'
 import { startPowerMonitor } from './power-monitor'
 import { shutdownMpvManager } from './mpv/MpvManager'
@@ -314,6 +314,8 @@ app.whenReady().then(async () => {
     openLyricQueue.markReady()
   })
   startupMark('ipcRegistered')
+  // 首帧后空闲再启动 chokidar：避免启动期同步递归遍历授权目录 / 系统卷阻塞主进程
+  scheduleFsWatcherStart(1200)
   setupAutoUpdater()
 
   // ===== 全局快捷键 =====

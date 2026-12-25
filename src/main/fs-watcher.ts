@@ -14,7 +14,7 @@
 
 import { watch } from 'chokidar'
 import type { FSWatcher } from 'chokidar'
-import { basename, resolve, sep } from 'path'
+import { basename, parse, resolve, sep } from 'path'
 import { existsSync } from 'fs'
 import { BrowserWindow } from 'electron'
 import { getWatchableRoots, isPathInAllowedRoot } from './path-auth'
@@ -100,6 +100,52 @@ function clearDeferredRoots(): void {
 /** 判断路径是否在监控白名单内（防止 chokidar 漏报事件越权） */
 function isWatchable(filePath: string): boolean {
   return isPathInAllowedRoot(filePath)
+}
+
+/**
+ * 启动期延后监控的定时器（unref，不阻止进程退出）
+ */
+let startupTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 取消尚未触发的延后启动（退出 / 手动停止时调用） */
+export function cancelFsWatcherStart(): void {
+  if (startupTimer) {
+    clearTimeout(startupTimer)
+    startupTimer = null
+  }
+}
+
+/**
+ * 首帧后空闲启动 chokidar：避免 IPC 注册阶段同步递归遍历大目录拖慢软件启动。
+ * 若用户在延迟期内主动添加曲库，refreshFsWatcher 会立即启动监控，不受此延迟影响。
+ */
+export function scheduleFsWatcherStart(delayMs = 1000): void {
+  cancelFsWatcherStart()
+  startupTimer = setTimeout(() => {
+    startupTimer = null
+    startFsWatcher()
+  }, Math.max(0, delayMs))
+  startupTimer.unref?.()
+}
+
+/** 路径段级剪枝：避免 chokidar 递归进入系统卷 / 程序目录触发 EPERM / EBUSY */
+const EXCLUDED_WATCH_PATH =
+  /(^|[/\\])(system volume information|\$recycle\.bin|\$windows\.~bt|\$windows\.~ws|recovery|perflogs|msocache|config\.msi|node_modules|\.git)([/\\]|$)/i
+
+/**
+ * 监控根预检：剔除整盘、系统卷、隐藏目录及含排除目录段的路径。
+ * 历史授权根目录可能残留 `F:\` 等整盘值，若直接交给 chokidar 会递归撞上
+ * `F:\System Volume Information` 并持续刷 EPERM 日志、拖慢启动。
+ */
+export function isSafeWatchRoot(root: string): boolean {
+  if (!root) return false
+  const abs = resolve(root)
+  // 整盘根（E:\ 或 /）不监控：递归遍历会撞上 System Volume Information 等系统目录
+  if (parse(abs).root === abs) return false
+  const name = basename(abs)
+  if (name.startsWith('.') || name.startsWith('$')) return false
+  // 根名本身属于排除目录时不监控；中间路径段由 ignored 正则剪枝
+  return !isExcludedDirName(name)
 }
 
 /**
@@ -220,7 +266,7 @@ export function startFsWatcher(): void {
     return
   }
   const roots = getWatchableRoots().filter((r) => {
-    if (!r) return false
+    if (!isSafeWatchRoot(r)) return false
     try {
       return existsSync(r)
     } catch {
@@ -244,8 +290,9 @@ export function startFsWatcher(): void {
         stabilityThreshold: config.stabilityThresholdMs,
         pollInterval: config.pollIntervalMs,
       },
-      // 忽略系统隐藏文件与常见临时文件，减少噪音
+      // 忽略系统隐藏文件、系统卷路径段与常见临时文件，减少噪音与 EPERM
       ignored: [
+        EXCLUDED_WATCH_PATH,
         /^\./,
         /~$/,
         /\.tmp$/,
@@ -290,6 +337,7 @@ export function startFsWatcher(): void {
 
 /** 停止 chokidar 监控（幂等，重复调用安全） */
 export function stopFsWatcher(): void {
+  cancelFsWatcherStart()
   if (debounceTimer) {
     clearTimeout(debounceTimer)
     debounceTimer = null
@@ -326,7 +374,7 @@ export function refreshFsWatcher(): void {
     return
   }
   const desired = getWatchableRoots().filter((r) => {
-    if (!r) return false
+    if (!isSafeWatchRoot(r)) return false
     try {
       return existsSync(r)
     } catch {

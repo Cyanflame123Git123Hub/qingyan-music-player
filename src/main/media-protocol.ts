@@ -18,7 +18,7 @@ import { protocol } from 'electron'
 import { promises as fsPromises, createReadStream } from 'fs'
 import { Readable } from 'stream'
 import { extname } from 'path'
-import { isPathInAllowedRoot } from './path-auth'
+import { isPathInAllowedRootAsync } from './path-auth'
 import { AUDIO_MIME } from '../shared/audio-formats'
 import { warn } from './runtime'
 
@@ -121,7 +121,7 @@ export function registerMediaProtocolHandler(): void {
   protocol.handle(LOCAL_MEDIA_SCHEME, async (request) => {
     const filePath = filePathFromMediaUrl(request.url)
     // 与其它 IPC 一致：只允许读取白名单（音乐库 / 封面缓存 / 系统音乐目录）内的文件
-    if (!filePath || !isPathInAllowedRoot(filePath)) {
+    if (!filePath || !(await isPathInAllowedRootAsync(filePath))) {
       warn(`[Main] local-media rejected: ${request.url}`)
       return new Response('Forbidden', { status: 403, headers: corsHeaders() })
     }

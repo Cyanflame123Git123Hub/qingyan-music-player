@@ -55,6 +55,9 @@ import {
   restartFsWatcher,
   notifyScanFinished,
   stopFsWatcher,
+  isSafeWatchRoot,
+  scheduleFsWatcherStart,
+  cancelFsWatcherStart,
 } from '@main/fs-watcher'
 
 /** 本次测试创建的真实临时目录（作为可存在的监控根） */
@@ -165,5 +168,47 @@ describe('chokidar 监控根增量同步', () => {
     restartFsWatcher()
     expect(watcherMock.instance.close).toHaveBeenCalled()
     expect(watcherMock.watch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('启动期延后监控与根预检', () => {
+  it('延后启动在首帧后空闲触发一次，stopFsWatcher 可取消未触发的定时器', () => {
+    vi.useFakeTimers()
+    rootsState.roots = [rootA]
+    scheduleFsWatcherStart(1000)
+    expect(watcherMock.watch).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(999)
+    expect(watcherMock.watch).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1)
+    expect(watcherMock.watch).toHaveBeenCalledTimes(1)
+    expect(watcherMock.watch.mock.calls[0][0]).toEqual([rootA])
+
+    // 停止并取消后再推进时钟不重复启动
+    stopFsWatcher()
+    cancelFsWatcherStart()
+    watcherMock.watch.mockClear()
+    scheduleFsWatcherStart(1000)
+    stopFsWatcher()
+    vi.advanceTimersByTime(2000)
+    expect(watcherMock.watch).not.toHaveBeenCalled()
+  })
+
+  it('整盘 / 系统卷 / 隐藏根目录被剔除，普通音乐目录放行', () => {
+    const driveRoot = process.platform === 'win32' ? 'E:\\' : '/'
+    expect(isSafeWatchRoot(driveRoot)).toBe(false)
+    expect(isSafeWatchRoot(join(driveRoot, 'System Volume Information'))).toBe(false)
+    expect(isSafeWatchRoot(join(tempDir, '$RECYCLE.BIN'))).toBe(false)
+    expect(isSafeWatchRoot(join(tempDir, '.hidden'))).toBe(false)
+    expect(isSafeWatchRoot(rootA)).toBe(true)
+  })
+
+  it('startFsWatcher 跳过不安全根，仅监控有效目录', () => {
+    const driveRoot = process.platform === 'win32' ? 'E:\\' : '/'
+    rootsState.roots = [driveRoot, join(driveRoot, 'System Volume Information'), rootA, rootB]
+    startFsWatcher()
+    expect(watcherMock.watch).toHaveBeenCalledTimes(1)
+    expect(watcherMock.watch.mock.calls[0][0]).toEqual([rootA, rootB])
   })
 })

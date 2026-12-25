@@ -20,8 +20,23 @@ const authorizedRoots = new Set<string>()
  */
 const persistentRoots = new Set<string>()
 
-/** 根目录 realpath 缓存：根目录相对稳定，避免每次路径校验都触发磁盘查询 */
-const rootRealpathCache = new Map<string, string>()
+/**
+ * realpath 缓存（含根目录与高频校验的文件路径）。
+ *
+ * 启动期 validateLibrary / refreshLyricExistence 会对数千条曲库路径做白名单校验；
+ * 旧实现每条路径都调一次 realpathSync.native（同步 IO），16 路 stat 并发完全被它串行化，
+ * 主进程事件循环被占死。现在：
+ * - 同步版走缓存，重复路径/根目录零磁盘 IO；
+ * - 批量热路径（fs:stat-files）改用 isPathInAllowedRootAsync，异步 realpath 不阻塞事件循环。
+ */
+const realpathCache = new Map<string, string>()
+const MAX_REALPATH_CACHE = 32768
+
+function cacheRealpath(key: string, value: string): string {
+  if (realpathCache.size >= MAX_REALPATH_CACHE) realpathCache.clear()
+  realpathCache.set(key, value)
+  return value
+}
 
 function getCoversRoot(): string {
   return normalize(join(app.getPath('userData'), 'covers'))
@@ -32,24 +47,36 @@ function getAllowedRootsFile(): string {
 }
 
 /**
- * 取路径的真实路径（解析符号链接）。
- * 路径不存在/无权限时退回纯词法 normalize，保证校验函数不抛异常。
+ * 取路径的真实路径（解析符号链接），同步版带缓存。
+ * 路径不存在/无权限时退回纯词法 normalize，保证校验函数不抛异常；失败不缓存，
+ * 避免「先不存在后新建为软链」的场景被旧值误放行。
  */
 function realpathOrNormalize(p: string): string {
+  const key = resolve(p)
+  const cached = realpathCache.get(key)
+  if (cached !== undefined) return cached
   try {
-    return normalize(realpathSync.native(p))
+    return cacheRealpath(key, normalize(realpathSync.native(key)))
   } catch {
-    return normalize(p)
+    return normalize(key)
   }
 }
 
-/** 带缓存的根目录 realpath */
-function rootRealpath(root: string): string {
-  const cached = rootRealpathCache.get(root)
+/** 异步 realpath：用于批量路径校验，不阻塞主进程事件循环 */
+async function realpathOrNormalizeAsync(p: string): Promise<string> {
+  const key = resolve(p)
+  const cached = realpathCache.get(key)
   if (cached !== undefined) return cached
-  const value = realpathOrNormalize(root)
-  rootRealpathCache.set(root, value)
-  return value
+  try {
+    return cacheRealpath(key, normalize(await fsPromises.realpath(key)))
+  } catch {
+    return normalize(key)
+  }
+}
+
+/** 当前允许的根目录（统一经 realpath 缓存解析） */
+function allowedRootRealpaths(): string[] {
+  return [app.getPath('music'), getCoversRoot(), ...authorizedRoots].map(realpathOrNormalize)
 }
 
 /** 启动时载入已授权的根目录（文件不存在或损坏时视为无历史授权） */
@@ -102,6 +129,8 @@ export function authorizeDirForSession(dirPath: string): void {
 
 function authorize(dirPath: string, persist: boolean): void {
   if (!dirPath || typeof dirPath !== 'string') return
+  // 授权变化后刷新该路径缓存，避免沿用旧词法结果
+  realpathCache.delete(resolve(dirPath))
   // 存真实路径，使其与后续 realpath 解析过的待校验路径处于同一形态
   const normalized = realpathOrNormalize(dirPath)
   authorizedRoots.add(normalized)
@@ -120,8 +149,18 @@ function authorize(dirPath: string, persist: boolean): void {
  */
 export function isPathInAllowedRoot(filePath: string): boolean {
   if (!filePath || typeof filePath !== 'string') return false
-  const resolved = realpathOrNormalize(resolve(filePath))
-  const roots = [app.getPath('music'), getCoversRoot(), ...authorizedRoots].map(rootRealpath)
+  const resolved = realpathOrNormalize(filePath)
+  return isWithinRoots(resolved, allowedRootRealpaths())
+}
+
+/** 异步版路径白名单校验：与同步版同语义，供批量 IPC（fs:stat-files 等）使用 */
+export async function isPathInAllowedRootAsync(filePath: string): Promise<boolean> {
+  if (!filePath || typeof filePath !== 'string') return false
+  const resolved = await realpathOrNormalizeAsync(filePath)
+  return isWithinRoots(resolved, allowedRootRealpaths())
+}
+
+function isWithinRoots(resolved: string, roots: string[]): boolean {
   for (const root of roots) {
     const rel = relative(root, resolved)
     // rel 不以 .. 开头且非绝对路径 => resolved 位于 root 之内（跨盘符时 relative 返回绝对路径）
@@ -145,5 +184,5 @@ export function getWatchableRoots(): string[] {
     app.getPath('music'),
     ...persistentRoots,
   ])
-  return [...roots].map(rootRealpath)
+  return [...roots].map(realpathOrNormalize)
 }

@@ -110,6 +110,7 @@ vi.mock('electron', () => ({
 
 vi.mock('@main/path-auth', () => ({
   isPathInAllowedRoot: pathAuth.isAllowed,
+  isPathInAllowedRootAsync: pathAuth.isAllowed,
   authorizeDir: pathAuth.authorizeDir,
   authorizeDirForSession: pathAuth.authorizeDirForSession,
   getWatchableRoots: pathAuth.getWatchableRoots,
