@@ -157,8 +157,13 @@ export function SettingsView() {
     Array<{ label: string; ok: boolean; primary: string; fallback: string | null }>
   >([])
   React.useEffect(() => {
+    // 主动拉取主进程缓存（首启时一次性广播可能早于本组件挂载），并保留后续推送订阅
+    let cancelled = false
+    void window.electronAPI?.getShortcutRegisterResults?.().then((results) => {
+      if (!cancelled && Array.isArray(results)) setShortcutResults(results)
+    })
     const off = window.electronAPI?.onShortcutRegisterResults?.(setShortcutResults)
-    return () => off?.()
+    return () => { cancelled = true; off?.() }
   }, [])
   const failedShortcuts = shortcutResults.filter((r) => !r.ok)
 

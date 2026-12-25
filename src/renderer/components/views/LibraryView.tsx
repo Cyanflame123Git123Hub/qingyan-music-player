@@ -10,7 +10,7 @@ import { useQueueStore } from '@/stores/queueStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
 import { DEFAULT_LIBRARY_COLUMNS, LIBRARY_COLUMN_DEFS, resolveLibraryColumns, toggleLibraryColumn } from '@/utils/libraryColumns'
-import { librarySortComparator } from '@/utils/librarySort'
+import { applyLibrarySort } from '@/utils/librarySort'
 import type { LibrarySort } from '@/types/api'
 import { filterSongs, deriveFilterOptions, deriveFolderOptions, activeFilterCount, matchSongQuery } from '@/utils/libraryFilter'
 import type { LibraryFilter, FolderFilterOption } from '@/utils/libraryFilter'
@@ -194,13 +194,9 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // 增量排序（selectSortedSongs）：扫描期每批只重定位变动条目，不再全库重排
   const songList = useMemo(() => selectSortedSongs(songs), [songs])
 
-  // R9：用户排序维度。title 直接复用增量缓存的标题序（零成本）；
-  // duration / addedAt 在标题序基础上做一次稳定重排（缺值排末尾，同级标题序兑底）
-  const sortedSongList = useMemo(() => {
-    const cmp = librarySortComparator(librarySort)
-    if (!cmp) return songList
-    return songList.slice().sort(cmp)
-  }, [songList, librarySort])
+  // R9：用户排序维度。title 复用增量缓存的标题序（升序零成本，降序廉价反转）；
+  // duration / addedAt 在标题序基础上做一次稳定重排（缺值排末尾，同级标题序兜底）
+  const sortedSongList = useMemo(() => applyLibrarySort(songList, librarySort), [songList, librarySort])
 
   // 切换排序维度 / 方向时回顶部（与筛选变化同口径，避免停留在旧位置看到错位列表）
   // pendingScrollTop / rafId 在下方虚拟滚动区声明；闭包晚求值，此处仅注册依赖

@@ -34,6 +34,8 @@ import { EqPanel } from './EqPanel'
 // 主组件：UnifiedPlayerBar
 // ============================================================================
 
+const ENGINE_INIT_MESSAGE = '正在初始化音频引擎…'
+
 export function UnifiedPlayerBar() {
   const currentSong = useAudioStore((s) => s.currentSong)
   const isPlaying = useAudioStore((s) => s.isPlaying)
@@ -171,13 +173,13 @@ export function UnifiedPlayerBar() {
     return () => clearTimeout(id)
   }, [infoMessage, clearInfoMessage])
 
-  // R5：mpv 引擎未连接（首启冷启动 1-3s）时给出可见反馈，避免首播/首启「无响应」错觉
+  // R5：mpv 引擎未连接（首启冷启动 1-3s）时给出可见反馈，避免首播/首启「无响应」错觉。
+  // 仅当当前错误仍为本提示时才清除：期间若出现真实播放错误，不覆盖也不误清。
   useEffect(() => {
-    if (!engineReady) {
-      pushAudioError('正在初始化音频引擎…')
-      // 连接建立后由 audioStore.engineReady 翻转 → 下一遍 effect 自动清除
-      const id = setTimeout(() => clearAudioError(), 4000)
-      return () => clearTimeout(id)
+    if (engineReady) return
+    if (!useUIStore.getState().audioError) pushAudioError(ENGINE_INIT_MESSAGE)
+    return () => {
+      if (useUIStore.getState().audioError === ENGINE_INIT_MESSAGE) clearAudioError()
     }
   }, [engineReady, pushAudioError, clearAudioError])
 

@@ -96,19 +96,24 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
     }
   }).catch(() => {})
 
-  // R3：几何变化时写回（resize / maximize / unmaximize / closed；不挂 hide，隐藏不改几何）
-  const saveGeometry = (): void => {
-    const target = state.mainWindow
-    if (!target || target.isDestroyed()) return
-    const maximized = target.isMaximized()
-    const bounds = target.getBounds()
-    // 最大化时 getBounds 返回的是最大化后的屏幕尺寸，持久化前记 maximized=true，
-    // 恢复时先 maximize() 让系统接管位置，避免「先 setBounds 再 maximize」的抖动
-    void writeMainWindowGeometry(userDataDir, { ...bounds, maximized } as MainWindowGeometry)
+  // R3：几何变化时写回（resize / maximize / unmaximize / close；不挂 hide，隐藏不改几何）
+  // 用闭包 win 而非 state.mainWindow：后者在 closed 回调里已置 null，且 closed 时
+  // isDestroyed() 为 true 会让保存提前返回。改挂 close（销毁前）并直读 win。
+  const saveGeometry = (target: BrowserWindow): void => {
+    try {
+      const maximized = target.isMaximized()
+      const bounds = target.getBounds()
+      // 最大化时 getBounds 返回的是最大化后的屏幕尺寸，持久化前记 maximized=true，
+      // 恢复时先 maximize() 让系统接管位置，避免「先 setBounds 再 maximize」的抖动
+      void writeMainWindowGeometry(userDataDir, { ...bounds, maximized } as MainWindowGeometry)
+    } catch {
+      // 窗口已销毁 / 显示器已移除：忽略最终几何写入
+    }
   }
-  win.on('resize', saveGeometry)
-  win.on('maximize', saveGeometry)
-  win.on('unmaximize', saveGeometry)
+  win.on('resize', () => saveGeometry(win))
+  win.on('maximize', () => saveGeometry(win))
+  win.on('unmaximize', () => saveGeometry(win))
+  win.on('close', () => saveGeometry(win))
 
   hardenNavigation(win)
 
@@ -140,8 +145,6 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
 
   win.on('closed', () => {
     state.mainWindow = null
-    // R3：窗口销毁前再写一次最终几何（closed 时 getBounds 仍可读）
-    saveGeometry()
   })
 
   // 迷你播放器让位：主界面成为前台（显示 / 从最小化恢复 / 被点击激活）即收起，

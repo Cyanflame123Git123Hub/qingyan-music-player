@@ -111,7 +111,13 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   pendingDirectoryGrants.clear()
   // 渲染层监听注册完成后主动报到：比 did-finish-load 更可靠，
   // 避免冷启动文件关联在 React useEffect 挂载前投递而被丢弃
-  ipcMain.on('app:renderer-ready', () => onRendererReady?.())
+  ipcMain.on('app:renderer-ready', () => {
+    onRendererReady?.()
+    // R10：渲染层报到时补发快捷键注册结果（与拉取式双保险，避免早期广播丢失）
+    safeSend(state.mainWindow?.webContents, 'shortcut:register-results', state.shortcutRegisterResults)
+  })
+  // R10：设置页挂载时主动拉取（不依赖一次性广播时序）
+  ipcMain.handle('shortcut:get-register-results', () => state.shortcutRegisterResults)
   // 窗口控制
   ipcMain.on('window:minimize', () => state.mainWindow?.minimize())
   ipcMain.on('window:maximize', () => {

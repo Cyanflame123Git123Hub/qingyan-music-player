@@ -19,7 +19,7 @@ import { readFileSync } from 'fs'
 import { authorizeDirForSession, loadAuthorizedRoots } from './path-auth'
 import { registerMediaProtocolHandler, registerMediaScheme } from './media-protocol'
 import { isDev, log, warn, err, safeSend } from './runtime'
-import { state } from './state'
+import { state, type ShortcutRegisterResult } from './state'
 import { createMainWindow, ensureMiniWindowVisible, toggleMiniWindow } from './windows'
 import { createTray } from './tray'
 import { applyBrandingAtStartup } from './branding'
@@ -338,7 +338,7 @@ app.whenReady().then(async () => {
   ]
 
   // 收集快捷键注册结果，供设置页 UI 展示「被占用 / 注册失败」提示（R10）
-  const shortcutResults: Array<{ label: string; ok: boolean; primary: string; fallback: string | null }> = []
+  const shortcutResults: ShortcutRegisterResult[] = []
   // S-05: 注册失败时尝试备用加速键，提高在不同系统/已占用快捷键场景下的可用性
   const registerWithFallback = (
     primary: string,
@@ -390,7 +390,8 @@ app.whenReady().then(async () => {
       toggleMiniWindow()
     }, 'mini-toggle')
 
-    // R10：把注册结果回报渲染层（设置页展示「哪些快捷键被占用 / 注册失败」）
+    // R10：缓存到共享状态（设置页挂载时主动拉取）+ 即时推送（若渲染层已监听）
+    state.shortcutRegisterResults = shortcutResults
     safeSend(state.mainWindow?.webContents, 'shortcut:register-results', shortcutResults)
   }
 

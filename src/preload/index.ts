@@ -250,6 +250,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setTrayPlayingState: (isPlaying: boolean) =>
     ipcRenderer.send('tray:set-playing', isPlaying),
 
+  /** R10：主进程全局快捷键注册结果拉取（设置页挂载时调用，避免广播时序丢失） */
+  getShortcutRegisterResults: () => ipcRenderer.invoke('shortcut:get-register-results'),
+
   /** R10：主进程全局快捷键注册结果回报（设置页展示「被占用 / 注册失败」） */
   onShortcutRegisterResults: (callback: (results: Array<{ label: string; ok: boolean; primary: string; fallback: string | null }>) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, results: Array<{ label: string; ok: boolean; primary: string; fallback: string | null }>) => callback(results)

@@ -10,6 +10,14 @@ export interface DesktopBackgroundWindowState {
   enabled: boolean
 }
 
+/** R10：全局快捷键注册结果（主进程持有，供设置页随时拉取） */
+export interface ShortcutRegisterResult {
+  label: string
+  ok: boolean
+  primary: string
+  fallback: string | null
+}
+
 export const state = {
   mainWindow: null as BrowserWindow | null,
   miniWindow: null as BrowserWindow | null,
@@ -21,4 +29,6 @@ export const state = {
   trayIsPlaying: false,
   /** 桌面背景窗口状态（enabled = 是否显示；主进程为真相源） */
   desktopBackground: { enabled: false } as DesktopBackgroundWindowState,
+  /** R10：全局快捷键注册结果；启动注册后写入，设置页挂载时主动拉取 */
+  shortcutRegisterResults: [] as ShortcutRegisterResult[],
 }
