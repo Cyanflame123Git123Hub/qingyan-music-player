@@ -70,6 +70,8 @@ export function useAppBootstrap(): void {
     void useGovernanceStore.getState().init()
     loadLibrary()
       .then(async () => {
+        // 首屏让出：全库 stat 校验会触发大量 IPC，延后到首帧后空闲再跑，避免与列表挂载争抢主线程
+        await new Promise<void>((resolve) => setTimeout(resolve, 1500))
         // A4：启动时运行一次数据一致性校验：检出孤儿条目（磁盘文件已改名/删除）、
         // 元数据缺失 / 重复 / 时长过期 / 封面失效等问题，孤儿直接按本次校验的
         // stat 结果清理。此前这里是「pruneStaleSongs → validateLibrary」两步，

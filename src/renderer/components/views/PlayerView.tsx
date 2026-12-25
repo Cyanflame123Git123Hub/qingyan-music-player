@@ -94,11 +94,14 @@ export function PlayerView() {
     return () => clearTimeout(id)
   }, [songsMap, lyricExistence])
 
-  // 进入播放页补一次歌词真实态刷新（服务层按候选路径缓存，无重复 IPC）：
-  // 若用户启动后直进播放页（未经 LibraryView），缓存可能为空，统计卡会显示 0
+  // 曲库就绪后补一次歌词真实态刷新（服务层按候选路径缓存，无重复 IPC）：
+  // 旧实现在挂载时即刷新，若 loadLibrary 尚未完成（空库）会漏刷，统计卡歌词数显示 0
+  const lyricRefreshed = useRef(false)
   useEffect(() => {
+    if (lyricRefreshed.current || songs.length === 0) return
+    lyricRefreshed.current = true
     void refreshLyricExistence()
-  }, [refreshLyricExistence])
+  }, [songs.length, refreshLyricExistence])
 
   // 搜索过滤：useDeferredValue 将搜索词与输入解耦，每 keystroke 不再触发全表 O(n) filter 重渲染
   // React 自动调度：低优先级时跳过中间帧，仅最终稳定值触发过滤

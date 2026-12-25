@@ -137,6 +137,19 @@ export const err = isDev()
       appendMainLog(`[ERROR] ${msg}`)
     }
 
+/**
+ * 启动计时专用日志：生产环境也落盘（[STARTUP] 行），不随 log 一起静默。
+ * 用于量化「启动卡几秒」落在模块加载 / whenReady / 窗口创建 / 首帧哪一段。
+ */
+export function startupLog(...args: unknown[]): void {
+  const msg = formatLogArgs(args)
+  if (isDev()) {
+    // eslint-disable-next-line no-console -- 开发期同步打印启动分段，便于实时观察
+    console.log(msg)
+  }
+  void appendMainLog(`[STARTUP] ${msg}`)
+}
+
 async function appendMainLog(msg: string): Promise<void> {
   try {
     const day = new Date().toISOString().slice(0, 10)

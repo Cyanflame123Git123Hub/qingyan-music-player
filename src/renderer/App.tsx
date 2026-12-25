@@ -13,7 +13,7 @@
  *    （src/renderer/hooks/useAppEventListeners.ts）
  */
 
-import { useCallback, useEffect } from 'react'
+import { lazy, Suspense, useCallback, useEffect } from 'react'
 import { fontScaleOf } from '@/theme/fontScale'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
@@ -26,29 +26,48 @@ import { useMpvAudioOutputSync } from '@/hooks/useMpvAudioOutputSync'
 import { useDiaryAutoLog } from '@/hooks/useDiaryAutoLog'
 import { useMusicCalendarLog } from '@/hooks/useMusicCalendarLog'
 import { pushAudioMirrorSnapshot } from '@/utils/audioMirror'
-import { DiaryView } from '@/components/views/DiaryView'
-import { ArtistCenterView } from '@/components/views/ArtistCenterView'
 import type { ViewKey } from '@/stores/uiStore'
 import { Shell } from '@/components/layout/Shell'
 import { PlayerView } from '@/components/views/PlayerView'
-import { PlaylistView } from '@/components/views/PlaylistView'
 import { LibraryView } from '@/components/views/LibraryView'
-import { SettingsView } from '@/components/views/SettingsView'
-import { LyricsView } from '@/components/views/LyricsView'
-import { CoverGalleryView } from '@/components/views/CoverGalleryView'
-import { VisualizerView } from '@/components/views/VisualizerView'
-import { AboutView } from '@/components/views/AboutView'
-import { ThemeView } from '@/components/views/ThemeView'
 import { UnifiedPlayerBar } from '@/components/layout/UnifiedPlayerBar'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
-import { SpectrumImmersiveOverlay } from '@/components/SpectrumImmersiveOverlay'
 import { LyricPreviewPopover } from '@/components/LyricPreviewPopover'
+
+// 首屏默认视图（PlayerView / 极简模式 LibraryView）保持静态导入；
+// 其余视图与沉浸层按需分包，避免冷启动一次性解析全部视图与重型依赖（频谱 / PDF / 封面图库）。
+const DiaryView = lazy(() => import('@/components/views/DiaryView').then((m) => ({ default: m.DiaryView })))
+const ArtistCenterView = lazy(() => import('@/components/views/ArtistCenterView').then((m) => ({ default: m.ArtistCenterView })))
+const PlaylistView = lazy(() => import('@/components/views/PlaylistView').then((m) => ({ default: m.PlaylistView })))
+const SettingsView = lazy(() => import('@/components/views/SettingsView').then((m) => ({ default: m.SettingsView })))
+const LyricsView = lazy(() => import('@/components/views/LyricsView').then((m) => ({ default: m.LyricsView })))
+const CoverGalleryView = lazy(() => import('@/components/views/CoverGalleryView').then((m) => ({ default: m.CoverGalleryView })))
+const VisualizerView = lazy(() => import('@/components/views/VisualizerView').then((m) => ({ default: m.VisualizerView })))
+const AboutView = lazy(() => import('@/components/views/AboutView').then((m) => ({ default: m.AboutView })))
+const ThemeView = lazy(() => import('@/components/views/ThemeView').then((m) => ({ default: m.ThemeView })))
+const SpectrumImmersiveOverlay = lazy(() =>
+  import('@/components/SpectrumImmersiveOverlay').then((m) => ({ default: m.SpectrumImmersiveOverlay })),
+)
+
+function ViewLoading() {
+  return (
+    <div
+      style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        height: '100%', color: 'var(--text-muted)', fontSize: 'var(--fs-sm)',
+      }}
+    >
+      加载中…
+    </div>
+  )
+}
 
 export function App() {
   const activeTab = useUIStore((s) => s.activeTab)
   const setTab = useUIStore((s) => s.setTab)
   const destroyAudio = useAudioStore((s) => s.destroy)
   const simpleMode = useSettingsStore((s) => s.simpleMode)
+  const immersiveEnabled = useUIStore((s) => s.spectrumImmersiveEnabled)
 
   // 当前视图直接派生自 uiStore.activeTab，不再维护一份与 store 重复的本地副本
   const currentView: ViewKey = activeTab ?? 'player'
@@ -303,14 +322,16 @@ export function App() {
           currentView={currentView}
           onNavigate={(view: string) => navigate(view as ViewKey)}
         >
-          {renderView()}
+          <Suspense fallback={<ViewLoading />}>{renderView()}</Suspense>
         </Shell>
         {/* 统一底部播放控制栏（含歌词展开功能） */}
         <UnifiedPlayerBar />
         {/* L7：歌词小窗（右键「查看歌词」就地预览，挂 body 顶层视口定位） */}
         <LyricPreviewPopover />
         {/* 可视化全屏沉浸模式：隐藏所有 UI，仅保留背景化频谱画布 + 轻量控制层 */}
-        <SpectrumImmersiveOverlay />
+        {immersiveEnabled && (
+          <Suspense fallback={null}><SpectrumImmersiveOverlay /></Suspense>
+        )}
       </>
     </ErrorBoundary>
   )

@@ -233,6 +233,14 @@ export const useGovernanceStore = create<GovernanceStore>()((set, get) => ({
     await new Promise<void>((resolve) => setTimeout(resolve, delay))
     const startupLib = useLibraryStore.getState()
     if (startupLib.isLoading || startupLib.scanning) return
+    // 等主线程空闲再跑全量清理，避免与用户首屏交互争抢
+    await new Promise<void>((resolve) => {
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(() => resolve(), { timeout: 5000 })
+      } else {
+        setTimeout(resolve, 0)
+      }
+    })
     await get().runCleanup('startup')
   },
 

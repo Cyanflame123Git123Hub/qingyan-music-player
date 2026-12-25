@@ -7,11 +7,11 @@
 import { app, BrowserWindow, Menu, screen } from 'electron'
 import { existsSync, promises as fsPromises } from 'fs'
 import { join } from 'path'
-import { MAIN_DIR, getHTMLPath, getTaskbarIconPath, isDev, log, warn, err, safeSend } from './runtime'
+import { MAIN_DIR, getHTMLPath, getTaskbarIconPath, isDev, log, warn, err, safeSend, startupLog } from './runtime'
 import { getEffectiveAppName } from './branding'
 import { getLaunchPrefs } from './launch-prefs'
 import { state } from './state'
-import { MAIN_WINDOW_T0 } from './startup-timing'
+import { startupMark, startupSummary } from './startup-timing'
 import {
   MINI_WIN_WIDTH as SHARED_MINI_WIN_WIDTH,
   MINI_WIN_HEIGHT_COLLAPSED as SHARED_MINI_WIN_HEIGHT_COLLAPSED,
@@ -130,8 +130,9 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
     err(`[Main] did-fail-load code=${code} desc=${desc} url=${url}`)
   })
   win.webContents.on('did-finish-load', () => {
-    // R17：首帧加载耗时（窗口创建 → 页面加载完成），启动卡顿时用于定位
-    log(`[Main] index.html loaded (${Math.round(performance.now() - MAIN_WINDOW_T0)}ms after window create)`)
+    // 启动计时单一真源：首帧锚点 + 完整分段汇总（生产环境经 startupLog 落盘）
+    startupMark('firstFrame')
+    startupLog(`[Main] index.html loaded (${startupSummary()})`)
     // R13：恢复最大化态时首帧同步一次，避免标题栏在挂载竞态中漏收广播
     broadcastMaximized()
   })

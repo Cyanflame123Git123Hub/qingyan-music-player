@@ -19,6 +19,7 @@ import { readFileSync } from 'fs'
 import { authorizeDirForSession, loadAuthorizedRoots } from './path-auth'
 import { registerMediaProtocolHandler, registerMediaScheme } from './media-protocol'
 import { isDev, log, warn, err, safeSend } from './runtime'
+import { startupMark } from './startup-timing'
 import { state, type ShortcutRegisterResult } from './state'
 import { createMainWindow, ensureMiniWindowVisible, toggleMiniWindow } from './windows'
 import { createTray } from './tray'
@@ -40,23 +41,6 @@ import { shutdownMpvManager } from './mpv/MpvManager'
  * 设为其它值（如自定义应用名）反而会导致固定项与运行窗口分组分裂。
  */
 const APP_USER_MODEL_ID = 'com.qingyan.musicplayer'
-
-// ============================================================================
-// R17：启动分段计时
-// 各阶段记 performance.now() 相对毫秒，便于定位「启动卡 3 秒」落在
-// asar 解压 / whenReady 等待 / 窗口创建 / 首帧加载哪一段。
-// ============================================================================
-const STARTUP_T0 = performance.now()
-const startupMarks: Record<string, number> = {}
-function startupMark(name: string): void {
-  startupMarks[name] = Math.round(performance.now() - STARTUP_T0)
-}
-function startupSummary(): string {
-  return Object.entries(startupMarks).map(([k, v]) => `${k}=${v}ms`).join(' ')
-}
-function startupSummaryLog(label: string): void {
-  log(`[Main] ${label}`, startupSummary())
-}
 
 // ============================================================================
 // 主进程全局异常兜底
@@ -149,9 +133,6 @@ function installCrashDiagnostics(): void {
 }
 
 installCrashDiagnostics()
-
-// R17：模块加载完成（主进程 bundle 执行完毕，早于 app ready 的任何等待）
-startupMark('moduleLoaded')
 
 // 必须在 app ready 之前声明自定义媒体协议（见 media-protocol.ts）
 registerMediaScheme()
@@ -302,6 +283,7 @@ app.whenReady().then(async () => {
   const coldMiniOnly = coldLaunch.audio.length > 0
     && coldLaunch.lyric.length === 0
     && getLaunchPrefs().fileAssocMiniOnly
+  startupMark('windowCreated')
   createMainWindow({ show: !coldMiniOnly })
   // 冷启动文件关联：Windows/Linux 通过 argv 传入（macOS 走 open-file 事件）
   // 双队列等渲染层监听注册完成（app:renderer-ready）后再投递，避免 send 被丢弃
@@ -315,6 +297,7 @@ app.whenReady().then(async () => {
   })
   startupMark('ipcRegistered')
   // 首帧后空闲再启动 chokidar：避免启动期同步递归遍历授权目录 / 系统卷阻塞主进程
+  startupMark('fsWatcherScheduled')
   scheduleFsWatcherStart(1200)
   setupAutoUpdater()
 
@@ -342,6 +325,8 @@ app.whenReady().then(async () => {
   // 收集快捷键注册结果，供设置页 UI 展示「被占用 / 注册失败」提示（R10）
   const shortcutResults: ShortcutRegisterResult[] = []
   // S-05: 注册失败时尝试备用加速键，提高在不同系统/已占用快捷键场景下的可用性
+  // 失败项仅汇总一条 warn 落盘，避免 13 组快捷键被系统占用时刷 20 条冗余日志
+  const shortcutFailures: string[] = []
   const registerWithFallback = (
     primary: string,
     fallback: string | null,
@@ -351,10 +336,10 @@ app.whenReady().then(async () => {
     let ok = false
     if (globalShortcut.register(primary, callback)) {
       ok = true
+    } else if (fallback && globalShortcut.register(fallback, callback)) {
+      ok = true
     } else {
-      warn(`[Main] Failed to register primary shortcut ${label} (${primary})`)
-      if (fallback && globalShortcut.register(fallback, callback)) ok = true
-      else warn(`[Main] Failed to register fallback shortcut ${label} (${fallback ?? 'none'}) — giving up`)
+      shortcutFailures.push(`${label}: ${primary} / ${fallback ?? 'none'}`)
     }
     shortcutResults.push({ label, ok, primary, fallback })
   }
@@ -392,6 +377,9 @@ app.whenReady().then(async () => {
       toggleMiniWindow()
     }, 'mini-toggle')
 
+    if (shortcutFailures.length > 0) {
+      warn(`[Main] globalShortcut 注册失败 ${shortcutFailures.length} 项（主/备键均被占用）: ${shortcutFailures.join('; ')}`)
+    }
     // R10：缓存到共享状态（设置页挂载时主动拉取）+ 即时推送（若渲染层已监听）
     state.shortcutRegisterResults = shortcutResults
     safeSend(state.mainWindow?.webContents, 'shortcut:register-results', shortcutResults)
@@ -419,14 +407,7 @@ app.whenReady().then(async () => {
     }
   })
 
-  // R17：首帧加载完成后输出分段耗时汇总（moduleLoaded/whenReady/… 各锚点）
-  const mainWindowRef = state.mainWindow
-  if (mainWindowRef && !mainWindowRef.isDestroyed()) {
-    mainWindowRef.webContents.once('did-finish-load', () => {
-      startupMark('firstFrame')
-      startupSummaryLog('[Main] startup timing')
-    })
-  }
+  // 首帧汇总由 windows.ts 的 did-finish-load 统一输出（计时单一真源：startup-timing.ts）
 })
 
 app.on('window-all-closed', () => {
