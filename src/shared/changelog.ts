@@ -18,6 +18,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.16',
+    date: '2026-12',
+    added: [],
+    improved: [
+      '音乐库排序切换与筛选回顶合并为同一 effect，消除 React Hooks lint 告警',
+    ],
+    fixed: [
+      '播放页歌词数按磁盘真实存在性统计，与音乐库筛选、歌词库计数统一，修复歌词数恒等于曲库总数',
+      '扫描入库不再写入未查磁盘的推断 lyricPath，仅保留手动关联路径',
+      '歌词库删除独立探测，统一消费曲库级歌词真实态缓存',
+      '播放页搜索框空词不重复显示曲库总数，非空显示匹配数量',
+      '删除歌曲 / 清空曲库同步清理歌词真实态缓存，避免统计卡残留',
+    ],
+  },
+  {
     version: '2.5.15',
     date: '2026-12',
     added: [],
