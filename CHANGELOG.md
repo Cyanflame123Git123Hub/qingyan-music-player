@@ -12,6 +12,11 @@
 
 ---
 
+## [2.5.17] - 2026-12-26
+
+### Changed
+- 音乐库筛选条移除「时长(s) 最短 / 最长」输入项；智能歌单规则中的时长区间保留不变
+
 ## [2.5.16] - 2026-12-26
 
 > 提交：[`e204d6d`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/e204d6dfe31e5c2b48785190ec9104ea0809c73f) · 标签 `v2.5.16`

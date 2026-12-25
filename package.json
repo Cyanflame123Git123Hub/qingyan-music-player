@@ -1,6 +1,6 @@
 {
   "name": "qingyan-music-player",
-  "version": "2.5.16",
+  "version": "2.5.17",
   "description": "青焰音乐日记 - 基于插件架构的桌面音乐播放器",
   "main": "dist/electron/index.cjs",
   "type": "module",

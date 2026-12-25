@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.17',
+    date: '2026-12',
+    added: [],
+    improved: [
+      '音乐库筛选条移除「时长(s) 最短 / 最长」输入项，智能歌单规则中的时长区间保留',
+    ],
+    fixed: [],
+  },
+  {
     version: '2.5.16',
     date: '2026-12',
     added: [],
