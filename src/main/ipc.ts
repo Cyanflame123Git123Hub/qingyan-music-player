@@ -18,6 +18,7 @@ import { state } from './state'
 import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, hideMiniWindow, syncMiniWithPlayback, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
 import { getLaunchPrefs, setLaunchPrefs } from './launch-prefs'
 import { isExternalLaunch } from './open-files'
+import { decodeLyricBuffer } from './lyrics/textDecode'
 import { startFsWatcher, refreshFsWatcher, restartFsWatcher, notifyScanFinished } from './fs-watcher'
 import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
@@ -368,8 +369,10 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     if (!filePath || typeof filePath !== 'string') return null
     if (!isPathInAllowedRoot(filePath)) return null
     try {
-      // 使用异步读取：readFileSync 会阻塞主进程事件循环（歌词位于网络盘/慢盘时尤其明显）
-      return await fsPromises.readFile(filePath, 'utf-8')
+      // 使用异步读取：readFileSync 会阻塞主进程事件循环（歌词位于网络盘/慢盘时尤其明显）。
+      // M2：读原始字节后做编码嗅探（UTF-8 BOM / UTF-16LE/BE / GBK），非 UTF-8 歌词不再乱码
+      const buf = await fsPromises.readFile(filePath)
+      return decodeLyricBuffer(buf)
     } catch {
       return null
     }

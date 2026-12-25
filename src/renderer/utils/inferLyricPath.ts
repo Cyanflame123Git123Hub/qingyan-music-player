@@ -6,11 +6,7 @@
  */
 
 import { AUDIO_EXTS, extensionOf, isAudioFile } from '../../shared/audio-formats'
-
-const LYRIC_EXT_RE = /\.(lrc|txt)$/i
-
-/** 支持的歌词扩展名（按优先级：.lrc 时间戳歌词 > .txt 纯文本歌词） */
-const LYRIC_EXTS = ['.lrc', '.txt'] as const
+import { EDITABLE_LYRIC_EXTS, isLyricFile } from '../../shared/lyric-formats'
 
 /** 生成 base 的候选基名变体（保持原有优先级）：
  *   1. 同名（base，最高优先级）
@@ -54,7 +50,9 @@ export function inferLyricPathCandidates(audioPath: string): string[] {
   const variants = baseVariants(base)
   const out: string[] = []
   for (const v of variants) {
-    for (const ext of LYRIC_EXTS) out.push(`${v}${ext}`)
+    // M1：候选格式来自共享格式表（可直接按文本读写的 .lrc / .txt / .md）；
+    // .docx / .pdf 为只读提取格式，待主进程提取通道（M3/M4）接入后纳入候选
+    for (const ext of EDITABLE_LYRIC_EXTS) out.push(`${v}${ext}`)
   }
   return out
 }
@@ -95,8 +93,8 @@ export function lyricCandidatesFor(lyricPath: string | undefined, audioPath: str
  */
 export function audioCandidatesForLyric(lyricPath: string): string[] {
   if (!lyricPath || typeof lyricPath !== 'string') return []
-  const match = lyricPath.match(LYRIC_EXT_RE)
-  if (!match) return []
-  const base = lyricPath.slice(0, lyricPath.length - match[0].length)
-  return AUDIO_EXTS.map((ext) => `${base}${ext}`)
+  if (!isLyricFile(lyricPath)) return []
+  const ext = extensionOf(lyricPath)
+  const base = lyricPath.slice(0, lyricPath.length - ext.length)
+  return AUDIO_EXTS.map((e) => `${base}${e}`)
 }

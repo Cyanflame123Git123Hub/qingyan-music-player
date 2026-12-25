@@ -14,6 +14,7 @@
 
 import type { Song } from '@/types'
 import { lyricCandidatesFor } from '@/utils/inferLyricPath'
+import { isLyricFile } from '../../shared/lyric-formats'
 
 export type LyricExistenceStatus = 'has' | 'missing' | 'unknown'
 
@@ -67,9 +68,9 @@ export function invalidateLyricExistencePaths(paths?: string[]): void {
   }
 }
 
-/** 是否为歌词文件扩展名（.lrc / .txt；M1 统一到共享格式表后再收敛） */
+/** 是否为歌词文件（M1：统一走共享歌词格式表） */
 export function isLyricFilePath(p: string): boolean {
-  return /\.(lrc|txt)$/i.test(p)
+  return isLyricFile(p)
 }
 
 /**

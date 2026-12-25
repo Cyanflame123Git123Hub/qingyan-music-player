@@ -6,9 +6,7 @@
  */
 
 import { isAudioFile, isCueFile } from '../shared/audio-formats'
-
-/** 歌词文件扩展名（双击 .lrc 走独立分流，不进入音频播放队列） */
-const LYRIC_FILE_RE = /\.lrc$/i
+import { isEditableLyric } from '../shared/lyric-formats'
 
 /**
  * 从命令行参数中筛出音频文件路径。
@@ -18,9 +16,9 @@ export function audioFilesFromCommandLine(argv: readonly string[]): string[] {
   return argv.filter((arg) => typeof arg === 'string' && isAudioFile(arg))
 }
 
-/** 从命令行参数中筛出歌词文件路径 */
+/** 从命令行参数中筛出可直接按文本读取的歌词文件路径（.docx/.pdf 待 M3/M4 提取通道接入前不劫持） */
 export function lyricFilesFromCommandLine(argv: readonly string[]): string[] {
-  return argv.filter((arg) => typeof arg === 'string' && LYRIC_FILE_RE.test(arg))
+  return argv.filter((arg) => typeof arg === 'string' && isEditableLyric(arg))
 }
 
 /** 外部转交文件的分流结果：音频与歌词走不同投递通道，CUE 索引只做提示 */
@@ -39,7 +37,7 @@ export function classifyCommandLineFiles(argv: readonly string[]): ClassifiedExt
   for (const arg of argv) {
     if (typeof arg !== 'string') continue
     if (isAudioFile(arg)) audio.push(arg)
-    else if (LYRIC_FILE_RE.test(arg)) lyric.push(arg)
+    else if (isEditableLyric(arg)) lyric.push(arg)
     else if (isCueFile(arg)) cue.push(arg)
   }
   return { audio, lyric, cue }
