@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.19',
+    date: '2026-12',
+    added: [
+      '点击底部播放器封面可直接定位到音乐库中当前正在播放的歌曲，并自动清除遮挡该曲的筛选条件',
+    ],
+    improved: [],
+    fixed: [],
+  },
+  {
     version: '2.5.18',
     date: '2026-12',
     added: [],
