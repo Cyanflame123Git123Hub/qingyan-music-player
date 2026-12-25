@@ -18,6 +18,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.13',
+    date: '2026-12',
+    added: [
+      '歌词格式单源：.lrc / .txt / .docx / .pdf / .md 判定统一到共享格式表，不注册 .docx/.pdf 系统关联',
+      '歌词文本编码嗅探：自动识别 UTF-8（含 BOM）/ UTF-16LE/BE / GBK，非 UTF-8 歌词不再乱码',
+      '增强 LRC 逐字歌词解析：支持行内 <mm:ss.xx> 逐字时间戳（兼容 [mm:ss.xx]），建立字级数据模型；旧 .lrc/.txt 行为不变',
+      'LRC 序列化扩展：保留元数据与注释、两位小数时间戳、可选逐字标签输出',
+      'Tap-to-Sync 打点内核：行级/逐字状态机，支持打点、撤销、重打、偏移校准与超界丢弃',
+    ],
+    improved: [],
+    fixed: [
+      '序列化时间戳毫秒进位：59.999s 等边界值不再输出非法 .1000',
+    ],
+  },
+  {
     version: '2.5.12',
     date: '2026-12',
     added: [
