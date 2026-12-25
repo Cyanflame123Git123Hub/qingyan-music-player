@@ -18,6 +18,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.20',
+    date: '2026-12',
+    added: [],
+    improved: [
+      '封面图库新增独立搜索框（文件名 / 关联歌曲名与歌手），关联筛选改为「全部 / 未关联 / 已关联」三态，首页默认显示已关联',
+    ],
+    fixed: [
+      '点击底部播放器封面后自动滚动到音乐库中当前播放歌曲行并高亮',
+      '智能歌单「有歌词」预设改按歌词磁盘真实态派生，不再把全部歌曲误判为有歌词',
+    ],
+  },
+  {
     version: '2.5.19',
     date: '2026-12',
     added: [
