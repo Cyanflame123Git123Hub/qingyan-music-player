@@ -12,6 +12,12 @@
 
 ---
 
+## [2.5.18] - 2026-12-26
+
+### Fixed
+- **启动卡顿 P0**：路径白名单校验的同步 `realpathSync.native` 改为缓存 + 异步并发，批量 `fs:stat-files` 不再阻塞主进程事件循环
+- **启动卡顿 P0**：chokidar 文件监控延后到首帧后空闲启动，并剔除整盘 / 系统卷 / 隐藏目录等不可监控根
+
 ## [2.5.17] - 2026-12-26
 
 > 提交：[`af57b0d`](https://github.com/Cyanflame123Git123Hub/qingyan-music-player/commit/af57b0d526a47f1d0cca0176fd8cadbfc908ffa5) · 标签 `v2.5.17`

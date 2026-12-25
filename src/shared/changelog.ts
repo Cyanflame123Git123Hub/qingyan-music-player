@@ -18,6 +18,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.18',
+    date: '2026-12',
+    added: [],
+    improved: [],
+    fixed: [
+      '优化启动路径校验：realpath 缓存 + 异步并发，批量文件状态检查不再阻塞主进程',
+      '文件监控延后到首帧后空闲启动，并跳过整盘与系统卷目录，减少启动期磁盘遍历',
+    ],
+  },
+  {
     version: '2.5.17',
     date: '2026-12',
     added: [],
