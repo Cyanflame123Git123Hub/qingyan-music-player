@@ -18,6 +18,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.15',
+    date: '2026-12',
+    added: [],
+    improved: [],
+    fixed: [
+      '标题栏最大化态改由主进程广播真实状态，不再用视口宽高近似',
+      '播放态未翻转时不再重建托盘菜单，降低高频订阅开销',
+      '电源监听注册幂等；切换输出设备同步刷新设备指纹基线',
+      '无可用显示器 workArea 时窗口几何回落原点，避免崩溃',
+    ],
+  },
+  {
     version: '2.5.14',
     date: '2026-12',
     added: [],
