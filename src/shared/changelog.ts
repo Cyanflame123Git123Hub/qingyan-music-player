@@ -18,6 +18,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.23',
+    date: '2026-12',
+    added: [
+      '音乐库列头支持三态排序，标题行聚合「文件夹 / 筛选 / 排序」入口',
+      '极简模式标题栏新增「筛选 / 排序」下拉，与常规模式共用筛选状态',
+      '音乐库空白处与侧栏右键支持全局歌曲菜单；插队歌曲行显示「下一首」角标',
+    ],
+    improved: [],
+    fixed: [
+      '迷你播放器播放库外未授权文件时给出可行动提示，不再静默失败',
+    ],
+  },
+  {
     version: '2.5.22',
     date: '2026-12',
     added: [
