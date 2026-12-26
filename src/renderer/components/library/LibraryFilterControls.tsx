@@ -26,11 +26,14 @@ export function useLibraryFilterOptions(): {
   const songs = useLibraryStore((s) => s.songs)
   const musicFolders = useSettingsStore((s) => s.musicFolders)
   const deferredSongs = useDeferredValue(songs)
-  const filterOptions = useMemo(() => deriveFilterOptions(deferredSongs), [deferredSongs])
-  const folderOptions = useMemo(
-    () => deriveFolderOptions(deferredSongs, musicFolders),
-    [deferredSongs, musicFolders],
-  )
+  const { filterOptions, folderOptions } = useMemo(() => {
+    // songs 为 Map<string, Song>；选项派生函数接收 Song[]
+    const list = Array.from(deferredSongs.values())
+    return {
+      filterOptions: deriveFilterOptions(list),
+      folderOptions: deriveFolderOptions(list, musicFolders),
+    }
+  }, [deferredSongs, musicFolders])
   return { filterOptions, folderOptions }
 }
 
@@ -137,7 +140,7 @@ export function LibraryFilterTriggerButton({
   open: boolean
   activeCount: number
   onClick: () => void
-  buttonRef: React.RefObject<HTMLButtonElement | null>
+  buttonRef: React.RefObject<HTMLButtonElement>
   compact?: boolean
 }) {
   return (
@@ -178,7 +181,7 @@ export function LibrarySortTriggerButton({
 }: {
   open: boolean
   onClick: () => void
-  buttonRef: React.RefObject<HTMLButtonElement | null>
+  buttonRef: React.RefObject<HTMLButtonElement>
 }) {
   return (
     <button

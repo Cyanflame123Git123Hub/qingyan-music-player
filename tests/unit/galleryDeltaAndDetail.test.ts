@@ -55,7 +55,7 @@ describe('resolveDetailTargets', () => {
   const songs = [s1, s2]
 
   it('单引用直跳目标歌曲', () => {
-    const items = deriveGalleryItems([alt], { s1: { order: [alt.name], primary: alt.name, updatedAt: 1 } }, songs, '', 'linked')
+    const items = deriveGalleryItems([alt], { s1: { order: [alt.name], primary: alt.name } }, songs, '', 'linked')
     expect(resolveDetailTargets(items[0], songs)).toEqual({ kind: 'single', songs: [s1] })
   })
 

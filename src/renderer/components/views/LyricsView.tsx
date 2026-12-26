@@ -178,9 +178,12 @@ export function LyricsView() {
   // 三态计数（全库口径，与音乐库歌词真实态同口径）
   const songs = useLibraryStore((s) => s.songs)
   const lyricExistence = useLibraryStore((s) => s.lyricExistence)
-  const lyricCounts = useMemo(() => countLyricLinkFilters(songs, lyricExistence), [songs, lyricExistence])
+  const lyricCounts = useMemo(
+    () => countLyricLinkFilters(Array.from(songs.values()), lyricExistence),
+    [songs, lyricExistence],
+  )
   /** 首帧探测保护：曲库非空但真实态缓存尚未回填时，避免默认「已关联」闪空态 */
-  const detectingLyrics = songs.length > 0 && lyricExistence.size === 0
+  const detectingLyrics = songs.size > 0 && lyricExistence.size === 0
   // 「去关联歌词」跳转：临时切「全部」并清空搜索，保证目标歌曲行内「关联」入口可达
   useEffect(() => {
     if (!lyricLibraryTargetSongId) return
