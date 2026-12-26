@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.27',
+    date: '2026-12',
+    added: [
+      '3D 星球新增独立「轨道外围散落陨石层」：32 颗有界散落陨石极慢漂移并随低频呼吸缩放/亮度，复用远/近侧分层遮挡',
+    ],
+    improved: [],
+    fixed: [],
+  },
+  {
     version: '2.5.26',
     date: '2026-12',
     added: [
