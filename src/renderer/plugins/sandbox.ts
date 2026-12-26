@@ -6,6 +6,24 @@ import { Logger } from '@/utils/logger'
 
 const logger = Logger.get('PluginSandbox')
 
+/**
+ * 插件沙盒允许创建的静态展示标签白名单（§3.2 P3）。
+ * 显式排除 script / iframe / object / embed / link / style / meta / base / form /
+ * svg / foreignObject 等可执行脚本、外部资源加载或 DOM 注入面。
+ */
+const ALLOWED_ELEMENT_TAGS: ReadonlySet<string> = new Set([
+  'div', 'span', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'section', 'article', 'header', 'footer', 'main', 'aside', 'nav',
+  'figure', 'figcaption', 'blockquote', 'pre', 'code', 'strong', 'em', 'small',
+  'br', 'hr', 'img', 'a', 'button', 'label', 'time', 'progress', 'canvas',
+  'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+])
+
+/** 标签是否在插件沙盒白名单内（大小写不敏感、自动去空白） */
+export function isAllowedElementTag(tag: string): boolean {
+  return ALLOWED_ELEMENT_TAGS.has(tag.trim().toLowerCase())
+}
+
 /** 隔离的插件存储 */
 export class PluginStorage {
   private readonly prefix: string
@@ -139,7 +157,12 @@ export function createSandbox(pluginId: string) {
     storage,
     timers,
     createElement: (tag: string, content?: string) => {
-      const el = document.createElement(tag)
+      const normalized = tag.trim().toLowerCase()
+      if (!isAllowedElementTag(normalized)) {
+        logger.warn(`Blocked disallowed element tag for plugin ${pluginId}: "${tag}"`)
+        throw new Error(`[PluginSandbox] Disallowed element tag: "${tag}"`)
+      }
+      const el = document.createElement(normalized)
       if (content) el.textContent = content
       return el
     },

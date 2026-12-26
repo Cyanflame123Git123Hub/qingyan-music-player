@@ -36,6 +36,9 @@ function applyThemeFromStorage(): void {
   }
 }
 
+// R22：迷你播放器为透明玻璃窗，启用灰度抗锯齿避免中文小字发灰
+document.body.dataset.transparentBg = 'true'
+
 applyThemeFromStorage()
 window.addEventListener('storage', (e) => {
   if (e.key === 'qingyan-settings') applyThemeFromStorage()

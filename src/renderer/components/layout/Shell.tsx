@@ -13,7 +13,7 @@
  *  └────────────────────────────────────────┘
  */
 
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@/components/Icon'
 import { Titlebar } from './Titlebar'
@@ -23,6 +23,7 @@ import { VisualizerBackground } from '@/components/VisualizerBackground'
 import { GlobalSongContextMenu } from '@/components/GlobalSongContextMenu'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { isTransparentWindow } from '@/utils/transparentWindow'
 import type { ViewKey } from '@/stores/uiStore'
 
 interface ShellProps {
@@ -41,6 +42,13 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
   const updateSetting = useSettingsStore((s) => s.updateSetting)
 
   const mainPaddingBottom = playerCollapsed ? 56 : 106
+  // R22：仅透明窗（动态封面/频谱背景且非极简）开启灰度抗锯齿；
+  // 不透明窗保留 Windows ClearType 子像素渲染，避免中文小字发灰。
+  const transparentBg = isTransparentWindow(simpleMode, dynamicBg, spectrumBg)
+  useEffect(() => {
+    document.body.dataset.transparentBg = transparentBg ? 'true' : 'false'
+    return () => { delete document.body.dataset.transparentBg }
+  }, [transparentBg])
 
   return (
     <div className="app-shell" style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-primary)', position: 'relative' }}>
@@ -55,7 +63,7 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
       <GlobalSongContextMenu />
 
       {/* 主体区域：开启任一背景层（封面 / 频谱）时透明化，让背景透过 app-main 的玻璃态显现 */}
-      <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: !simpleMode && (dynamicBg || spectrumBg) ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 2 }}>
+      <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: transparentBg ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 2 }}>
         {/* 侧边栏（极简模式隐藏，由标题栏按钮切回常规模式） */}
         {!simpleMode && (
           <Sidebar
@@ -74,7 +82,7 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
           // 任一背景层（频谱 / 封面模糊）持续动画时，大面积 backdrop-filter 会让合成器
           // 每帧重算模糊；在无 GPU / 低端设备上会显著拖慢输入响应与实时事件处理。
           // 开启任一背景时保留 --glass-base 半透明玻璃底色但不做 backdrop 模糊，让画布/背景直接透出。
-          ...((spectrumBg || dynamicBg) && !simpleMode
+          ...(transparentBg
             ? {}
             : { backdropFilter: 'blur(var(--blur-xs))', WebkitBackdropFilter: 'blur(var(--blur-xs))' }),
           transition: 'padding-bottom var(--transition-normal)',
