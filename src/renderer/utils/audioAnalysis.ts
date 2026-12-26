@@ -13,6 +13,7 @@ import {
   type AudioTagEntry,
 } from '@/parsers/Id3Parser'
 import type { Song } from '@/types'
+import { parseAudioTechnical, type AudioTechnicalParams } from '@/utils/audioTechnicalParser'
 
 export interface AudioTechnicalItem {
   label: string
@@ -30,6 +31,8 @@ export interface SongAudioAnalysis {
   fields: Record<string, string | number>
   /** 文件与流技术信息 */
   technical: AudioTechnicalItem[]
+  /** 从头部解析出的真实技术参数（可惰性回填曲库；解不出时字段缺省） */
+  technicalParams: AudioTechnicalParams
   analyzedAt: number
   error?: string
 }
@@ -95,7 +98,7 @@ export async function analyzeSongAudio(song: Song): Promise<SongAudioAnalysis> {
         }
   } catch {
     return {
-      format: '—', method: '头 2MB + 尾 128KB 分段扫描', tags: [], fields: {}, technical: [], analyzedAt,
+      format: '—', method: '头 2MB + 尾 128KB 分段扫描', tags: [], fields: {}, technical: [], technicalParams: {}, analyzedAt,
       error: '无法读取音频文件（文件不可读或超出授权目录）',
     }
   }
@@ -103,7 +106,7 @@ export async function analyzeSongAudio(song: Song): Promise<SongAudioAnalysis> {
   const { head, tail, fileSize, mtimeMs, method } = read
   if (!head || head.byteLength === 0) {
     return {
-      format: '—', method, tags: [], fields: {}, technical: [], analyzedAt,
+      format: '—', method, tags: [], fields: {}, technical: [], technicalParams: {}, analyzedAt,
       error: '无法读取音频标签（文件不可读或超出授权目录）',
     }
   }
@@ -124,6 +127,10 @@ export async function analyzeSongAudio(song: Song): Promise<SongAudioAnalysis> {
   const sources = Array.from(new Set(tags.map((t) => t.source)))
   const estimated = estimateDurationFromHeader(headBytes)
   const duration = song.duration > 0 ? song.duration : estimated ?? 0
+  // 头部解析真实技术参数（不进入扫描链路；解不出时保留 undefined，UI 显示「—」）
+  const technicalParams = parseAudioTechnical(headBytes, fileSize, duration, song.path)
+  const bitrate = song.bitrate ?? technicalParams.bitrate
+  const sampleRate = song.sampleRate ?? technicalParams.sampleRate
 
   technical.push(
     { label: '容器格式', value: headResult.format },
@@ -131,8 +138,8 @@ export async function analyzeSongAudio(song: Song): Promise<SongAudioAnalysis> {
     { label: '标签来源', value: sources.length > 0 ? sources.join(' + ') : '未发现标签' },
     { label: '文件大小', value: formatBytes(fileSize) },
     { label: '时长', value: formatDuration(duration) },
-    { label: '码率', value: formatBitrate(song.bitrate) },
-    { label: '采样率', value: formatSampleRate(song.sampleRate) },
+    { label: '码率', value: formatBitrate(bitrate) },
+    { label: '采样率', value: formatSampleRate(sampleRate) },
     { label: '修改时间', value: mtimeMs > 0 ? new Date(mtimeMs).toLocaleString('zh-CN') : '—' },
   )
 
@@ -142,6 +149,7 @@ export async function analyzeSongAudio(song: Song): Promise<SongAudioAnalysis> {
     tags,
     fields,
     technical,
+    technicalParams,
     analyzedAt,
   }
 }

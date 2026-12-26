@@ -632,6 +632,15 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         setGenreMsg(result.error)
         return
       }
+      // L8：自动分析同步补缺真实码率/采样率（仅补缺，扫描链路不增加 I/O）
+      const patch: Partial<Song> = {}
+      if (song.bitrate === undefined && result.technicalParams.bitrate !== undefined) {
+        patch.bitrate = result.technicalParams.bitrate
+      }
+      if (song.sampleRate === undefined && result.technicalParams.sampleRate !== undefined) {
+        patch.sampleRate = result.technicalParams.sampleRate
+      }
+      if (Object.keys(patch).length > 0) await updateSong(song.id, patch)
       const g = typeof result.fields.genre === 'string' ? result.fields.genre.trim() : ''
       if (g) setGenre(g)
       setGenreMsg(
@@ -644,7 +653,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
     } finally {
       setGenreAnalyzing(false)
     }
-  }, [song])
+  }, [song, updateSong])
 
   /** 把分析出的可识别字段回填到编辑表单（不自动保存，用户确认后点保存） */
   const handleApplyAnalysis = () => {

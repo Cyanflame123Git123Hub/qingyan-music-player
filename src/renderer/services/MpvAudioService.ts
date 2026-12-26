@@ -61,6 +61,9 @@ export class MpvAudioService implements IAudioService {
   /** R5：上次已派发过的连接态（仅翻转时派发，避免每次广播都触发 UI） */
   private lastConnected = false
   private lastTimeEmitAt = 0
+  /** L8：已读取过 audio-params 的曲目路径（每首歌只查一次，避免密集状态广播重复 IPC） */
+  private lastAudioParamsPath: string | null = null
+  private audioParamsListeners = new Set<(params: Record<string, unknown>, path: string) => void>()
 
   constructor() {
     const api = typeof window !== 'undefined' ? window.electronAPI?.mpv : undefined
@@ -126,6 +129,11 @@ export class MpvAudioService implements IAudioService {
     this.stateChangeListeners.add(callback)
     return () => { this.stateChangeListeners.delete(callback) }
   }
+  /** L8：新曲目加载完成时派发 mpv 解码后的真实音频参数（用于惰性回填采样率） */
+  onAudioParams(callback: (params: Record<string, unknown>, path: string) => void): () => void {
+    this.audioParamsListeners.add(callback)
+    return () => { this.audioParamsListeners.delete(callback) }
+  }
 
   private dispatch<A extends unknown[]>(
     label: string,
@@ -141,6 +149,15 @@ export class MpvAudioService implements IAudioService {
     }
   }
 
+  /** 读取 mpv 解码后的真实音频参数并隔离派发；过期曲目结果丢弃 */
+  private queryAudioParams(path: string): void {
+    if (!this.mpv || this.audioParamsListeners.size === 0) return
+    void this.mpv.getAudioParams().then((params) => {
+      if (!params || this.lastAudioParamsPath !== path) return
+      this.dispatch('onAudioParams', this.audioParamsListeners, params, path)
+    }).catch(() => { /* 参数不可用不阻塞播放 */ })
+  }
+
   private applyState(state: MpvStatePayload): void {
     this._connected = state.connected
     this._volume = state.volume
@@ -150,6 +167,13 @@ export class MpvAudioService implements IAudioService {
     // 就绪态以主进程真实媒体状态为准：stop / 崩溃 / end-file 后立即失效，
     // 下次点击播放会重新走 load（而不是对空闲 mpv 发 play 产生幽灵播放态）
     this._audioSrcReady = state.connected && state.mediaLoaded === true
+    // L8：每首新曲加载就绪后查询一次 mpv audio-params（无订阅者则不发 IPC）
+    if (!state.path) {
+      this.lastAudioParamsPath = null
+    } else if (this._audioSrcReady && state.path !== this.lastAudioParamsPath) {
+      this.lastAudioParamsPath = state.path
+      this.queryAudioParams(state.path)
+    }
     const wasPlaying = this._isPlaying
     const wasBuffering = this._isBuffering
     this._isPlaying = state.isPlaying

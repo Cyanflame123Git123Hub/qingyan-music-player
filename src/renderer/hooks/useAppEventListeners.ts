@@ -8,14 +8,16 @@
  */
 
 import { useEffect } from 'react'
-import { useAudioStore } from '@/stores/audioStore'
+import { getAudioService, useAudioStore } from '@/stores/audioStore'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
+import { PLAY_MODES } from '@/types'
 import { useUIStore } from '@/stores/uiStore'
 import type { ViewKey } from '@/stores/uiStore'
 import { requestChangeCleanup } from '@/services/governance/triggers'
 import { invalidateLyricText } from '@/services/LyricCache'
 import { audioCandidatesForLyric } from '@/utils/inferLyricPath'
+import { sampleRateFromMpvParams } from '@/utils/audioTechnicalParser'
 import { pushAudioMirrorError, pushAudioMirrorSnapshot } from '@/utils/audioMirror'
 import { err } from '@/utils/helpers'
 
@@ -122,6 +124,14 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       // 迷你窗口刚打开 / 重新显示时请求一次完整快照：它的镜像状态来自持久化的
       // 「上次播放」，若不主动纠正会停在旧曲目与旧进度上（无曲在播却显示上次的歌）
       if (action === 'request-state') {
+        pushAudioMirrorSnapshot()
+        return
+      }
+      // 迷你窗循环模式切换：与主窗口共用 queueStore.mode 单一真源，并立即回推快照
+      if (action === 'cycle-play-mode') {
+        const queue = useQueueStore.getState()
+        const idx = PLAY_MODES.indexOf(queue.mode)
+        queue.setQueueMode(PLAY_MODES[(idx + 1) % PLAY_MODES.length])
         pushAudioMirrorSnapshot()
         return
       }
@@ -269,6 +279,16 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       pushAudioMirrorError(reason)
     })
 
+    // L8：播放就绪时按 mpv audio-params 回填真实采样率（仅补缺，不覆盖已有值）
+    const cleanupAudioParams = getAudioService().onAudioParams?.((params, path) => {
+      const sampleRate = sampleRateFromMpvParams(params)
+      if (!sampleRate) return
+      const library = useLibraryStore.getState()
+      const song = Array.from(library.songs.values()).find((s) => s.path === path)
+      if (!song || song.sampleRate !== undefined) return
+      void library.updateSong(song.id, { sampleRate })
+    })
+
     // 全部监听注册完成后向主进程报到：投递冷启动阶段暂存的音频 / .lrc 文件
     window.electronAPI.notifyRendererReady?.()
 
@@ -286,6 +306,7 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       cleanupInspectAlert()
       cleanupMpvError?.()
       cleanupLoadFailed?.()
+      cleanupAudioParams?.()
     }
   }, [navigate])
 }

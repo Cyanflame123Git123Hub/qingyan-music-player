@@ -34,6 +34,8 @@ export interface IAudioService {
   onBuffering(callback: (buffering: boolean) => void): () => void
   /** R5：引擎连接态变化（mpv IPC 建立/断开）；旧 Web Audio 引擎可返回 no-op 订阅 */
   onStateChange?: (callback: () => void) => () => void
+  /** L8：mpv 解码后真实音频参数（用于惰性回填采样率），legacy 引擎可不实现 */
+  onAudioParams?: (callback: (params: Record<string, unknown>, path: string) => void) => () => void
 
   // 播放控制
   setCrossfadeDuration(duration: number): void

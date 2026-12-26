@@ -148,11 +148,20 @@ export function SongDetailView({ song, onClose, onEdit, onPlay }: SongDetailView
     setAnalyzing(true)
     try {
       const result = await analyzeSongAudio(song)
+      // L8：详情打开时惰性回填真实码率/采样率（仅补缺，扫描链路不增加 I/O）
+      const patch: Partial<Song> = {}
+      if (song.bitrate === undefined && result.technicalParams.bitrate !== undefined) {
+        patch.bitrate = result.technicalParams.bitrate
+      }
+      if (song.sampleRate === undefined && result.technicalParams.sampleRate !== undefined) {
+        patch.sampleRate = result.technicalParams.sampleRate
+      }
+      if (Object.keys(patch).length > 0) await updateSong(song.id, patch)
       setAnalysis(result)
     } finally {
       setAnalyzing(false)
     }
-  }, [song])
+  }, [song, updateSong])
 
   useEffect(() => {
     const id = setTimeout(() => void analyze(), 0)
