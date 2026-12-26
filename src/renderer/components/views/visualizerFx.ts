@@ -5,7 +5,7 @@
  * 「空闲律动」慢速动画，保证任何时刻画布都有生命感、永不死白）：
  * - particles  粒子律动：粒子自由漂流，节拍时向外迸发加速、带拖尾
  * - waterfall  瀑布流光：光流列向下坠落，速度与亮度跟随频谱（适合背景装饰）
- * - planet     3D 星球：自转星球 + 陨石轨道 + 闪烁星空，转速随节拍加快
+ * - planet     3D 星球：自转星球 + 陨石轨道 + 闪烁星空，转速与陨石/外晕随节拍呼吸
  * - fire       火焰标题：歌曲标题上方冒出火焰，闪烁随音乐
  * - butterfly  蝴蝶飞舞：蝴蝶振翅游走，播放时振翅加快
  * - radar      3D 雷达：立体扫描 + 频谱光点，中心显示当前曲目
@@ -49,6 +49,8 @@ export interface FxOptions {
   ink?: string
   /** 是否深色主题（星球明暗/阴影/条纹按深浅分别调色；缺省 true） */
   dark?: boolean
+  /** 减少动态效果：3D 星球呼吸幅度压至 0.3 倍（与组件层降级同口径） */
+  reduceMotion?: boolean
 }
 
 /** 缺省中性墨色（深色背景）：近白，保持既有观感 */
@@ -88,6 +90,8 @@ export interface FxState {
   planetAngle: number
   /** 平滑后的自转角速度（rad/s） */
   planetSpeed: number
+  /** §9.12 P2-A：平滑后的低频呼吸包络（0–1，dt 归一化） */
+  planetBreath: number
   // ④ 火焰
   fire: PFire[]
   fireAcc: number
@@ -130,6 +134,7 @@ export function createFxState(): FxState {
     })),
     planetAngle: 0,
     planetSpeed: 0.08,
+    planetBreath: 0.5,
     fire: [],
     fireAcc: 0,
     butterflies: Array.from({ length: 7 }, (_, i) => ({
@@ -286,6 +291,13 @@ function renderPlanet(
   state.planetSpeed += (targetSpeed - state.planetSpeed) * Math.min(1, dt / 260)
   state.planetAngle = (state.planetAngle + (state.planetSpeed * dt) / 1000) % (Math.PI * 2)
 
+  // §9.12 P2-A：呼吸包络按 dt 归一化，播放时跟随低频能量，暂停时回落轻微空闲正弦；
+  // reduceMotion 下只保留 0.3 倍幅度，避免高频闪烁与过度位移
+  const breathTarget = active ? e : 0.5 + 0.5 * Math.sin(t * 1.2)
+  state.planetBreath += (breathTarget - state.planetBreath) * Math.min(1, dt / 180)
+  const breath = 0.5 + (state.planetBreath - 0.5) * (opts.reduceMotion ? 0.3 : 1)
+  const haloBoost = dark ? 0.18 : 0.12
+
   // 星空（闪烁）：浅色下降低亮度，避免压过星球主体
   const starAlpha = dark ? 1 : 0.7
   for (const s of state.stars) {
@@ -318,10 +330,13 @@ function renderPlanet(
       const isNear = Math.sin(o.a) >= 0
       if (isNear !== near) continue
       const depth = (Math.sin(o.a) + 1) / 2 // 0(远)→1(近)
-      ctx.globalAlpha = (near ? 0.42 : 0.16) + depth * 0.5
+      const nearWeight = 0.4 + depth * 0.6
+      // 近侧强、远侧收敛以保留纵深；亮度上限夹紧防浅色过亮/脏边
+      ctx.globalAlpha = Math.min(1, (near ? 0.42 : 0.16) + depth * 0.5 + breath * haloBoost * nearWeight)
       ctx.fillStyle = ink
       ctx.beginPath()
-      ctx.arc(cx + Math.cos(o.a) * or_, cy + Math.sin(o.a) * or_ * 0.34, o.s * (0.5 + depth * 0.7), 0, Math.PI * 2)
+      const radius = o.s * (0.5 + depth * 0.7) * (1 + breath * 0.2 * nearWeight)
+      ctx.arc(cx + Math.cos(o.a) * or_, cy + Math.sin(o.a) * or_ * 0.34, radius, 0, Math.PI * 2)
       ctx.fill()
     }
     ctx.globalAlpha = 1
@@ -329,13 +344,14 @@ function renderPlanet(
   // 远侧陨石先画 → 星球遮挡 → 近侧陨石，形成前后纵深
   drawAsteroids(false)
 
-  // 大气外晕（浅色下更柔和，深色下带发光边缘）
-  const halo = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 1.28)
-  halo.addColorStop(0, withAlpha(color, dark ? 0.24 : 0.14))
+  // §9.12 P2-B：大气外晕随呼吸伸缩 5% 并微调透明度，星球本体半径不缩放（防主体晃动）
+  const haloR = R * (1.28 + breath * 0.05)
+  const halo = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, haloR)
+  halo.addColorStop(0, withAlpha(color, (dark ? 0.24 : 0.14) + breath * (dark ? 0.06 : 0.04)))
   halo.addColorStop(1, withAlpha(color, 0))
   ctx.fillStyle = halo
   ctx.beginPath()
-  ctx.arc(cx, cy, R * 1.28, 0, Math.PI * 2)
+  ctx.arc(cx, cy, haloR, 0, Math.PI * 2)
   ctx.fill()
 
   // 星球本体：深浅两套明暗色阶（浅底抬高暗面，避免黑洞感）
@@ -966,7 +982,7 @@ export function renderFx(
 export const FX_LABELS: Record<FxMode, { label: string; desc: string; icon: string; group: 'classic' | 'fx' }> = {
   particles: { label: '粒子律动', desc: '粒子随节拍迸发漂流，带拖尾光迹', icon: 'Sparkles', group: 'fx' },
   waterfall: { label: '瀑布流光', desc: '光流从高处坠落，速度亮度随频谱', icon: 'CloudRain', group: 'fx' },
-  planet: { label: '3D 星球', desc: '自转星球与陨石轨道，强烈空间感', icon: 'Globe', group: 'fx' },
+  planet: { label: '3D 星球', desc: '自转星球与陨石轨道随节奏呼吸，强烈空间感', icon: 'Globe', group: 'fx' },
   fire: { label: '火焰标题', desc: '歌曲标题上方火焰闪烁随音乐', icon: 'Flame', group: 'fx' },
   butterfly: { label: '蝴蝶飞舞', desc: '蝴蝶自由振翅游走，播放时振翅加快', icon: 'Bug', group: 'fx' },
   radar: { label: '3D 雷达', desc: '立体雷达扫描，中心显示曲目信息', icon: 'Radar', group: 'fx' },

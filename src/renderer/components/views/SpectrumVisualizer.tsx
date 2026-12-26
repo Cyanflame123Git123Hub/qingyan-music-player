@@ -124,8 +124,9 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
       barCount,
       ink: themeInk(theme),
       dark: resolveTheme(theme) === 'dark',
+      reduceMotion,
     }
-  }, [currentSong?.title, currentSong?.id, currentTimeSec, duration, isPlaying, barCount, theme])
+  }, [currentSong?.title, currentSong?.id, currentTimeSec, duration, isPlaying, barCount, theme, reduceMotion])
 
   const draw = useCallback(() => {
     // 离屏跳过：不绘制也不排下一帧；重新进入视口时由 IntersectionObserver 恢复

@@ -29,6 +29,45 @@ const versionDefines = {
 
 export default defineConfig({
   plugins: [
+    // §10.2 顺序 7：可视化 chunk 存在性断言前移到构建期。
+    // 按内容签名识别（文件名随共享依赖归属变化，不按名字硬编码），
+    // 缺少渲染链或被入口遗漏时直接中断 vite build，不再等出包后 verify-dist 才发现。
+    {
+      name: 'assert-visualizer-chunk',
+      generateBundle(_options, bundle) {
+        // 仅取本插件所需字段，避免直接依赖 rollup / vite 版本化类型
+        const entries = Object.values(bundle) as Array<{
+          type: string
+          fileName: string
+          code?: string
+          source?: unknown
+          isEntry?: boolean
+          imports?: string[]
+          dynamicImports?: string[]
+        }>
+        const chunks = entries.filter((e) => e.type === 'chunk')
+        // 仅断言渲染主构建（main / preload 子构建不含 app-* 渲染入口）
+        if (!chunks.some((c) => c.isEntry && /^app(?:-.*)?\.js$/.test(c.fileName))) return
+        const hasVisualizerSignature = (code = '') =>
+          code.includes('renderFx') && code.includes('createFxState') && code.includes('hasAudioSignal')
+        const visualizer = chunks.find((c) => hasVisualizerSignature(c.code))
+        if (!visualizer) {
+          return this.error('[assert-visualizer-chunk] 构建产物缺失可视化渲染链（renderFx / createFxState / hasAudioSignal）')
+        }
+        const htmlSource = entries
+          .filter((e) => e.type === 'asset' && /\.html$/.test(e.fileName))
+          .map((e) => String(e.source ?? ''))
+          .join('\n')
+        const referenced = htmlSource.includes(visualizer.fileName)
+          || chunks.some((c) => c !== visualizer && (
+            (c.imports ?? []).includes(visualizer.fileName)
+            || (c.dynamicImports ?? []).includes(visualizer.fileName)
+          ))
+        if (!referenced) {
+          return this.error(`[assert-visualizer-chunk] 可视化 chunk ${visualizer.fileName} 未被入口引用`)
+        }
+      },
+    },
     // 安装前 --app-name 同步到主入口 HTML <title>，避免首帧文档标题仍是默认名。
     // 仅限主入口 index.html：mini.html / desktop-background.html 是独立窗口，
     // 标题各有语义（「迷你播放器」/「桌面背景」），统一改写会让迷你窗口标题变成应用名。
