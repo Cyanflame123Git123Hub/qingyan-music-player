@@ -18,6 +18,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.28',
+    date: '2026-12',
+    added: [],
+    improved: [
+      '透明窗按背景条件启用灰度抗锯齿，普通不透明窗保留 Windows ClearType 子像素渲染',
+      '插件注册日志收口至统一 Logger，插件沙盒 createElement 增加标签白名单',
+    ],
+    fixed: [],
+  },
+  {
     version: '2.5.27',
     date: '2026-12',
     added: [
