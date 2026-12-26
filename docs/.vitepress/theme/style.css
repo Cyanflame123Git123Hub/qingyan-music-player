@@ -332,6 +332,31 @@
   .qy-preview-card, .qy-preview-card:hover, .VPFeature, .VPFeature.link:hover, .qy-btn, .qy-btn:hover { transition: none; transform: none; }
 }
 
+/* ---------- 顶栏与页面宽度统一（优化） ---------- */
+
+/* 侧栏（文档页左列）统一 232px，比默认 272px 收窄，给正文让空间；所有文档页一致 */
+:root {
+  --vp-sidebar-width: 232px;
+}
+
+/* 顶栏：把搜索框从 logo 右侧挪到右端（菜单 / 主题切换 / GitHub 之前），各页位置一致。
+   默认主题 .VPNavBarSearch 带 flex-grow:1 会被撑在中间，这里用 order 重新排布。 */
+@media (min-width: 768px) {
+  .VPNavBarMenu { order: 1; margin-left: auto; }
+  .VPNavBarSearch { order: 2; flex-grow: 0 !important; padding-left: 0; margin-left: 16px; }
+  .VPNavBarExtra { order: 3; }
+  .VPNavBarAppearance { order: 3; }
+  .VPNavBarSocialLinks { order: 4; }
+}
+
+/* 文档页正文列与右侧目录固定宽度，跨页一致，避免 flex-grow 随视口漂移 */
+@media (min-width: 1280px) {
+  .VPDoc .main { max-width: 768px; }
+  .VPDoc .aside { flex-grow: 0; width: 240px; max-width: 240px; }
+  /* 正文容器上限对齐版心，超宽屏不再无限拉伸 */
+  .VPDoc .container { max-width: 1320px; }
+}
+
 /* ---------- 移动端 Hero：隐藏右侧窗口插图，避免与文案重叠 ---------- */
 
 @media (max-width: 959px) {
