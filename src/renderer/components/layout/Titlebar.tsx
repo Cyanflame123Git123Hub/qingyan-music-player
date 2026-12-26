@@ -21,13 +21,15 @@ import {
 
 /** FIX-P0-02：极简模式顶部「更多」下拉菜单项（B1 单入口，不挤压拖拽区） */
 const SIMPLE_MENU_ITEMS: ReadonlyArray<{ view: ViewKey; label: string; icon: IconName }> = [
+  { view: 'library', label: '歌曲列表', icon: 'ListMusic' },
+  { view: 'player', label: '播放页', icon: 'Music' },
+  { view: 'playlist', label: '歌单', icon: 'ListVideo' },
   { view: 'theme', label: '个性主题', icon: 'Palette' },
   { view: 'settings', label: '设置', icon: 'Settings' },
   { view: 'about', label: '关于', icon: 'Info' },
-  { view: 'library', label: '歌曲列表', icon: 'ListMusic' },
 ]
-/** 与浮层实际渲染高度对齐（4×34 + 分隔 9 + 退出 34 + 上下内边距 8 ≈ 187） */
-const SIMPLE_MENU_HEIGHT = 188
+/** 与浮层实际渲染高度对齐（6×34 + 分隔 9 + 退出 34 + 上下内边距 8 ≈ 255） */
+const SIMPLE_MENU_HEIGHT = 256
 const SIMPLE_MENU_WIDTH = 168
 
 interface TitlebarProps {

@@ -42,20 +42,26 @@ describe('极简模式顶部「更多」下拉与路由白名单守护（FIX-P0-
   const titlebar = readSource('src/renderer/components/layout/Titlebar.tsx')
   const shell = readSource('src/renderer/components/layout/Shell.tsx')
 
-  it('极简模式下允许直达个性主题/设置/关于，其余回落歌曲列表', () => {
-    expect(app).toMatch(/SIMPLE_MODE_VIEWS: ReadonlySet<ViewKey> = new Set\(\['theme', 'settings', 'about'\]\)/)
+  it('极简模式覆盖歌曲列表/播放页/歌单页与主题/设置/关于，其余回落歌曲列表', () => {
+    expect(app).toContain('SIMPLE_MODE_VIEWS: ReadonlySet<ViewKey>')
+    for (const view of ['library', 'player', 'playlist', 'theme', 'settings', 'about']) {
+      expect(app).toContain(`'${view}'`)
+    }
     expect(app).toMatch(/if \(simpleMode && !SIMPLE_MODE_VIEWS\.has\(currentView\)\) return <LibraryView simple \/>/)
+    expect(app).toMatch(/if \(simpleMode && currentView === 'library'\) return <LibraryView simple \/>/)
   })
 
-  it('下拉含三页入口、返回歌曲列表与退出极简模式，图标均有效', () => {
+  it('下拉含六页入口与退出极简模式，图标均有效；Shell 提供悬浮退出入口', () => {
     expect(titlebar).toMatch(/\{simpleMode && \(/)
-    for (const view of ['theme', 'settings', 'about', 'library']) {
+    for (const view of ['library', 'player', 'playlist', 'theme', 'settings', 'about']) {
       expect(titlebar).toContain(`view: '${view}'`)
     }
     expect(titlebar).toContain("updateSetting('simpleMode', false)")
-    for (const icon of ['Palette', 'Settings', 'Info', 'ListMusic', 'MoreHorizontal', 'LayoutGrid']) {
+    for (const icon of ['Palette', 'Settings', 'Info', 'ListMusic', 'Music', 'ListVideo', 'MoreHorizontal', 'LayoutGrid']) {
       expect(isLucideIcon(icon), `图标 ${icon} 不存在于 lucide-react`).toBe(true)
     }
+    expect(shell).toContain('aria-label="退出极简模式"')
+    expect(shell).toContain('onClick={() => updateSetting(\'simpleMode\', false)}')
   })
 
   it('复用视口定位与 portal，支持 Esc 与点击外部关闭；Shell 注入视图与导航', () => {

@@ -50,7 +50,10 @@ const SpectrumImmersiveOverlay = lazy(() =>
 )
 
 /** 极简模式仍允许直达的工具视图（FIX-P0-02）；其余视图统一回落歌曲列表 */
-const SIMPLE_MODE_VIEWS: ReadonlySet<ViewKey> = new Set(['theme', 'settings', 'about'])
+/** 极简模式允许的视图：歌曲列表 / 播放页 / 歌单页 + 主题/设置/关于（顺序 3） */
+const SIMPLE_MODE_VIEWS: ReadonlySet<ViewKey> = new Set([
+  'library', 'player', 'playlist', 'theme', 'settings', 'about',
+])
 
 function ViewLoading() {
   return (
@@ -301,8 +304,9 @@ export function App() {
   }, [isPlaying])
 
   const renderView = () => {
-    // 极简模式：默认固定为歌曲列表；顶部「更多」下拉可直达主题/设置/关于（FIX-P0-02）
+    // 极简模式：白名单内视图正常渲染（歌曲列表/播放页/歌单页/主题/设置/关于），其余回落歌曲列表
     if (simpleMode && !SIMPLE_MODE_VIEWS.has(currentView)) return <LibraryView simple />
+    if (simpleMode && currentView === 'library') return <LibraryView simple />
     switch (currentView) {
       case 'center': return <ArtistCenterView />
       case 'diary': return <DiaryView />
