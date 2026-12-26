@@ -41,8 +41,8 @@ const FEATURES = [
 /** 项目仓库地址（关于页展示，点击经 shell.openExternal 用系统浏览器打开） */
 const REPO_URL = 'https://github.com/Cyanflame123Git123Hub/qingyan-music-player'
 
-/** 用户文档站（GitHub Pages，源目录 docs/user，由 Docs 工作流发布） */
-const DOCS_URL = 'https://cyanflame123git123hub.github.io/qingyan-music-player/'
+/** 用户文档站（自定义域名文档站，源目录 docs/user，由 Docs 工作流发布） */
+const DOCS_URL = 'https://musicplayer.cyanflame.cn/'
 
 export function AboutView() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
