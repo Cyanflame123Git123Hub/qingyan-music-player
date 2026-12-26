@@ -49,6 +49,9 @@ jobs:
         run: pnpm verify:public-docs
 
       - name: 构建 VitePress 站点
+        env:
+          DOCS_BASE: /
+          DOCS_SITE_URL: https://musicplayer.cyanflame.cn/
         run: pnpm docs:build
 
       - name: 配置 Pages

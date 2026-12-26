@@ -21,10 +21,10 @@ function normalizeBase(raw: string): string {
   return withLeadingSlash.endsWith('/') ? withLeadingSlash : `${withLeadingSlash}/`
 }
 
-const base = normalizeBase(process.env.DOCS_BASE || '/qingyan-music-player/')
+const base = normalizeBase(process.env.DOCS_BASE || '/')
 
 /** 站点绝对地址：用于 canonical 与 Open Graph 图片，可用 DOCS_SITE_URL 覆盖 */
-const SITE_URL = (process.env.DOCS_SITE_URL || 'https://cyanflame123git123hub.github.io/qingyan-music-player/').replace(
+const SITE_URL = (process.env.DOCS_SITE_URL || 'https://musicplayer.cyanflame.cn/').replace(
   /\/?$/,
   '/',
 )
