@@ -99,13 +99,16 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
     }
   }, [menuOpen])
 
-  useEffect(() => {
+  // 退出极简模式时同步收起极简专属浮层（渲染期派生重置，避免 effect 内级联 setState）
+  const [prevSimpleMode, setPrevSimpleMode] = useState(simpleMode)
+  if (simpleMode !== prevSimpleMode) {
+    setPrevSimpleMode(simpleMode)
     if (!simpleMode) {
       setMenuOpen(false)
       setFilterOpen(false)
       setSortOpen(false)
     }
-  }, [simpleMode])
+  }
 
   useEffect(() => {
     let cancelled = false

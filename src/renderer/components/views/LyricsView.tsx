@@ -184,12 +184,16 @@ export function LyricsView() {
   )
   /** 首帧探测保护：曲库非空但真实态缓存尚未回填时，避免默认「已关联」闪空态 */
   const detectingLyrics = songs.size > 0 && lyricExistence.size === 0
-  // 「去关联歌词」跳转：临时切「全部」并清空搜索，保证目标歌曲行内「关联」入口可达
-  useEffect(() => {
-    if (!lyricLibraryTargetSongId) return
-    setLinkFilter('all')
-    setLyricLibraryQuery('')
-  }, [lyricLibraryTargetSongId, setLyricLibraryQuery])
+  // 「去关联歌词」跳转：目标 songId 变化时渲染期切「全部」并清空搜索，
+  // 保证目标歌曲行内「关联」入口可达（避免 effect 内级联 setState）
+  const [lastTargetSongId, setLastTargetSongId] = useState<string | null>(lyricLibraryTargetSongId)
+  if (lyricLibraryTargetSongId !== lastTargetSongId) {
+    setLastTargetSongId(lyricLibraryTargetSongId)
+    if (lyricLibraryTargetSongId) {
+      setLinkFilter('all')
+      setLyricLibraryQuery('')
+    }
+  }
   /** 双击 .lrc 且无同名音频时的只读预览态 */
   const isPreview = !!previewLyricPath
 

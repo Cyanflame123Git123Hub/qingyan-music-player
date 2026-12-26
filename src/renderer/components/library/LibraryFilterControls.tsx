@@ -59,12 +59,15 @@ export function AnchoredPopover({
 }) {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  // 开合切换时渲染期重置位置，避免下次打开闪现旧坐标
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (!open) setPos(null)
+  }
 
   useLayoutEffect(() => {
-    if (!open) {
-      setPos(null)
-      return
-    }
+    if (!open) return
     const anchor = anchorRef.current?.getBoundingClientRect()
     if (!anchor) return
     const p = computeAnchoredPosition(
@@ -72,7 +75,10 @@ export function AnchoredPopover({
       { width, height },
       { width: window.innerWidth, height: window.innerHeight },
     )
-    setPos({ left: p.left, top: p.top })
+    let cancelled = false
+    // 微任务在浏览器绘制前完成定位，避免在 effect 内同步 setState 触发级联渲染
+    queueMicrotask(() => { if (!cancelled) setPos({ left: p.left, top: p.top }) })
+    return () => { cancelled = true }
   }, [open, anchorRef, width, height])
 
   useEffect(() => {

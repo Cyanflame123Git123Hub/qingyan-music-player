@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest'
-import { createFxState, renderFx, type FxOptions } from '@/components/views/visualizerFx'
+import { createFxState, renderFx, type FxOptions, type FxState } from '@/components/views/visualizerFx'
 
 interface ArcCall { x: number; y: number; r: number; alpha: number; fill: boolean }
 
@@ -90,8 +90,10 @@ function runFrames(opts: {
   options?: FxOptions
   /** 每 4 帧交替强 / 弱低频能量，模拟约 7.5Hz 节拍脉冲（给平滑包络留出响应窗口） */
   pulse?: boolean
+  /** 注入相同初始状态，消除随机分布对收敛比例断言的抖动 */
+  state?: FxState
 }) {
-  const state = createFxState()
+  const state = opts.state ?? createFxState()
   const breathes: number[] = []
   const halos: number[] = []
   const debrisStats: { r: number; alpha: number }[] = []
@@ -118,6 +120,16 @@ function runFrames(opts: {
   return { breathes, halos, debrisStats, state }
 }
 
+/** 同一初始态克隆（重置呼吸包络），用于 normal / reduced 对照消除随机抖动 */
+function cloneState(s: FxState): FxState {
+  return {
+    ...s,
+    planetBreath: 0.5,
+    debris: s.debris.map((d) => ({ ...d })),
+    asteroids: s.asteroids.map((o) => ({ ...o })),
+  }
+}
+
 describe('3D 星球呼吸动态（§9.12 P2-A/B）', () => {
   it('播放态呼吸包络有界且随低频能量抬升', () => {
     const data = new Uint8Array(128)
@@ -138,11 +150,14 @@ describe('3D 星球呼吸动态（§9.12 P2-A/B）', () => {
   })
 
   it('reduceMotion 下呼吸幅度收敛至 0.3 倍', () => {
+    const base = createFxState()
     const normal = runFrames({
-      data: new Uint8Array(128), active: true, frames: 30, pulse: true, options: { reduceMotion: false },
+      data: new Uint8Array(128), active: true, frames: 30, pulse: true,
+      options: { reduceMotion: false }, state: cloneState(base),
     })
     const reduced = runFrames({
-      data: new Uint8Array(128), active: true, frames: 30, pulse: true, options: { reduceMotion: true },
+      data: new Uint8Array(128), active: true, frames: 30, pulse: true,
+      options: { reduceMotion: true }, state: cloneState(base),
     })
     const span = (xs: number[]) => Math.max(...xs) - Math.min(...xs)
     expect(span(normal.halos)).toBeGreaterThan(0.5)
@@ -200,11 +215,14 @@ describe('独立外围散落陨石层（§9.12 P2-C）', () => {
   })
 
   it('散落层随呼吸缩放/亮度响应，reduceMotion 下幅度收敛至 0.3 倍', () => {
+    const base = createFxState()
     const normal = runFrames({
-      data: new Uint8Array(128), active: true, frames: 30, pulse: true, options: { reduceMotion: false },
+      data: new Uint8Array(128), active: true, frames: 30, pulse: true,
+      options: { reduceMotion: false }, state: cloneState(base),
     })
     const reduced = runFrames({
-      data: new Uint8Array(128), active: true, frames: 30, pulse: true, options: { reduceMotion: true },
+      data: new Uint8Array(128), active: true, frames: 30, pulse: true,
+      options: { reduceMotion: true }, state: cloneState(base),
     })
     expect(normal.debrisStats.length).toBe(30)
     expect(reduced.debrisStats.length).toBe(30)
