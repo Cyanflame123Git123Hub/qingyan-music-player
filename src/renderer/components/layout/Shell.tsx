@@ -45,8 +45,8 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
       {/* 频谱背景层（可调用插件 VisualizerBackground，z-index 1；DOM 顺序在封面层之上、内容区之下） */}
       {!simpleMode && <VisualizerBackground />}
 
-      {/* 标题栏 */}
-      <Titlebar />
+      {/* 标题栏（极简模式下拉需要当前视图与导航回调） */}
+      <Titlebar activeView={currentView} onNavigate={onNavigate} />
 
       {/* 主体区域：开启任一背景层（封面 / 频谱）时透明化，让背景透过 app-main 的玻璃态显现 */}
       <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: !simpleMode && (dynamicBg || spectrumBg) ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 2 }}>

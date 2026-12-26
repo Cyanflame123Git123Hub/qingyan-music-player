@@ -1,0 +1,69 @@
+/**
+ * 标题栏图标与极简模式「更多」下拉守护（静态解析 + Lucide 导出校验，不依赖 DOM 运行时）
+ *
+ * FIX-P0-01：防止 `Restore` 这类不存在的图标名再次逃逸类型检查（WindowBtn.icon 曾为 string + as IconName）。
+ * FIX-P0-02：锁定极简模式视图白名单、B1 单下拉入口与 Esc/点外关闭行为。
+ */
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'fs'
+import { resolve } from 'path'
+import * as Lucide from 'lucide-react'
+
+function readSource(relPath: string): string {
+  return readFileSync(resolve(process.cwd(), relPath), 'utf-8')
+}
+
+function isLucideIcon(name: string): boolean {
+  return typeof (Lucide as Record<string, unknown>)[name] !== 'undefined'
+}
+
+describe('Titlebar 最大化态图标守护（FIX-P0-01）', () => {
+  const src = readSource('src/renderer/components/layout/Titlebar.tsx')
+
+  it('最大化/还原两态图标名均为 lucide-react 有效导出', () => {
+    const match = src.match(/icon=\{isMaximized \? '([^']+)' : '([^']+)'\}/)
+    expect(match).not.toBeNull()
+    const names = match ? [match[1], match[2]] : []
+    expect(names).toEqual(['Minimize2', 'Square'])
+    for (const name of names) {
+      expect(isLucideIcon(name), `图标 ${name} 不存在于 lucide-react`).toBe(true)
+    }
+  })
+
+  it('WindowBtn.icon 收窄为 IconName，无强转与未知图标名', () => {
+    expect(src).not.toContain("'Restore'")
+    expect(src).not.toContain('icon as IconName')
+    expect(src).toMatch(/icon: IconName/)
+  })
+})
+
+describe('极简模式顶部「更多」下拉与路由白名单守护（FIX-P0-02）', () => {
+  const app = readSource('src/renderer/App.tsx')
+  const titlebar = readSource('src/renderer/components/layout/Titlebar.tsx')
+  const shell = readSource('src/renderer/components/layout/Shell.tsx')
+
+  it('极简模式下允许直达个性主题/设置/关于，其余回落歌曲列表', () => {
+    expect(app).toMatch(/SIMPLE_MODE_VIEWS: ReadonlySet<ViewKey> = new Set\(\['theme', 'settings', 'about'\]\)/)
+    expect(app).toMatch(/if \(simpleMode && !SIMPLE_MODE_VIEWS\.has\(currentView\)\) return <LibraryView simple \/>/)
+  })
+
+  it('下拉含三页入口、返回歌曲列表与退出极简模式，图标均有效', () => {
+    expect(titlebar).toMatch(/\{simpleMode && \(/)
+    for (const view of ['theme', 'settings', 'about', 'library']) {
+      expect(titlebar).toContain(`view: '${view}'`)
+    }
+    expect(titlebar).toContain("updateSetting('simpleMode', false)")
+    for (const icon of ['Palette', 'Settings', 'Info', 'ListMusic', 'MoreHorizontal', 'LayoutGrid']) {
+      expect(isLucideIcon(icon), `图标 ${icon} 不存在于 lucide-react`).toBe(true)
+    }
+  })
+
+  it('复用视口定位与 portal，支持 Esc 与点击外部关闭；Shell 注入视图与导航', () => {
+    expect(titlebar).toContain('computeAnchoredPosition')
+    expect(titlebar).toContain('createPortal')
+    expect(titlebar).toContain('aria-haspopup="menu"')
+    expect(titlebar).toContain("e.key === 'Escape'")
+    expect(titlebar).toContain("document.addEventListener('mousedown'")
+    expect(shell).toContain('<Titlebar activeView={currentView} onNavigate={onNavigate} />')
+  })
+})
