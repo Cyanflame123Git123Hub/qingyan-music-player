@@ -349,12 +349,23 @@
   .VPNavBarSocialLinks { order: 4; }
 }
 
-/* 文档页正文列与右侧目录固定宽度，跨页一致，避免 flex-grow 随视口漂移 */
+/* 顶栏：统一所有页面（首页无侧栏 / 文档页有侧栏）的容器宽度与右簇 x 坐标。
+   默认主题首页 .container 被限到 calc(1440px-64px) 居中，文档页 100%，两边搜索框/主题/GitHub 位置不一致 */
+@media (min-width: 960px) {
+  .VPNavBar .container { max-width: 100% !important; }
+  /* 首页无侧栏时 logo 左侧 padding 与文档页对齐（文档页 padding-left = sidebar-width） */
+  .VPNavBar:not(.has-sidebar) .content { padding-left: var(--vp-sidebar-width); }
+}
+
+/* 正文列宽统一：去掉 has-aside 页面的 688px 收窄，与无 aside 页同上限，跨页一致 */
 @media (min-width: 1280px) {
-  .VPDoc .main { max-width: 768px; }
+  .VPDoc .content-container { max-width: 720px !important; }
   .VPDoc .aside { flex-grow: 0; width: 240px; max-width: 240px; }
   /* 正文容器上限对齐版心，超宽屏不再无限拉伸 */
   .VPDoc .container { max-width: 1320px; }
+}
+@media (min-width: 1440px) {
+  .VPDoc .content-container { max-width: 768px !important; }
 }
 
 /* ---------- 侧栏导航优化 ---------- */
