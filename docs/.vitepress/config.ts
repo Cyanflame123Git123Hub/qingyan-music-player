@@ -217,7 +217,10 @@ export default defineConfig({
         ],
       },
       {
-        text: '更多',
+        // 「参考信息」默认折叠：与顶栏导航重复度高，首屏只保留主导航（开始使用）；
+        // 点击组标题可展开，collapsed 仅决定初始状态
+        text: '参考信息',
+        collapsed: true,
         items: [
           { text: '常见问题', link: '/faq' },
           { text: '隐私声明', link: '/privacy' },

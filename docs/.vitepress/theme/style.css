@@ -357,6 +357,32 @@
   .VPDoc .container { max-width: 1320px; }
 }
 
+/* ---------- 侧栏导航优化 ---------- */
+
+/* 分组标题：小一号 + 字距拉开 + 次级色，贴近「分节标签」而非正文标题 */
+.VPSidebarItem.level-0 .text {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--vp-c-text-3, var(--vp-c-text-2));
+}
+
+/* 可折叠组标题：caret 提示可展开（「参考信息」默认折叠） */
+.VPSidebarItem.collapsible .caret-icon { color: var(--vp-c-text-3, var(--vp-c-text-2)); }
+
+/* 条目 hover：柔和底色，比默认纯变色更明确 */
+.VPSidebarItem .item .link:hover {
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-brand-1);
+}
+
+/* 当前页高亮：浅色品牌底 + 加粗 + 左侧 indicator（默认已有），整体一眼可辨 */
+.VPSidebarItem.level-1.is-active .item .link {
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-weight: 600;
+}
+
 /* ---------- 移动端 Hero：隐藏右侧窗口插图，避免与文案重叠 ---------- */
 
 @media (max-width: 959px) {
