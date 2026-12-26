@@ -349,24 +349,9 @@
   .VPNavBarSocialLinks { order: 4; }
 }
 
-/* 顶栏：统一所有页面（首页无侧栏 / 文档页有侧栏）的容器宽度与右簇 x 坐标。
-   默认主题首页 .container 被限到 calc(1440px-64px) 居中，文档页 100%，两边搜索框/主题/GitHub 位置不一致 */
-@media (min-width: 960px) {
-  .VPNavBar .container { max-width: 100% !important; }
-  /* 首页无侧栏时 logo 左侧 padding 与文档页对齐（文档页 padding-left = sidebar-width） */
-  .VPNavBar:not(.has-sidebar) .content { padding-left: var(--vp-sidebar-width); }
-}
-
-/* 正文列宽统一：去掉 has-aside 页面的 688px 收窄，与无 aside 页同上限，跨页一致 */
-@media (min-width: 1280px) {
-  .VPDoc .content-container { max-width: 720px !important; }
-  .VPDoc .aside { flex-grow: 0; width: 240px; max-width: 240px; }
-  /* 正文容器上限对齐版心，超宽屏不再无限拉伸 */
-  .VPDoc .container { max-width: 1320px; }
-}
-@media (min-width: 1440px) {
-  .VPDoc .content-container { max-width: 768px !important; }
-}
+/* 正文列宽：沿用默认主题对 has-aside 页的统一控制（688px 正文 + 240px 目录），
+   不再叠加 720/768/1320 的 !important 覆盖——那会在 1280 视口下让 .container 溢出、
+   flex 居中失效，导致 changelog 与 faq/隐私/反馈 等同类页错位。侧栏 232px 收窄为全局变量，所有文档页一致 */
 
 /* ---------- 侧栏导航优化 ---------- */
 
@@ -378,8 +363,17 @@
   color: var(--vp-c-text-3, var(--vp-c-text-2));
 }
 
-/* 可折叠组标题：caret 提示可展开（「参考信息」默认折叠） */
-.VPSidebarItem.collapsible .caret-icon { color: var(--vp-c-text-3, var(--vp-c-text-2)); }
+/* 可折叠组标题：caret 提示可展开（「参考信息」默认折叠）；组标题 hover 给柔和底色，
+   并让文字与 caret 变品牌色，明确「这里可点」 */
+.VPSidebarItem.collapsible .caret-icon { color: var(--vp-c-text-3, var(--vp-c-text-2)); transition: transform 0.25s, color 0.25s; }
+.VPSidebarItem.collapsible > .item { border-radius: 8px; transition: background-color 0.25s; }
+.VPSidebarItem.collapsible > .item:hover { background: var(--vp-c-bg-soft); }
+.VPSidebarItem.collapsible > .item:hover .text,
+.VPSidebarItem.collapsible > .item:hover .caret-icon { color: var(--vp-c-brand-1); }
+
+/* 分组间距收紧：窄侧栏（232px）默认 24px 留白偏空，统一 14px；折叠组更紧凑 */
+.VPSidebarItem.level-0 { padding-bottom: 14px; }
+.VPSidebarItem.level-0.collapsed { padding-bottom: 8px; }
 
 /* 条目 hover：柔和底色，比默认纯变色更明确 */
 .VPSidebarItem .item .link:hover {
