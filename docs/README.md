@@ -10,12 +10,12 @@
 
 ## 用户文档站
 
-- 在线站点：<https://cyanflame123git123hub.github.io/qingyan-music-player/>
+- 在线站点：<https://musicplayer.cyanflame.cn/>（自定义域名；GitHub Pages 项目站点 `https://cyanflame123git123hub.github.io/qingyan-music-player/` 为同源镜像）
 - 本地预览：`pnpm docs:dev`
 - 本地构建：`pnpm docs:build`（产物在 `docs/.vitepress/dist/`，已被 `.gitignore` 忽略）
 - 本地预览构建产物：`pnpm docs:preview`
 - 自动部署：推送到 `main` 且改动涉及 `docs/**`、`package.json`、`pnpm-lock.yaml`、`CHANGELOG.md` 或文档工作流时，`.github/workflows/docs.yml` 运行门禁并发布到 GitHub Pages（仓库需将 Pages 的 Source 设为 GitHub Actions）。
-- 基路径：默认 `/qingyan-music-player/`，绑定自定义域名时在构建环境设置 `DOCS_BASE`（例如 `DOCS_BASE=/`）。
+- 基路径：默认 `/`（适配自定义域名根路径）；如需部署到项目站点子路径，在构建环境设置 `DOCS_BASE`（例如 `DOCS_BASE=/qingyan-music-player/`）。
 - 站点只发布 `docs/user/`，不会包含 `architecture.md` 或 `docs/.vitepress/` 之外的内容。
 
 ## 维护约定
