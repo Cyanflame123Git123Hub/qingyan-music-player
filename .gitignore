@@ -137,3 +137,7 @@ index.html
 # VitePress 文档站构建产物与缓存（pnpm docs:build 生成，不入库）
 docs/.vitepress/cache/
 docs/.vitepress/dist/
+
+# 本地代码审核产物（diff 快照与审核报告，非源码）
+audit_diff.txt
+audit_uncommitted_changes.md
