@@ -17,7 +17,10 @@
 
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
+import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
+import { PLAY_MODES } from '@/types'
+import { PLAY_MODE_META } from '@/components/layout/player-bar/modeMeta'
 import { Icon } from '@/components/Icon'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { ProgressStrip, VolumeStrip } from '@/components/mini/MiniStrips'
@@ -68,6 +71,14 @@ export function MiniPlayerApp() {
   }, [sendControl])
   const handlePrev = useCallback(() => sendControl('prev'), [sendControl])
   const handleNext = useCallback(() => sendControl('next'), [sendControl])
+  // 播放模式：乐观更新镜像 + 转发主窗口切模式（主窗口广播为准）
+  const playMode = useQueueStore((s) => s.mode)
+  const handleCycleMode = useCallback(() => {
+    const current = useQueueStore.getState().mode
+    const next = PLAY_MODES[(PLAY_MODES.indexOf(current) + 1) % PLAY_MODES.length]
+    useQueueStore.setState({ mode: next })
+    sendControl('cycle-play-mode')
+  }, [sendControl])
   const handleSeek = useCallback((t: number) => {
     useAudioStore.setState({ currentTime: t })
     sendControl('seek', t)
@@ -508,6 +519,16 @@ export function MiniPlayerApp() {
               onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-secondary)' }}
             >
               <Icon name="SkipForward" size="xs" />
+            </button>
+            <button
+              onClick={handleCycleMode}
+              title={`播放模式：${PLAY_MODE_META[playMode].label}`}
+              aria-label="切换播放模式"
+              style={{ ...ctrlBtn, color: playMode !== 'sequential' ? 'var(--accent)' : 'var(--text-secondary)' }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--glass-hover)'; e.currentTarget.style.color = 'var(--accent)' }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = playMode !== 'sequential' ? 'var(--accent)' : 'var(--text-secondary)' }}
+            >
+              <Icon name={PLAY_MODE_META[playMode].icon} size="xs" />
             </button>
             {/* 音量条并入播放按钮同一行（展开态紧凑内联版，不再独占全宽行） */}
             <VolumeStrip

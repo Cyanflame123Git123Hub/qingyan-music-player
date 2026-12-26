@@ -31,6 +31,8 @@ export function buildAudioMirrorSnapshot() {
     // 三首临时列表（上一首 / 正在播 / 下一首）的邻曲数据
     prev: toPeekItem(queue.peekPrev()),
     next: toPeekItem(queue.peekNext()),
+    // 播放模式（迷你窗切换后与主窗口共用单一真源）
+    playMode: queue.mode,
   }
 }
 

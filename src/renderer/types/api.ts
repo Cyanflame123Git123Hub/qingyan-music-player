@@ -2,7 +2,7 @@
  * 主进程 IPC API 类型声明
  */
 
-import type { Song, ValidationResult, LibrarySnapshotInput } from './base'
+import type { Song, PlayMode, ValidationResult, LibrarySnapshotInput } from './base'
 import type { RealtimeWatcherConfig } from './governance'
 import type { DataBackup } from './backup'
 
@@ -531,6 +531,8 @@ export interface ElectronAPI {
       /** 队列邻曲（仅展示字段）：迷你窗口三首临时列表用 */
       prev?: MiniQueuePeekItem | null
       next?: MiniQueuePeekItem | null
+      /** 播放模式（与主窗口 queueStore.mode 单一真源） */
+      playMode?: PlayMode
     }) => void
   ) => () => void
   /** 迷你窗口 → 主窗口：转发播放控制（seek/volume 需携带数值） */

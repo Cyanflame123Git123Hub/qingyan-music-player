@@ -10,7 +10,8 @@
 
 import { useEffect, useRef } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
-import type { MiniQueuePeekItem } from '@/types'
+import { useQueueStore } from '@/stores/queueStore'
+import { isPlayMode, type MiniQueuePeekItem } from '@/types'
 
 /** 迷你窗口三首临时列表的邻曲（上一首 / 下一首） */
 export interface MiniNeighbors {
@@ -59,6 +60,10 @@ export function useMiniAudioSync(
       const store = useAudioStore.getState()
       // 三首临时列表的邻曲随每次广播更新（无字段时按空处理，兼容旧主窗口）
       neighborsRef.current?.({ prev: data.prev ?? null, next: data.next ?? null })
+      // 播放模式镜像：与主窗口共用 queueStore.mode 单一真源
+      if (data.playMode && isPlayMode(data.playMode) && useQueueStore.getState().mode !== data.playMode) {
+        useQueueStore.setState({ mode: data.playMode })
+      }
       // 音量/静音以主窗口为准（无论是否有曲目都先对齐）
       if (curVol !== store.volume || curMuted !== store.isMuted) {
         useAudioStore.setState({ volume: curVol, isMuted: curMuted })

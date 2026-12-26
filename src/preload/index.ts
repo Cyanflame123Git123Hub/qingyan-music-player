@@ -4,7 +4,7 @@
 
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ElectronAPI, LaunchPrefs, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload, UpdateCheckResult } from '../renderer/types/api'
-import type { Song, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
+import type { Song, PlayMode, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
 import type { RealtimeWatcherConfig } from '../renderer/types/governance'
 import type { DataBackup } from '../renderer/types/backup'
 
@@ -109,8 +109,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sendToMiniWindow: (channel: string, data: unknown) =>
     ipcRenderer.send('main:broadcast', channel, data),
   /** 监听来自主窗口或主进程的音频状态广播 */
-  onAudioStateUpdate: (callback: (data: { currentTime: number; duration: number; isPlaying: boolean; volume: number; isMuted: boolean; song: Song | null }) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: { currentTime: number; duration: number; isPlaying: boolean; volume: number; isMuted: boolean; song: Song | null }) => callback(data)
+  onAudioStateUpdate: (callback: (data: { currentTime: number; duration: number; isPlaying: boolean; volume: number; isMuted: boolean; song: Song | null; playMode?: PlayMode }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, data: { currentTime: number; duration: number; isPlaying: boolean; volume: number; isMuted: boolean; song: Song | null; playMode?: PlayMode }) => callback(data)
     ipcRenderer.on('audio-state:update', handler)
     return () => ipcRenderer.removeListener('audio-state:update', handler)
   },

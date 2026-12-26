@@ -1184,7 +1184,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   // 与 main:broadcast 同理，这里对动作做白名单校验，避免渲染进程借此触发任意通道。
   // request-state：迷你窗口刚创建 / 重新显示时主动拉取一次快照，
   // 否则镜像会停留在持久化的「上次播放」状态（无曲在播却显示旧曲目）。
-  const ALLOWED_AUDIO_CONTROLS = new Set(['play-pause', 'prev', 'next', 'seek', 'volume', 'mute', 'request-state'])
+  const ALLOWED_AUDIO_CONTROLS = new Set(['play-pause', 'prev', 'next', 'seek', 'volume', 'mute', 'request-state', 'cycle-play-mode'])
   ipcMain.on('mini:control', (_event, action: string, value?: number) => {
     if (typeof action !== 'string' || !ALLOWED_AUDIO_CONTROLS.has(action)) {
       warn(`[Main] mini:control rejected unknown action: ${action}`)
