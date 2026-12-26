@@ -62,6 +62,10 @@ interface UIStore {
    * 由小窗「在歌词页打开 / 去关联歌词」或歌词页内手动点击分段设置，离开歌词页时清空。
    */
   lyricTabOverride: 'lyrics' | 'library' | 'cards' | null
+  /** 歌词库独立搜索词（纯运行时，不与音乐库 searchQuery 串用） */
+  lyricLibraryQuery: string
+  /** 歌词小窗「去关联歌词」带入的目标歌曲 ID；歌词库据此临时切全部并定位高亮，消费后清空 */
+  lyricLibraryTargetSongId: string | null
   /**
    * 定位当前播放歌曲的请求计数（单调递增，纯运行时）。
    * 点击底部播放器封面时递增：切到音乐库并驱动 LibraryView 滚动到当前歌曲行。
@@ -98,6 +102,8 @@ interface UIStore {
   setLyricPreview: (preview: { song: Song; x: number; y: number } | null) => void
   /** L7：设置歌词页分段 tab 覆盖（null 恢复跟随播放态自动） */
   setLyricTabOverride: (tab: 'lyrics' | 'library' | 'cards' | null) => void
+  setLyricLibraryQuery: (query: string) => void
+  setLyricLibraryTargetSongId: (songId: string | null) => void
   /** 请求定位到音乐库中当前播放歌曲（同时切到音乐库视图） */
   requestLocateCurrentSong: () => void
 }
@@ -133,6 +139,8 @@ export const useUIStore = create<UIStore>()(
       lyricFocusSong: null,
       lyricPreview: null,
       lyricTabOverride: null,
+      lyricLibraryQuery: '',
+      lyricLibraryTargetSongId: null,
       locateCurrentSongRequest: 0,
 
       setTab: (tab) => set({ activeTab: tab }),
@@ -194,6 +202,10 @@ export const useUIStore = create<UIStore>()(
       setLyricPreview: (lyricPreview) => set({ lyricPreview }),
 
       setLyricTabOverride: (lyricTabOverride) => set({ lyricTabOverride }),
+
+      setLyricLibraryQuery: (lyricLibraryQuery) => set({ lyricLibraryQuery }),
+
+      setLyricLibraryTargetSongId: (lyricLibraryTargetSongId) => set({ lyricLibraryTargetSongId }),
     }),
     {
       name: 'qingyan-ui',

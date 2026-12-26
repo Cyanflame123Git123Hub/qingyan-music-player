@@ -11,7 +11,7 @@
  * 行高与样式复用 LibraryView 的 CSS 变量口径，视觉与其他列表一致。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import type { Song } from '@/types'
 import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
@@ -19,7 +19,13 @@ import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { useUIStore } from '@/stores/uiStore'
 import { lyricCandidatesFor } from '@/utils/inferLyricPath'
-import { matchSongQuery } from '@/utils/libraryFilter'
+import {
+  countLyricLinkFilters,
+  filterLyricLibrarySongs,
+  lyricStatusOf,
+  type LyricLinkFilter,
+  type LyricStatus,
+} from '@/utils/lyricLibraryFilter'
 import { formatDuration, err } from '@/utils/helpers'
 import { invalidateLyricText, loadLyricText } from '@/services/LyricCache'
 import { LyricSyncEngine } from '@/services/LyricSyncEngine'
@@ -28,9 +34,6 @@ import { LyricCardModal } from '@/components/views/LyricCardModal'
 import type { LyricLine } from '@/parsers/LyricParser'
 import { Icon } from '@/components/Icon'
 import { EmptyState } from '@/components/EmptyState'
-
-/** 歌词状态：探测后每首歌归属其一 */
-type LyricStatus = 'has' | 'missing' | 'unknown'
 
 /**
  * T24：计算歌曲的有效歌词路径（展示 / 编辑目标）。
@@ -63,13 +66,23 @@ function effectiveLyricPathWithFound(song: Song, foundPath?: string | null): str
 export function LyricsLibraryList({
   onPlayAfter,
   query = '',
-  onlyMissing = false,
+  linkFilter = 'linked',
+  detecting = false,
+  targetSongId = null,
+  onClearFilter,
+  onClearQuery,
 }: {
   onPlayAfter?: () => void
-  /** L9：搜索词由父级标题行提供（uiStore.searchQuery 单一真源），列表只消费 */
+  /** 歌词库独立搜索词，由父级标题行提供 */
   query?: string
-  /** L9：仅看缺失开关由父级标题行提供 */
-  onlyMissing?: boolean
+  /** 三态筛选：全部 / 已关联（默认）/ 仅看缺失 */
+  linkFilter?: LyricLinkFilter
+  /** 首帧真实态探测中：避免默认「已关联」闪空态 */
+  detecting?: boolean
+  /** 「去关联歌词」带入的目标歌曲 ID：定位并高亮其行内「关联」入口 */
+  targetSongId?: string | null
+  onClearFilter?: () => void
+  onClearQuery?: () => void
 } = {}) {
   const songs = useLibraryStore((s) => s.songs)
   const updateSong = useLibraryStore((s) => s.updateSong)
@@ -87,42 +100,44 @@ export function LyricsLibraryList({
   /** 歌词库行内「金句卡片」入口：加载该歌歌词后打开卡片生成器 */
   const [cardTarget, setCardTarget] = useState<{ song: Song; lines: LyricLine[] } | null>(null)
 
-  // 由 lyricExistence 派生每首歌的状态（has/missing/unknown，与 L3 服务层同枚举）。
-  // 声明为普通函数（随每次渲染重建）；useMemo 依赖 lyricExistence 即可保证
-  // 重算时机正确，无需把 statusOf 本身放入依赖数组（否则每渲染都变，失去 memo 意义）。
-  const statusOf = (songId: string): LyricStatus => {
-    const e = lyricExistence.get(songId)
-    return e?.status ?? 'unknown'
-  }
+  // 由 lyricExistence 派生每首歌的状态（has/missing/unknown，与音乐库同口径）
+  const statusOf = (songId: string): LyricStatus => lyricStatusOf(songId, lyricExistence)
   /** 该歌命中的歌词路径（编辑目标 / 徽标 tooltip）；null = 未命中 */
   const foundPathOf = (songId: string): string | null => {
     const e = lyricExistence.get(songId)
     return e?.status === 'has' ? e.path ?? null : null
   }
 
-  // 排序 + 搜索 + 筛选（搜索统一走 matchSongQuery：与播放页/音乐库同一匹配口径，
-  // 空词不过滤；旧数据无 searchKey 时内部 fallback 临时拼接，与入库口径一致）
+  // 排序 + 搜索 + 三态筛选（单一真源纯函数，与音乐库歌词口径一致）
   const sortedSongs = useMemo(() => selectSortedSongs(songs), [songs])
-  const songList = useMemo(() => {
-    let list = query.trim()
-      ? sortedSongs.filter((s) => matchSongQuery(s, query))
-      : sortedSongs
-    if (onlyMissing) {
-      list = list.filter((s) => statusOf(s.id) !== 'has')
-    }
-    return list
-    // statusOf 是随渲染重建的普通函数，真实数据源是 lyricExistence；
-    // 把它放依赖会令 memo 每渲染失效，故只列数据源 + eslint 抑制
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sortedSongs, query, onlyMissing, lyricExistence])
-
-  // 全库缺失歌词数量（不随搜索/仅看缺失变化，供标题行下方计数行展示）
-  const missingCount = useMemo(
-    () => sortedSongs.filter((s) => statusOf(s.id) !== 'has').length,
-    // 同上：statusOf 的真实数据源是 lyricExistence
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const songList = useMemo(
+    () => filterLyricLibrarySongs(sortedSongs, query, linkFilter, lyricExistence),
+    [sortedSongs, query, linkFilter, lyricExistence],
+  )
+  /** 三态全库计数（不随搜索变化，供计数行展示；分段按钮计数由父级同函数派生） */
+  const counts = useMemo(
+    () => countLyricLinkFilters(sortedSongs, lyricExistence),
     [sortedSongs, lyricExistence],
   )
+
+  // 「去关联歌词」目标定位：滚动到目标行、短暂高亮并消费掉目标 ID
+  const setLyricLibraryTargetSongId = useUIStore((s) => s.setLyricLibraryTargetSongId)
+  const [highlightedSongId, setHighlightedSongId] = useState<string | null>(null)
+  const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map())
+  const registerRowRef = useCallback((id: string, el: HTMLTableRowElement | null) => {
+    if (el) rowRefs.current.set(id, el)
+    else rowRefs.current.delete(id)
+  }, [])
+  useEffect(() => {
+    if (!targetSongId) return
+    const row = rowRefs.current.get(targetSongId)
+    if (!row) return
+    row.scrollIntoView({ block: 'center', behavior: 'instant' })
+    setHighlightedSongId(targetSongId)
+    setLyricLibraryTargetSongId(null)
+    const timer = setTimeout(() => setHighlightedSongId(null), 1400)
+    return () => clearTimeout(timer)
+  }, [targetSongId, songList, setLyricLibraryTargetSongId])
 
   // 播放列表中第 index 首（与 LibraryView.playFromLibrary 同口径：队列与当前歌曲同时设置）
   const handlePlay = (index: number) => {
@@ -175,7 +190,7 @@ export function LyricsLibraryList({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* L9：搜索与「仅看缺失」已上移到歌词页标题行；此处仅保留计数行 */}
+      {/* 搜索与三态分段已上移到歌词页标题行；此处显示全库口径计数与当前结果数 */}
       <div style={{
         padding: '8px 20px',
         borderBottom: '1px solid var(--border-subtle)',
@@ -185,19 +200,33 @@ export function LyricsLibraryList({
         fontSize: 'var(--fs-xs)',
         color: 'var(--text-muted)',
       }}>
-        <span>共 {songList.length} 首 · 缺 {missingCount} 首</span>
+        <span>共 {counts.all} 首 · 已关联 {counts.linked} · 缺失 {counts.missing} · 当前 {songList.length} 首</span>
         {query.trim() && <span>· 搜索「{query.trim()}」</span>}
-        {onlyMissing && <span style={{ color: 'var(--accent)' }}>· 仅看缺失</span>}
+        {linkFilter !== 'all' && <span style={{ color: 'var(--accent)' }}>· {linkFilter === 'linked' ? '已关联' : '仅看缺失'}</span>}
       </div>
 
       {/* 歌曲列表 */}
       <div style={{ flex: 1, overflow: 'auto' }}>
-        {songList.length === 0 ? (
+        {detecting ? (
           <EmptyState
-            icon={query ? 'SearchX' : 'Music'}
+            icon="Loader"
             compact
-            title={query ? '没有符合条件的歌曲' : '曲库为空'}
-            description={query ? '换个关键词试试' : '先在音乐库中添加音乐文件夹'}
+            busy
+            title="正在检测歌词文件…"
+            description="即将按歌词文件磁盘真实态筛选歌曲"
+          />
+        ) : songList.length === 0 ? (
+          <EmptyState
+            icon={query.trim() ? 'SearchX' : 'FileQuestion'}
+            compact
+            title={sortedSongs.length === 0 ? '曲库为空' : '当前筛选下无歌曲'}
+            description={sortedSongs.length === 0
+              ? '先在音乐库中添加音乐文件夹'
+              : '可切换「全部」或清除搜索词查看其它歌曲'}
+            actions={sortedSongs.length > 0 ? [
+              { label: '查看全部', onClick: onClearFilter ?? (() => {}), primary: true },
+              ...(query.trim() && onClearQuery ? [{ label: '清除搜索', onClick: onClearQuery }] : []),
+            ] : undefined}
           />
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -212,7 +241,14 @@ export function LyricsLibraryList({
               {songList.map((song, idx) => {
                 const status = statusOf(song.id)
                 return (
-                  <tr key={song.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                  <tr
+                    key={song.id}
+                    ref={(el) => registerRowRef(song.id, el)}
+                    style={{
+                      borderBottom: '1px solid var(--border-subtle)',
+                      background: highlightedSongId === song.id ? 'var(--accent-light)' : undefined,
+                    }}
+                  >
                     <td style={cellStyle}>
                       <button
                         onClick={() => handlePlay(idx)}

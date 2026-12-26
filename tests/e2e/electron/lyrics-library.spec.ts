@@ -44,7 +44,8 @@ test.describe('歌词库（未播放态全库歌词管理）', () => {
     await injectMusic(electronApp, mainPage)
 
     await clickNav(mainPage, '歌词')
-    // 全库列表出现各歌曲标题（含损坏文件 e2e-broken 也作为条目出现）
+    // 默认已关联；切「全部」核对全库列表（含损坏文件 e2e-broken 也作为条目出现）
+    await mainPage.getByRole('button', { name: /^全部/ }).click()
     for (const t of SONG_TITLES) {
       await expect(mainPage.getByText(t).first()).toBeVisible()
     }
@@ -63,6 +64,8 @@ test.describe('歌词库（未播放态全库歌词管理）', () => {
     await enterApp(mainPage)
     await injectMusic(electronApp, mainPage)
     await clickNav(mainPage, '歌词')
+    // 搜索无 lrc 歌曲需先切「全部」（默认已关联只显示有歌词歌曲）
+    await mainPage.getByRole('button', { name: /^全部/ }).click()
 
     await mainPage.getByRole('textbox', { name: '搜索歌词' }).fill(SONG_TITLES[1])
     // 命中行可见
@@ -93,6 +96,8 @@ test.describe('歌词库（未播放态全库歌词管理）', () => {
     await enterApp(mainPage)
     await injectMusic(electronApp, mainPage)
     await clickNav(mainPage, '歌词')
+    // 目标歌曲缺失歌词，先切「全部」使其行内「关联」可达
+    await mainPage.getByRole('button', { name: /^全部/ }).click()
 
     // 预置一个歌词文件，让「手动关联」对话框有可选项
     const target = join(MUSIC_DIR, 'manual-lyric.lrc')

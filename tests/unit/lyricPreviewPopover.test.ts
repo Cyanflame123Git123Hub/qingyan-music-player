@@ -82,6 +82,7 @@ describe('LyricPreviewPopover', () => {
       lyricFocusSong: null,
       lyricPreview: null,
       lyricTabOverride: null,
+      lyricLibraryTargetSongId: null,
     })
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -139,6 +140,7 @@ describe('LyricPreviewPopover', () => {
     const ui = useUIStore.getState()
     expect(ui.activeTab).toBe('lyrics')
     expect(ui.lyricTabOverride).toBe('library')
+    expect(ui.lyricLibraryTargetSongId).toBe('c')
     expect(ui.lyricFocusSong).toBeNull()
     expect(ui.lyricPreview).toBeNull()
   })

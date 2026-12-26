@@ -17,6 +17,11 @@ import { loadLyricText, invalidateLyricText, onLyricUpdated } from '@/services/L
 import { lyricCandidatesFor } from '@/utils/inferLyricPath'
 import { analyzeQuoteLines } from '@/utils/lyricQuoteAnalysis'
 import { formatDuration } from '@/utils/helpers'
+import {
+  countLyricLinkFilters,
+  DEFAULT_LYRIC_LINK_FILTER,
+  type LyricLinkFilter,
+} from '@/utils/lyricLibraryFilter'
 import { Icon } from '@/components/Icon'
 import { LyricsLibraryList } from '@/components/views/LyricsLibraryList'
 import { LyricCardGallery } from '@/components/views/LyricCardGallery'
@@ -163,11 +168,25 @@ export function LyricsView() {
   const lyricFocusSong = useUIStore((s) => s.lyricFocusSong)
   const setLyricFocusSong = useUIStore((s) => s.setLyricFocusSong)
   const updateSong = useLibraryStore((s) => s.updateSong)
-  // L9：歌词库搜索词复用全局 uiStore.searchQuery（单一真源，与音乐库同一搜索语义）
-  const searchQuery = useUIStore((s) => s.searchQuery)
-  const setSearchQuery = useUIStore((s) => s.setSearchQuery)
-  /** 歌词库「仅看缺失」本地筛选（与搜索 AND 结合；头部行控件与列表共用） */
-  const [onlyMissing, setOnlyMissing] = useState(false)
+  // 歌词库独立搜索词（纯运行时，不再与音乐库 searchQuery 串用）
+  const lyricLibraryQuery = useUIStore((s) => s.lyricLibraryQuery)
+  const setLyricLibraryQuery = useUIStore((s) => s.setLyricLibraryQuery)
+  /** 歌词小窗「去关联歌词」带入的目标歌曲 ID */
+  const lyricLibraryTargetSongId = useUIStore((s) => s.lyricLibraryTargetSongId)
+  /** 三态筛选：默认已关联（对齐封面图库 2.5.20）；与搜索 AND 组合 */
+  const [linkFilter, setLinkFilter] = useState<LyricLinkFilter>(DEFAULT_LYRIC_LINK_FILTER)
+  // 三态计数（全库口径，与音乐库歌词真实态同口径）
+  const songs = useLibraryStore((s) => s.songs)
+  const lyricExistence = useLibraryStore((s) => s.lyricExistence)
+  const lyricCounts = useMemo(() => countLyricLinkFilters(songs, lyricExistence), [songs, lyricExistence])
+  /** 首帧探测保护：曲库非空但真实态缓存尚未回填时，避免默认「已关联」闪空态 */
+  const detectingLyrics = songs.length > 0 && lyricExistence.size === 0
+  // 「去关联歌词」跳转：临时切「全部」并清空搜索，保证目标歌曲行内「关联」入口可达
+  useEffect(() => {
+    if (!lyricLibraryTargetSongId) return
+    setLinkFilter('all')
+    setLyricLibraryQuery('')
+  }, [lyricLibraryTargetSongId, setLyricLibraryQuery])
   /** 双击 .lrc 且无同名音频时的只读预览态 */
   const isPreview = !!previewLyricPath
 
@@ -399,16 +418,50 @@ export function LyricsView() {
   return (
     <div className="lyrics-view" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* 顶部：标题 + 分段切换（歌词 / 歌词库） */}
-      <header style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexShrink: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 0 }}>
-          <Icon name="FileText" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
-          {/* 标题恒为「歌词」；「歌词库」仅出现在右侧分段按钮里，避免 getByText('歌词库') 的 strict 歧义 */}
-          <span style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>歌词</span>
+      <header style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+        {/* 第一行：标题 + 分段切换（歌词 / 歌词库 / 歌词卡） */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <Icon name="FileText" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            {/* 标题恒为「歌词」；「歌词库」仅出现在右侧分段按钮里，避免 getByText('歌词库') 的 strict 歧义 */}
+            <span style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>歌词</span>
+          </div>
+          {/* 分段切换：歌词（无歌曲时禁用）/ 歌词库 / 歌词卡；未手动切时跟随播放状态自动 */}
+          <div role="tablist" aria-label="歌词视图切换" style={{ display: 'flex', gap: 4, background: 'var(--glass-subtle)', padding: 3, borderRadius: 8, flexShrink: 0 }}>
+            <button
+              role="tab"
+              aria-selected={activeTab === 'lyrics'}
+              disabled={!displaySong && !isPreview}
+              onClick={() => setTabOverride('lyrics')}
+              title={!displaySong && !isPreview ? '先播放一首歌曲再看歌词' : '正在播放的歌词'}
+              style={segTabBtn(activeTab === 'lyrics', !displaySong && !isPreview)}
+            >
+              <Icon name="Music" size="xs" /> 歌词
+            </button>
+            <button
+              role="tab"
+              aria-selected={activeTab === 'library'}
+              onClick={() => setTabOverride('library')}
+              title="全库歌词管理（搜索 / 关联 / 编辑）"
+              style={segTabBtn(activeTab === 'library')}
+            >
+              <Icon name="FileText" size="xs" /> 歌词库
+            </button>
+            <button
+              role="tab"
+              aria-selected={activeTab === 'cards'}
+              onClick={() => setTabOverride('cards')}
+              title="生成过的歌词卡记录"
+              style={segTabBtn(activeTab === 'cards')}
+            >
+              <Icon name="Image" size="xs" /> 歌词卡
+            </button>
+          </div>
         </div>
-        {/* L9：歌词库 tab 下把搜索框与「仅看缺失」上移到标题行（与音乐库头部同构） */}
+        {/* 第二行（仅歌词库 tab）：独立搜索 + 三态筛选（全部 / 已关联 / 仅看缺失，默认已关联，带全库计数） */}
         {activeTab === 'library' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, maxWidth: 460 }}>
-            <div style={{ position: 'relative', flex: 1, minWidth: 120 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative', flex: 1, minWidth: 160, maxWidth: 380 }}>
               <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
               <input
                 type="text"
@@ -417,66 +470,57 @@ export function LyricsView() {
                 className="search-input has-icon"
                 placeholder="搜索歌曲 / 歌手 / 专辑…"
                 aria-label="搜索歌词"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                value={lyricLibraryQuery}
+                onChange={(e) => setLyricLibraryQuery(e.target.value)}
                 style={{ width: '100%' }}
               />
             </div>
-            <button
-              onClick={() => setOnlyMissing((v) => !v)}
-              aria-pressed={onlyMissing}
-              title="仅显示缺失歌词的歌曲"
-              style={{
-                display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0,
-                padding: '5px 12px', borderRadius: 6,
-                border: onlyMissing ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
-                background: onlyMissing ? 'var(--accent-light)' : 'transparent',
-                color: onlyMissing ? 'var(--accent)' : 'var(--text-secondary)',
-                cursor: 'pointer', fontSize: 'var(--fs-sm)',
-                transition: 'all var(--transition-fast)',
-              }}
-            >
-              <Icon name="FileQuestion" size="xs" /> 仅看缺失
-            </button>
+            <div style={{ display: 'flex', gap: 4 }} role="group" aria-label="歌词关联筛选">
+              {([
+                { key: 'all', label: '全部', count: lyricCounts.all, title: '全部歌曲（含未检测）' },
+                { key: 'linked', label: '已关联', count: lyricCounts.linked, title: '仅显示磁盘存在歌词文件的歌曲（默认）' },
+                { key: 'missing', label: '仅看缺失', count: lyricCounts.missing, title: '仅显示已探测缺失歌词的歌曲' },
+              ] as const).map((opt) => {
+                const on = linkFilter === opt.key
+                return (
+                  <button
+                    key={opt.key}
+                    onClick={() => setLinkFilter(opt.key)}
+                    aria-pressed={on}
+                    title={opt.title}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 4,
+                      background: on ? 'var(--accent-light)' : 'var(--glass-subtle)',
+                      border: `1px solid ${on ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+                      color: on ? 'var(--accent)' : 'var(--text-secondary)',
+                      borderRadius: 8, padding: '6px 10px', cursor: 'pointer', fontSize: 'var(--fs-sm)',
+                      transition: 'all var(--transition-fast)',
+                    }}
+                  >
+                    {opt.label}
+                    <span style={{ fontSize: 'var(--fs-xs)', color: on ? 'var(--accent)' : 'var(--text-muted)' }}>
+                      {opt.count}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
           </div>
         )}
-        {/* 分段切换：歌词（无歌曲时禁用）/ 歌词库 / 歌词卡；未手动切时跟随播放状态自动 */}
-        <div role="tablist" aria-label="歌词视图切换" style={{ display: 'flex', gap: 4, background: 'var(--glass-subtle)', padding: 3, borderRadius: 8, flexShrink: 0, marginLeft: 'auto' }}>
-          <button
-            role="tab"
-            aria-selected={activeTab === 'lyrics'}
-            disabled={!displaySong && !isPreview}
-            onClick={() => setTabOverride('lyrics')}
-            title={!displaySong && !isPreview ? '先播放一首歌曲再看歌词' : '正在播放的歌词'}
-            style={segTabBtn(activeTab === 'lyrics', !displaySong && !isPreview)}
-          >
-            <Icon name="Music" size="xs" /> 歌词
-          </button>
-          <button
-            role="tab"
-            aria-selected={activeTab === 'library'}
-            onClick={() => setTabOverride('library')}
-            title="全库歌词管理（搜索 / 关联 / 编辑）"
-            style={segTabBtn(activeTab === 'library')}
-          >
-            <Icon name="FileText" size="xs" /> 歌词库
-          </button>
-          <button
-            role="tab"
-            aria-selected={activeTab === 'cards'}
-            onClick={() => setTabOverride('cards')}
-            title="生成过的歌词卡记录"
-            style={segTabBtn(activeTab === 'cards')}
-          >
-            <Icon name="Image" size="xs" /> 歌词卡
-          </button>
-        </div>
       </header>
 
       {/* 内容区：歌词（正在播放效果）/ 歌词库（全库管理）/ 歌词卡（生成记录） */}
       {activeTab === 'library' ? (
         <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-          <LyricsLibraryList onPlayAfter={handleLibraryPlay} query={searchQuery} onlyMissing={onlyMissing} />
+          <LyricsLibraryList
+            onPlayAfter={handleLibraryPlay}
+            query={lyricLibraryQuery}
+            linkFilter={linkFilter}
+            detecting={detectingLyrics}
+            targetSongId={lyricLibraryTargetSongId}
+            onClearFilter={() => { setLinkFilter('all'); setLyricLibraryQuery('') }}
+            onClearQuery={() => setLyricLibraryQuery('')}
+          />
         </div>
       ) : activeTab === 'cards' ? (
         <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>

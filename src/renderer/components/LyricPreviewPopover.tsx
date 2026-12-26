@@ -122,12 +122,13 @@ function LyricPreviewWindow({ song, anchorX, anchorY }: { song: Song; anchorX: n
 
   const handleGoAssociate = useCallback(() => {
     const ui = useUIStore.getState()
-    // 无歌词 → 到歌词库列表（该曲行内「关联」入口）自行绑定
+    // 无歌词 → 到歌词库列表并带入目标 songId：歌词库临时切「全部」、定位高亮该曲行内「关联」入口
     ui.setLyricFocusSong(null)
+    ui.setLyricLibraryTargetSongId(song.id)
     ui.setLyricTabOverride('library')
     ui.setTab('lyrics')
     ui.setLyricPreview(null)
-  }, [])
+  }, [song.id])
 
   const hasLyric = lines.length > 0
 
