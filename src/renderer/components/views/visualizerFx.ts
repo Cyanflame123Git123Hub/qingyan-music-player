@@ -5,7 +5,7 @@
  * 「空闲律动」慢速动画，保证任何时刻画布都有生命感、永不死白）：
  * - particles  粒子律动：粒子自由漂流，节拍时向外迸发加速、带拖尾
  * - waterfall  瀑布流光：光流列向下坠落，速度与亮度跟随频谱（适合背景装饰）
- * - planet     3D 星球：自转星球 + 陨石轨道 + 闪烁星空，转速与陨石/外晕随节拍呼吸
+ * - planet     3D 星球：自转星球 + 陨石轨道 + 外围散落陨石层 + 闪烁星空，转速与陨石/外晕随节拍呼吸
  * - fire       火焰标题：歌曲标题上方冒出火焰，闪烁随音乐
  * - butterfly  蝴蝶飞舞：蝴蝶振翅游走，播放时振翅加快
  * - radar      3D 雷达：立体扫描 + 频谱光点，中心显示当前曲目
@@ -72,6 +72,8 @@ function withAlpha(hex: string, alpha: number): string {
 interface PParticle { xn: number; yn: number; vx: number; vy: number; r: number; ph: number; white: boolean }
 interface PStar { x: number; y: number; r: number; tw: number; ph: number }
 interface PAsteroid { a: number; s: number }
+/** §9.12 P2-C：轨道外围散落陨石（极角、径向倍率、尺寸、相位、个体景深权重） */
+interface PDebris { a: number; r: number; s: number; ph: number; depth: number }
 interface PFire { xn: number; yn: number; vx: number; vy: number; life: number; age: number; size: number; ph: number }
 interface PButterfly { xn: number; yn: number; heading: number; seed: number; phase: number; size: number }
 interface PBurst { x: number; y: number; hue: number; t0: number }
@@ -87,6 +89,8 @@ export interface FxState {
   // ③ 星球
   stars: PStar[]
   asteroids: PAsteroid[]
+  /** §9.12 P2-C：轨道外围散落陨石层（有界 32 颗，常驻池零逐帧分配） */
+  debris: PDebris[]
   planetAngle: number
   /** 平滑后的自转角速度（rad/s） */
   planetSpeed: number
@@ -131,6 +135,13 @@ export function createFxState(): FxState {
     asteroids: Array.from({ length: 80 }, () => ({
       a: Math.random() * Math.PI * 2,
       s: 0.8 + Math.random() * 1.8,
+    })),
+    debris: Array.from({ length: 32 }, () => ({
+      a: Math.random() * Math.PI * 2,
+      r: 2.0 + Math.random() * 0.55, // 径向倍率 [2.0, 2.55]，落在规范 [1.9, 2.6] 内且明确在 1.9 轨道外
+      s: 0.6 + Math.random() * 1.1,
+      ph: Math.random() * Math.PI * 2,
+      depth: 0.35 + Math.random() * 0.65,
     })),
     planetAngle: 0,
     planetSpeed: 0.08,
@@ -324,6 +335,10 @@ function renderPlanet(
   // 陨石沿轨道推进（dt 归一化，播放时加速）
   const oSpeed = ((active ? 0.12 * (1 + e * 3) : 0.055) * dt) / 1000
   for (const o of state.asteroids) o.a = (o.a + oSpeed) % (Math.PI * 2)
+  // §9.12 P2-C：外围散落层极慢漂移（约轨道陨石角速度的 1/10，dt 归一化）
+  const motionScale = opts.reduceMotion ? 0.3 : 1
+  const dSpeed = (((active ? 0.014 + e * 0.02 : 0.008) * dt) / 1000) * motionScale
+  for (const d of state.debris) d.a = (d.a + dSpeed * (0.6 + d.depth * 0.8)) % (Math.PI * 2)
   const or_ = R * 1.9
   const drawAsteroids = (near: boolean) => {
     for (const o of state.asteroids) {
@@ -337,6 +352,19 @@ function renderPlanet(
       ctx.beginPath()
       const radius = o.s * (0.5 + depth * 0.7) * (1 + breath * 0.2 * nearWeight)
       ctx.arc(cx + Math.cos(o.a) * or_, cy + Math.sin(o.a) * or_ * 0.34, radius, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    // §9.12 P2-C：独立外围散落陨石层，复用远/近侧分层遮挡；更暗更小，不抢星球主体
+    for (const d of state.debris) {
+      if ((Math.sin(d.a) >= 0) !== near) continue
+      const depth = ((Math.sin(d.a) + 1) / 2) * d.depth
+      const nearWeight = 0.4 + depth * 0.6
+      const rMul = d.r + Math.sin(t * 0.4 + d.ph) * 0.025 * motionScale
+      ctx.globalAlpha = Math.min(1, (near ? 0.26 : 0.09) + depth * 0.32 + breath * haloBoost * 0.65 * nearWeight)
+      ctx.fillStyle = ink
+      ctx.beginPath()
+      const radius = d.s * (0.45 + depth * 0.55) * (1 + breath * 0.22 * nearWeight)
+      ctx.arc(cx + Math.cos(d.a) * R * rMul, cy + Math.sin(d.a) * R * rMul * 0.34, radius, 0, Math.PI * 2)
       ctx.fill()
     }
     ctx.globalAlpha = 1
