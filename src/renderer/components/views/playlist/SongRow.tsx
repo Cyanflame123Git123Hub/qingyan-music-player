@@ -25,9 +25,11 @@ interface SongRowProps {
   onContextMenu?: (song: Song, x: number, y: number) => void
   /** 只读行（智能歌单）：禁止拖拽排序与移除 */
   readOnly?: boolean
+  /** 插队队列首项：显示「下一首」角标（§10.2 顺序 1） */
+  upNext?: boolean
 }
 
-export const SongRow = React.memo(function SongRow({ song, index, isActive, onPlay, onPlayNext, onRemove, onDragStart, onDrop, rowHeight, onContextMenu, readOnly = false }: SongRowProps) {
+export const SongRow = React.memo(function SongRow({ song, index, isActive, onPlay, onPlayNext, onRemove, onDragStart, onDrop, rowHeight, onContextMenu, readOnly = false, upNext = false }: SongRowProps) {
   const [isHovered, setIsHovered] = useState(false)
   return (
     <tr
@@ -63,7 +65,26 @@ export const SongRow = React.memo(function SongRow({ song, index, isActive, onPl
       </td>
       {/* 标题 */}
       <td style={{ ...tdStyle, fontWeight: isActive ? 600 : 400, maxWidth: 240 }}>
-        {song.title}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{song.title}</span>
+          {upNext && (
+            <span
+              title="已设为下一首播放"
+              aria-label="下一首"
+              style={{
+                flexShrink: 0,
+                fontSize: 'var(--fs-xs)',
+                padding: '0 6px',
+                borderRadius: 999,
+                border: '1px solid var(--border-accent)',
+                background: 'var(--accent-light)',
+                color: 'var(--accent)',
+              }}
+            >
+              下一首
+            </span>
+          )}
+        </div>
       </td>
       {/* 艺术家 */}
       <td style={{ ...tdStyle, color: 'var(--text-secondary)', maxWidth: 160 }}>

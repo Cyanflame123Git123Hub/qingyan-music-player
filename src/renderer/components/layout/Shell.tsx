@@ -18,6 +18,7 @@ import { Titlebar } from './Titlebar'
 import { Sidebar } from './Sidebar'
 import { DynamicBackground } from '@/components/DynamicBackground'
 import { VisualizerBackground } from '@/components/VisualizerBackground'
+import { GlobalSongContextMenu } from '@/components/GlobalSongContextMenu'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { ViewKey } from '@/stores/uiStore'
@@ -47,6 +48,8 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
 
       {/* 标题栏（极简模式下拉需要当前视图与导航回调） */}
       <Titlebar activeView={currentView} onNavigate={onNavigate} />
+      {/* 全局歌曲右键菜单（音乐库空白处 / 侧栏） */}
+      <GlobalSongContextMenu />
 
       {/* 主体区域：开启任一背景层（封面 / 频谱）时透明化，让背景透过 app-main 的玻璃态显现 */}
       <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: !simpleMode && (dynamicBg || spectrumBg) ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 2 }}>

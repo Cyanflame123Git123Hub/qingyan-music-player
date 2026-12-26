@@ -79,6 +79,7 @@ export function PlaylistView() {
   const currentSong = useAudioStore((s) => s.currentSong)
   const play = useAudioStore((s) => s.play)
   const setQueue = useQueueStore((s) => s.setQueue)
+  const upNextSongId = useQueueStore((s) => s.interrupt[0]?.song.id)
 
   const [dragIdx, setDragIdx] = useState<number | null>(null)
 
@@ -407,6 +408,7 @@ export function PlaylistView() {
                           }}
                           rowHeight={ROW_HEIGHT}
                           readOnly={activeIsSmart}
+                          upNext={upNextSongId === song.id}
                           onContextMenu={(target, x, y) => setSongMenu({ song: target, x, y })}
                         />
                       )
