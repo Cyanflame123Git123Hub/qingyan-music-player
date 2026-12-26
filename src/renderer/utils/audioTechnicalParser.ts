@@ -26,8 +26,17 @@ const COMMON_SAMPLE_RATES = new Set([
 const u16 = (d: Uint8Array, p: number) => d[p] | (d[p + 1] << 8)
 const u32 = (d: Uint8Array, p: number) =>
   ((d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (d[p + 3] << 24)) >>> 0)
+/** 大端无符号 32 位（ISO BMFF / MP4 的 box size、mdhd 字段均为大端） */
+const u32be = (d: Uint8Array, p: number) =>
+  (((d[p] << 24) | (d[p + 1] << 16) | (d[p + 2] << 8) | d[p + 3]) >>> 0)
 const fourCC = (d: Uint8Array, p: number) =>
   String.fromCharCode(d[p], d[p + 1], d[p + 2], d[p + 3])
+/** 读取定长 ASCII 标识（用于 6 字符 vorbis / 8 字符 OpusHead 等） */
+const asciiAt = (d: Uint8Array, p: number, len: number): string => {
+  let out = ''
+  for (let i = 0; i < len; i++) out += String.fromCharCode(d[p + i])
+  return out
+}
 
 function estimateBitrate(fileSize: number, duration: number): number | undefined {
   if (fileSize > 0 && Number.isFinite(duration) && duration > 0) {
@@ -121,12 +130,12 @@ function parseMp4(d: Uint8Array, fileSize: number): AudioTechnicalParams {
     if (depth > 6) return
     let pos = start
     while (pos + 8 <= end) {
-      let size = u32(d, pos)
+      let size = u32be(d, pos)
       let header = 8
       if (size === 1) {
         if (pos + 16 > end) return
-        const hi = u32(d, pos + 8)
-        size = hi * 0x100000000 + u32(d, pos + 12)
+        const hi = u32be(d, pos + 8)
+        size = hi * 0x100000000 + u32be(d, pos + 12)
         header = 16
       } else if (size === 0) {
         size = end - pos
@@ -137,10 +146,11 @@ function parseMp4(d: Uint8Array, fileSize: number): AudioTechnicalParams {
       const bodyEnd = pos + size
       if (type === 'mdhd' && bodyEnd - body >= 24) {
         const version = d[body]
-        const timescale = version === 1 ? u32(d, body + 20) : u32(d, body + 12)
+        const bodyLen = bodyEnd - body
+        const timescale = version === 1 ? (bodyLen >= 32 ? u32be(d, body + 20) : 0) : u32be(d, body + 12)
         const dur = version === 1
-          ? u32(d, body + 24) * 0x100000000 + u32(d, body + 28)
-          : u32(d, body + 16)
+          ? (bodyLen >= 32 ? u32be(d, body + 24) * 0x100000000 + u32be(d, body + 28) : 0)
+          : u32be(d, body + 16)
         if (COMMON_SAMPLE_RATES.has(timescale)) {
           const seconds = timescale > 0 && dur > 0 && dur < 0x7fffffff ? dur / timescale : 0
           found = { sampleRate: timescale, bitrate: estimateBitrate(fileSize, seconds) }
@@ -159,7 +169,7 @@ function parseMp4(d: Uint8Array, fileSize: number): AudioTechnicalParams {
 function parseOgg(d: Uint8Array, fileSize: number, duration: number): AudioTechnicalParams {
   if (d.length < 36 || fourCC(d, 0) !== 'OggS') return {}
   const payload = 28
-  if (d[payload] === 1 && fourCC(d, payload + 1) === 'vorbis') {
+  if (d[payload] === 1 && asciiAt(d, payload + 1, 6) === 'vorbis') {
     const channels = d[payload + 11]
     const sampleRate = u32(d, payload + 12)
     const bitrateNominal = u32(d, payload + 20)
@@ -169,11 +179,13 @@ function parseOgg(d: Uint8Array, fileSize: number, duration: number): AudioTechn
       channels: channels > 0 ? channels : undefined,
     }
   }
-  if (fourCC(d, 0) === 'Opus') {
+  // OpusHead 位于 Ogg 页 payload 起始；Opus 解码输出采样率固定 48kHz
+  if (d.length >= payload + 19 && asciiAt(d, payload, 8) === 'OpusHead') {
+    const channels = d[payload + 9]
     return {
-      sampleRate: u32(d, 12) || 48000,
+      sampleRate: 48000,
       bitrate: estimateBitrate(fileSize, duration),
-      channels: d.length > 9 ? d[9] : undefined,
+      channels: channels > 0 ? channels : undefined,
     }
   }
   return {}
@@ -196,7 +208,7 @@ export function parseAudioTechnical(
   const ext = filePath.toLowerCase().split('.').pop() ?? ''
   if (fourCC(head, 0) === 'RIFF') return parseWav(head)
   if (fourCC(head, 0) === 'fLaC') return parseFlac(head, fileSize)
-  if (fourCC(head, 0) === 'OggS' || fourCC(head, 0) === 'Opus') return parseOgg(head, fileSize, duration)
+  if (fourCC(head, 0) === 'OggS') return parseOgg(head, fileSize, duration)
   if (head[0] === 0x00 && head[1] === 0x00 && head[2] === 0x00 && fourCC(head, 4) === 'ftyp') {
     return parseMp4(head, fileSize)
   }

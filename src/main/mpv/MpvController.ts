@@ -218,6 +218,8 @@ export class MpvController {
   private syncingProps = false
   /** R12：总超时标志，置位后中止后续同步，防止晚到的初始属性覆盖期望值 */
   private observeExpired = false
+  /** observeProperties 代际号：新一次启动同步后，旧同步任务收尾不得释放新任务的 syncingProps 守卫 */
+  private observeGeneration = 0
   /** 期望音量/静音（与 mpv 实际属性解耦）：未连接时的设置不丢，首次 start / 崩溃重启后按期望值重放 */
   private desiredVolume = DEFAULT_STATE.volume
   private desiredMuted = DEFAULT_STATE.isMuted
@@ -486,6 +488,8 @@ export class MpvController {
   private async observeProperties(): Promise<void> {
     this.syncingProps = true
     this.observeExpired = false
+    const generation = ++this.observeGeneration
+    const syncTask = this.syncObservedProperties()
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const timeout = new Promise<void>((resolve) => {
@@ -495,7 +499,7 @@ export class MpvController {
           resolve()
         }, OBSERVE_PROPERTIES_TIMEOUT_MS)
       })
-      await Promise.race([this.syncObservedProperties(), timeout])
+      await Promise.race([syncTask, timeout])
       if (this.observeExpired) {
         this.patchState({
           path: null,
@@ -510,7 +514,22 @@ export class MpvController {
       }
     } finally {
       if (timer) clearTimeout(timer)
-      this.syncingProps = false
+      // 超时后 syncObservedProperties 可能仍在等待在途 IPC：保持 syncingProps 直到它真正结束，
+      // 避免晚到的初始属性回放事件穿过守卫覆盖影子状态；结束后补一次期望音量/静音重放。
+      void syncTask.catch(() => {}).finally(async () => {
+        if (generation !== this.observeGeneration) return
+        this.syncingProps = false
+      })
+    }
+  }
+
+  /** 以期望值重放音量/静音：首次播放与崩溃重启都不能回落到 mpv 默认 100% / 未静音 */
+  private async replayDesiredVolumeMute(): Promise<void> {
+    try {
+      await this.ipc.command(['set_property', 'volume', Math.round(this.desiredVolume * 100)])
+      await this.ipc.command(['set_property', 'mute', this.desiredMuted])
+    } catch {
+      // 音量同步失败不阻断启动（后续 setVolume / 属性变更仍会纠正）
     }
   }
 
@@ -518,14 +537,19 @@ export class MpvController {
     // 订阅瞬间 mpv 会回放当前属性（默认 volume=100 / mute=false / pause=false）；
     // 同步期间忽略这些初始事件，防止它们覆盖持久化的期望音量/静音与暂停意图。
     for (const name of Object.keys(OBSERVED_PROPERTIES)) {
-      if (this.observeExpired) return
+      if (this.observeExpired) break
       try {
         await this.ipc.command(['observe_property', 1, name])
       } catch {
         // 单个属性不支持时不阻断其余订阅（不同 mpv 版本属性集略有差异）
       }
     }
-    if (this.observeExpired) return
+    if (this.observeExpired) {
+      // 超时后不再拉取 mpv 当前值（避免 patchState 覆盖 observeProperties 的默认状态），
+      // 但必须把期望音量/静音重放到 mpv，让晚到的初始属性回放无值可覆盖。
+      await this.replayDesiredVolumeMute()
+      return
+    }
     // 拉一次当前值，补齐连接前的状态
     const [pause, timePos, duration, path] = await Promise.all([
       this.getProperty('pause', false),
@@ -533,7 +557,6 @@ export class MpvController {
       this.getProperty('duration', 0),
       this.getProperty('path', null),
     ])
-    if (this.observeExpired) return
     const hasMedia = typeof path === 'string' && path.length > 0
     // 空闲态（无文件）不得视为播放中；暂停意图在 file-loaded 前也要生效
     const playing = hasMedia && !pause && !this.desiredPaused
@@ -547,14 +570,10 @@ export class MpvController {
       volume: this.desiredVolume,
       isMuted: this.desiredMuted,
     })
-    if (this.observeExpired) return
     // 以期望值重放音量/静音：首次播放与崩溃重启都不能回落到 mpv 默认 100% / 未静音
-    try {
-      await this.ipc.command(['set_property', 'volume', Math.round(this.desiredVolume * 100)])
-      await this.ipc.command(['set_property', 'mute', this.desiredMuted])
-    } catch {
-      // 音量同步失败不阻断启动（后续 setVolume / 属性变更仍会纠正）
-    }
+    // 超时后 observeExpired 为 true 时也要重放——超时分支已在 observeProperties 里 patch 了默认状态，
+    // 这里补发 set_property 让 mpv 侧也同步到期望值，避免晚到的初始属性回放再次覆盖。
+    await this.replayDesiredVolumeMute()
   }
 
   private async getProperty(name: string, fallback: unknown): Promise<unknown> {

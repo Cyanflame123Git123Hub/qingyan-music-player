@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { parseAudioTechnical, sampleRateFromMpvParams } from '@/utils/audioTechnicalParser'
 
 const u32le = (n: number) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff]
+const u32be = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]
 const str = (s: string) => Array.from(s, (c) => c.charCodeAt(0))
 
 function wavFixture(): Uint8Array {
@@ -29,23 +30,28 @@ function flacFixture(): Uint8Array {
 }
 
 function mp3Fixture(): Uint8Array {
-  return new Uint8Array([0xff, 0xfb, 0x90, 0x00, 0, 0, 0, 0])
+  // MPEG1 Layer III / 128kbps（bitrate index=8）/ 44.1kHz；入口要求头部至少 12 字节，帧头后补零占位
+  return new Uint8Array([0xff, 0xfb, 0x80, 0x00, 0, 0, 0, 0, 0, 0, 0, 0])
 }
 
 function mp4Fixture(): Uint8Array {
+  // ISO BMFF 全部字段为大端；mdhd v0 body = 24 字节（含 language + pre_defined）
   const mdhd = new Uint8Array([
-    0, 0, 0, 28, ...str('mdhd'),
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // version + creation + modification
-    ...u32le(48000), ...u32le(96000), ...u32le(0),
+    ...u32be(32), ...str('mdhd'),
+    0, 0, 0, 0, // version + flags
+    0, 0, 0, 0, // creation_time
+    0, 0, 0, 0, // modification_time
+    ...u32be(48000), ...u32be(96000), // timescale / duration
+    0, 0, 0, 0, // language + pre_defined
   ])
   const box = (name: string, children: Uint8Array) => {
     const out = new Uint8Array(8 + children.length)
-    out.set(u32le(out.length), 0)
+    out.set(u32be(out.length), 0)
     out.set(str(name), 4)
     out.set(children, 8)
     return out
   }
-  const ftyp = new Uint8Array([0, 0, 0, 16, ...str('ftyp'), ...str('M4A '), 0, 0, 0, 0])
+  const ftyp = new Uint8Array([...u32be(16), ...str('ftyp'), ...str('M4A '), 0, 0, 0, 0])
   const moov = box('moov', box('trak', box('mdia', mdhd)))
   const out = new Uint8Array(ftyp.length + moov.length)
   out.set(ftyp, 0)
@@ -61,6 +67,20 @@ function oggFixture(): Uint8Array {
   payload.set(u32le(48000), 12)
   payload.set(u32le(0), 16)
   payload.set(u32le(192000), 20) // bitrate nominal
+  const d = new Uint8Array(28 + payload.length)
+  d.set(str('OggS'), 0)
+  d[26] = 1
+  d[27] = payload.length
+  d.set(payload, 28)
+  return d
+}
+
+function opusFixture(): Uint8Array {
+  const payload = new Uint8Array(19)
+  payload.set(str('OpusHead'), 0)
+  payload[8] = 1 // version
+  payload[9] = 2 // channels
+  payload.set(u32le(48000), 12) // input sample rate（输出固定 48kHz）
   const d = new Uint8Array(28 + payload.length)
   d.set(str('OggS'), 0)
   d[26] = 1
@@ -100,6 +120,13 @@ describe('parseAudioTechnical', () => {
     expect(r.sampleRate).toBe(48000)
     expect(r.bitrate).toBe(192000)
     expect(r.channels).toBe(2)
+  })
+
+  it('Ogg Opus 识别头解析声道并按文件时长估算码率', () => {
+    const r = parseAudioTechnical(opusFixture(), 240000, 10, 'a.opus')
+    expect(r.sampleRate).toBe(48000)
+    expect(r.channels).toBe(2)
+    expect(r.bitrate).toBe(192000)
   })
 
   it('未知/截断头部不填假值', () => {

@@ -41,6 +41,14 @@ export function pushAudioMirrorSnapshot(): void {
   window.electronAPI?.sendToMiniWindow('audio-state:update', buildAudioMirrorSnapshot())
 }
 
+/** 订阅播放模式变化并推送快照：主窗口暂停/空闲时切模式也能同步到迷你窗口 */
+export function subscribeQueueModeMirror(): () => void {
+  return useQueueStore.subscribe((state, prev) => {
+    if (state.mode === prev.mode) return
+    pushAudioMirrorSnapshot()
+  })
+}
+
 /** 向迷你窗口推送可行动加载失败提示（如库外未授权文件；通道在主进程白名单内） */
 export function pushAudioMirrorError(reason: string): void {
   window.electronAPI?.sendToMiniWindow('audio-state:error', { reason })

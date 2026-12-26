@@ -25,7 +25,7 @@ import { useAppEventListeners } from '@/hooks/useAppEventListeners'
 import { useMpvAudioOutputSync } from '@/hooks/useMpvAudioOutputSync'
 import { useDiaryAutoLog } from '@/hooks/useDiaryAutoLog'
 import { useMusicCalendarLog } from '@/hooks/useMusicCalendarLog'
-import { pushAudioMirrorSnapshot } from '@/utils/audioMirror'
+import { pushAudioMirrorSnapshot, subscribeQueueModeMirror } from '@/utils/audioMirror'
 import type { ViewKey } from '@/stores/uiStore'
 import { Shell } from '@/components/layout/Shell'
 import { PlayerView } from '@/components/views/PlayerView'
@@ -290,8 +290,11 @@ export function App() {
     sendSync()
     // 订阅变化
     const unsub = useAudioStore.subscribe((state) => sendSync(state))
+    // 播放模式存于 queueStore：暂停时切换也要推送快照，迷你窗模式图标才能同步
+    const unsubQueue = subscribeQueueModeMirror()
     return () => {
       unsub()
+      unsubQueue()
       if (timer) clearTimeout(timer)
     }
   }, [])

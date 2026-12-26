@@ -101,6 +101,7 @@ function createHarness(
     audioOutput?: MpvAudioOutputOptions
     listDevices?: (driver: string) => string
     probeDrivers?: string[]
+    autoReply?: boolean
   } = {},
 ) {
   const transports: FakeTransport[] = []
@@ -112,6 +113,7 @@ function createHarness(
   })
   const ipcFactory = vi.fn(() => {
     const t = new FakeTransport()
+    t.autoReply = options.autoReply ?? true
     transports.push(t)
     return t
   })
@@ -195,6 +197,51 @@ describe('MpvController（E0.1 骨架）', () => {
     expect(h.controller.getState().mediaLoaded).toBe(true)
     expect(h.controller.getState().isPlaying).toBe(true)
     await h.controller.stop()
+  })
+
+  it('observeProperties 超时后保持属性事件守卫，并在同步任务结束后重放期望音量/静音', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = createHarness({ autoReply: false })
+      const startPromise = h.controller.start()
+      await vi.advanceTimersByTimeAsync(3000)
+      await startPromise
+      const t = h.transports[0]
+
+      // 超时后、同步任务仍挂起期间：mpv 晚到的初始属性回放不得覆盖影子状态
+      t.pushLine({ event: 'property-change', name: 'volume', data: 100 })
+      expect(h.controller.getState().volume).toBeCloseTo(0.8)
+
+      // 允许后续命令自动应答；反复推进 2s + 微任务轮转，直到循环内所有在途
+      // observe_property 命令完成、代码收敛到 547 行 observeExpired 早退分支并执行重放
+      t.autoReply = true
+      for (let i = 0; i < 20; i++) {
+        await vi.advanceTimersByTimeAsync(2000)
+        await vi.advanceTimersByTimeAsync(0)
+        const cmds = t.written
+          .map((s) => JSON.parse(s) as { command: unknown[] })
+          .map((m) => m.command)
+        if (cmds.some((c) => Array.isArray(c) && c[0] === 'set_property' && c[1] === 'volume')) break
+      }
+
+      // 同步任务收敛后：期望音量/静音必须被重放到 mpv（即使超时也执行）
+      const commands = t.written
+        .map((s) => JSON.parse(s) as { command: unknown[] })
+        .map((m) => m.command)
+      expect(commands).toContainEqual(['set_property', 'volume', 80])
+      expect(commands).toContainEqual(['set_property', 'mute', false])
+
+      // 同步任务已结束：后续真实属性事件应正常生效
+      t.pushLine({ event: 'property-change', name: 'volume', data: 50 })
+      expect(h.controller.getState().volume).toBeCloseTo(0.5)
+
+      const stopPromise = h.controller.stop()
+      await vi.advanceTimersByTimeAsync(0)
+      h.children[0].emit('exit', 0, null)
+      await stopPromise
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('拒绝未授权路径，授权路径 load 成功并更新影子状态', async () => {

@@ -34,6 +34,8 @@ describe('filterSongCandidates', () => {
     expect(filterSongCandidates(SONGS, '夜空').map((s) => s.id)).toEqual(['s1'])
     expect(filterSongCandidates(SONGS, '逃跑').map((s) => s.id)).toEqual(['s1'])
     expect(filterSongCandidates(SONGS, '晴天 周杰伦').map((s) => s.id)).toEqual(['s2', 's3'])
+    expect(filterSongCandidates(SONGS, '  晴天   周杰伦 ').map((s) => s.id)).toEqual(['s2', 's3'])
+    expect(filterSongCandidates(SONGS, '晴天 不存在')).toEqual([])
     expect(filterSongCandidates(SONGS, 'ZHOU')).toEqual([])
   })
 

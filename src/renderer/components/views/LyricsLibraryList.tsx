@@ -123,6 +123,8 @@ export function LyricsLibraryList({
   // 「去关联歌词」目标定位：滚动到目标行、短暂高亮并消费掉目标 ID
   const setLyricLibraryTargetSongId = useUIStore((s) => s.setLyricLibraryTargetSongId)
   const [highlightedSongId, setHighlightedSongId] = useState<string | null>(null)
+  /** 高亮清理定时器独立持有：清空 targetSongId 会让定位 effect 重跑，不能在那里 cleanup 掉定时器 */
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map())
   const registerRowRef = useCallback((id: string, el: HTMLTableRowElement | null) => {
     if (el) rowRefs.current.set(id, el)
@@ -135,9 +137,18 @@ export function LyricsLibraryList({
     row.scrollIntoView({ block: 'center', behavior: 'instant' })
     setHighlightedSongId(targetSongId)
     setLyricLibraryTargetSongId(null)
-    const timer = setTimeout(() => setHighlightedSongId(null), 1400)
-    return () => clearTimeout(timer)
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = setTimeout(() => {
+      highlightTimerRef.current = null
+      setHighlightedSongId(null)
+    }, 1400)
   }, [targetSongId, songList, setLyricLibraryTargetSongId])
+  useEffect(() => () => {
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = null
+    }
+  }, [])
 
   // 播放列表中第 index 首（与 LibraryView.playFromLibrary 同口径：队列与当前歌曲同时设置）
   const handlePlay = (index: number) => {

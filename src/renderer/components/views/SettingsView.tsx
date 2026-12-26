@@ -22,6 +22,7 @@ import { usePlaylistStore } from '@/stores/playlistStore'
 import { buildBackup, importBackup, runAutoBackup } from '@/services/DataBackup'
 import { clearLyricCache } from '@/services/LyricCache'
 import { clampNumber } from '@/utils/helpers'
+import { rescanLibraryFolders } from '@/utils/rescanLibraryFolders'
 import type { CleanupRuleId, CleanupTrigger } from '@/types'
 import type { LaunchPrefs } from '@/types/api'
 
@@ -257,13 +258,11 @@ export function SettingsView() {
       return
     }
     setFolderMsg(null)
-    const { failed } = await useLibraryStore.getState().rescanAllFolders(musicFolders)
-    useLibraryStore.getState().setError(null)
+    const { failed } = await rescanLibraryFolders(useLibraryStore.getState(), musicFolders)
     if (failed.length > 0) {
       setFolderMsg(`${failed.length} 个文件夹扫描失败：${failed.map((f) => `${f.folder}（${f.reason}）`).join('、')}`)
       return
     }
-    await useLibraryStore.getState().pruneStaleSongs()
     setFolderMsg(`已重新扫描 ${musicFolders.length} 个文件夹并清理失效条目`)
   }
 

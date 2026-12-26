@@ -16,7 +16,7 @@ export const MINI_MARGIN = 20
 export const MINI_CARD_WIDTH = 320
 /** 收起态卡片高度（仅标题栏） */
 export const MINI_CARD_H_COLLAPSED = 38
-/** 展开态卡片高度（标题栏 + 进度条行 + 控件行 + 三首临时列表） */
+/** 展开态卡片高度（标题栏 38 + 进度条行 ~22 + 控件行 ~33 + 三首临时列表 ~66 + 3px 字体度量余量） */
 export const MINI_CARD_H_EXPANDED = 162
 
 /** 窗口宽度 = 卡片宽 + 左右透明边距 */

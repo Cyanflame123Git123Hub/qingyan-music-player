@@ -57,16 +57,6 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null)
   const menuBtnRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  // L10：极简模式标题栏筛选/排序入口（与常规模式音乐库共用 uiStore.libraryFilter / settingsStore.librarySort）
-  const libraryFilter = useUIStore((s) => s.libraryFilter)
-  const setLibraryFilter = useUIStore((s) => s.setLibraryFilter)
-  const resetLibraryFilter = useUIStore((s) => s.resetLibraryFilter)
-  const { filterOptions, folderOptions } = useLibraryFilterOptions()
-  const filterActiveCount = activeFilterCount(libraryFilter)
-  const [filterOpen, setFilterOpen] = useState(false)
-  const [sortOpen, setSortOpen] = useState(false)
-  const filterBtnRef = useRef<HTMLButtonElement>(null)
-  const sortBtnRef = useRef<HTMLButtonElement>(null)
 
   const openMenu = () => {
     const anchor = menuBtnRef.current?.getBoundingClientRect()
@@ -99,15 +89,11 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
     }
   }, [menuOpen])
 
-  // 退出极简模式时同步收起极简专属浮层（渲染期派生重置，避免 effect 内级联 setState）
+  // 退出极简模式时同步收起极简专属菜单（渲染期派生重置，避免 effect 内级联 setState）
   const [prevSimpleMode, setPrevSimpleMode] = useState(simpleMode)
   if (simpleMode !== prevSimpleMode) {
     setPrevSimpleMode(simpleMode)
-    if (!simpleMode) {
-      setMenuOpen(false)
-      setFilterOpen(false)
-      setSortOpen(false)
-    }
+    if (!simpleMode) setMenuOpen(false)
   }
 
   useEffect(() => {
@@ -175,47 +161,7 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
         {simpleMode && (
           <>
             {/* L10：极简模式筛选/排序入口，与常规模式共用同一筛选状态源 */}
-            <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginRight: 6 }}>
-            <LibraryFilterTriggerButton
-              open={filterOpen}
-              activeCount={filterActiveCount}
-              buttonRef={filterBtnRef}
-              compact
-              onClick={() => { setSortOpen(false); setFilterOpen((v) => !v) }}
-            />
-            <AnchoredPopover
-              open={filterOpen}
-              anchorRef={filterBtnRef}
-              width={520}
-              height={280}
-              ariaLabel="音乐库筛选"
-              onClose={() => setFilterOpen(false)}
-            >
-              <LibraryFilterContent
-                filter={libraryFilter}
-                options={filterOptions}
-                folderOptions={folderOptions}
-                activeCount={filterActiveCount}
-                onPatch={setLibraryFilter}
-                onReset={resetLibraryFilter}
-              />
-            </AnchoredPopover>
-            <LibrarySortTriggerButton
-              open={sortOpen}
-              buttonRef={sortBtnRef}
-              onClick={() => { setFilterOpen(false); setSortOpen((v) => !v) }}
-            />
-            <AnchoredPopover
-              open={sortOpen}
-              anchorRef={sortBtnRef}
-              width={180}
-              height={140}
-              ariaLabel="音乐库排序"
-              onClose={() => setSortOpen(false)}
-            >
-              <LibrarySortContent />
-            </AnchoredPopover>
-            </div>
+            <SimpleLibraryFilterSort />
             <button
               ref={menuBtnRef}
               onClick={() => (menuOpen ? setMenuOpen(false) : openMenu())}
@@ -356,6 +302,66 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
           accent
         />
       </div>
+    </div>
+  )
+}
+
+/**
+ * 极简模式标题栏筛选/排序入口。
+ * 独立成子组件：只有 simpleMode 挂载时才订阅曲库并派生筛选选项，
+ * 避免常驻 Titlebar 在常规模式/非音乐库视图随 songs 变化做无用的全库派生。
+ */
+function SimpleLibraryFilterSort() {
+  const libraryFilter = useUIStore((s) => s.libraryFilter)
+  const setLibraryFilter = useUIStore((s) => s.setLibraryFilter)
+  const resetLibraryFilter = useUIStore((s) => s.resetLibraryFilter)
+  const { filterOptions, folderOptions } = useLibraryFilterOptions()
+  const filterActiveCount = activeFilterCount(libraryFilter)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [sortOpen, setSortOpen] = useState(false)
+  const filterBtnRef = useRef<HTMLButtonElement>(null)
+  const sortBtnRef = useRef<HTMLButtonElement>(null)
+  return (
+    <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginRight: 6 }}>
+      <LibraryFilterTriggerButton
+        open={filterOpen}
+        activeCount={filterActiveCount}
+        buttonRef={filterBtnRef}
+        compact
+        onClick={() => { setSortOpen(false); setFilterOpen((v) => !v) }}
+      />
+      <AnchoredPopover
+        open={filterOpen}
+        anchorRef={filterBtnRef}
+        width={520}
+        height={280}
+        ariaLabel="音乐库筛选"
+        onClose={() => setFilterOpen(false)}
+      >
+        <LibraryFilterContent
+          filter={libraryFilter}
+          options={filterOptions}
+          folderOptions={folderOptions}
+          activeCount={filterActiveCount}
+          onPatch={setLibraryFilter}
+          onReset={resetLibraryFilter}
+        />
+      </AnchoredPopover>
+      <LibrarySortTriggerButton
+        open={sortOpen}
+        buttonRef={sortBtnRef}
+        onClick={() => { setFilterOpen(false); setSortOpen((v) => !v) }}
+      />
+      <AnchoredPopover
+        open={sortOpen}
+        anchorRef={sortBtnRef}
+        width={180}
+        height={140}
+        ariaLabel="音乐库排序"
+        onClose={() => setSortOpen(false)}
+      >
+        <LibrarySortContent />
+      </AnchoredPopover>
     </div>
   )
 }

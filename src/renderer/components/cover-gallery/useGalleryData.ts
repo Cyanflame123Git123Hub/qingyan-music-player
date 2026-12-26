@@ -73,6 +73,13 @@ let cachedAssociations: Record<string, CoverAssociationEntry> = {}
 /** 刷新合并调度：连续操作在 200ms 内只触发一次全量 IPC，避免抖动 */
 let pendingRefreshTimer: ReturnType<typeof setTimeout> | null = null
 let pendingRefreshResolvers: Array<() => void> = []
+/** 当前活跃的 Hook 实例：抓取结果需同步给全部实例，不能只绑定首个调用者闭包 */
+interface GalleryDataUpdater {
+  isAlive: () => boolean
+  apply: (covers: CoverFileInfo[], associations: Record<string, CoverAssociationEntry>) => void
+  setLoading: (loading: boolean) => void
+}
+const activeUpdaters = new Set<GalleryDataUpdater>()
 
 /** 图库网格条目派生 + 搜索 + 关联状态筛选（纯函数，可单测） */
 export function deriveGalleryItems(
@@ -167,24 +174,38 @@ export function useGalleryData(
 
   const songs = useMemo(() => Array.from(songsMap.values()), [songsMap])
 
-  // 守卫：后台刷新时组件可能已卸载（切走视图）；卸载后停止 setState
+  // 守卫：后台刷新时组件可能已卸载（切走视图）；卸载后停止 setState 并移出刷新广播集合
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
+    const updater: GalleryDataUpdater = {
+      isAlive: () => mountedRef.current,
+      apply: (list, assoc) => {
+        setCovers(list)
+        setAssociations(assoc)
+      },
+      setLoading: (next) => setLoading(next),
+    }
+    activeUpdaters.add(updater)
     return () => {
       mountedRef.current = false
+      activeUpdaters.delete(updater)
     }
   }, [])
 
   const isAlive = () => mountedRef.current
 
-  /** 图库数据加载：200ms 合并连续刷新；并行拉取封面列表与关联索引，结果写入模块级缓存（SWR） */
+  /** 图库数据加载：200ms 合并连续刷新；并行拉取封面列表与关联索引，结果写入模块级缓存并同步全部活跃实例（SWR） */
   const refresh = (): Promise<void> => new Promise((resolve) => {
     pendingRefreshResolvers.push(resolve)
     if (pendingRefreshTimer !== null) return
     // 无缓存时才显示加载态（有缓存 → 立即展示旧数据，后台静默更新，消除卡顿）
     const hadCache = cachedCovers.length > 0 || Object.keys(cachedAssociations).length > 0
-    if (!hadCache && mountedRef.current) setLoading(true)
+    if (!hadCache) {
+      for (const updater of activeUpdaters) {
+        if (updater.isAlive()) updater.setLoading(true)
+      }
+    }
     pendingRefreshTimer = setTimeout(() => {
       pendingRefreshTimer = null
       const resolvers = pendingRefreshResolvers
@@ -193,13 +214,15 @@ export function useGalleryData(
         .then(([list, assoc]) => {
           cachedCovers = list
           cachedAssociations = assoc
-          if (!mountedRef.current) return
-          setCovers(list)
-          setAssociations(assoc)
+          for (const updater of activeUpdaters) {
+            if (updater.isAlive()) updater.apply(list, assoc)
+          }
         })
         .catch(() => {})
         .finally(() => {
-          if (mountedRef.current) setLoading(false)
+          for (const updater of activeUpdaters) {
+            if (updater.isAlive()) updater.setLoading(false)
+          }
           for (const done of resolvers) done()
         })
     }, 200)

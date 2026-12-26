@@ -4,6 +4,7 @@
 
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { createStoreStorage } from '@/utils/storeStorage'
 import type { Song, PlayMode } from '@/types'
 import { isPlayMode } from '@/types'
 import type { QueueState, QueueItem } from '@/types/models'
@@ -366,6 +367,8 @@ export const useQueueStore = create<QueueStore>()(
     }),
     {
       name: 'qingyan-queue',
+      // 镜像窗口（迷你播放器 / 桌面背景）只读：防止迷你窗写 mode 时用陈旧队列快照覆盖主窗口持久化
+      storage: createStoreStorage(),
       // P2（播放模式审核）：队列结构与当前索引持久化，应用重启后恢复上次播放上下文
       // （不自动播放，isPlaying 恒为 false；用户点播放/双击即可续听）。
       // 历史栈不持久化：重启后无"真实上一首"，playPrev 走模式回退（可接受）。

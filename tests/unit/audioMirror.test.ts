@@ -7,7 +7,7 @@
  * - 若无曲播放时仍广播旧 song，迷你窗口会停在「上次播放」状态。
  */
 import { describe, it, expect, beforeEach } from 'vitest'
-import { buildAudioMirrorSnapshot, pushAudioMirrorSnapshot } from '@/utils/audioMirror'
+import { buildAudioMirrorSnapshot, pushAudioMirrorSnapshot, subscribeQueueModeMirror } from '@/utils/audioMirror'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import type { Song } from '@/types'
@@ -74,6 +74,23 @@ describe('buildAudioMirrorSnapshot', () => {
     const payload = sent[0].data as { song: Song; next: { id: string } | null }
     expect(payload.song.id).toBe('x')
     expect(payload.next?.id).toBe('y')
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI
+  })
+
+  it('订阅播放模式变化：暂停态切模式也推送快照，取消订阅后不再推送', () => {
+    const sent: Array<{ channel: string; data: unknown }> = []
+    ;(window as unknown as { electronAPI?: unknown }).electronAPI = {
+      sendToMiniWindow: (channel: string, data: unknown) => sent.push({ channel, data }),
+    }
+    const unsub = subscribeQueueModeMirror()
+    useQueueStore.getState().setQueueMode('shuffle')
+    expect(sent).toHaveLength(1)
+    expect(sent[0].channel).toBe('audio-state:update')
+    expect((sent[0].data as { playMode: string }).playMode).toBe('shuffle')
+
+    unsub()
+    useQueueStore.getState().setQueueMode('loop')
+    expect(sent).toHaveLength(1)
     delete (window as unknown as { electronAPI?: unknown }).electronAPI
   })
 })

@@ -18,6 +18,37 @@ import { computeAnchoredPosition } from '@/utils/popoverPosition'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { Icon } from '@/components/Icon'
 
+/** 模块级缓存：同一曲库/文件夹快照下多个调用方（Titlebar + LibraryView）共享一次派生结果 */
+let filterOptionsCache: {
+  songs: ReturnType<typeof useLibraryStore.getState>['songs']
+  musicFolders: ReturnType<typeof useSettingsStore.getState>['musicFolders']
+  filterOptions: ReturnType<typeof deriveFilterOptions>
+  folderOptions: FolderFilterOption[]
+} | null = null
+
+/** 纯按快照引用缓存派生结果：同输入直接命中，不依赖组件渲染次数 */
+function getSharedFilterOptions(
+  songs: ReturnType<typeof useLibraryStore.getState>['songs'],
+  musicFolders: ReturnType<typeof useSettingsStore.getState>['musicFolders'],
+): {
+  filterOptions: ReturnType<typeof deriveFilterOptions>
+  folderOptions: FolderFilterOption[]
+} {
+  if (filterOptionsCache && filterOptionsCache.songs === songs && filterOptionsCache.musicFolders === musicFolders) {
+    return filterOptionsCache
+  }
+  // songs 为 Map<string, Song>；选项派生函数接收 Song[]
+  const list = Array.from(songs.values())
+  const next = {
+    songs,
+    musicFolders,
+    filterOptions: deriveFilterOptions(list),
+    folderOptions: deriveFolderOptions(list, musicFolders),
+  }
+  filterOptionsCache = next
+  return next
+}
+
 /** 筛选选项派生：扫描期以 useDeferredValue 让出主线程，选项稍晚一拍但列表刷新不卡顿 */
 export function useLibraryFilterOptions(): {
   filterOptions: ReturnType<typeof deriveFilterOptions>
@@ -26,16 +57,15 @@ export function useLibraryFilterOptions(): {
   const songs = useLibraryStore((s) => s.songs)
   const musicFolders = useSettingsStore((s) => s.musicFolders)
   const deferredSongs = useDeferredValue(songs)
-  const { filterOptions, folderOptions } = useMemo(() => {
-    // songs 为 Map<string, Song>；选项派生函数接收 Song[]
-    const list = Array.from(deferredSongs.values())
-    return {
-      filterOptions: deriveFilterOptions(list),
-      folderOptions: deriveFolderOptions(list, musicFolders),
-    }
-  }, [deferredSongs, musicFolders])
+  const { filterOptions, folderOptions } = useMemo(
+    () => getSharedFilterOptions(deferredSongs, musicFolders),
+    [deferredSongs, musicFolders],
+  )
   return { filterOptions, folderOptions }
 }
+
+/** 嵌套在浮层内、但通过 portal 挂到 body 的子浮层标记：外部点击判定需放行 */
+const NESTED_POPOVER_SELECTOR = '[data-anchored-popover-child]'
 
 /** 通用视口锚定浮层：fixed 定位、自动翻折、Esc 与点击外部关闭 */
 export function AnchoredPopover({
@@ -85,6 +115,8 @@ export function AnchoredPopover({
     if (!open) return
     const onMouseDown = (e: MouseEvent) => {
       const target = e.target as Node | null
+      // 嵌套子浮层（如格式多选下拉）虽通过 portal 挂到 body，仍属于浮层内部
+      if ((target as Element | null)?.closest?.(NESTED_POPOVER_SELECTOR)) return
       if (panelRef.current?.contains(target) || anchorRef.current?.contains(target)) return
       onClose()
     }
@@ -352,8 +384,8 @@ function FormatMultiSelect({
       </button>
       {open && pos && createPortal(
         <>
-          <div style={{ position: 'fixed', inset: 0, zIndex: 1199 }} onClick={() => setOpen(false)} />
-          <div style={{
+          <div data-anchored-popover-child style={{ position: 'fixed', inset: 0, zIndex: 1199 }} onClick={() => setOpen(false)} />
+          <div data-anchored-popover-child style={{
             position: 'fixed', left: pos.left, top: pos.top, width: dropdownW, zIndex: 1200,
             padding: 6, borderRadius: 10,
             border: '1px solid var(--border-glass, var(--border-subtle))',

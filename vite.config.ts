@@ -4,6 +4,7 @@ import electron from 'vite-plugin-electron'
 import renderer from 'vite-plugin-electron-renderer'
 import { resolve } from 'path'
 import { readFileSync } from 'fs'
+import { assertVisualizerChunk } from './scripts/visualizerChunkAssert'
 
 // 版本单一真源：构建期冻结 package.json version 为常量注入主进程 bundle，
 // 使 dist 产物内嵌版本号（verify-version.cjs 据此做 embedded 一致性校验）。
@@ -35,37 +36,7 @@ export default defineConfig({
     {
       name: 'assert-visualizer-chunk',
       generateBundle(_options, bundle) {
-        // 仅取本插件所需字段，避免直接依赖 rollup / vite 版本化类型
-        const entries = Object.values(bundle) as Array<{
-          type: string
-          fileName: string
-          code?: string
-          source?: unknown
-          isEntry?: boolean
-          imports?: string[]
-          dynamicImports?: string[]
-        }>
-        const chunks = entries.filter((e) => e.type === 'chunk')
-        // 仅断言渲染主构建（main / preload 子构建不含 app-* 渲染入口）
-        if (!chunks.some((c) => c.isEntry && /^app(?:-.*)?\.js$/.test(c.fileName))) return
-        const hasVisualizerSignature = (code = '') =>
-          code.includes('renderFx') && code.includes('createFxState') && code.includes('hasAudioSignal')
-        const visualizer = chunks.find((c) => hasVisualizerSignature(c.code))
-        if (!visualizer) {
-          return this.error('[assert-visualizer-chunk] 构建产物缺失可视化渲染链（renderFx / createFxState / hasAudioSignal）')
-        }
-        const htmlSource = entries
-          .filter((e) => e.type === 'asset' && /\.html$/.test(e.fileName))
-          .map((e) => String(e.source ?? ''))
-          .join('\n')
-        const referenced = htmlSource.includes(visualizer.fileName)
-          || chunks.some((c) => c !== visualizer && (
-            (c.imports ?? []).includes(visualizer.fileName)
-            || (c.dynamicImports ?? []).includes(visualizer.fileName)
-          ))
-        if (!referenced) {
-          return this.error(`[assert-visualizer-chunk] 可视化 chunk ${visualizer.fileName} 未被入口引用`)
-        }
+        assertVisualizerChunk(bundle, (message) => this.error(message))
       },
     },
     // 安装前 --app-name 同步到主入口 HTML <title>，避免首帧文档标题仍是默认名。
