@@ -69,15 +69,19 @@ export async function convergeSongCover(
 export async function convergeOwnersAfterDelete(
   deletedPath: string,
   updateSong: (id: string, updates: Partial<Song>) => Promise<void>,
+  localDelta?: { associations: Record<string, CoverAssociationEntry>; covers: CoverFileInfo[] },
 ): Promise<void> {
   const owners = Array.from(useLibraryStore.getState().songs.values()).filter(
     (s) => s.cover === deletedPath,
   )
   if (owners.length === 0) return
-  const [assoc, freshCovers] = await Promise.all([
-    window.electronAPI.getCoverAssociations().catch(() => ({}) as Record<string, CoverAssociationEntry>),
-    window.electronAPI.listCovers().catch(() => [] as CoverFileInfo[]),
-  ])
+  // 有本地差量结果时直接复用，避免删除后额外两次全量 IPC 引发重拉抖动
+  const [assoc, freshCovers] = localDelta
+    ? [localDelta.associations, localDelta.covers]
+    : await Promise.all([
+        window.electronAPI.getCoverAssociations().catch(() => ({}) as Record<string, CoverAssociationEntry>),
+        window.electronAPI.listCovers().catch(() => [] as CoverFileInfo[]),
+      ])
   for (const owner of owners) {
     const primaryName = assoc[owner.id]?.primary
     const nextCover = primaryName ? freshCovers.find((c) => c.name === primaryName)?.path : undefined

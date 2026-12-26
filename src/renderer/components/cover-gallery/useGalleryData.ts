@@ -17,6 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLibraryStore } from '@/stores/libraryStore'
 import type { CoverAssociationEntry, CoverFileInfo, Song } from '@/types'
 import { normalizeName, fetchGalleryData, fetchSongCovers, convergeSongCover } from './galleryService'
+import { applyCoverDeletedLocally } from '@/utils/galleryDelta'
 
 /** 关联状态筛选：全部 / 未关联 / 已关联（首页默认已关联） */
 export type GalleryLinkFilter = 'all' | 'unlinked' | 'linked'
@@ -53,6 +54,8 @@ export interface GalleryData {
   associations: Record<string, CoverAssociationEntry>
   loading: boolean
   refresh: () => Promise<void>
+  /** 删除封面后的本地差量更新（同步更新缓存，不触发整表 IPC 重拉） */
+  applyLocalDelete: (deletedPath: string) => ReturnType<typeof applyCoverDeletedLocally>
   /** 单歌曲模式关联封面（按展示顺序） */
   songCovers: CoverFileInfo[]
   songLoading: boolean
@@ -67,6 +70,9 @@ export interface GalleryData {
 /** 模块级缓存：跨组件挂载/卸载保留，打开页面即同步命中 */
 let cachedCovers: CoverFileInfo[] = []
 let cachedAssociations: Record<string, CoverAssociationEntry> = {}
+/** 刷新合并调度：连续操作在 200ms 内只触发一次全量 IPC，避免抖动 */
+let pendingRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let pendingRefreshResolvers: Array<() => void> = []
 
 /** 图库网格条目派生 + 搜索 + 关联状态筛选（纯函数，可单测） */
 export function deriveGalleryItems(
@@ -172,22 +178,41 @@ export function useGalleryData(
 
   const isAlive = () => mountedRef.current
 
-  /** 图库数据加载：并行拉取封面列表与关联索引；结果写入模块级缓存（SWR） */
-  const refresh = async (): Promise<void> => {
+  /** 图库数据加载：200ms 合并连续刷新；并行拉取封面列表与关联索引，结果写入模块级缓存（SWR） */
+  const refresh = (): Promise<void> => new Promise((resolve) => {
+    pendingRefreshResolvers.push(resolve)
+    if (pendingRefreshTimer !== null) return
     // 无缓存时才显示加载态（有缓存 → 立即展示旧数据，后台静默更新，消除卡顿）
-    if (cachedCovers.length === 0 && Object.keys(cachedAssociations).length === 0) {
-      setLoading(true)
-    }
-    try {
-      const [list, assoc] = await fetchGalleryData()
-      if (!isAlive()) return
-      cachedCovers = list
-      cachedAssociations = assoc
-      setCovers(list)
-      setAssociations(assoc)
-    } finally {
-      if (isAlive()) setLoading(false)
-    }
+    const hadCache = cachedCovers.length > 0 || Object.keys(cachedAssociations).length > 0
+    if (!hadCache && mountedRef.current) setLoading(true)
+    pendingRefreshTimer = setTimeout(() => {
+      pendingRefreshTimer = null
+      const resolvers = pendingRefreshResolvers
+      pendingRefreshResolvers = []
+      void fetchGalleryData()
+        .then(([list, assoc]) => {
+          cachedCovers = list
+          cachedAssociations = assoc
+          if (!mountedRef.current) return
+          setCovers(list)
+          setAssociations(assoc)
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (mountedRef.current) setLoading(false)
+          for (const done of resolvers) done()
+        })
+    }, 200)
+  })
+
+  /** 删除封面后的本地差量更新：同步移除卡片与关联引用，不整表重拉 */
+  const applyLocalDelete = (deletedPath: string) => {
+    const delta = applyCoverDeletedLocally(cachedCovers, cachedAssociations, deletedPath)
+    cachedCovers = delta.covers
+    cachedAssociations = delta.associations
+    setCovers(delta.covers)
+    setAssociations(delta.associations)
+    return delta
   }
 
   /** 单歌曲模式数据加载（筛选变化与操作后刷新共用），并把 song.cover 收敛到当前主封面 */
@@ -263,7 +288,7 @@ export function useGalleryData(
   }, [covers, associations, songs])
 
   return {
-    items, covers, associations, loading, refresh,
+    items, covers, associations, loading, refresh, applyLocalDelete,
     songCovers, songLoading, loadSongMode,
     songGroups, linkCounts,
   }

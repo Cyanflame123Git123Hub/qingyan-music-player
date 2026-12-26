@@ -9,10 +9,16 @@
  */
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { useAudioStore } from '@/stores/audioStore'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { filterSongCandidates } from '@/utils/songFilterCandidates'
+import { resolveDetailTargets } from '@/utils/galleryDetailTargets'
+import { computeAnchoredPosition } from '@/utils/popoverPosition'
 import { Icon, type IconName } from '@/components/Icon'
+import { SongDetailView } from '@/components/views/SongDetailView'
+import { SongDetailPanel } from '@/components/views/SongDetailPanel'
 import type { CoverFileInfo, Song } from '@/types'
 import { useGalleryData, type GalleryItem, type GalleryLinkFilter, type SongGroup } from './useGalleryData'
 import { galleryApi, convergeOwnersAfterDelete, updateSongCover } from './galleryService'
@@ -31,12 +37,16 @@ const accentBtnS: React.CSSProperties = {
   fontSize: 'var(--fs-sm)', fontWeight: 600, transition: 'opacity var(--transition-fast)',
 }
 
-function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
+function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onRequestDetail }: {
   item: GalleryItem
   songs: Song[]
   onRefresh: () => void
+  /** 删除后的本地差量更新（由父级统一收敛关联歌曲封面） */
+  onDeleted: (path: string) => void
   /** 打开阅览模块：列表与索引由面板统一决定（以当前网格顺序整体传入） */
   onOpenViewer: () => void
+  /** 直达歌曲详情：单引用直跳、多引用选择、推断态确认由父级统一处理 */
+  onRequestDetail: (item: GalleryItem, anchor: HTMLElement) => void
 }) {
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(item.baseName)
@@ -49,6 +59,7 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
   /** 关联结果提示（成功 / 已关联 / 失败） */
   const [assocNotice, setAssocNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const detailBtnRef = useRef<HTMLButtonElement>(null)
   const updateSong = useLibraryStore((s) => s.updateSong)
 
   /** 歌曲 id → 歌曲（展示已关联歌曲名、判断是否已关联） */
@@ -146,9 +157,8 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
     try {
       const ok = await galleryApi.deleteCover(item.path)
       if (ok) {
-        // 主进程级联清理关联后，引用该文件的歌曲收敛到各自剩余主封面（含当前播放同步）
-        await convergeOwnersAfterDelete(item.path, updateSong)
-        onRefresh()
+        // 主进程级联清理关联后，本地差量移除卡片并收敛引用歌曲的主封面（无整表重拉抖动）
+        onDeleted(item.path)
       }
     } catch (e) {
       applyError(e, '删除失败')
@@ -278,16 +288,29 @@ function GalleryCard({ item, songs, onRefresh, onOpenViewer }: {
           </div>
         )}
 
-        {/* 关联歌曲：显式入口 + 可折叠面板（搜索、多选、批量关联；默认收起避免卡片臃肿） */}
-        <button
-          type="button"
-          onClick={() => (assocOpen ? closeAssocPanel() : openAssocPanel())}
-          aria-expanded={assocOpen}
-          title={assocOpen ? '收起关联歌曲面板' : '把该封面关联到歌曲（共享引用，不复制文件；可多选）'}
-          style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4, alignSelf: 'flex-start' }}
-        >
-          <Icon name="Link" size="xs" /> {assocOpen ? '收起关联' : '关联歌曲'}
-        </button>
+        {/* 关联歌曲 / 直达歌曲详情（单引用直跳、多引用选择、推断态确认） */}
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={() => (assocOpen ? closeAssocPanel() : openAssocPanel())}
+            aria-expanded={assocOpen}
+            title={assocOpen ? '收起关联歌曲面板' : '把该封面关联到歌曲（共享引用，不复制文件；可多选）'}
+            style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4 }}
+          >
+            <Icon name="Link" size="xs" /> {assocOpen ? '收起关联' : '关联歌曲'}
+          </button>
+          {item.linkState !== 'unlinked' && (
+            <button
+              ref={detailBtnRef}
+              type="button"
+              onClick={() => { if (detailBtnRef.current) onRequestDetail(item, detailBtnRef.current) }}
+              title="查看关联歌曲详情"
+              style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4 }}
+            >
+              <Icon name="Info" size="xs" /> 查看详情
+            </button>
+          )}
+        </div>
         {assocOpen && (
           <div style={{
             display: 'flex', flexDirection: 'column', gap: 4, padding: 6, borderRadius: 8,
@@ -476,10 +499,11 @@ export type OpenCoverViewer = (images: ViewerImage[], index: number) => void
  * 时间轴聚合组：一首歌曲的全部关联封面，按修改时间升序横排（时间轴），主封面星标标记。
  * 左侧歌曲信息 + 日期（轴点），右侧该组封面时间轴；点击封面进阅览模块，点「管理」进单歌曲管理模式。
  */
-function SongTimelineGroup({ group, onOpenViewer, onManage }: {
+function SongTimelineGroup({ group, onOpenViewer, onManage, onOpenDetail }: {
   group: SongGroup
   onOpenViewer: (images: ViewerImage[], index: number) => void
   onManage: (songId: string) => void
+  onOpenDetail?: (song: Song) => void
 }) {
   const dateLabel = group.covers[0]?.mtime
     ? new Date(group.covers[0].mtime).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -494,9 +518,24 @@ function SongTimelineGroup({ group, onOpenViewer, onManage }: {
     <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '10px 0', borderBottom: '1px solid var(--border-subtle)' }}>
       {/* 左：歌曲信息 + 日期（时间轴轴点） */}
       <div style={{ width: 180, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 4 }}>
-        <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={group.song?.title ?? group.songId}>
-          {group.song?.title ?? '（歌曲已删除）'}
-        </span>
+        {group.song && onOpenDetail ? (
+          <button
+            type="button"
+            onClick={() => { if (group.song) onOpenDetail(group.song) }}
+            title={`查看「${group.song.title}」详情`}
+            style={{
+              background: 'none', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer',
+              fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
+            {group.song.title}
+          </button>
+        ) : (
+          <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={group.song?.title ?? group.songId}>
+            {group.song?.title ?? '（歌曲已删除）'}
+          </span>
+        )}
         {group.song?.artist && (
           <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{group.song.artist}</span>
         )}
@@ -564,10 +603,59 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   const [assocNotice, setAssocNotice] = useState<string | null>(null)
 
   const {
-    items, associations, loading, refresh,
+    items, associations, loading, refresh, applyLocalDelete,
     songCovers, songLoading, loadSongMode,
     songGroups, linkCounts,
   } = useGalleryData(updateSong, linkFilter, deferredGalleryQuery)
+
+  /** 详情直达：单引用直接打开；多引用 / 推断态弹锚定候选浮层 */
+  const [detailSong, setDetailSong] = useState<Song | null>(null)
+  const [editingSong, setEditingSong] = useState<Song | null>(null)
+  const [detailPicker, setDetailPicker] = useState<{
+    kind: 'multiple' | 'inferred'
+    songs: Song[]
+    anchor: { left: number; right: number; top: number; bottom: number }
+  } | null>(null)
+  const closeDetailPicker = () => setDetailPicker(null)
+
+  useEffect(() => {
+    if (!detailPicker) return
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') closeDetailPicker() }
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (target.closest('[data-gallery-detail-picker]')) return
+      closeDetailPicker()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onMouseDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onMouseDown)
+    }
+  }, [detailPicker])
+
+  /** 卡片「查看详情」入口：按 resolveDetailTargets 分流 */
+  const handleRequestDetail = (item: GalleryItem, anchor: HTMLElement) => {
+    const targets = resolveDetailTargets(item, songs)
+    if (targets.kind === 'single') {
+      setDetailSong(targets.songs[0])
+      return
+    }
+    if (targets.kind === 'multiple' || targets.kind === 'inferred') {
+      const rect = anchor.getBoundingClientRect()
+      setDetailPicker({
+        kind: targets.kind,
+        songs: targets.songs,
+        anchor: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+      })
+    }
+  }
+
+  /** 网格卡片删除 → 本地差量 + 主封面收敛（无整表重拉） */
+  const handleCardDeleted = async (deletedPath: string) => {
+    const delta = applyLocalDelete(deletedPath)
+    await convergeOwnersAfterDelete(deletedPath, updateSong, delta)
+  }
 
   const songs = useMemo(() => Array.from(songsMap.values()), [songsMap])
 
@@ -788,7 +876,8 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
     try {
       const ok = await galleryApi.deleteCover(item.path)
       if (ok) {
-        await convergeOwnersAfterDelete(item.path, updateSong)
+        const delta = applyLocalDelete(item.path)
+        await convergeOwnersAfterDelete(item.path, updateSong, delta)
         setPreviewName(null)
         resetAssocState()
         await reloadSongMode()
@@ -873,6 +962,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   }
 
   return (
+    <>
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 'var(--player-bar-height)' }}>
       {/* 工具栏 */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0, flexWrap: 'wrap' }}>
@@ -1100,9 +1190,21 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
               {/* 歌曲信息 + 批量添加 */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <Icon name="Music" size="sm" style={{ flexShrink: 0 }} />
-                <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  {filterSong ? filterSong.title : '未知歌曲'}
-                </span>
+                {filterSong ? (
+                  <button
+                    type="button"
+                    onClick={() => setDetailSong(filterSong)}
+                    title={`查看「${filterSong.title}」详情`}
+                    style={{
+                      background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+                      fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)',
+                    }}
+                  >
+                    {filterSong.title}
+                  </button>
+                ) : (
+                  <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)' }}>未知歌曲</span>
+                )}
                 {filterSong && (
                   <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{filterSong.artist}</span>
                 )}
@@ -1330,6 +1432,8 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
                   item={item}
                   songs={songs}
                   onRefresh={() => void refresh()}
+                  onDeleted={(path) => void handleCardDeleted(path)}
+                  onRequestDetail={handleRequestDetail}
                   onOpenViewer={() => {
                     // 以当前筛选后的网格顺序整体传入，阅览内可连续翻页
                     onOpenViewer(
@@ -1386,6 +1490,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
                   key={g.songId}
                   group={g}
                   onOpenViewer={onOpenViewer}
+                  onOpenDetail={setDetailSong}
                   onManage={(songId) => { setSongFilter(songId); setPreviewName(null); setNotice(null); resetAssocState() }}
                 />
               ))}
@@ -1394,5 +1499,64 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
         )}
       </div>
     </div>
+    {detailPicker && typeof document !== 'undefined' && (() => {
+      const height = 70 + detailPicker.songs.length * 34
+      const pos = computeAnchoredPosition(
+        detailPicker.anchor,
+        { width: 280, height },
+        { width: window.innerWidth, height: window.innerHeight },
+      )
+      return createPortal(
+        <div
+          data-gallery-detail-picker
+          role="dialog"
+          aria-label={detailPicker.kind === 'inferred' ? '同名推断确认' : '选择关联歌曲'}
+          style={{
+            position: 'fixed', left: pos.left, top: pos.top, width: 280, zIndex: 9999,
+            background: 'var(--modal-surface)', border: '1px solid var(--border-glass)',
+            borderRadius: 10, padding: 10, boxShadow: 'var(--shadow-glass-lg)',
+            display: 'flex', flexDirection: 'column', gap: 6,
+          }}
+        >
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            {detailPicker.kind === 'inferred'
+              ? '此封面仅为同名推断，尚未确认真关联。可先确认关联，或直接查看详情：'
+              : '该封面被多首歌曲共享，选择查看详情：'}
+          </div>
+          {detailPicker.songs.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => { setDetailSong(s); closeDetailPicker() }}
+              style={{
+                ...btnS, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                display: 'flex', alignItems: 'center', gap: 6,
+              }}
+              title={`${s.title} - ${s.artist}`}
+            >
+              <Icon name="Music" size="xs" style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {s.title} - {s.artist}
+              </span>
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )
+    })()}
+    {detailSong && (
+      <SongDetailView
+        song={detailSong}
+        onClose={() => setDetailSong(null)}
+        onEdit={(target) => { setDetailSong(null); setEditingSong(target) }}
+        onPlay={(target) => {
+          const audio = useAudioStore.getState()
+          audio.setSong(target)
+          void audio.play()
+        }}
+      />
+    )}
+    {editingSong && <SongDetailPanel song={editingSong} onClose={() => setEditingSong(null)} />}
+    </>
   )
 }
