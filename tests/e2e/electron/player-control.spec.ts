@@ -431,7 +431,9 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     await expect(libSearch).toBeVisible()
 
     // 先选一个筛选维度（格式 wav），再叠加搜索词：结果应同时满足两者（AND 结合）
+    await mainPage.getByRole('button', { name: '音乐库筛选', exact: true }).click()
     await mainPage.getByRole('button', { name: 'wav', exact: true }).click()
+    await mainPage.keyboard.press('Escape')
     await mainPage.getByPlaceholder('搜索歌曲 / 歌手 / 专辑…').fill('e2e-song-a')
     // 命中：e2e-song-a（wav）保留；其他同名搜索词但格式不符的歌曲被筛掉
     await expect(mainPage.locator('tr').filter({ hasText: 'e2e-song-a' }).first()).toBeVisible()
@@ -448,7 +450,8 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     await expect(libSearch).toBeFocused()
 
     // 复位筛选，避免影响其他用例
-    await mainPage.getByRole('button', { name: /清除/ }).click()
+    await mainPage.getByRole('button', { name: '音乐库筛选（1）' }).click()
+    await mainPage.getByRole('button', { name: /清除（1）/ }).click()
 
     expectNoPageError(pageErrors)
   })

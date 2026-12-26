@@ -12,8 +12,13 @@ import { useUIStore } from '@/stores/uiStore'
 import { DEFAULT_LIBRARY_COLUMNS, LIBRARY_COLUMN_DEFS, resolveLibraryColumns, toggleLibraryColumn } from '@/utils/libraryColumns'
 import { applyLibrarySort } from '@/utils/librarySort'
 import type { LibrarySort } from '@/types/api'
-import { filterSongs, deriveFilterOptions, deriveFolderOptions, activeFilterCount, matchSongQuery } from '@/utils/libraryFilter'
-import type { LibraryFilter, FolderFilterOption } from '@/utils/libraryFilter'
+import { filterSongs, activeFilterCount, matchSongQuery } from '@/utils/libraryFilter'
+import {
+  AnchoredPopover,
+  LibraryFilterContent,
+  LibraryFilterTriggerButton,
+  useLibraryFilterOptions,
+} from '@/components/library/LibraryFilterControls'
 import { formatDuration } from '@/utils/helpers'
 import { computeAnchoredPosition } from '@/utils/popoverPosition'
 import { ROW_HEIGHT, OVERSCAN, computeVirtualWindow } from '@/utils/virtualScroll'
@@ -103,8 +108,11 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
       </button>
     )
   }
-  const [showColumnMenu, setShowColumnMenu] = useState(false)
+  // L4：标题行筛选入口（浮层复用极简模式标题栏同一组件，状态源 uiStore.libraryFilter）
+  const [showFilterPopover, setShowFilterPopover] = useState(false)
+  const filterBtnRef = useRef<HTMLButtonElement>(null)
   // 列自定义浮层：挂载到 body（position: fixed + 视口定位），避免被标题栏/列表容器裁剪
+  const [showColumnMenu, setShowColumnMenu] = useState(false)
   const columnBtnRef = useRef<HTMLButtonElement>(null)
   const columnMenuRef = useRef<HTMLDivElement>(null)
   const [columnMenuPos, setColumnMenuPos] = useState<{ left: number; top: number } | null>(null)
@@ -203,6 +211,9 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const libraryFilter = useUIStore((s) => s.libraryFilter)
   const setLibraryFilter = useUIStore((s) => s.setLibraryFilter)
   const resetLibraryFilter = useUIStore((s) => s.resetLibraryFilter)
+  // §10.2 顺序 1：插队队列首项在歌曲行显示「下一首」角标，随消费自动更新
+  const interrupt = useQueueStore((s) => s.interrupt)
+  const upNextSongId = interrupt[0]?.song.id
   // T-搜索优化：叠加全局搜索（uiStore.searchQuery），与筛选 AND 结合——
   // 音乐库页首次拥有搜索能力，全局搜索词在音乐库页不再失效。
   // useDeferredValue 把搜索词与输入解耦，keystroke 不触发全表重算（与播放页同口径）。
@@ -210,8 +221,8 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const setSearchQuery = useUIStore((s) => s.setSearchQuery)
   const locateCurrentSongRequest = useUIStore((s) => s.locateCurrentSongRequest)
   const deferredQuery = useDeferredValue(searchQuery)
-  // 极简模式忽略详细筛选：筛选条被隐藏后用户无清除入口，若沿用上次筛选会看到
-  // 「缺了一批歌且无法恢复」的列表；极简模式固定展示完整曲库
+  // L10：极简模式不再清空筛选——筛选状态由 uiStore 单一真源持有，
+  // 常规模式在标题行、极简模式在标题栏均可打开筛选浮层（含清除入口），双模式切换不丢筛选。
   // L3：歌词真实存在性（曲库级缓存，供「有/无歌词」筛选按磁盘文件判定）
   const lyricExistence = useLibraryStore((s) => s.lyricExistence)
   // 歌曲集合变化（扫描入库 / 删除 / 关联歌词）后延迟刷新存在性；服务层按候选路径缓存，
@@ -223,27 +234,19 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const filteredList = useMemo(
     () => filterSongs(
       sortedSongList,
-      simple ? {} : libraryFilter,
-      simple ? [] : musicFolders,
+      libraryFilter,
+      musicFolders,
       (s) => lyricExistence.get(s.id)?.status,
     ),
-    [sortedSongList, libraryFilter, simple, musicFolders, lyricExistence],
+    [sortedSongList, libraryFilter, musicFolders, lyricExistence],
   )
   const visibleList = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase()
     if (!q) return filteredList
     return filteredList.filter((s) => matchSongQuery(s, q))
   }, [filteredList, deferredQuery])
-  // 筛选选项（格式 / 艺术家 / 流派 / 发行公司 / 年份）属低优先级派生：扫描期 songs
-  // 每 200ms 变一次，同步重算要对每组去重结果做 localeCompare 排序，与列表刷新争抢
-  // 主线程。useDeferredValue 让 React 跳过中间帧、只在空闲时补算，选项晚一拍无影响。
-  const filterOptionsSource = useDeferredValue(songList)
-  const filterOptions = useMemo(() => deriveFilterOptions(filterOptionsSource), [filterOptionsSource])
-  // 文件夹筛选选项：按设置里的音乐文件夹归组统计（未归属的归「其他导入」）
-  const folderOptions = useMemo(
-    () => deriveFolderOptions(filterOptionsSource, musicFolders),
-    [filterOptionsSource, musicFolders],
-  )
+  // 筛选选项（文件夹 / 格式 / 艺术家 / 流派 / 发行公司 / 年份）由共享 hook 延迟派生
+  const { filterOptions, folderOptions } = useLibraryFilterOptions()
 
   // ===== 虚拟滚动：只渲染可视区 ± OVERSCAN 行 =====
   // 曲目上千时，整表一次性挂载会在主线程上阻塞数百毫秒到数秒（并占用数百 MB），
@@ -387,8 +390,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   }
 
   // T15：全库非空但筛选/搜索后无结果 → 内容区占位（区分搜索与筛选来源）
-  // 极简模式不应用详细筛选，计数按 0 处理，不显示无意义的「已筛选 N 项」
-  const filterActiveCount = simple ? 0 : activeFilterCount(libraryFilter)
+  const filterActiveCount = activeFilterCount(libraryFilter)
   const hasSearch = searchQuery.trim().length > 0
   const showNoFilterMatch = visibleList.length === 0
 
@@ -467,7 +469,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
 
   return (
     <>
-      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', paddingBottom: 'var(--player-bar-height)', position: 'relative' }}>
+      <div className="library-view-root" style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden', paddingBottom: 'var(--player-bar-height)', position: 'relative' }}>
         {/* 音乐库背景：微妙的双色晕光（accent 左上方 + 暖色右下方），让列表页更有层次 */}
         <div
           aria-hidden
@@ -544,6 +546,50 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
               style={{ width: '100%' }}
             />
           </div>
+          {/* L4：文件夹下拉上移至搜索框后，筛选浮层与标题栏共用 uiStore.libraryFilter.folder */}
+          {!simple && folderOptions.length > 0 && (
+            <select
+              value={libraryFilter.folder ?? ''}
+              onChange={(e) => setLibraryFilter({ folder: e.target.value || undefined })}
+              style={{ fontSize: 'var(--fs-xs)', maxWidth: 180 }}
+              aria-label="筛选音乐文件夹"
+              title={libraryFilter.folder ?? '按文件夹筛选'}
+            >
+              <option value="">全部文件夹</option>
+              {folderOptions.map((opt) => (
+                <option key={opt.folder} value={opt.folder}>{opt.label}（{opt.count}）</option>
+              ))}
+            </select>
+          )}
+          {/* L4：筛选入口化（激活项计数徽标），取代常驻筛选条；极简模式由标题栏承接 */}
+          {!simple && (
+            <LibraryFilterTriggerButton
+              open={showFilterPopover}
+              activeCount={filterActiveCount}
+              buttonRef={filterBtnRef}
+              onClick={() => setShowFilterPopover((v) => !v)}
+            />
+          )}
+          {!simple && (
+            <AnchoredPopover
+              open={showFilterPopover}
+              anchorRef={filterBtnRef}
+              width={520}
+              height={280}
+              ariaLabel="音乐库筛选"
+              onClose={() => setShowFilterPopover(false)}
+            >
+              <LibraryFilterContent
+                filter={libraryFilter}
+                options={filterOptions}
+                folderOptions={folderOptions}
+                activeCount={filterActiveCount}
+                onPatch={setLibraryFilter}
+                onReset={resetLibraryFilter}
+                showFolder={false}
+              />
+            </AnchoredPopover>
+          )}
           <div style={{ flex: 1 }} />
           <button
             onClick={handlePlayAll}
@@ -698,17 +744,6 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
           </>
           )}
         </div>
-        {/* T15：详细筛选条（格式多选下拉/年份/歌词/发行信息/流派/艺术家）；极简模式隐藏 */}
-        {!simple && (
-          <LibraryFilterBar
-            filter={libraryFilter}
-            options={filterOptions}
-            folderOptions={folderOptions}
-            activeCount={filterActiveCount}
-            onPatch={setLibraryFilter}
-            onReset={resetLibraryFilter}
-          />
-        )}
         {/* 扫描进行中：不遮挡列表，仅顶部轻量状态条（分批入库，新歌陆续出现）。
             批 2：极简视图同样保留进度与「取消扫描」（用 compact 收敛尺寸）——空库首次扫描时
             用户最需要取消，隐藏它属于功能缺失，不只是样式差异。 */}
@@ -809,6 +844,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
                 <tr
                   key={song.id}
                   ref={rowRefCb}
+                  data-song-id={song.id}
                   style={{
                     ...trStyle, height: ROW_HEIGHT,
                     background: isCurrent ? 'var(--accent-light)' : undefined,
@@ -871,6 +907,23 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                       {song.cover && <LazyCover src={song.cover} alt={song.title} />}
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', color: isCurrent ? 'var(--accent)' : undefined }}>{song.title}</span>
+                      {upNextSongId === song.id && (
+                        <span
+                          title="已设为下一首播放"
+                          aria-label="下一首"
+                          style={{
+                            flexShrink: 0,
+                            fontSize: 'var(--fs-xs)',
+                            padding: '0 6px',
+                            borderRadius: 999,
+                            border: '1px solid var(--border-accent)',
+                            background: 'var(--accent-light)',
+                            color: 'var(--accent)',
+                          }}
+                        >
+                          下一首
+                        </span>
+                      )}
                       {staleIds.has(song.id) && (
                         <span
                           title="磁盘文件已不存在，可在右键菜单中移除该条目"
@@ -1007,319 +1060,5 @@ const tdStyle: React.CSSProperties = {
 // ============================================================================
 // T15：详细筛选条
 // ============================================================================
-
-/** 筛选下拉控件：仅保留尺寸差异，配色/边框/焦点态由 index.css 全局 select 规则统一 */
-const filterSelectStyle: React.CSSProperties = {
-  fontSize: 'var(--fs-xs)',
-  maxWidth: 140,
-}
-
-/** 筛选项标签样式 */
-const filterLabelStyle: React.CSSProperties = {
-  fontSize: 'var(--fs-xs)',
-  color: 'var(--text-muted)',
-  whiteSpace: 'nowrap',
-}
-
-/** 数字输入框样式（年份） */
-const filterNumberStyle: React.CSSProperties = {
-  width: 56,
-  background: 'var(--glass-subtle)',
-  border: '1px solid var(--border-subtle)',
-  borderRadius: 6,
-  color: 'var(--text-primary)',
-  fontSize: 'var(--fs-xs)',
-  padding: '4px 6px',
-  outline: 'none',
-}
-
-/** 格式筛选固定候选 */
-const FORMAT_FILTER_OPTIONS = ['aac', 'flac', 'mp3', 'ogg', 'wav'] as const
-
-/** 格式多选下拉：收敛筛选条占用空间，浮层视口定位避免被标题栏遮挡 */
-function FormatMultiSelect({
-  selected,
-  onPatch,
-}: {
-  selected: string[]
-  onPatch: (patch: Partial<LibraryFilter>) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const btnRef = useRef<HTMLButtonElement>(null)
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
-  // 触发按钮与浮层同宽，右边缘对齐；固定宽度避免「全部 / 已选 N 项」切换时筛选条抖动
-  const dropdownW = 128
-  const panelH = FORMAT_FILTER_OPTIONS.length * 28 + 46
-
-  useEscapeClose(open ? () => setOpen(false) : null)
-
-  const toggle = (fmt: string) => {
-    const next = selected.includes(fmt) ? selected.filter((x) => x !== fmt) : [...selected, fmt]
-    onPatch({ formats: next.length > 0 ? next : undefined })
-  }
-
-  const count = selected.length
-  return (
-    <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-      <span style={filterLabelStyle}>格式</span>
-      <button
-        ref={btnRef}
-        type="button"
-        aria-haspopup="true"
-        aria-expanded={open}
-        onClick={() => {
-          if (open) { setOpen(false); return }
-          const r = btnRef.current?.getBoundingClientRect()
-          if (!r) return
-          const p = computeAnchoredPosition(
-            { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
-            { width: dropdownW, height: panelH },
-            { width: window.innerWidth, height: window.innerHeight },
-          )
-          setPos({ left: p.left, top: p.top })
-          setOpen(true)
-        }}
-        style={{
-          display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
-          width: dropdownW, padding: '4px 9px', borderRadius: 6, fontSize: 'var(--fs-xs)',
-          border: `1px solid ${count > 0 ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
-          background: count > 0 ? 'var(--accent-light)' : 'var(--glass-subtle)',
-          color: count > 0 ? 'var(--accent)' : 'var(--text-secondary)',
-          cursor: 'pointer',
-        }}
-      >
-        {count > 0 ? `已选 ${count} 项` : '全部'}
-        <span>▾</span>
-      </button>
-      {open && pos && createPortal(
-        <>
-          <div style={{ position: 'fixed', inset: 0, zIndex: 1199 }} onClick={() => setOpen(false)} />
-          <div style={{
-            position: 'fixed', left: pos.left, top: pos.top, width: dropdownW, zIndex: 1200,
-            padding: 6, borderRadius: 10,
-            border: '1px solid var(--border-glass, var(--border-subtle))',
-            background: 'var(--glass-panel, var(--bg-secondary))',
-            backdropFilter: 'blur(var(--blur-md, 12px))',
-            WebkitBackdropFilter: 'blur(var(--blur-md, 12px))',
-            boxShadow: '0 12px 32px var(--shadow-deep)',
-            display: 'flex', flexDirection: 'column', gap: 2,
-          }}>
-            {FORMAT_FILTER_OPTIONS.map((fmt) => (
-              <label key={fmt} style={{
-                display: 'flex', alignItems: 'center', gap: 8, padding: '5px 6px',
-                borderRadius: 5, cursor: 'pointer', fontSize: 'var(--fs-xs)',
-                color: 'var(--text-primary)', textTransform: 'uppercase',
-              }}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(fmt)}
-                  onChange={() => toggle(fmt)}
-                  style={{ accentColor: 'var(--accent)', width: 13, height: 13 }}
-                />
-                {fmt}
-              </label>
-            ))}
-            <button
-              type="button"
-              onClick={() => { onPatch({ formats: undefined }); setOpen(false) }}
-              disabled={count === 0}
-              style={{
-                marginTop: 4, padding: '4px 6px', borderRadius: 5, border: 'none',
-                background: 'transparent', color: count > 0 ? 'var(--accent)' : 'var(--text-muted)',
-                fontSize: 'var(--fs-xs)', cursor: count > 0 ? 'pointer' : 'default', textAlign: 'left',
-              }}
-            >
-              清除格式筛选
-            </button>
-          </div>
-        </>,
-        document.body,
-      )}
-    </div>
-  )
-}
-
-interface FilterBarProps {
-  filter: LibraryFilter
-  options: ReturnType<typeof deriveFilterOptions>
-  /** 音乐文件夹选项（含计数）；未配置文件夹时为空数组，不渲染该下拉 */
-  folderOptions: FolderFilterOption[]
-  activeCount: number
-  onPatch: (patch: Partial<LibraryFilter>) => void
-  onReset: () => void
-}
-
-/** 音乐库详细筛选条：文件夹 / 格式 / 艺术家 / 流派 / 发行公司 / 发行平台 / 年份 / 歌词 */
-function LibraryFilterBar({ filter, options, folderOptions, activeCount, onPatch, onReset }: FilterBarProps) {
-  return (
-    <div
-      style={{
-        padding: '8px 20px',
-        borderBottom: '1px solid var(--border-subtle)',
-        display: 'flex',
-        flexWrap: 'wrap',
-        gap: '8px 12px',
-        alignItems: 'center',
-        flexShrink: 0,
-        background: 'var(--glass-base)',
-      }}
-    >
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', fontWeight: 600 }}>
-        <Icon name="Filter" size="xs" style={{ color: activeCount > 0 ? 'var(--accent)' : 'var(--text-muted)' }} />
-        筛选
-      </span>
-
-      {/* 文件夹：只看某个音乐文件夹（含子目录）内的歌曲 */}
-      {folderOptions.length > 0 && (
-        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-          <span style={filterLabelStyle}>文件夹</span>
-          <select
-            value={filter.folder ?? ''}
-            onChange={(e) => onPatch({ folder: e.target.value || undefined })}
-            style={{ ...filterSelectStyle, maxWidth: 260 }}
-            aria-label="筛选音乐文件夹"
-            title={filter.folder ?? ''}
-          >
-            <option value="">全部</option>
-            {folderOptions.map((opt) => (
-              <option key={opt.folder} value={opt.folder}>
-                {opt.label}（{opt.count}）
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {/* 格式：下拉多选（aac / flac / mp3 / ogg / wav） */}
-      <FormatMultiSelect selected={filter.formats ?? []} onPatch={onPatch} />
-
-      {/* 艺术家 */}
-      {options.artists.length > 0 && (
-        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-          <span style={filterLabelStyle}>艺术家</span>
-          <select
-            value={filter.artist ?? ''}
-            onChange={(e) => onPatch({ artist: e.target.value || undefined })}
-            style={filterSelectStyle}
-            aria-label="筛选艺术家"
-          >
-            <option value="">全部</option>
-            {options.artists.map((a) => <option key={a} value={a}>{a}</option>)}
-          </select>
-        </div>
-      )}
-
-      {/* 流派 */}
-      {options.genres.length > 0 && (
-        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-          <span style={filterLabelStyle}>流派</span>
-          <select
-            value={filter.genre ?? ''}
-            onChange={(e) => onPatch({ genre: e.target.value || undefined })}
-            style={filterSelectStyle}
-            aria-label="筛选流派"
-          >
-            <option value="">全部</option>
-            {options.genres.map((g) => <option key={g} value={g}>{g}</option>)}
-          </select>
-        </div>
-      )}
-
-      {/* 发行公司 */}
-      {options.releaseCompanies.length > 0 && (
-        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-          <span style={filterLabelStyle}>发行公司</span>
-          <select
-            value={filter.releaseCompany ?? ''}
-            onChange={(e) => onPatch({ releaseCompany: e.target.value || undefined })}
-            style={filterSelectStyle}
-            aria-label="筛选发行公司"
-          >
-            <option value="">全部</option>
-            {options.releaseCompanies.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-        </div>
-      )}
-
-      {/* 发行平台 */}
-      {options.releasePlatforms.length > 0 && (
-        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-          <span style={filterLabelStyle}>发行平台</span>
-          <select
-            value={filter.releasePlatform ?? ''}
-            onChange={(e) => onPatch({ releasePlatform: e.target.value || undefined })}
-            style={filterSelectStyle}
-            aria-label="筛选发行平台"
-          >
-            <option value="">全部</option>
-            {options.releasePlatforms.map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
-        </div>
-      )}
-
-      {/* 年份范围 */}
-      {options.years.length > 0 && (
-        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-          <span style={filterLabelStyle}>年份</span>
-          <input
-            type="number"
-            placeholder="起"
-            value={filter.minYear ?? ''}
-            onChange={(e) => onPatch({ minYear: e.target.value ? Number(e.target.value) : undefined })}
-            style={filterNumberStyle}
-            aria-label="年份起"
-          />
-          <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>–</span>
-          <input
-            type="number"
-            placeholder="止"
-            value={filter.maxYear ?? ''}
-            onChange={(e) => onPatch({ maxYear: e.target.value ? Number(e.target.value) : undefined })}
-            style={filterNumberStyle}
-            aria-label="年份止"
-          />
-        </div>
-      )}
-
-      {/* 歌词 */}
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-        <label title="歌词文件（.lrc / .txt）在磁盘上真实存在" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-          <input
-            type="checkbox"
-            checked={filter.hasLyric ?? false}
-            onChange={(e) => onPatch({ hasLyric: e.target.checked || undefined, noLyric: e.target.checked ? undefined : filter.noLyric })}
-            style={{ width: 13, height: 13, accentColor: 'var(--accent)' }}
-          />
-          有歌词
-        </label>
-        <label title="候选歌词文件均不存在；无法推断歌词格式的歌曲（未检测）不计入" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-          <input
-            type="checkbox"
-            checked={filter.noLyric ?? false}
-            onChange={(e) => onPatch({ noLyric: e.target.checked || undefined, hasLyric: e.target.checked ? undefined : filter.hasLyric })}
-            style={{ width: 13, height: 13, accentColor: 'var(--accent)' }}
-          />
-          无歌词
-        </label>
-      </div>
-
-      {/* 清除筛选 */}
-      {activeCount > 0 && (
-        <button
-          onClick={onReset}
-          style={{
-            display: 'inline-flex', alignItems: 'center', gap: 4,
-            padding: '3px 10px', borderRadius: 6, fontSize: 'var(--fs-xs)',
-            border: '1px solid var(--border-accent)', background: 'var(--accent-light)',
-            color: 'var(--accent)', cursor: 'pointer',
-          }}
-        >
-          <Icon name="X" size="xs" />
-          清除（{activeCount}）
-        </button>
-      )}
-    </div>
-  )
-}
 
 export default LibraryView
