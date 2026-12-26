@@ -18,6 +18,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.26',
+    date: '2026-12',
+    added: [
+      '3D 星球随节奏呼吸动态：轨道陨石缩放与亮度、大气外晕呼应低频节拍，暂停时保持轻微空闲律动',
+    ],
+    improved: [
+      '可视化 chunk 存在性断言前移至构建期',
+      '实况图口径明确为「3 秒无声循环短片」，非 iOS Live Photo 配对格式',
+    ],
+    fixed: [],
+  },
+  {
     version: '2.5.25',
     date: '2026-12',
     added: [],
