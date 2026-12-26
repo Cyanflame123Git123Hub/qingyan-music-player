@@ -18,6 +18,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.24',
+    date: '2026-12',
+    added: [
+      '封面图库点击封面直达歌曲详情，删除封面改为差量更新',
+      '极简模式覆盖播放页与歌单页，任意页可一键退出极简',
+      '迷你播放器支持循环模式切换，与主窗口共用播放队列状态',
+    ],
+    improved: [
+      '歌曲详情与播放时惰性解析回填码率 / 采样率，扫描链路不增加 I/O',
+    ],
+    fixed: [],
+  },
+  {
     version: '2.5.23',
     date: '2026-12',
     added: [
