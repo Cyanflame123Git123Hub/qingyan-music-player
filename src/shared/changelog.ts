@@ -18,6 +18,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.21',
+    date: '2026-12',
+    added: [
+      '极简模式标题栏新增「更多」下拉菜单（个性主题 / 设置 / 关于 / 歌曲列表 / 退出极简模式）',
+    ],
+    improved: [],
+    fixed: [
+      '修复窗口最大化后右上角「还原」按钮图标空白（`Restore` 不存在于 lucide-react，改用 `Minimize2`）',
+      '修复极简模式下「个性主题 / 设置 / 关于」不可达（视图路由白名单）',
+    ],
+  },
+  {
     version: '2.5.20',
     date: '2026-12',
     added: [],
