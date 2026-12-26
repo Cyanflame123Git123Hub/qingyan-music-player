@@ -114,6 +114,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('audio-state:update', handler)
     return () => ipcRenderer.removeListener('audio-state:update', handler)
   },
+  /** 监听音频加载失败提示（迷你窗口库外未授权文件的可行动回退提示） */
+  onAudioStateError: (callback: (data: { reason: string }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, data: { reason: string }) => callback(data)
+    ipcRenderer.on('audio-state:error', handler)
+    return () => ipcRenderer.removeListener('audio-state:error', handler)
+  },
   /** 迷你窗口 → 主窗口：转发播放控制（主进程校验动作白名单后转投主窗口执行） */
   sendAudioControl: (action: string, value?: number) =>
     ipcRenderer.send('mini:control', action, value),

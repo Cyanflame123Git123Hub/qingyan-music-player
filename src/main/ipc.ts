@@ -1154,7 +1154,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   // 来源校验：仅接受来自已知窗口（主 / 迷你 / 桌面背景）webContents 的广播，
   // 一旦渲染层被注入恶意脚本，其伪造的广播也会因 sender 不在白名单而被拒绝
   // 注意：preload 侧使用 ipcRenderer.send，此处必须用 ipcMain.on 接收（handle 无法接收 send）
-  const ALLOWED_BROADCAST_CHANNELS = new Set(['audio-state:update', 'desktop-background:visible'])
+  const ALLOWED_BROADCAST_CHANNELS = new Set(['audio-state:update', 'audio-state:error', 'desktop-background:visible'])
   const knownSenderIds = (): Set<number> => {
     const ids = new Set<number>()
     for (const win of [state.mainWindow, state.miniWindow, state.desktopBackgroundWindow]) {

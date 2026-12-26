@@ -83,6 +83,17 @@ export function MiniPlayerApp() {
 
   const [expanded, setExpanded] = useState(false)
   const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // §10.2 顺序 2：库外未授权文件的可行动回退提示（由主窗口广播，保持展开直到用户处理）
+  const [authHint, setAuthHint] = useState(false)
+  useEffect(() => {
+    const cleanup = window.electronAPI?.onAudioStateError?.(({ reason }) => {
+      if (reason === 'unauthorized') {
+        setAuthHint(true)
+        setExpanded(true)
+      }
+    })
+    return () => cleanup?.()
+  }, [])
 
   // ── 封面点击 → 展开至主窗口播放器：卡片退场过渡 ──
   // 主进程编排：主窗口先上屏聚焦并导航到播放页，本卡片收到退场向量后以 CSS
@@ -110,6 +121,7 @@ export function MiniPlayerApp() {
     if (exiting) return
     // 乐观收起 hover 展开态，避免退场过程中高度再变化
     setExpanded(false)
+    setAuthHint(false)
     window.electronAPI.expandToMain()
   }, [exiting])
 
@@ -168,8 +180,10 @@ export function MiniPlayerApp() {
   }, [])
 
   const handleMouseLeave = useCallback(() => {
+    // 有未授权回退提示时保持展开，避免用户还没看到提示就自动收起
+    if (authHint) return
     collapseTimerRef.current = setTimeout(() => setExpanded(false), COLLAPSE_DELAY)
-  }, [])
+  }, [authHint])
 
   const handleClose = () => {
     window.electronAPI.closeMiniWindow()
@@ -505,7 +519,51 @@ export function MiniPlayerApp() {
             />
           </div>
 
-          {/* 三首临时列表：上一首 / 正在播 / 下一首（只读镜像，不持有队列） */}
+          {/* §10.2 顺序 2：库外未授权文件回退提示；否则显示三首临时列表（只读镜像） */}
+          {authHint ? (
+            <div
+              data-no-drag
+              role="alert"
+              style={{
+                margin: '0 10px 8px',
+                padding: '4px 8px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                borderRadius: 6,
+                border: '1px solid var(--border-accent)',
+                background: 'var(--accent-light)',
+                color: 'var(--text-primary)',
+                fontSize: 'var(--fs-xs)',
+                ...webkitNoDrag,
+              }}
+            >
+              <Icon name="AlertTriangle" size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+              <span className="u-truncate" style={{ flex: 1, minWidth: 0 }}>文件不在授权目录，无法播放</span>
+              <button
+                onClick={handleExpand}
+                title="回到主界面，在设置中添加该目录"
+                style={{
+                  flexShrink: 0, padding: '2px 6px', borderRadius: 4,
+                  border: '1px solid var(--border-accent)', background: 'var(--accent)',
+                  color: 'var(--text-on-accent)', cursor: 'pointer', fontSize: 'var(--fs-xs)',
+                }}
+              >
+                去添加目录
+              </button>
+              <button
+                onClick={() => setAuthHint(false)}
+                title="忽略提示"
+                aria-label="忽略授权提示"
+                style={{
+                  flexShrink: 0, padding: '0 3px', border: 'none',
+                  background: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 'var(--fs-xs)',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          ) : (
           <div
             style={{
               padding: expanded ? '0 12px 8px' : '0 12px',
@@ -546,6 +604,7 @@ export function MiniPlayerApp() {
               actionHint="播放下一首"
             />
           </div>
+          )}
         </div>
       </div>
     </>

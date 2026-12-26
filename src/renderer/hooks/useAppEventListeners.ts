@@ -16,7 +16,7 @@ import type { ViewKey } from '@/stores/uiStore'
 import { requestChangeCleanup } from '@/services/governance/triggers'
 import { invalidateLyricText } from '@/services/LyricCache'
 import { audioCandidatesForLyric } from '@/utils/inferLyricPath'
-import { pushAudioMirrorSnapshot } from '@/utils/audioMirror'
+import { pushAudioMirrorError, pushAudioMirrorSnapshot } from '@/utils/audioMirror'
 import { err } from '@/utils/helpers'
 
 /** 统一的播放控制回调，避免重复代码 */
@@ -260,6 +260,15 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       }
     })
 
+    // §10.2 顺序 2：库外未授权路径（常见于迷你窗口切到库外音频）给出可行动提示，
+    // 并同步广播给迷你窗口，避免主窗口仅记日志、迷你窗静默失败
+    const cleanupLoadFailed = window.electronAPI?.mpv?.onLoadFailed?.(({ reason }) => {
+      if (reason !== 'unauthorized') return
+      const hint = '该文件不在授权目录内，无法播放。请在「设置 → 音乐文件夹」添加所在目录后重试。'
+      useUIStore.getState().pushAudioError(hint)
+      pushAudioMirrorError(reason)
+    })
+
     // 全部监听注册完成后向主进程报到：投递冷启动阶段暂存的音频 / .lrc 文件
     window.electronAPI.notifyRendererReady?.()
 
@@ -276,6 +285,7 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       cleanupInspectRun()
       cleanupInspectAlert()
       cleanupMpvError?.()
+      cleanupLoadFailed?.()
     }
   }, [navigate])
 }

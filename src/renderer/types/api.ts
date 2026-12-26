@@ -517,6 +517,8 @@ export interface ElectronAPI {
   saveMiniWindowPosition: (pos: { x: number; y: number }) => Promise<boolean>
   /** 向迷你窗口发送事件（主窗口使用） */
   sendToMiniWindow: (channel: string, data: unknown) => void
+  /** 监听音频加载失败广播（迷你窗口库外未授权文件回退提示使用） */
+  onAudioStateError: (callback: (data: { reason: string }) => void) => () => void
   /** 监听音频状态广播（迷你窗口使用） */
   onAudioStateUpdate: (
     callback: (data: {

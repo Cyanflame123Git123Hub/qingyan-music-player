@@ -38,3 +38,8 @@ export function buildAudioMirrorSnapshot() {
 export function pushAudioMirrorSnapshot(): void {
   window.electronAPI?.sendToMiniWindow('audio-state:update', buildAudioMirrorSnapshot())
 }
+
+/** 向迷你窗口推送可行动加载失败提示（如库外未授权文件；通道在主进程白名单内） */
+export function pushAudioMirrorError(reason: string): void {
+  window.electronAPI?.sendToMiniWindow('audio-state:error', { reason })
+}
