@@ -18,6 +18,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.22',
+    date: '2026-12',
+    added: [
+      '歌词库新增「全部 / 已关联 / 仅看缺失」三态筛选与计数，默认显示已关联',
+      '封面图库「按歌曲筛选」恢复模糊候选下拉，支持按歌曲 ID 精确选中',
+    ],
+    improved: [],
+    fixed: [
+      '歌词库 unknown 不再误算入缺失，与音乐库口径一致；探测中保护避免闪空态',
+      '「去关联歌词」跳转在默认已关联下可达；筛选空态文案与清除入口优化',
+      '封面图库改写输入不再误退单歌曲管理页；单歌曲模式搜索与三态筛选联动',
+    ],
+  },
+  {
     version: '2.5.21',
     date: '2026-12',
     added: [
