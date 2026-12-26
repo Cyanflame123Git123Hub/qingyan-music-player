@@ -18,6 +18,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.25',
+    date: '2026-12',
+    added: [],
+    improved: [
+      '重新扫描入口收敛至「设置 → 音乐文件夹」，音乐库头部不再重复；扫描进度与结果仍在音乐库页展示',
+      '侧栏工具项顺序统一为「个性主题 / 设置 / 关于」',
+    ],
+    fixed: [
+      '音频引擎属性订阅加 3s 总超时，避免 mpv 无响应时卡住首启',
+      '封面图库按歌曲筛选消除输入态与受控值的异步写回竞争',
+    ],
+  },
+  {
     version: '2.5.24',
     date: '2026-12',
     added: [
