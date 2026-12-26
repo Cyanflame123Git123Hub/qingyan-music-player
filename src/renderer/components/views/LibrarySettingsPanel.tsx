@@ -2,7 +2,6 @@
  * LibrarySettingsPanel - 音乐库专属设置面板（T16）
  *
  * 把音乐库相关操作从「系统设置」聚合到音乐库页：
- * - 重新扫描全部音乐文件夹
  * - 清理失效条目（文件已改名/删除）
  * - 手动去重（名称 + 时长双维度）
  * - 重探缺失时长（<audio> 优先，失败时容器头兜底）
@@ -69,22 +68,6 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
       setBusy(null)
     }
   }
-
-  const handleRescan = () =>
-    run('rescan', async () => {
-      if (musicFolders.length === 0) return { kind: 'warn', text: '未配置音乐文件夹，请先在「设置 → 音乐文件夹」添加' } as ResultMsg
-      // 单个文件夹失败不中断其余文件夹，最后汇总失败原因
-      const { failed } = await useLibraryStore.getState().rescanAllFolders(musicFolders)
-      await useLibraryStore.getState().pruneStaleSongs()
-      useLibraryStore.getState().setError(null)
-      if (failed.length > 0) {
-        return {
-          kind: 'warn',
-          text: `${failed.length} 个文件夹扫描失败：${failed.map((f) => `${f.folder}（${f.reason}）`).join('、')}`,
-        }
-      }
-      return { kind: 'ok', text: `已重新扫描 ${musicFolders.length} 个文件夹并清理失效条目` }
-    })
 
   // 第一步：预检失效条目（只读 stat，不删条目）
   const handlePrunePreview = () =>
@@ -198,13 +181,6 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
   })
 
   const items: Array<{ key: string; icon: IconName; title: string; desc: string; run: () => void }> = [
-    {
-      key: 'rescan',
-      icon: 'RefreshCw',
-      title: '重新扫描',
-      desc: `扫描全部 ${musicFolders.length} 个音乐文件夹并清理失效条目`,
-      run: () => void handleRescan(),
-    },
     {
       key: 'prune',
       icon: 'Trash2',

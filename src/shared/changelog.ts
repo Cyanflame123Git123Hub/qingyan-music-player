@@ -27,7 +27,6 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
     fixed: [
       '音频引擎属性订阅加 3s 总超时，避免 mpv 无响应时卡住首启',
-      '封面图库按歌曲筛选消除输入态与受控值的异步写回竞争',
     ],
   },
   {

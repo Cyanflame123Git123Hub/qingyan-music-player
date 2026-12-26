@@ -249,6 +249,24 @@ export function SettingsView() {
     setFolderMsg(null)
   }
 
+  /** L5：重新扫描入口单一真源；扫描进度与结果横幅仍由音乐库页 store 状态展示 */
+  const handleRescanFolders = async () => {
+    if (scanning || isLoading || pendingDir) return
+    if (musicFolders.length === 0) {
+      setFolderMsg('请先添加音乐文件夹')
+      return
+    }
+    setFolderMsg(null)
+    const { failed } = await useLibraryStore.getState().rescanAllFolders(musicFolders)
+    useLibraryStore.getState().setError(null)
+    if (failed.length > 0) {
+      setFolderMsg(`${failed.length} 个文件夹扫描失败：${failed.map((f) => `${f.folder}（${f.reason}）`).join('、')}`)
+      return
+    }
+    await useLibraryStore.getState().pruneStaleSongs()
+    setFolderMsg(`已重新扫描 ${musicFolders.length} 个文件夹并清理失效条目`)
+  }
+
   /** D7：导出当前曲库快照为 JSON，供离线完整性校验脚本消费 */
   const handleExportSnapshot = async () => {
     if (!desktopOnly(setExportMsg)) return
@@ -446,9 +464,14 @@ export function SettingsView() {
               </button>
             </div>
           ))}
-          {/* P3：分区提示（重复添加 / 授权失败） */}
+          {/* P3：分区提示（重复添加 / 授权失败 / 重扫结果） */}
           {folderMsg && (
-            <div style={{ fontSize: 'var(--fs-xs)', color: folderMsg.includes('已在列表') ? 'var(--accent)' : 'var(--danger)', marginBottom: 8 }}>
+            <div style={{
+              fontSize: 'var(--fs-xs)',
+              color: folderMsg.includes('已在列表') ? 'var(--accent)'
+                : folderMsg.startsWith('已重新扫描') ? 'var(--text-muted)' : 'var(--danger)',
+              marginBottom: 8,
+            }}>
               {folderMsg}
             </div>
           )}
@@ -475,9 +498,19 @@ export function SettingsView() {
               </div>
             </div>
           )}
-          <button onClick={handleAddFolder} className="glass-btn" style={{ marginTop: 4 }} disabled={isLoading || scanning || !!pendingDir}>
-            {scanning ? '扫描中…' : '+ 添加文件夹'}
-          </button>
+          <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+            <button onClick={handleAddFolder} className="glass-btn" disabled={isLoading || scanning || !!pendingDir}>
+              {scanning ? '扫描中…' : '+ 添加文件夹'}
+            </button>
+            <button
+              onClick={() => void handleRescanFolders()}
+              className="glass-btn"
+              disabled={isLoading || scanning || !!pendingDir || musicFolders.length === 0}
+              title="重新扫描全部音乐文件夹"
+            >
+              重新扫描
+            </button>
+          </div>
           {/* 扫描状态：进度随分批入库推进；完成后展示本次结果，避免"点了没反应" */}
           {scanning && (
             <div role="status" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--accent)', wordBreak: 'break-all' }}>

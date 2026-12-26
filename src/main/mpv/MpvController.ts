@@ -177,6 +177,9 @@ const QUIT_GRACE_MS = 1000
 /** 等待 mpv `file-loaded` 的上限：超时判定加载失败，避免渲染层 Promise 永久悬挂 */
 const LOAD_TIMEOUT_MS = 8000
 
+/** R12：observeProperties 总超时，避免 mpv 无响应时逐条命令累加拖死首启 */
+const OBSERVE_PROPERTIES_TIMEOUT_MS = 3000
+
 interface LoadWaiter {
   filePath: string
   promise: Promise<boolean>
@@ -213,6 +216,8 @@ export class MpvController {
   private startPromise: Promise<void> | null = null
   /** observe_property 初次回放/观察同步窗口：忽略初始属性事件，防止 mpv 默认值覆盖影子状态 */
   private syncingProps = false
+  /** R12：总超时标志，置位后中止后续同步，防止晚到的初始属性覆盖期望值 */
+  private observeExpired = false
   /** 期望音量/静音（与 mpv 实际属性解耦）：未连接时的设置不丢，首次 start / 崩溃重启后按期望值重放 */
   private desiredVolume = DEFAULT_STATE.volume
   private desiredMuted = DEFAULT_STATE.isMuted
@@ -474,47 +479,81 @@ export class MpvController {
     }
   }
 
+  /**
+   * R12：带 3s 总超时的属性订阅同步。
+   * 超时后中止后续同步并以默认影子状态继续启动，不让 mpv 的 IPC 停顿卡死首启。
+   */
   private async observeProperties(): Promise<void> {
-    // 订阅瞬间 mpv 会回放当前属性（默认 volume=100 / mute=false / pause=false）；
-    // 同步期间忽略这些初始事件，防止它们覆盖持久化的期望音量/静音与暂停意图。
     this.syncingProps = true
+    this.observeExpired = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      for (const name of Object.keys(OBSERVED_PROPERTIES)) {
-        try {
-          await this.ipc.command(['observe_property', 1, name])
-        } catch {
-          // 单个属性不支持时不阻断其余订阅（不同 mpv 版本属性集略有差异）
-        }
-      }
-      // 拉一次当前值，补齐连接前的状态
-      const [pause, timePos, duration, path] = await Promise.all([
-        this.getProperty('pause', false),
-        this.getProperty('time-pos', 0),
-        this.getProperty('duration', 0),
-        this.getProperty('path', null),
-      ])
-      const hasMedia = typeof path === 'string' && path.length > 0
-      // 空闲态（无文件）不得视为播放中；暂停意图在 file-loaded 前也要生效
-      const playing = hasMedia && !pause && !this.desiredPaused
-      this.patchState({
-        path: hasMedia ? (path as string) : null,
-        mediaLoaded: hasMedia,
-        isPlaying: playing,
-        currentTime: Number(timePos) || 0,
-        duration: Number(duration) || 0,
-        buffering: false,
-        volume: this.desiredVolume,
-        isMuted: this.desiredMuted,
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          this.observeExpired = true
+          console.warn('[MpvController] observeProperties 超时，使用默认状态继续启动')
+          resolve()
+        }, OBSERVE_PROPERTIES_TIMEOUT_MS)
       })
-      // 以期望值重放音量/静音：首次播放与崩溃重启都不能回落到 mpv 默认 100% / 未静音
-      try {
-        await this.ipc.command(['set_property', 'volume', Math.round(this.desiredVolume * 100)])
-        await this.ipc.command(['set_property', 'mute', this.desiredMuted])
-      } catch {
-        // 音量同步失败不阻断启动（后续 setVolume / 属性变更仍会纠正）
+      await Promise.race([this.syncObservedProperties(), timeout])
+      if (this.observeExpired) {
+        this.patchState({
+          path: null,
+          mediaLoaded: false,
+          isPlaying: false,
+          currentTime: 0,
+          duration: 0,
+          buffering: false,
+          volume: this.desiredVolume,
+          isMuted: this.desiredMuted,
+        })
       }
     } finally {
+      if (timer) clearTimeout(timer)
       this.syncingProps = false
+    }
+  }
+
+  private async syncObservedProperties(): Promise<void> {
+    // 订阅瞬间 mpv 会回放当前属性（默认 volume=100 / mute=false / pause=false）；
+    // 同步期间忽略这些初始事件，防止它们覆盖持久化的期望音量/静音与暂停意图。
+    for (const name of Object.keys(OBSERVED_PROPERTIES)) {
+      if (this.observeExpired) return
+      try {
+        await this.ipc.command(['observe_property', 1, name])
+      } catch {
+        // 单个属性不支持时不阻断其余订阅（不同 mpv 版本属性集略有差异）
+      }
+    }
+    if (this.observeExpired) return
+    // 拉一次当前值，补齐连接前的状态
+    const [pause, timePos, duration, path] = await Promise.all([
+      this.getProperty('pause', false),
+      this.getProperty('time-pos', 0),
+      this.getProperty('duration', 0),
+      this.getProperty('path', null),
+    ])
+    if (this.observeExpired) return
+    const hasMedia = typeof path === 'string' && path.length > 0
+    // 空闲态（无文件）不得视为播放中；暂停意图在 file-loaded 前也要生效
+    const playing = hasMedia && !pause && !this.desiredPaused
+    this.patchState({
+      path: hasMedia ? (path as string) : null,
+      mediaLoaded: hasMedia,
+      isPlaying: playing,
+      currentTime: Number(timePos) || 0,
+      duration: Number(duration) || 0,
+      buffering: false,
+      volume: this.desiredVolume,
+      isMuted: this.desiredMuted,
+    })
+    if (this.observeExpired) return
+    // 以期望值重放音量/静音：首次播放与崩溃重启都不能回落到 mpv 默认 100% / 未静音
+    try {
+      await this.ipc.command(['set_property', 'volume', Math.round(this.desiredVolume * 100)])
+      await this.ipc.command(['set_property', 'mute', this.desiredMuted])
+    } catch {
+      // 音量同步失败不阻断启动（后续 setVolume / 属性变更仍会纠正）
     }
   }
 

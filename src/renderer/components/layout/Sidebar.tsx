@@ -2,7 +2,7 @@
  * Sidebar - 侧边导航栏
  *
  * 功能：
- * - 5 个导航项（播放/歌单/音乐库/歌词/设置）
+ * - 8 个主导航项 + 3 个工具项（个性主题 / 设置 / 关于，与标题栏极简下拉同序）
  * - 折叠/展开切换
  * - 迷你播放器开关
  * - 统一使用 Icon 组件（lucide-react）
@@ -26,8 +26,8 @@ const NAV_ITEMS = [
 
 const TOOL_ITEMS = [
   { key: 'theme' as const, label: '个性主题', icon: 'Palette' },
-  { key: 'about' as const, label: '关于', icon: 'Info' },
   { key: 'settings' as const, label: '设置', icon: 'Settings' },
+  { key: 'about' as const, label: '关于', icon: 'Info' },
 ] as const
 
 interface SidebarProps {

@@ -144,18 +144,14 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const [editingSong, setEditingSong] = useState<Song | null>(null)
   /** 歌曲操作菜单（竖三点 / 鼠标右键共用）：null 表示关闭 */
   const [songMenu, setSongMenu] = useState<{ song: Song; x: number; y: number } | null>(null)
-  // T16：音乐库专属设置面板开关（重扫/清理失效/去重/重探时长/重置筛选）
+  // T16：音乐库专属设置面板开关（清理失效/去重/重探时长/重置筛选）
   const [showSettings, setShowSettings] = useState(false)
-  const [scanning, setScanning] = useState(false)
-  // 扫描状态（主进程/设置页触发的扫描同样生效）：扫描期间列表保持可见，只加顶部进度条
+  // 扫描状态（L5：重扫入口收敛至「设置 → 音乐文件夹」，进度与结果横幅仍在本页展示）
   const storeScanning = useLibraryStore((s) => s.scanning)
   const scanScope = useLibraryStore((s) => s.scanScope)
   const scanTraversal = useLibraryStore((s) => s.scanTraversal)
-  const busyScanning = scanning || storeScanning
   /** 多目录扫描时的序号前缀：「第 2/5 个文件夹 · 」 */
   const scanScopeLabel = scanScope ? `第 ${scanScope.index}/${scanScope.total} 个文件夹 · ` : ''
-  // P1-#8: 部分文件夹扫描失败时，记录失败项（含原因）并报告给用户
-  const [rescanErrors, setRescanErrors] = useState<{ folder: string; reason: string }[]>([])
   // P2-#4: 本地控制"是否隐藏 ID3 降级横幅"（store 里的 id3Fallback 是全局最近值，
   // 一旦 > 0 就渲染，本地 dismissed 让用户可以手动关闭，下次扫描若仍有降级会再显示）
   const [id3FallbackDismissed, setId3FallbackDismissed] = useState(false)
@@ -368,27 +364,6 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
     playFromLibrary(visibleList, 0)
   }
 
-  // 重新扫描所有音乐文件夹
-  const handleRescan = async () => {
-    if (musicFolders.length === 0) { alert('请先在设置中添加音乐文件夹'); return }
-    setScanning(true)
-    setRescanErrors([])
-    try {
-      // 与设置面板共用同一入口：逐个扫描、单个失败不中断其余文件夹
-      const { failed } = await useLibraryStore.getState().rescanAllFolders(musicFolders)
-      // 有失败文件夹时：清空 store.error（避免单个错误页面遮蔽汇总横幅），
-      // 由 rescanErrors 横幅展示全部失败项及原因；全部成功时清除 error
-      if (failed.length > 0) setRescanErrors(failed)
-      useLibraryStore.getState().setError(null)
-      // 清理已失效的歌曲条目（磁盘文件已改名/删除、目录已移除）。
-      // 扫描已把新增 / 变更条目增量写入内存与 IndexedDB，故这里不再整表 loadLibrary：
-      // 那样会把列表切回「加载中…」占位并触发全库重排，正是重扫结束瞬间的卡顿来源。
-      await useLibraryStore.getState().pruneStaleSongs()
-      setDetailSong(null)
-      setEditingSong(null)
-    } finally { setScanning(false) }
-  }
-
   // T15：全库非空但筛选/搜索后无结果 → 内容区占位（区分搜索与筛选来源）
   const filterActiveCount = activeFilterCount(libraryFilter)
   const hasSearch = searchQuery.trim().length > 0
@@ -396,7 +371,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
 
   /**
    * 内容区占位：加载 / 错误 / 空库 / 无匹配不再整页替换（旧实现直接 return，
-   * 会把标题、统计、搜索、重新扫描、筛选条与扫描横幅一并卸载——空库扫描时
+   * 会把标题、统计、搜索、筛选条与扫描横幅一并卸载——空库扫描时
    * 连「取消扫描」都点不到，内容还会被底部播放条压住）。
    * 现在这些状态只是列表容器里的占位，外壳与状态条常驻。
    */
@@ -609,24 +584,6 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
           </button>
           {!simple && (
           <>
-          <button
-            onClick={handleRescan}
-            disabled={busyScanning}
-            title="重新扫描音乐文件夹"
-            style={{
-              display: 'flex', alignItems: 'center', gap: 5,
-              padding: '5px 12px', borderRadius: 6,
-              border: '1px solid var(--border-glass)',
-              background: 'transparent', color: 'var(--text-secondary)',
-              cursor: busyScanning ? 'not-allowed' : 'pointer', fontSize: 'var(--fs-sm)',
-              transition: 'all var(--transition-fast)', opacity: busyScanning ? 0.6 : 1,
-            }}
-            onMouseEnter={(e) => { if (!busyScanning) (e.currentTarget as HTMLButtonElement).style.background = 'var(--glass-hover)' }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
-          >
-            <Icon name={busyScanning ? 'Loader' : 'RefreshCw'} size="xs" />
-            {busyScanning ? (scanProgress ? `扫描中 ${scanProgress.done}/${scanProgress.total}` : '扫描中…') : '重新扫描'}
-          </button>
           {/* B-3：自定义显示列（列显隐持久化到设置） */}
           <button
             ref={columnBtnRef}
@@ -762,13 +719,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
                 : `${scanScopeLabel}正在遍历文件夹…`}
           </StatusBanner>
         )}
-        {/* P1-#8: 部分文件夹扫描失败 → 内联可关闭横幅（非阻塞，不遮挡列表） */}
-        {rescanErrors.length > 0 && (
-          <StatusBanner tone="error" compact={simple} onDismiss={() => setRescanErrors([])}>
-            {`${rescanErrors.length} 个文件夹扫描失败：${rescanErrors.map((e) => `${e.folder}（${e.reason}）`).join('、')}`}
-          </StatusBanner>
-        )}
-        {/* P2-#6: 扫描结果反馈（已扫过 N 首 / 本次新增 M 首） */}
+        {/* P2-#6: 扫描结果反馈（已扫过 N 首 / 本次新增 M 首；含失败目录明细） */}
         {!simple && scanResult && !scanResultDismissed && (
           <StatusBanner
             tone={scanResult.failedDirs > 0 ? 'warning' : scanResult.added > 0 ? 'success' : 'info'}
