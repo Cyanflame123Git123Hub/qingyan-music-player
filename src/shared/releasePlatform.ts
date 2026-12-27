@@ -6,10 +6,22 @@
  * - 日期解析统一返回本地时区当日零点 epoch ms，与 `<input type="date">` 口径一致。
  */
 
-/** 平台域名规则：按 hostname 后缀匹配（避免把 music.163.com.evil.com 误判为网易云） */
+/**
+ * 平台域名规则：按 hostname 后缀匹配（避免把 music.163.com.evil.com 误判为网易云）
+ * 国内六大平台为当前重点；海外与 MusicBrainz 规则仅保留兼容识别，不作为本期发行日期数据源。
+ */
 const PLATFORM_HOST_RULES: ReadonlyArray<{ suffix: string; name: string }> = [
+  // 国内主要平台（本期范围）
   { suffix: 'music.163.com', name: '网易云音乐' },
   { suffix: 'y.qq.com', name: 'QQ音乐' },
+  { suffix: 'kugou.com', name: '酷狗音乐' },
+  { suffix: 'kuwo.cn', name: '酷我音乐' },
+  { suffix: 'qishui.com', name: '汽水音乐' },
+  { suffix: 'luna-web.douyin.com', name: '汽水音乐' },
+  { suffix: 'music.douyin.com', name: '汽水音乐' },
+  { suffix: 'novelfm.com', name: '番茄音乐' },
+  // 兼容保留（本期不为其单独接入数据源）
+  { suffix: 'musicbrainz.org', name: 'MusicBrainz' },
   { suffix: 'open.spotify.com', name: 'Spotify' },
   { suffix: 'music.apple.com', name: 'Apple Music' },
   { suffix: 'itunes.apple.com', name: 'Apple Music' },
@@ -17,11 +29,8 @@ const PLATFORM_HOST_RULES: ReadonlyArray<{ suffix: string; name: string }> = [
   { suffix: 'music.amazon.com', name: 'Amazon Music' },
   { suffix: 'bandcamp.com', name: 'Bandcamp' },
   { suffix: 'soundcloud.com', name: 'SoundCloud' },
-  { suffix: 'musicbrainz.org', name: 'MusicBrainz' },
   { suffix: 'deezer.com', name: 'Deezer' },
   { suffix: 'tidal.com', name: 'TIDAL' },
-  { suffix: 'kugou.com', name: '酷狗音乐' },
-  { suffix: 'kuwo.cn', name: '酷我音乐' },
   { suffix: 'joox.com', name: 'JOOX' },
   { suffix: 'bilibili.com', name: '哔哩哔哩' },
 ]

@@ -1278,10 +1278,12 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                         <strong>建议值（来源：{releaseSuggestion.source === 'musicbrainz' ? 'MusicBrainz' : 'iTunes'}）：</strong>
                       )}
                       {[
-                        releaseSuggestion.releaseDate !== undefined ? `发行日期 ${toDateInputValue(releaseSuggestion.releaseDate)}` : '',
+                        releaseSuggestion.releaseDate !== undefined
+                          ? `发行日期 ${toDateInputValue(releaseSuggestion.releaseDate)}`
+                          : '未获取到发行日期',
                         releaseSuggestion.releaseCompany ? `发行公司 ${releaseSuggestion.releaseCompany}` : '',
                         releaseSuggestion.platformName ? `平台 ${releaseSuggestion.platformName}` : '',
-                      ].filter(Boolean).join(' · ') || '无可用字段'}
+                      ].filter(Boolean).join(' · ')}
                       {releaseSuggestion.message ? `（${releaseSuggestion.message}）` : ''}
                     </div>
                     {releaseSuggestion.coverUrl && (

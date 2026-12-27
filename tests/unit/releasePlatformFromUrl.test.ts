@@ -20,6 +20,10 @@ describe('发行平台链接识别', () => {
     expect(platformNameFromUrl('https://artist.bandcamp.com/track/x')).toBe('Bandcamp')
     expect(platformNameFromUrl('https://musicbrainz.org/recording/abc')).toBe('MusicBrainz')
     expect(platformNameFromUrl('https://www.kugou.com/song/#hash=abc')).toBe('酷狗音乐')
+    expect(platformNameFromUrl('https://www.kuwo.cn/song/123')).toBe('酷我音乐')
+    expect(platformNameFromUrl('https://www.qishui.com/song/123')).toBe('汽水音乐')
+    expect(platformNameFromUrl('https://luna-web.douyin.com/song/123')).toBe('汽水音乐')
+    expect(platformNameFromUrl('https://www.novelfm.com/song/123')).toBe('番茄音乐')
   })
 
   it('仅精确后缀匹配，避免钓鱼域名误判', () => {

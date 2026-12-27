@@ -126,10 +126,10 @@ describe('手动获取发行信息', () => {
     expect(result.releaseDate).toBeUndefined()
   })
 
-  it('连续并发请求按预约时刻排队，不突破限流间隔', async () => {
-    const times: number[] = []
-    const fetchImpl = vi.fn(async () => {
-      times.push(Date.now())
+  it('并发请求按主机分别预约时刻，不突破同一来源限流间隔', async () => {
+    const calls: Array<{ host: string; at: number }> = []
+    const fetchImpl = vi.fn(async (url: string) => {
+      calls.push({ host: new URL(url).hostname, at: Date.now() })
       return responseOf({ recordings: [] })
     })
     const rateOpts = { minIntervalMs: 120, timeoutMs: 1000, appVersion: '2.5.29' }
@@ -137,10 +137,111 @@ describe('手动获取发行信息', () => {
       fetchReleaseMetadata({ title: 'A', artist: 'B' }, { ...rateOpts, fetchImpl }),
       fetchReleaseMetadata({ title: 'C', artist: 'D' }, { ...rateOpts, fetchImpl }),
     ])
-    expect(times.length).toBe(6)
-    for (let i = 1; i < times.length; i++) {
-      expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(100)
+    expect(calls.length).toBeGreaterThanOrEqual(6)
+    for (const host of new Set(calls.map((c) => c.host))) {
+      const times = calls.filter((c) => c.host === host).map((c) => c.at)
+      for (let i = 1; i < times.length; i++) {
+        expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(100)
+      }
     }
+  })
+
+  it('优先选择正式专辑的最早发行日期，而非合辑/再版', async () => {
+    const fetchImpl = fetchMock((url) => {
+      if (url.includes('/ws/2/recording?')) {
+        return {
+          recordings: [{
+            releases: [
+              { id: '11111111-1111-1111-1111-111111111111', date: '2018-05-01', status: 'Official', title: 'Compilation', 'release-group': { 'primary-type': 'Album' } },
+              { id: '22222222-2222-2222-2222-222222222222', date: '2003-07-31', status: 'Official', title: '叶惠美', 'release-group': { 'primary-type': 'Album' } },
+              { id: '33333333-3333-3333-3333-333333333333', date: '2020-01-01', status: 'Promotion', title: 'Promo' },
+            ],
+          }],
+        }
+      }
+      if (url.includes('/ws/2/release/22222222')) {
+        return { date: '2003-07-31', 'label-info': [{ label: { name: '阿尔发音乐' } }] }
+      }
+      return {}
+    })
+    const result = await fetchReleaseMetadata(
+      { title: '晴天', artist: '周杰伦', album: '叶惠美' },
+      { ...opts, fetchImpl },
+    )
+    expect(result.releaseDate).toBe(Date.parse('2003-07-31T00:00:00'))
+    expect(result.releaseCompany).toBe('阿尔发音乐')
+  })
+
+  it('MusicBrainz 503 按预约间隔重试后拿到发行日期', async () => {
+    let mbAttempts = 0
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes('/ws/2/recording?') && url.includes('recording%3A%22Song%22')) {
+        mbAttempts++
+        if (mbAttempts === 1) return { ok: false, status: 503, json: async () => ({}) }
+        return responseOf({ recordings: [{ releases: [{ id: '12345678-1234-1234-1234-1234567890ab', date: '2022-06-01' }] }] })
+      }
+      return responseOf({})
+    })
+    const result = await fetchReleaseMetadata(
+      { url: 'https://music.163.com/song?id=1', title: 'Song', artist: 'Artist' },
+      { ...opts, fetchImpl },
+    )
+    expect(mbAttempts).toBe(2)
+    expect(result.releaseDate).toBe(Date.parse('2022-06-01T00:00:00'))
+    expect(result.source).toBe('musicbrainz')
+  })
+
+  it('iTunes 首次关键词无结果时自动换用备用关键词取发行日期', async () => {
+    const itunesCalls: string[] = []
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes('/ws/2/recording?')) return responseOf({ recordings: [] })
+      if (url.startsWith('https://itunes.apple.com/search')) {
+        itunesCalls.push(url)
+        if (itunesCalls.length === 1) return responseOf({ results: [] })
+        return responseOf({ results: [{ releaseDate: '2020-04-15T07:00:00Z' }] })
+      }
+      return responseOf({})
+    })
+    const result = await fetchReleaseMetadata(
+      { title: '晴天', artist: '周杰伦', album: '叶惠美' },
+      { ...opts, fetchImpl },
+    )
+    expect(itunesCalls.length).toBe(2)
+    expect(result.releaseDate).toBe(Date.parse('2020-04-15T00:00:00'))
+    expect(result.source).toBe('itunes')
+  })
+
+  it('iTunes 忽略歌名不匹配的结果，不误用同歌手其他专辑日期', async () => {
+    const fetchImpl = fetchMock((url) => {
+      if (url.includes('/ws/2/recording?')) return { recordings: [] }
+      if (url.startsWith('https://itunes.apple.com/search')) {
+        return {
+          results: [
+            { trackName: '范特西', artistName: '周杰伦', releaseDate: '2001-07-04T07:00:00Z' },
+            { trackName: '晴天', artistName: '周杰伦', releaseDate: '2003-07-31T07:00:00Z' },
+          ],
+        }
+      }
+      return {}
+    })
+    const result = await fetchReleaseMetadata(
+      { title: '晴天', artist: '周杰伦' },
+      { ...opts, fetchImpl },
+    )
+    expect(result.releaseDate).toBe(Date.parse('2003-07-31T00:00:00'))
+    expect(result.source).toBe('itunes')
+  })
+
+  it('上游全部 503 时提示服务暂不可用而非查无匹配', async () => {
+    const unavailable = () => ({ ok: false, status: 503, json: async () => ({}) })
+    const fetchImpl = vi.fn(async () => unavailable())
+    const result = await fetchReleaseMetadata(
+      { title: 'Song', artist: 'Artist' },
+      { ...opts, fetchImpl },
+    )
+    expect(result.source).toBe('none')
+    expect(result.releaseDate).toBeUndefined()
+    expect(result.message).toContain('暂时不可用')
   })
 
   it('LRCLIB 四参齐全走 /api/get 并优先同步歌词', async () => {
