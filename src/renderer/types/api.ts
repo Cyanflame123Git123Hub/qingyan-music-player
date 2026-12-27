@@ -297,6 +297,25 @@ export type UpdateCheckResult =
       message: string
     }
 
+/** 手动获取发行信息建议值（预览确认后才写入曲库，绝不自动覆盖） */
+export interface ReleaseMetadataSuggestion {
+  /** epoch ms（本地零点）；未获取到时不返回 */
+  releaseDate?: number
+  /** 发行公司 / 厂牌；未获取到时不返回 */
+  releaseCompany?: string
+  /** 由发行平台链接域名本地识别出的平台名 */
+  platformName?: string
+  source: 'musicbrainz' | 'itunes' | 'none'
+  message?: string
+}
+
+/** 手动获取发行信息的查询参数 */
+export interface ReleaseMetadataQuery {
+  url?: string
+  title: string
+  artist: string
+}
+
 /**
  * 自动更新状态机（与 src/main/auto-update.ts 同口径）。
  * - disabled：未启用（开发态 / 未打包 / 环境变量未开启 / 更新源非 https），此时走手动检查链路
@@ -554,6 +573,9 @@ export interface ElectronAPI {
   // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
   /** 打开外链（系统浏览器）。仅放行 http/https；非法 URL / 协议返回 false */
   openExternal: (url: string) => Promise<boolean>
+
+  /** 手动获取发行信息建议值；仅用户点击时调用，不随扫描自动联网 */
+  fetchReleaseMetadata?: (query: ReleaseMetadataQuery) => Promise<ReleaseMetadataSuggestion>
 
   /** 在系统文件管理器中定位文件（右键菜单「打开文件所在位置」）；路径未授权或不存在返回 false */
   showItemInFolder: (filePath: string) => Promise<boolean>

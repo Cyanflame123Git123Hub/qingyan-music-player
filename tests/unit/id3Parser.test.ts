@@ -200,6 +200,21 @@ describe('parseAudioHeader', () => {
     })
   })
 
+  describe('发行日期与出版方规范字段', () => {
+    it('ID3v2.4 TDRC 保留年份并写入完整发行日期', () => {
+      const header = makeId3v24({ TDRC: '2021-03-12T08:00:00', TPUB: '环球唱片' })
+      const result = parseAudioHeader(header, '/music/a.mp3')
+      expect(result.year).toBe(2021)
+      expect(result.releaseDate).toBe('2021-03-12T08:00:00')
+      expect(result.publisher).toBe('环球唱片')
+    })
+
+    it('ID3v2.4 TDRL 直接写入 releaseDate', () => {
+      const header = makeId3v24({ TDRL: '2020-05-01' })
+      expect(parseAudioHeader(header, '/music/a.mp3').releaseDate).toBe('2020-05-01')
+    })
+  })
+
   describe('ID3v2.4 同步安全整数（判别力）', () => {
     it('正确解析 v2.4 帧（syncsafe 大小）', () => {
       const header = makeId3v24({ TIT2: 'Hello', TPE1: 'Artist' })

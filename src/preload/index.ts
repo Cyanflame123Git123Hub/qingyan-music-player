@@ -3,7 +3,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ElectronAPI, AutoUpdateState, LaunchPrefs, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload, UpdateCheckResult } from '../renderer/types/api'
+import type { ElectronAPI, AutoUpdateState, LaunchPrefs, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload, ReleaseMetadataSuggestion, UpdateCheckResult } from '../renderer/types/api'
 import type { Song, PlayMode, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
 import type { RealtimeWatcherConfig } from '../renderer/types/governance'
 import type { DataBackup } from '../renderer/types/backup'
@@ -432,6 +432,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url) as Promise<boolean>,
+
+  /** 手动获取发行信息建议值（仅用户点击「从链接获取」时调用） */
+  fetchReleaseMetadata: (query: { url?: string; title: string; artist: string }) =>
+    ipcRenderer.invoke('song:fetch-release-metadata', query) as Promise<ReleaseMetadataSuggestion>,
 
   /** 在系统文件管理器中定位文件；路径不在授权曲库内或文件不存在时返回 false */
   showItemInFolder: (filePath: string) =>

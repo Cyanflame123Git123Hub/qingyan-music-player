@@ -22,6 +22,8 @@ import { resolveCoverUrl } from '@/utils/coverUrl'
 import { analyzeSongAudio, type SongAudioAnalysis } from '@/utils/audioAnalysis'
 import { PluginManager } from '@/plugins/PluginManager'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
+import { applyPlatformUrl, parseReleaseDateTag } from '../../../shared/releasePlatform'
+import type { ReleaseMetadataSuggestion } from '@/types/api'
 
 // ─── 附件 / 日期小工具 ────────────────────────────────────────
 
@@ -702,6 +704,14 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
     if (typeof f.year === 'number') setYear(f.year)
     if (typeof f.genre === 'string' && f.genre.trim()) setGenre(f.genre.trim())
     if (typeof f.copyright === 'string' && f.copyright.trim()) setCopyright(f.copyright.trim())
+    // 仅补空字段，不覆盖用户手填的发行日期 / 发行公司
+    if (releaseDate === undefined) {
+      const tagDate = parseReleaseDateTag(f.releaseDate ?? f['user:release_date'])
+      if (tagDate !== undefined) setReleaseDate(tagDate)
+    }
+    if (!releaseCompany && typeof f.publisher === 'string' && f.publisher.trim()) {
+      setReleaseCompany(f.publisher.trim())
+    }
     setGenreMsg('已回填识别出的字段，确认后点击保存')
   }
   const [cover, setCover] = useState<string | undefined>(song.cover)
@@ -806,9 +816,43 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
   // ===== 多平台编辑（发行平台 + 链接跳转） =====
   const handleAddPlatform = () => setPlatforms((prev) => [...prev, { name: '', url: '' }])
   const handlePlatformChange = (idx: number, field: keyof ReleasePlatform, value: string) => {
-    setPlatforms((prev) => prev.map((p, i) => (i === idx ? { ...p, [field]: value } : p)))
+    setPlatforms((prev) => prev.map((p, i) =>
+      i === idx
+        ? (field === 'url' ? applyPlatformUrl(p, value) : { ...p, [field]: value })
+        : p,
+    ))
   }
   const handleRemovePlatform = (idx: number) => setPlatforms((prev) => prev.filter((_, i) => i !== idx))
+
+  // ===== 手动获取发行信息（不主动联网，结果预览确认后才回填表单） =====
+  const [releaseFetching, setReleaseFetching] = useState(false)
+  const [releaseSuggestion, setReleaseSuggestion] = useState<ReleaseMetadataSuggestion | null>(null)
+  const handleFetchReleaseMetadata = async () => {
+    if (!window.electronAPI?.fetchReleaseMetadata) return
+    const firstUrl = platforms.find((p) => p.url?.trim())?.url?.trim()
+    setReleaseFetching(true)
+    setReleaseSuggestion(null)
+    try {
+      const suggestion = await window.electronAPI.fetchReleaseMetadata({ url: firstUrl, title, artist })
+      setReleaseSuggestion(suggestion)
+    } catch {
+      setReleaseSuggestion({ source: 'none', message: '获取失败，请检查网络后重试' })
+    } finally {
+      setReleaseFetching(false)
+    }
+  }
+  const handleApplyReleaseSuggestion = () => {
+    const s = releaseSuggestion
+    if (!s) return
+    if (s.releaseDate !== undefined) setReleaseDate(s.releaseDate)
+    if (s.releaseCompany) setReleaseCompany(s.releaseCompany)
+    if (s.platformName) {
+      setPlatforms((prev) => prev.map((p) =>
+        p.url?.trim() && !p.name.trim() ? { ...p, name: s.platformName! } : p,
+      ))
+    }
+    setReleaseSuggestion(null)
+  }
 
   // ===== 版权记录 / 签约合同 CRUD（歌曲维度内嵌） =====
   const genId = () => `cert_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -1108,7 +1152,17 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
 
             {/* 发行信息：发行日期 / 发行公司 / 多平台（支持链接跳转） */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>发行信息</div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>发行信息</span>
+                <button
+                  onClick={() => void handleFetchReleaseMetadata()}
+                  disabled={releaseFetching}
+                  style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', opacity: releaseFetching ? 0.6 : 1 }}
+                  title="仅手动点击时联网查询公开元数据；结果需确认后应用，不会自动覆盖"
+                >
+                  {releaseFetching ? '获取中…' : '从链接获取'}
+                </button>
+              </div>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                 <div style={{ flex: '1 1 140px', minWidth: 0 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -1125,6 +1179,41 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                   <Field label="发行公司" value={releaseCompany ?? ''} onChange={(v) => setReleaseCompany(v || undefined)} placeholder="如：环球唱片" />
                 </div>
               </div>
+              {releaseSuggestion && (
+                <div role="status" style={{
+                  display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8,
+                  background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
+                  fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.6,
+                }}>
+                  <div>
+                    {releaseSuggestion.source !== 'none' && (
+                      <strong>建议值（来源：{releaseSuggestion.source === 'musicbrainz' ? 'MusicBrainz' : 'iTunes'}）：</strong>
+                    )}
+                    {[
+                      releaseSuggestion.releaseDate !== undefined ? `发行日期 ${toDateInputValue(releaseSuggestion.releaseDate)}` : '',
+                      releaseSuggestion.releaseCompany ? `发行公司 ${releaseSuggestion.releaseCompany}` : '',
+                      releaseSuggestion.platformName ? `平台 ${releaseSuggestion.platformName}` : '',
+                    ].filter(Boolean).join(' · ') || '无可用字段'}
+                    {releaseSuggestion.message ? `（${releaseSuggestion.message}）` : ''}
+                  </div>
+                  {(releaseSuggestion.releaseDate !== undefined || releaseSuggestion.releaseCompany) && (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        onClick={handleApplyReleaseSuggestion}
+                        style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)' }}
+                      >
+                        应用建议值
+                      </button>
+                      <button
+                        onClick={() => setReleaseSuggestion(null)}
+                        style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)' }}
+                      >
+                        忽略
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               <Field label="版权来源" value={copyright ?? ''} onChange={(v) => setCopyright(v || undefined)} placeholder="如：© 2024 Universal Music" />
 
               {/* 发行平台（多平台，名称 + 链接，点击链接经 openExternal 跳转） */}
@@ -1136,7 +1225,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                   </button>
                 </div>
                 {platforms.length === 0 ? (
-                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无发行平台，点击「添加平台」填写（如 网易云 / QQ 音乐 / Spotify，可附链接）。</div>
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无发行平台，点击「添加平台」填写（粘贴平台链接会自动识别平台名）。</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {platforms.map((p, idx) => (

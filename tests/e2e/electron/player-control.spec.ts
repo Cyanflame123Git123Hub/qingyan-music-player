@@ -406,6 +406,11 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     await mainPage.getByRole('menuitem', { name: '查看歌曲信息' }).click()
     await mainPage.getByRole('button', { name: '编辑歌曲', exact: true }).first().click()
     await mainPage.getByPlaceholder('歌曲标题').fill('E2E-已改名')
+    // 发行平台链接本地识别平台名（不联网）+ 手动获取入口存在
+    await mainPage.getByRole('button', { name: /添加平台/ }).click()
+    await mainPage.getByPlaceholder('https://...（可选）').fill('https://open.spotify.com/track/e2e')
+    await expect(mainPage.getByPlaceholder('平台名')).toHaveValue('Spotify')
+    await expect(mainPage.getByRole('button', { name: '从链接获取' })).toBeVisible()
     await mainPage.getByRole('button', { name: '保存', exact: true }).click()
     await expect(mainPage.getByText('保存成功')).toBeVisible()
 

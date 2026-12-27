@@ -26,6 +26,7 @@ import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
 import { checkForUpdate } from './update-check'
+import { fetchReleaseMetadata } from './release-metadata'
 import { getAutoUpdateState, checkForAutoUpdate, downloadAutoUpdate, installAutoUpdate } from './auto-update'
 import { getBranding, getCustomTrayIcon, setBranding, resetBranding, rebuildShortcuts, getEffectiveAppName } from './branding'
 import { getMpvManager } from './mpv/MpvManager'
@@ -261,6 +262,17 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   ipcMain.handle('branding:reset', () => resetBranding())
   // 手动重建入口：删除旧名快捷方式并补写当前品牌名/图标的新入口（桌面 / 开始菜单 / 任务栏固定）
   ipcMain.handle('branding:rebuild-shortcuts', () => rebuildShortcuts())
+
+  // 发行信息手动获取：仅用户点击「从链接获取」时调用，不随扫描 / 启动自动联网
+  ipcMain.handle('song:fetch-release-metadata', (_event, query: {
+    url?: unknown
+    title?: unknown
+    artist?: unknown
+  }) => fetchReleaseMetadata({
+    url: typeof query?.url === 'string' ? query.url : undefined,
+    title: typeof query?.title === 'string' ? query.title : '',
+    artist: typeof query?.artist === 'string' ? query.artist : '',
+  }, { appVersion: getBuildVersion() }))
 
   // ===== 外链跳转（发行平台链接等）：仅放行 http/https，经 shell.openExternal 用系统浏览器打开 =====
   ipcMain.handle('shell:open-external', (_event, url: unknown) => {

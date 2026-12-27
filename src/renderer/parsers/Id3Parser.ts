@@ -8,10 +8,12 @@
  * - OGG Vorbis / Opus：Vorbis Comment 键值对
  *
  * 设计原则：
- * - 不引入任何第三方依赖
+ * - 不引入任何第三方依赖（仅复用主/渲染共享的纯函数）
  * - 常规扫描只读文件头部（前 16KB）；歌曲详情的「全量分析」读取头 2MB + 尾 128KB
  * - 解析失败 / 无标签时返回空对象，调用方退化为文件名推断
  */
+
+import { parseReleaseDateTag } from '../../shared/releasePlatform'
 
 /** 单条解析出来的标签（供歌曲详情页展示「自动分析出的全部数据」） */
 export interface AudioTagEntry {
@@ -79,7 +81,8 @@ const TEXT_TAG_MAP: Record<string, string> = {
   TALB: 'album',
   TCON: 'genre',
   TYER: 'year',
-  TDRC: 'year', // B6：v2.4 录制日期帧（完整 ISO 时间戳，取年份部分）
+  TDRC: 'year', // B6：v2.4 录制日期帧（完整 ISO 时间戳，年份部分取 number，完整日期另存 releaseDate）
+  TDRL: 'releaseDate', // ID3v2.4 发行时间帧
   TDAT: 'date',
   TRCK: 'track',
   TPOS: 'disc',
@@ -478,6 +481,10 @@ function parseId3v2(
         if (field === 'year' || field === 'bpm' || field === 'track' || field === 'disc') {
           const y = parseYear(value)
           if (y !== null) pushEntry(entries, result, 'ID3v2', frameId, field, y)
+          // TDRC 常含完整日期：保留年份字段的同时把可解析日期写入 releaseDate，供发行信息回填
+          if (frameId === 'TDRC' && parseReleaseDateTag(value) !== undefined) {
+            result.releaseDate = value
+          }
         } else if (field === 'genre') {
           pushEntry(entries, result, 'ID3v2', frameId, field, decodeId3Genre(value))
         } else {
