@@ -13,7 +13,7 @@
  *  └────────────────────────────────────────┘
  */
 
-import { lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@/components/Icon'
 import { Titlebar } from './Titlebar'
@@ -21,6 +21,7 @@ import { Sidebar } from './Sidebar'
 import { DynamicBackground } from '@/components/DynamicBackground'
 import { VisualizerBackground } from '@/components/VisualizerBackground'
 import { GlobalSongContextMenu } from '@/components/GlobalSongContextMenu'
+import { SongDetailPanel } from '@/components/views/SongDetailPanel'
 import { StatusBanner } from '@/components/StatusBanner'
 import { AutoUpdateBanner } from '@/components/AutoUpdateBanner'
 import { UpdateReminderBanner } from '@/components/UpdateReminderBanner'
@@ -28,11 +29,6 @@ import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { isTransparentWindow } from '@/utils/transparentWindow'
 import type { ViewKey } from '@/stores/uiStore'
-
-/** 全局歌曲编辑面板：非音乐库页面详情内「编辑歌曲」的统一回退挂载点（按需分包，不拖慢冷启动） */
-const SongDetailPanel = lazy(() =>
-  import('@/components/views/SongDetailPanel').then((m) => ({ default: m.SongDetailPanel })),
-)
 
 interface ShellProps {
   children: ReactNode
@@ -84,11 +80,7 @@ function ContractAlertBanner() {
 export function GlobalSongEditor() {
   const song = useUIStore((s) => s.globalEditSong)
   if (!song) return null
-  return (
-    <Suspense fallback={null}>
-      <SongDetailPanel song={song} onClose={() => useUIStore.getState().clearGlobalEdit()} />
-    </Suspense>
-  )
+  return <SongDetailPanel song={song} onClose={() => useUIStore.getState().clearGlobalEdit()} />
 }
 
 export function Shell({ children, currentView, onNavigate }: ShellProps) {
