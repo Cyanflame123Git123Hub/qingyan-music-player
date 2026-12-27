@@ -424,96 +424,59 @@ export function LyricsView() {
   // 播放状态硬切视图：歌词 tab 仅在无歌曲时禁用，手动切到歌词库后可管理全库。
   return (
     <div className="lyrics-view" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* 顶部：标题 + 分段切换（歌词 / 歌词库） */}
+      {/* 顶部：标题 + 分段切换 + 搜索（歌词库 tab 合并为一行） */}
       <header style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
-        {/* 第一行：标题 + 分段切换（歌词 / 歌词库 / 歌词卡） */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <Icon name="FileText" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
-            {/* 标题恒为「歌词」；「歌词库」仅出现在右侧分段按钮里，避免 getByText('歌词库') 的 strict 歧义 */}
-            <span style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>歌词</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'nowrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <Icon name="FileText" size="sm" style={{ color: 'var(--accent)' }} />
+            <span style={{ fontWeight: 600, fontSize: 'var(--fs-lg)', whiteSpace: 'nowrap' }}>歌词</span>
           </div>
-          {/* 分段切换：歌词（无歌曲时禁用）/ 歌词库 / 歌词卡；未手动切时跟随播放状态自动 */}
+          {/* 分段切换：歌词 / 歌词库 / 歌词卡 */}
           <div role="tablist" aria-label="歌词视图切换" style={{ display: 'flex', gap: 4, background: 'var(--glass-subtle)', padding: 3, borderRadius: 8, flexShrink: 0 }}>
-            <button
-              role="tab"
-              aria-selected={activeTab === 'lyrics'}
-              disabled={!displaySong && !isPreview}
-              onClick={() => setTabOverride('lyrics')}
-              title={!displaySong && !isPreview ? '先播放一首歌曲再看歌词' : '正在播放的歌词'}
-              style={segTabBtn(activeTab === 'lyrics', !displaySong && !isPreview)}
-            >
+            <button role="tab" aria-selected={activeTab === 'lyrics'} disabled={!displaySong && !isPreview} onClick={() => setTabOverride('lyrics')} title={!displaySong && !isPreview ? '先播放一首歌曲再看歌词' : '正在播放的歌词'} style={segTabBtn(activeTab === 'lyrics', !displaySong && !isPreview)}>
               <Icon name="Music" size="xs" /> 歌词
             </button>
-            <button
-              role="tab"
-              aria-selected={activeTab === 'library'}
-              onClick={() => setTabOverride('library')}
-              title="全库歌词管理（搜索 / 关联 / 编辑）"
-              style={segTabBtn(activeTab === 'library')}
-            >
+            <button role="tab" aria-selected={activeTab === 'library'} onClick={() => setTabOverride('library')} title="全库歌词管理（搜索 / 关联 / 编辑）" style={segTabBtn(activeTab === 'library')}>
               <Icon name="FileText" size="xs" /> 歌词库
             </button>
-            <button
-              role="tab"
-              aria-selected={activeTab === 'cards'}
-              onClick={() => setTabOverride('cards')}
-              title="生成过的歌词卡记录"
-              style={segTabBtn(activeTab === 'cards')}
-            >
+            <button role="tab" aria-selected={activeTab === 'cards'} onClick={() => setTabOverride('cards')} title="生成过的歌词卡记录" style={segTabBtn(activeTab === 'cards')}>
               <Icon name="Image" size="xs" /> 歌词卡
             </button>
           </div>
-        </div>
-        {/* 第二行（仅歌词库 tab）：独立搜索 + 三态筛选（全部 / 已关联 / 仅看缺失，默认已关联，带全库计数） */}
-        {activeTab === 'library' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative', flex: 1, minWidth: 160, maxWidth: 380 }}>
-              <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
-              <input
-                type="text"
-                id="lyrics-search-input"
-                data-search-input
-                className="search-input has-icon"
-                placeholder="搜索歌曲 / 歌手 / 专辑…"
-                aria-label="搜索歌词"
-                value={lyricLibraryQuery}
-                onChange={(e) => setLyricLibraryQuery(e.target.value)}
-                style={{ width: '100%' }}
-              />
-            </div>
-            <div style={{ display: 'flex', gap: 4 }} role="group" aria-label="歌词关联筛选">
-              {([
-                { key: 'all', label: '全部', count: lyricCounts.all, title: '全部歌曲（含未检测）' },
-                { key: 'linked', label: '已关联', count: lyricCounts.linked, title: '仅显示磁盘存在歌词文件的歌曲（默认）' },
-                { key: 'missing', label: '仅看缺失', count: lyricCounts.missing, title: '仅显示已探测缺失歌词的歌曲' },
-              ] as const).map((opt) => {
-                const on = linkFilter === opt.key
-                return (
-                  <button
-                    key={opt.key}
-                    onClick={() => setLinkFilter(opt.key)}
-                    aria-pressed={on}
-                    title={opt.title}
-                    style={{
+          {/* 搜索 + 三态筛选（仅歌词库 tab，与标题同行；其他 tab 留占位保高） */}
+          {activeTab === 'library' ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, marginLeft: 'auto' }}>
+              <div style={{ position: 'relative', flex: 1, minWidth: 100, maxWidth: 320 }}>
+                <Icon name="Search" size="xs" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+                <input type="text" id="lyrics-search-input" data-search-input className="search-input has-icon" placeholder="搜索歌曲 / 歌手 / 专辑…" aria-label="搜索歌词" value={lyricLibraryQuery} onChange={(e) => setLyricLibraryQuery(e.target.value)} style={{ width: '100%' }} />
+              </div>
+              <div style={{ display: 'flex', gap: 4, flexShrink: 0 }} role="group" aria-label="歌词关联筛选">
+                {([
+                  { key: 'all', label: '全部', count: lyricCounts.all, title: '全部歌曲（含未检测）' },
+                  { key: 'linked', label: '已关联', count: lyricCounts.linked, title: '仅显示磁盘存在歌词文件的歌曲（默认）' },
+                  { key: 'missing', label: '仅看缺失', count: lyricCounts.missing, title: '仅显示已探测缺失歌词的歌曲' },
+                ] as const).map((opt) => {
+                  const on = linkFilter === opt.key
+                  return (
+                    <button key={opt.key} onClick={() => setLinkFilter(opt.key)} aria-pressed={on} title={opt.title} style={{
                       display: 'flex', alignItems: 'center', gap: 4,
                       background: on ? 'var(--accent-light)' : 'var(--glass-subtle)',
                       border: `1px solid ${on ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
                       color: on ? 'var(--accent)' : 'var(--text-secondary)',
-                      borderRadius: 8, padding: '6px 10px', cursor: 'pointer', fontSize: 'var(--fs-sm)',
-                      transition: 'all var(--transition-fast)',
-                    }}
-                  >
-                    {opt.label}
-                    <span style={{ fontSize: 'var(--fs-xs)', color: on ? 'var(--accent)' : 'var(--text-muted)' }}>
-                      {opt.count}
-                    </span>
-                  </button>
-                )
-              })}
+                      borderRadius: 8, padding: '5px 9px', cursor: 'pointer', fontSize: 'var(--fs-xs)',
+                      whiteSpace: 'nowrap', transition: 'all var(--transition-fast)',
+                    }}>
+                      {opt.label}
+                      <span style={{ fontSize: 'var(--fs-xs)', color: on ? 'var(--accent)' : 'var(--text-muted)' }}>{opt.count}</span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          ) : (
+            <div style={{ flex: 1 }} />
+          )}
+        </div>
       </header>
 
       {/* 内容区：歌词（正在播放效果）/ 歌词库（全库管理）/ 歌词卡（生成记录） */}

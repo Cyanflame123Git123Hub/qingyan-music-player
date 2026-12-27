@@ -40,6 +40,8 @@ export interface LibraryFilter {
   genre?: string
   /** 艺术家（子串匹配，大小写不敏感） */
   artist?: string
+  /** 专辑（子串匹配，大小写不敏感） */
+  album?: string
   /**
    * 音乐文件夹（按路径前缀匹配，含子目录）。
    * 值为设置里的文件夹路径；`OTHER_FOLDER` 表示「不在任何已配置文件夹内（导入）」
@@ -94,6 +96,7 @@ export function isFilterActive(f: LibraryFilter): boolean {
     (f.releasePlatform ?? '').trim() !== '' ||
     (f.genre ?? '').trim() !== '' ||
     (f.artist ?? '').trim() !== '' ||
+    (f.album ?? '').trim() !== '' ||
     (f.folder ?? '').trim() !== ''
   )
 }
@@ -139,6 +142,7 @@ export function filterSongs(
   const fmtSet = f.formats && f.formats.length > 0 ? new Set(f.formats.map((x) => x.toLowerCase())) : null
   const artistQ = f.artist?.trim().toLowerCase() || null
   const genreQ = f.genre?.trim().toLowerCase() || null
+  const albumQ = f.album?.trim().toLowerCase() || null
   const companyQ = f.releaseCompany?.trim().toLowerCase() || null
   const platformQ = f.releasePlatform?.trim().toLowerCase() || null
   const folderQ = f.folder?.trim() || null
@@ -217,6 +221,10 @@ export function filterSongs(
     if (artistQ) {
       if (!s.artist || !s.artist.toLowerCase().includes(artistQ)) return false
     }
+    // 专辑
+    if (albumQ) {
+      if (!s.album || !s.album.toLowerCase().includes(albumQ)) return false
+    }
     return true
   })
 }
@@ -233,6 +241,7 @@ export function activeFilterCount(f: LibraryFilter): number {
   if (f.releasePlatform?.trim()) n++
   if (f.genre?.trim()) n++
   if (f.artist?.trim()) n++
+  if (f.album?.trim()) n++
   if (f.folder?.trim()) n++
   return n
 }

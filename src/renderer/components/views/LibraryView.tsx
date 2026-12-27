@@ -63,7 +63,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   const scanProgress = useLibraryStore((s) => s.scanProgress)
   const error = useLibraryStore((s) => s.error)
   const musicFolders = useSettingsStore((s) => s.musicFolders)
-  // B-3：自定义显示列（序号 / 标题 / 时长 / 操作固定；年份、流派默认隐藏）
+  // B-3：自定义显示列（序号 / 标题 / 时长 / 操作固定；年份、流派默认隐藏；专辑默认收进「更多」下拉）
   const libraryColumns = useSettingsStore((s) => s.libraryColumns)
   // R9：列表排序偏好（标题默认；时长 / 加入时间点击表头切换升降序，持久化到设置）
   const librarySort = useSettingsStore((s) => s.librarySort)
@@ -773,7 +773,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
                   </th>
                 ))}
                 <th style={{ ...thStyle, width: 60, textAlign: 'right' }}>{sortHeaderButton('duration', '时长')}</th>
-                <th style={{ ...thStyle, width: 56, textAlign: 'center' }}>操作</th>
+                <th style={{ ...thStyle, width: 56, textAlign: 'center' }}>更多</th>
               </tr>
             </thead>
             <tbody>

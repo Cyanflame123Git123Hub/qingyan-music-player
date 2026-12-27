@@ -11,7 +11,7 @@
  * 行高与样式复用 LibraryView 的 CSS 变量口径，视觉与其他列表一致。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import type { Song } from '@/types'
 import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
@@ -160,6 +160,28 @@ export function LyricsLibraryList({
     onPlayAfter?.()
   }
 
+  /** 查看歌词：就地弹出歌词小窗预览（与音乐库「更多」同口径） */
+  const handleViewLyric = (song: Song) => {
+    useUIStore.getState().setLyricPreview({ song, x: 0, y: 0 })
+  }
+
+  /** 更多下拉：按行打开，展示专辑信息 + 查看歌词 + 原操作按钮 */
+  const [moreMenu, setMoreMenu] = useState<{ song: Song; x: number; y: number } | null>(null)
+  const openMoreMenu = (song: Song, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    setMoreMenu({ song, x: rect.right - 220, y: rect.bottom + 4 })
+  }
+
+  /** 查看专辑：切到音乐库并按专辑筛选（LibraryFilter.album 子串匹配） */
+  const handleViewAlbum = (song: Song) => {
+    const album = song.album?.trim()
+    if (!album) return
+    const ui = useUIStore.getState()
+    ui.setLibraryFilter({ album })
+    ui.setSearchQuery('')
+    ui.setTab('library')
+  }
+
   // 手动关联：挑一个 .lrc / .txt 文件绑定到歌曲（持久化 lyricPath）。
   // 关联后 libraryStore.updateSong 内部已触发 refreshLyricExistence，
   // 曲库级缓存自动刷新，本组件直接读 lyricExistence，无需本地 statusMap。
@@ -243,9 +265,12 @@ export function LyricsLibraryList({
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ position: 'sticky', top: 0, background: 'var(--glass-panel)' }}>
+                <Th style={{ width: 36, textAlign: 'center' }}>{' '}</Th>
                 <Th>歌曲</Th>
+                <Th style={{ minWidth: 80 }}>歌手</Th>
                 <Th>歌词</Th>
-                <Th style={{ width: 250, textAlign: 'right' }}>操作</Th>
+                <Th style={{ width: 56, textAlign: 'right' }}>时长</Th>
+                <Th style={{ width: 56, textAlign: 'center' }}>更多</Th>
               </tr>
             </thead>
             <tbody>
@@ -260,41 +285,39 @@ export function LyricsLibraryList({
                       background: highlightedSongId === song.id ? 'var(--accent-light)' : undefined,
                     }}
                   >
-                    <td style={cellStyle}>
+                    <td style={{ ...cellStyle, width: 36, textAlign: 'center', padding: '5px 4px' }}>
                       <button
                         onClick={() => handlePlay(idx)}
                         title="播放此歌"
                         aria-label={`播放 ${song.title}`}
-                        style={{ ...iconBtn, color: 'var(--accent)' }}
+                        style={{ ...iconBtn, color: 'var(--accent)', padding: 2 }}
                       ><Icon name="Play" size="xs" /></button>
+                    </td>
+                    <td style={{ ...cellStyle, padding: '5px 12px' }}>
                       <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-                        <div style={{ fontSize: 'var(--fs-md)', fontWeight: 500 }}>{song.title}</div>
-                        <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-                          {song.artist} · {song.album} · {formatDuration(song.duration)}
-                        </div>
+                        <span style={{ fontSize: 'var(--fs-md)', fontWeight: 500 }}>{song.title}</span>
                       </div>
                     </td>
-                    <td style={cellStyle}>
+                    <td style={{ ...cellStyle, padding: '5px 12px', color: 'var(--text-secondary)', fontSize: 'var(--fs-sm)', maxWidth: 120 }}>
+                      <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                        {song.artist || '—'}
+                      </div>
+                    </td>
+                    <td style={{ ...cellStyle, padding: '5px 12px' }}>
                       <StatusBadge status={status} path={effectiveLyricPath(song, lyricExistence.get(song.id))} />
                     </td>
-                    <td style={{ ...cellStyle, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <button onClick={() => void handleAssociate(song)} style={rowBtn} title="关联歌词文件">
-                        <Icon name="Link" size="xs" /> 关联
-                      </button>
+                    <td style={{ ...cellStyle, padding: '5px 12px', textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>
+                      {song.duration > 0 ? formatDuration(song.duration) : '-:--'}
+                    </td>
+                    <td style={{ ...cellStyle, textAlign: 'center', whiteSpace: 'nowrap', padding: '5px 8px' }}>
                       <button
-                        onClick={() => setEditingSong({ song, foundPath: foundPathOf(song.id) })}
-                        style={{ ...rowBtn, color: 'var(--accent)' }}
-                        title="编辑歌词"
+                        onClick={(e) => openMoreMenu(song, e)}
+                        title="更多"
+                        aria-label={`更多 ${song.title}`}
+                        aria-haspopup="menu"
+                        style={{ ...rowBtn, marginLeft: 0, padding: '3px 6px' }}
                       >
-                        <Icon name="Pencil" size="xs" /> 编辑
-                      </button>
-                      <button
-                        onClick={() => void handleOpenCard(song)}
-                        disabled={status !== 'has'}
-                        style={{ ...rowBtn, opacity: status === 'has' ? 1 : 0.45 }}
-                        title={status === 'has' ? '用此歌歌词生成金句卡片（支持尺寸与动图卡）' : '先关联歌词后即可生成金句卡片'}
-                      >
-                        <Icon name="Share2" size="xs" /> 金句卡片
+                        <Icon name="MoreVertical" size="xs" />
                       </button>
                     </td>
                   </tr>
@@ -321,6 +344,22 @@ export function LyricsLibraryList({
           song={cardTarget.song}
           lines={cardTarget.lines}
           onClose={() => setCardTarget(null)}
+        />
+      )}
+
+      {/* 更多下拉：专辑信息 + 查看歌词 + 关联/编辑/金句卡片 */}
+      {moreMenu && (
+        <MoreLyricsMenu
+          song={moreMenu.song}
+          x={moreMenu.x}
+          y={moreMenu.y}
+          onClose={() => setMoreMenu(null)}
+          onAssociate={() => { void handleAssociate(moreMenu.song); setMoreMenu(null) }}
+          onEdit={() => { setEditingSong({ song: moreMenu.song, foundPath: foundPathOf(moreMenu.song.id) }); setMoreMenu(null) }}
+          onCard={() => { void handleOpenCard(moreMenu.song); setMoreMenu(null) }}
+          onViewLyric={() => { handleViewLyric(moreMenu.song); setMoreMenu(null) }}
+          onViewAlbum={() => { handleViewAlbum(moreMenu.song); setMoreMenu(null) }}
+          status={statusOf(moreMenu.song.id)}
         />
       )}
     </div>
@@ -354,7 +393,110 @@ function StatusBadge({ status, path }: { status: LyricStatus; path: string | nul
   )
 }
 
-/* ===== 行内样式 ===== */
+/* ===== 更多下拉 ===== */
+
+interface MoreLyricsMenuProps {
+  song: Song
+  x: number
+  y: number
+  status: LyricStatus
+  onClose: () => void
+  onAssociate: () => void
+  onEdit: () => void
+  onCard: () => void
+  onViewLyric: () => void
+  onViewAlbum: () => void
+}
+
+function MoreLyricsMenu({ song, x, y, status, onClose, onAssociate, onEdit, onCard, onViewLyric, onViewAlbum }: MoreLyricsMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState({ x, y })
+
+  useLayoutEffect(() => {
+    const el = menuRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const maxX = Math.max(8, window.innerWidth - rect.width - 8)
+    const maxY = Math.max(8, window.innerHeight - rect.height - 8)
+    setPos({ x: Math.min(Math.max(8, x), maxX), y: Math.min(Math.max(8, y), maxY) })
+  }, [x, y])
+
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      const el = menuRef.current
+      if (el && !el.contains(e.target as Node)) onClose()
+    }
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('mousedown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', onClose)
+    window.addEventListener('blur', onClose)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', onClose)
+      window.removeEventListener('blur', onClose)
+    }
+  }, [onClose])
+
+  const isAlbumSame = song.album?.trim() && song.album.trim().toLowerCase() === song.title.trim().toLowerCase()
+  const albumLabel = !song.album?.trim() || isAlbumSame ? '—' : song.album
+  const showAlbumViewable = !!(song.album?.trim() && !isAlbumSame)
+
+  const moreItemStyle: React.CSSProperties = {
+    width: '100%', display: 'flex', alignItems: 'center', gap: 8,
+    padding: '7px 10px', borderRadius: 6, border: 'none',
+    background: 'transparent', color: 'var(--text-primary)',
+    fontSize: 'var(--fs-sm)', cursor: 'pointer', textAlign: 'left',
+  }
+
+  return (
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label={`更多 ${song.title?.trim() || '未命名歌曲'}`}
+      style={{
+        position: 'fixed', left: pos.x, top: pos.y, width: 200, zIndex: 1200,
+        padding: 6, borderRadius: 10,
+        background: 'var(--glass-panel, var(--bg-secondary))',
+        backdropFilter: 'blur(var(--blur-md, 12px))',
+        WebkitBackdropFilter: 'blur(var(--blur-md, 12px))',
+        border: '1px solid var(--border-glass, var(--border-subtle))',
+        boxShadow: '0 12px 32px var(--shadow-deep)',
+      }}
+    >
+      <div style={{ padding: '4px 8px 6px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+        <button
+          onClick={showAlbumViewable ? onViewAlbum : undefined}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 6, width: '100%',
+            background: 'none', border: 'none', cursor: showAlbumViewable ? 'pointer' : 'default',
+            padding: '4px 6px', borderRadius: 6, textAlign: 'left',
+            color: showAlbumViewable ? 'var(--accent)' : 'var(--text-muted)',
+            fontSize: 'var(--fs-xs)',
+            opacity: showAlbumViewable ? 1 : 0.55,
+          }}
+          title={showAlbumViewable ? `查看专辑：${albumLabel}` : '无专辑信息'}
+        >
+          <Icon name="Disc3" size="xs" style={{ flexShrink: 0, opacity: showAlbumViewable ? 0.8 : 0.4 }} />
+          {showAlbumViewable ? `查看专辑：${albumLabel}` : `专辑：${albumLabel}`}
+        </button>
+      </div>
+      <button role="menuitem" onClick={onViewLyric} style={moreItemStyle}>
+        <Icon name="FileText" size="xs" style={{ flexShrink: 0 }} /> 查看歌词
+      </button>
+      <button role="menuitem" onClick={onAssociate} style={moreItemStyle}>
+        <Icon name="Link" size="xs" style={{ flexShrink: 0 }} /> 关联歌词文件
+      </button>
+      <button role="menuitem" onClick={onEdit} style={moreItemStyle}>
+        <Icon name="Pencil" size="xs" style={{ flexShrink: 0, color: 'var(--accent)' }} /> 编辑歌词
+      </button>
+      <button role="menuitem" onClick={onCard} disabled={status !== 'has'} style={{ ...moreItemStyle, opacity: status === 'has' ? 1 : 0.45, cursor: status === 'has' ? 'pointer' : 'not-allowed' }}>
+        <Icon name="Share2" size="xs" style={{ flexShrink: 0 }} /> 金句卡片
+      </button>
+    </div>
+  )
+}
 const cellStyle: CSSProperties = {
   padding: '8px 12px',
   fontSize: 'var(--fs-md)',

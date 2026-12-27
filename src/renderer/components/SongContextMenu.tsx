@@ -114,6 +114,21 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
     onClose()
   }, [song, x, y, onClose])
 
+  /** 查看专辑：切到音乐库并按专辑筛选（LibraryFilter.album 子串匹配） */
+  const handleViewAlbum = useCallback(() => {
+    const album = song.album?.trim()
+    if (!album) {
+      useUIStore.getState().pushInfoMessage('该歌曲没有专辑信息')
+      onClose()
+      return
+    }
+    const ui = useUIStore.getState()
+    ui.setLibraryFilter({ album })
+    ui.setSearchQuery('')
+    ui.setTab('library')
+    onClose()
+  }, [song, onClose])
+
   const handleRevealInFolder = useCallback(async () => {
     const api = window.electronAPI
     if (!api?.showItemInFolder) {
@@ -246,6 +261,7 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
       )}
       <MenuItem icon="Info" label="查看歌曲信息" onClick={handleShowDetail} />
       <MenuItem icon="FileText" label="查看歌词" onClick={handleShowLyrics} />
+      <MenuItem icon="Disc3" label="查看专辑" onClick={handleViewAlbum} />
       <MenuItem icon="FolderOpen" label="打开文件所在位置" onClick={() => void handleRevealInFolder()} />
       {/* 仅在已判定文件缺失时出现：正常歌曲不提供「从曲库移除」，避免误删 */}
       {stale && (
@@ -257,7 +273,7 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
 }
 
 interface MenuItemProps {
-  icon: 'ListPlus' | 'ListMusic' | 'Info' | 'FileText' | 'FolderOpen' | 'Trash2'
+  icon: 'ListPlus' | 'ListMusic' | 'Info' | 'FileText' | 'Disc3' | 'FolderOpen' | 'Trash2'
   label: string
   onClick: () => void
   expandable?: boolean

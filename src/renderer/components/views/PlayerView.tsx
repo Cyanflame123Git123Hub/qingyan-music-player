@@ -265,15 +265,14 @@ export function PlayerView() {
                 <th style={thStyle}>#</th>
                 <th style={thStyle}>标题</th>
                 <th style={thStyle}>艺术家</th>
-                <th style={thStyle}>专辑</th>
                 <th style={{ ...thStyle, width: 60, textAlign: 'right' }}>时长</th>
-                <th style={{ ...thStyle, width: 40 }}></th>
+                <th style={{ ...thStyle, width: 56, textAlign: 'center' }}>更多</th>
               </tr>
             </thead>
             <tbody>
               {topPad > 0 && (
                 <tr style={{ height: topPad }}>
-                  <td colSpan={6} style={spacerCellStyle} />
+                  <td colSpan={5} style={spacerCellStyle} />
                 </tr>
               )}
               {filteredSongs.slice(start, end).map((song, i) => {
@@ -322,33 +321,28 @@ export function PlayerView() {
                     <td style={{ ...tdStyle, color: 'var(--text-secondary)' }}>
                       {song.artist}
                     </td>
-                    <td style={{ ...tdStyle, color: 'var(--text-secondary)', fontSize: 'var(--fs-sm)' }}>
-                      {song.album}
-                    </td>
-                    <td className="col-muted" style={{ ...tdStyle, textAlign: 'right' }}>
-                      {song.duration > 0 ? formatDuration(song.duration) : '-:--'}
-                    </td>
-                    <td style={{ ...tdStyle, width: 40, textAlign: 'center' }}>
+                  <td className="col-muted" style={{ ...tdStyle, width: 56, textAlign: 'center' }}>
                       <button
                         className="player-song-row-action"
                         onClick={(event) => {
                           event.stopPropagation()
                           requestNextPlay(song)
                         }}
-                        title="下一首播放"
-                        aria-label={`下一首播放 ${song.title}`}
+                        title="更多"
+                        aria-label={`更多 ${song.title}`}
+                        aria-haspopup="menu"
                         style={{
                           background: 'transparent', border: 'none', color: 'var(--text-secondary)',
                           cursor: 'pointer', padding: '3px', borderRadius: 4, lineHeight: 1,
                         }}
-                      ><Icon name="ListPlus" size="xs" /></button>
+                      ><Icon name="MoreVertical" size="xs" /></button>
                     </td>
                   </tr>
                 )
               })}
               {bottomPad > 0 && (
                 <tr style={{ height: bottomPad }}>
-                  <td colSpan={6} style={spacerCellStyle} />
+                  <td colSpan={5} style={spacerCellStyle} />
                 </tr>
               )}
             </tbody>

@@ -99,7 +99,7 @@ describe('SongContextMenu', () => {
     container.remove()
   })
 
-  it('渲染五项操作：下一首播放 / 添加到歌单 / 查看歌曲信息 / 查看歌词 / 打开文件所在位置', () => {
+  it('渲染六项操作：下一首播放 / 添加到歌单 / 查看歌曲信息 / 查看歌词 / 查看专辑 / 打开文件所在位置', () => {
     renderMenu(makeSong('x'))
     const labels = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.getAttribute('aria-label'))
     expect(labels).toEqual([
@@ -107,6 +107,7 @@ describe('SongContextMenu', () => {
       '添加到歌单',
       '查看歌曲信息',
       '查看歌词',
+      '查看专辑',
       '打开文件所在位置',
     ])
   })

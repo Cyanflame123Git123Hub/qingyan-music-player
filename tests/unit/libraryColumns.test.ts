@@ -37,9 +37,9 @@ describe('默认列配置', () => {
     expect(DEFAULT_LIBRARY_COLUMNS).not.toContain('genre')
   })
 
-  it('默认包含艺术家与专辑（保持原有信息密度）', () => {
+  it('默认仅包含艺术家（专辑收进「更多」下拉，不占列宽）', () => {
     expect(DEFAULT_LIBRARY_COLUMNS).toContain('artist')
-    expect(DEFAULT_LIBRARY_COLUMNS).toContain('album')
+    expect(DEFAULT_LIBRARY_COLUMNS).not.toContain('album')
   })
 
   it('每个可选列都有定义（标签非空）', () => {

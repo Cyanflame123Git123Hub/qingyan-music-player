@@ -45,7 +45,7 @@ export const LIBRARY_COLUMN_DEFS: LibraryColumnDef[] = [
 const ALL_KEYS = new Set<string>(LIBRARY_COLUMN_DEFS.map((d) => d.key))
 
 /** 默认列：艺术家 + 专辑（年份 / 流派默认隐藏） */
-export const DEFAULT_LIBRARY_COLUMNS: LibraryColumnKey[] = ['artist', 'album']
+export const DEFAULT_LIBRARY_COLUMNS: LibraryColumnKey[] = ['artist']
 
 /**
  * 校验并清洗持久化值。
