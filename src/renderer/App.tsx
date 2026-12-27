@@ -44,6 +44,7 @@ const LyricsView = lazy(() => import('@/components/views/LyricsView').then((m) =
 const CoverGalleryView = lazy(() => import('@/components/views/CoverGalleryView').then((m) => ({ default: m.CoverGalleryView })))
 const VisualizerView = lazy(() => import('@/components/views/VisualizerView').then((m) => ({ default: m.VisualizerView })))
 const AboutView = lazy(() => import('@/components/views/AboutView').then((m) => ({ default: m.AboutView })))
+const AlbumView = lazy(() => import('@/components/views/AlbumView').then((m) => ({ default: m.AlbumView })))
 const ThemeView = lazy(() => import('@/components/views/ThemeView').then((m) => ({ default: m.ThemeView })))
 const SpectrumImmersiveOverlay = lazy(() =>
   import('@/components/SpectrumImmersiveOverlay').then((m) => ({ default: m.SpectrumImmersiveOverlay })),
@@ -318,6 +319,7 @@ export function App() {
       case 'settings': return <SettingsView />
       case 'lyrics': return <LyricsView />
       case 'covers': return <CoverGalleryView />
+      case 'album': return <AlbumView />
       case 'visualizer': return <VisualizerView />
       case 'about': return <AboutView />
       case 'theme': return <ThemeView />
