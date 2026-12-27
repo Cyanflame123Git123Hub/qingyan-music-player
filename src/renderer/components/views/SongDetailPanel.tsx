@@ -13,7 +13,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react'
-import type { Song, ReleasePlatform, CoverFileInfo } from '@/types'
+import type { Song, ReleasePlatform, CoverFileInfo, CopyrightRecord, LicensingContract, InfringementReport } from '@/types'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { Icon, type IconName } from '@/components/Icon'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
@@ -21,6 +21,29 @@ import { resolveCoverUrl } from '@/utils/coverUrl'
 import { analyzeSongAudio, type SongAudioAnalysis } from '@/utils/audioAnalysis'
 import { PluginManager } from '@/plugins/PluginManager'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
+
+// ─── 附件 / 日期小工具 ────────────────────────────────────────
+
+/** 取路径扩展名（小写，含点）；无扩展名返回 ''。用于按源文件真实类型命名附件，避免图片被存成 .pdf */
+function extOf(filePath: string): string {
+  const m = /\.[A-Za-z0-9]+$/.exec(filePath)
+  return m ? m[0].toLowerCase() : ''
+}
+
+/** epoch ms → `<input type="date">` 的本地 YYYY-MM-DD（勿用 toISOString：那是 UTC 日期，UTC+8 下会少一天） */
+function toDateInputValue(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  const d = new Date(ms)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/** `<input type="date">` 的值 → 本地时区当日零点 epoch ms；空串 / 非法返回 undefined */
+function parseDateInputValue(value: string): number | undefined {
+  if (!value) return undefined
+  const ms = Date.parse(value + 'T00:00:00')
+  return Number.isFinite(ms) ? ms : undefined
+}
 
 // ─── 验证规则 ────────────────────────────────────────────────
 
@@ -675,9 +698,18 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
   const [platforms, setPlatforms] = useState<ReleasePlatform[]>(
     (song.releasePlatforms ?? []).map((p) => ({ ...p })),
   )
+  // 版权记录 + 签约合同（歌曲维度内嵌，1 证书 = 1 歌；附件文件走 saveSongAttachment 复制到 userData/attachments/{songId}/）
+  const [copyrightRecords, setCopyrightRecords] = useState<CopyrightRecord[]>(
+    (song.copyrightRecords ?? []).map((r) => ({ ...r })),
+  )
+  const [licensingContracts, setLicensingContracts] = useState<LicensingContract[]>(
+    (song.licensingContracts ?? []).map((c) => ({ ...c })),
+  )
   const [errors, setErrors] = useState<ValidationErrors>({})
   const [toast, setToast] = useState<{ type: ToastType; message: string } | null>(null)
   const [saving, setSaving] = useState(false)
+  /** 本次面板会话内被替换 / 移除的附件路径：保存成功后才回收文件，取消则保留（避免误删仍被旧记录引用的附件） */
+  const pendingRemovalRef = useRef<string[]>([])
   const titleRef = useRef<HTMLInputElement>(null)
 
   // 打开时聚焦标题
@@ -685,6 +717,17 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
     titleRef.current?.focus()
     titleRef.current?.select()
   }, [])
+
+  /** 记录待回收的附件路径（保存成功后统一删除） */
+  const scheduleRemoval = (path: string | undefined) => {
+    if (path) pendingRemovalRef.current.push(path)
+  }
+  /** 保存成功后回收被替换 / 移除的附件文件（fire-and-forget） */
+  const flushRemoval = () => {
+    const paths = pendingRemovalRef.current
+    pendingRemovalRef.current = []
+    for (const path of paths) void window.electronAPI.removeAttachmentFile?.(path)?.catch(() => {})
+  }
 
   // 保存处理（需先于下方的键盘监听 effect 声明，供其引用）
   const handleSave = async () => {
@@ -710,8 +753,15 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         releasePlatforms: platforms
           .filter((p) => p.name.trim())
           .map((p) => ({ name: p.name.trim(), url: p.url?.trim() ? p.url.trim() : undefined })),
+        copyrightRecords: copyrightRecords
+          .filter((r) => r.organization.trim())
+          .map((r) => ({ ...r, organization: r.organization.trim() })),
+        licensingContracts: licensingContracts
+          .filter((c) => c.platform.trim())
+          .map((c) => ({ ...c, platform: c.platform.trim(), updatedAt: Date.now() })),
         updatedAt: Date.now(),
       })
+      flushRemoval()
       setToast({ type: 'success', message: '保存成功' })
       setTimeout(onClose, 600)
     } catch {
@@ -733,7 +783,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
     return () => window.removeEventListener('keydown', handler)
     // 显式订阅表单字段：字段变化时重挂监听以绑定最新 handleSave 闭包
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, artist, album, year, genre, cover])
+  }, [title, artist, album, year, genre, cover, platforms, copyrightRecords, licensingContracts, releaseDate, releaseCompany, copyright])
 
   const handleChangeCover = useCallback((path: string | null) => {
     setCover(path ?? undefined)
@@ -745,6 +795,142 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
     setPlatforms((prev) => prev.map((p, i) => (i === idx ? { ...p, [field]: value } : p)))
   }
   const handleRemovePlatform = (idx: number) => setPlatforms((prev) => prev.filter((_, i) => i !== idx))
+
+  // ===== 版权记录 / 签约合同 CRUD（歌曲维度内嵌） =====
+  const genId = () => `cert_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+
+  const handleAddCopyright = () => {
+    setCopyrightRecords((prev) => [...prev, { id: genId(), organization: '', evidenceType: 'text', createdAt: Date.now() }])
+  }
+  const handleCopyrightChange = (idx: number, field: keyof CopyrightRecord, value: string | number | undefined) => {
+    setCopyrightRecords((prev) => prev.map((r, i) => (i === idx ? { ...r, [field]: value } : r)))
+  }
+  const handleRemoveCopyright = (idx: number) => {
+    scheduleRemoval(copyrightRecords[idx]?.evidencePath)
+    setCopyrightRecords((prev) => prev.filter((_, i) => i !== idx))
+  }
+  /** 证书文件：复用歌曲附件保存机制（图片 + PDF，存 userData/attachments/{songId}/） */
+  const handleUploadCertificate = async (idx: number) => {
+    const paths = await window.electronAPI.openFiles(undefined, { '证书文件': ['jpg', 'jpeg', 'png', 'webp', 'pdf'] })
+    if (paths.length === 0) return
+    // 保留源扩展名（图片不被错存为 .pdf）；文件名带记录 id：删记录后其余记录不因下标顺移而互相覆盖
+    const recId = copyrightRecords[idx]?.id ?? genId()
+    const saved = await window.electronAPI.saveSongAttachment(song.id, paths[0], `版权证书_${recId}${extOf(paths[0])}`)
+    if (saved) {
+      const prev = copyrightRecords[idx]?.evidencePath
+      if (prev && prev !== saved) scheduleRemoval(prev)
+      handleCopyrightChange(idx, 'evidencePath', saved)
+    }
+  }
+
+  const handleAddContract = () => {
+    setLicensingContracts((prev) => [...prev, {
+      id: genId(), platform: '', startDate: Date.now(), autoRenew: false, createdAt: Date.now(),
+    }])
+  }
+  const handleContractChange = (idx: number, field: keyof LicensingContract, value: string | number | boolean | undefined) => {
+    setLicensingContracts((prev) => prev.map((c, i) => (i === idx ? { ...c, [field]: value } : c)))
+  }
+  const handleRemoveContract = (idx: number) => {
+    scheduleRemoval(licensingContracts[idx]?.fileRef)
+    setLicensingContracts((prev) => prev.filter((_, i) => i !== idx))
+  }
+  const handleUploadContractFile = async (idx: number) => {
+    const paths = await window.electronAPI.openFiles(undefined, { '合同文件': ['pdf', 'jpg', 'jpeg', 'png', 'webp'] })
+    if (paths.length === 0) return
+    // 同证书：保留源扩展名 + 用合同记录 id 命名，避免下标顺移/类型不符
+    const recId = licensingContracts[idx]?.id ?? genId()
+    const saved = await window.electronAPI.saveSongAttachment(song.id, paths[0], `签约合同_${recId}${extOf(paths[0])}`)
+    if (saved) {
+      const prev = licensingContracts[idx]?.fileRef
+      if (prev && prev !== saved) scheduleRemoval(prev)
+      handleContractChange(idx, 'fileRef', saved)
+    }
+  }
+
+  // C-1：侵权取证记录（库外侵权证据；用户手动登记，软件不做自动判定）
+  const [infringementReports, setInfringementReports] = useState<InfringementReport[]>([])
+  const [infringementForm, setInfringementForm] = useState({ platform: '', sourceUrl: '', note: '' })
+  /** 已选附件源路径：仅记录选择，复制落盘延后到「登记」时（取消 / 关闭面板不产生孤儿文件） */
+  const [infringementSourcePath, setInfringementSourcePath] = useState<string | undefined>()
+
+  // 加载该歌曲已有的取证记录（挂载时读取一次；登记 / 状态变更 / 删除后直接 setInfringementReports，
+  // 避免 effect 内同步 setState 造成级联渲染）
+  useEffect(() => {
+    let cancelled = false
+    useLibraryStore
+      .getState()
+      .getInfringementReportsBySong(song.id)
+      .then((reports) => {
+        if (!cancelled) setInfringementReports(reports)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [song.id])
+
+  /** C-1：登记取证记录（附件此刻才复制到 attachments/{songId}/infringement/，再把返回路径写入记录） */
+  const handleAddInfringementReport = async () => {
+    const platform = infringementForm.platform.trim()
+    if (!platform) return
+    const { addInfringementReport, getInfringementReportsBySong } = useLibraryStore.getState()
+    try {
+      let attachmentPath: string | undefined
+      if (infringementSourcePath) {
+        const saved = await window.electronAPI.saveInfringementAttachment(song.id, infringementSourcePath)
+        if (!saved) {
+          setToast({ type: 'error', message: '证据附件保存失败（仅支持图片 / PDF，且不超过 20MB）' })
+          return
+        }
+        attachmentPath = saved
+      }
+      await addInfringementReport(song.id, {
+        platform,
+        sourceUrl: infringementForm.sourceUrl.trim(),
+        note: infringementForm.note.trim(),
+        attachmentPath,
+        status: 'pending',
+      })
+      setInfringementForm({ platform: '', sourceUrl: '', note: '' })
+      setInfringementSourcePath(undefined)
+      const updated = await getInfringementReportsBySong(song.id)
+      setInfringementReports(updated)
+    } catch {
+      setToast({ type: 'error', message: '登记失败，请重试' })
+    }
+  }
+
+  /** C-1：修改取证记录状态 */
+  const handleInfringementStatusChange = async (report: InfringementReport, status: InfringementReport['status']) => {
+    const { updateInfringementReport, getInfringementReportsBySong } = useLibraryStore.getState()
+    try {
+      await updateInfringementReport(report.id, { status }, report.version)
+      const updated = await getInfringementReportsBySong(song.id)
+      setInfringementReports(updated)
+    } catch {
+      setToast({ type: 'error', message: '更新失败，请重试' })
+    }
+  }
+
+  /** C-1：删除取证记录 */
+  const handleRemoveInfringementReport = async (report: InfringementReport) => {
+    const { removeInfringementReport, getInfringementReportsBySong } = useLibraryStore.getState()
+    try {
+      await removeInfringementReport(report.id)
+      const updated = await getInfringementReportsBySong(song.id)
+      setInfringementReports(updated)
+    } catch {
+      setToast({ type: 'error', message: '删除失败，请重试' })
+    }
+  }
+
+  /** C-1：选择取证附件（只记源路径，登记时才由主进程复制到 attachments/{songId}/infringement/） */
+  const handleUploadInfringementAttachment = async () => {
+    const paths = await window.electronAPI.openFiles(undefined, { '取证附件': ['jpg', 'jpeg', 'png', 'webp', 'pdf'] })
+    if (paths.length === 0) return
+    setInfringementSourcePath(paths[0])
+  }
 
   // ===== 本机播放数据（StatsPlugin 已启用时取该歌曲统计；未启用不显示） =====
   const stats = useSongStats(song.path)
@@ -915,8 +1101,8 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                     <span style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>发行日期</span>
                     <input
                       type="date"
-                      value={releaseDate ? new Date(releaseDate).toISOString().slice(0, 10) : ''}
-                      onChange={(e) => setReleaseDate(e.target.value ? Date.parse(e.target.value + 'T00:00:00') : undefined)}
+                      value={releaseDate ? toDateInputValue(releaseDate) : ''}
+                      onChange={(e) => setReleaseDate(parseDateInputValue(e.target.value))}
                       style={{ ...inputS, width: '100%' }}
                     />
                   </div>
@@ -951,6 +1137,177 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                         <button onClick={() => handleRemovePlatform(idx)} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', color: 'var(--danger)' }} title="移除">
                           <Icon name="Trash2" size="xs" />
                         </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 版权记录（管理机构 + 登记号 + 证明类型 + 附件/链接/文本） */}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>版权记录</span>
+                  <button onClick={handleAddCopyright} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)' }} title="添加版权记录">
+                    <Icon name="Plus" size="xs" /> 添加
+                  </button>
+                </div>
+                {copyrightRecords.length === 0 ? (
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无版权记录，点击「添加」填写（如 音著协登记 + 证书）。</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {copyrightRecords.map((rec, idx) => (
+                      <div key={rec.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <input value={rec.organization} onChange={(e) => handleCopyrightChange(idx, 'organization', e.target.value)} placeholder="管理机构（音著协 / GEMA…）" style={{ flex: '1 1 120px', ...inputS }} />
+                          <input value={rec.registrationNo ?? ''} onChange={(e) => handleCopyrightChange(idx, 'registrationNo', e.target.value)} placeholder="登记号（可选）" style={{ flex: '1 1 100px', ...inputS }} />
+                          <select value={rec.evidenceType} onChange={(e) => handleCopyrightChange(idx, 'evidenceType', e.target.value)} style={{ flex: '0 0 100px', ...inputS }}>
+                            <option value="certificate">证书文件</option>
+                            <option value="link">在线链接</option>
+                            <option value="text">纯文本</option>
+                          </select>
+                          <button onClick={() => handleRemoveCopyright(idx)} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', color: 'var(--danger)' }} title="移除"><Icon name="Trash2" size="xs" /></button>
+                        </div>
+                        {rec.evidenceType === 'certificate' && (
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <button onClick={() => void handleUploadCertificate(idx)} style={{ ...btnS, border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)' }}>
+                              <Icon name="Paperclip" size="xs" /> {rec.evidencePath ? '已存证书（重选覆盖）' : '上传证书文件'}
+                            </button>
+                            {rec.evidencePath && (
+                              <>
+                                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rec.evidencePath.split(/[\\/]/).pop()}</span>
+                                <button onClick={() => void window.electronAPI.openAttachment?.(rec.evidencePath!)} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', color: 'var(--accent)' }} title="用系统默认程序打开">
+                                  <Icon name="ExternalLink" size="xs" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        {rec.evidenceType === 'link' && (
+                          <input value={rec.evidenceUrl ?? ''} onChange={(e) => handleCopyrightChange(idx, 'evidenceUrl', e.target.value)} placeholder="https://…" style={{ ...inputS }} />
+                        )}
+                        {rec.evidenceType === 'text' && (
+                          <input value={rec.evidenceText ?? ''} onChange={(e) => handleCopyrightChange(idx, 'evidenceText', e.target.value)} placeholder="版权声明（如 © 2024 Universal）" style={{ ...inputS }} />
+                        )}
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>生效日期（可选）
+                            <input
+                              type="date"
+                              value={rec.effectiveDate ? toDateInputValue(rec.effectiveDate) : ''}
+                              onChange={(e) => handleCopyrightChange(idx, 'effectiveDate', parseDateInputValue(e.target.value))}
+                              style={{ ...inputS, marginLeft: 4 }}
+                            />
+                          </label>
+                          <input value={rec.note ?? ''} onChange={(e) => handleCopyrightChange(idx, 'note', e.target.value)} placeholder="备注（可选）" style={{ flex: '1 1 120px', ...inputS }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* C-1：侵权取证记录（库外侵权证据；用户手动登记，软件不做自动判定） */}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>侵权取证记录</span>
+                  <button onClick={() => void handleAddInfringementReport()} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)' }} title="登记一条取证记录">
+                    <Icon name="Plus" size="xs" /> 登记
+                  </button>
+                </div>
+                {/* 登记表单 */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <input value={infringementForm.platform} onChange={(e) => setInfringementForm((f) => ({ ...f, platform: e.target.value }))} placeholder="平台（如某短视频平台）" style={{ flex: '1 1 140px', ...inputS }} />
+                    <input value={infringementForm.sourceUrl} onChange={(e) => setInfringementForm((f) => ({ ...f, sourceUrl: e.target.value }))} placeholder="证据链接 https://…（可选）" style={{ flex: '1 1 160px', ...inputS }} />
+                    <input value={infringementForm.note} onChange={(e) => setInfringementForm((f) => ({ ...f, note: e.target.value }))} placeholder="备注（侵权情形描述，可选）" style={{ flex: '1 1 140px', ...inputS }} />
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <button onClick={() => void handleUploadInfringementAttachment()} style={{ ...btnS, border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)' }}>
+                      <Icon name="Paperclip" size="xs" /> {infringementSourcePath ? '已选附件（重选覆盖）' : '选择证据附件'}
+                    </button>
+                    {infringementSourcePath && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{infringementSourcePath.split(/[\\/]/).pop()}</span>}
+                  </div>
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', opacity: 0.8 }}>
+                    取证记录点「登记」即时保存（不受底部保存 / 取消影响）；附件在登记时才复制入库。
+                  </div>
+                </div>
+                {infringementReports.length === 0 ? (
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无取证记录，点击「登记」填写外部平台 / 证据链接 / 备注。</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {infringementReports.map((report) => (
+                      <div key={report.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 500 }}>{report.platform}</span>
+                          {report.sourceUrl && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{report.sourceUrl}</span>}
+                          <select value={report.status} onChange={(e) => void handleInfringementStatusChange(report, e.target.value as InfringementReport['status'])} style={{ ...inputS, flex: '0 0 90px' }}>
+                            <option value="pending">待处理</option>
+                            <option value="filed">已提交</option>
+                            <option value="resolved">已解决</option>
+                          </select>
+                          <button onClick={() => void handleRemoveInfringementReport(report)} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', color: 'var(--danger)' }} title="移除"><Icon name="Trash2" size="xs" /></button>
+                        </div>
+                        {report.note && <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{report.note}</div>}
+                        {report.attachmentPath && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>附件：{report.attachmentPath.split(/[\\/]/).pop()}</span>
+                            <button onClick={() => void window.electronAPI.openAttachment?.(report.attachmentPath!)} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', color: 'var(--accent)' }} title="用系统默认程序打开">
+                              <Icon name="ExternalLink" size="xs" />
+                            </button>
+                          </div>
+                        )}
+                        <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', opacity: 0.7 }}>
+                          登记于 {new Date(report.createdAt).toLocaleDateString('zh-CN')}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 签约合同（平台 + 起止 + 自动续约 + 合同号 + 附件） */}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>签约合同</span>
+                  <button onClick={handleAddContract} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)' }} title="添加签约合同">
+                    <Icon name="Plus" size="xs" /> 添加
+                  </button>
+                </div>
+                {licensingContracts.length === 0 ? (
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无签约合同，点击「添加」填写（平台 + 起止日期）。</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {licensingContracts.map((c, idx) => (
+                      <div key={c.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <input value={c.platform} onChange={(e) => handleContractChange(idx, 'platform', e.target.value)} placeholder="平台名" style={{ flex: '1 1 100px', ...inputS }} />
+                          <input value={c.contractNo ?? ''} onChange={(e) => handleContractChange(idx, 'contractNo', e.target.value)} placeholder="合同编号（可选）" style={{ flex: '1 1 100px', ...inputS }} />
+                          <button onClick={() => handleRemoveContract(idx)} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', color: 'var(--danger)' }} title="移除"><Icon name="Trash2" size="xs" /></button>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>起
+                            <input type="date" value={toDateInputValue(c.startDate)} onChange={(e) => { const ms = parseDateInputValue(e.target.value); if (e.target.value && ms !== undefined) handleContractChange(idx, 'startDate', ms) }} style={{ ...inputS, marginLeft: 4 }} />
+                          </label>
+                          <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>止（空=长期）
+                            <input type="date" value={toDateInputValue(c.endDate ?? 0)} onChange={(e) => handleContractChange(idx, 'endDate', parseDateInputValue(e.target.value))} style={{ ...inputS, marginLeft: 4 }} />
+                          </label>
+                          <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <input type="checkbox" checked={c.autoRenew} onChange={(e) => handleContractChange(idx, 'autoRenew', e.target.checked)} /> 自动续约
+                          </label>
+                          <input value={c.note ?? ''} onChange={(e) => handleContractChange(idx, 'note', e.target.value)} placeholder="备注（可选）" style={{ flex: '1 1 120px', ...inputS }} />
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <button onClick={() => void handleUploadContractFile(idx)} style={{ ...btnS, border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)' }}>
+                            <Icon name="Paperclip" size="xs" /> {c.fileRef ? '已附合同（重选覆盖）' : '上传合同文件'}
+                          </button>
+                          {c.fileRef && (
+                            <>
+                              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.fileRef.split(/[\\/]/).pop()}</span>
+                              <button onClick={() => void window.electronAPI.openAttachment?.(c.fileRef!)} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', color: 'var(--accent)' }} title="用系统默认程序打开">
+                                <Icon name="ExternalLink" size="xs" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>

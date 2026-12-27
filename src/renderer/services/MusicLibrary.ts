@@ -6,7 +6,7 @@
  */
 
 import Dexie, { type Table } from 'dexie'
-import type { Song, Artist, Album, ValidationIssue, ValidationResult } from '@/types'
+import type { Song, Artist, Album, InfringementReport, ValidationIssue, ValidationResult } from '@/types'
 import { toMediaUrl } from '@/utils/helpers'
 import { parseAudioHeader, parseAudioTailDetailed, estimateDurationFromHeader } from '@/parsers/Id3Parser'
 import { prefersTailTags } from '../../shared/audio-formats'
@@ -16,6 +16,7 @@ import {
   findDuplicateSongs,
   isDuplicateSong,
 } from '@/utils/songIdentity'
+import { generateId } from '@/utils/helpers'
 import { assertEntityVersion, entityMutex, entityVersion } from '@/services/governance/versioning'
 import { statFilesChunked } from '@/utils/statFilesChunked'
 
@@ -30,6 +31,8 @@ class MusicDatabase extends Dexie {
   songs!: Table<Song, string>
   artists!: Table<Artist, string>
   albums!: Table<Album, string>
+  /** C-1：侵权取证记录（用户手动登记的外部侵权证据） */
+  infringementReports!: Table<InfringementReport, string>
 
   constructor() {
     super('QingyanMusicDB')
@@ -49,6 +52,25 @@ class MusicDatabase extends Dexie {
       songs: '&id, path, title, artist, album, albumId, year, genre, copyright, cover, addedAt, updatedAt, searchKey',
       artists: '&id, name',
       albums: '&id, name, artistId',
+    })
+    // P0-A：v4 新增 copyrightRecords / licensingContracts（歌曲信息联动，内嵌字段）
+    this.version(4).stores({
+      songs: '&id, path, title, artist, album, albumId, year, genre, copyright, cover, addedAt, updatedAt, searchKey, copyrightRecords, licensingContracts',
+      artists: '&id, name',
+      albums: '&id, name, artistId',
+    })
+    // C-1：v5 新增 infringementReports 表（侵权取证记录，挂歌曲外键，纯增量不影响存量）
+    this.version(5).stores({
+      songs: '&id, path, title, artist, album, albumId, year, genre, copyright, cover, addedAt, updatedAt, searchKey, copyrightRecords, licensingContracts',
+      artists: '&id, name',
+      albums: '&id, name, artistId',
+      infringementReports: '&id, songId, status, createdAt, platform, sourceUrl',
+    })
+    // v6：移除 v4/v5 中误加的对象数组索引（copyrightRecords / licensingContracts）。
+    // 它们是对象数组，非 multiEntry 索引无法生成合法 IndexedDB 键，只会白付写入开销；
+    // 且没有任何查询按它们走索引（检索走 searchKey 等标量字段）。其余表未变，Dexie 自动继承。
+    this.version(6).stores({
+      songs: '&id, path, title, artist, album, albumId, year, genre, copyright, cover, addedAt, updatedAt, searchKey',
     })
   }
 }
@@ -398,8 +420,13 @@ export class MusicLibrary {
   async searchSongs(query: string): Promise<Song[]> {
     const q = query.toLowerCase().trim()
     if (!q) return []
+    // M3：searchKey 单字段 O(n) contains 匹配（前缀 + 子串均可命中）。
+    // P0-A 说明：where('searchKey').startsWith 只能走索引优化前缀场景，但本方法语义是
+    // 「标题 / 艺术家 / 专辑任意位置子串」，startsWith 会丢失子串命中（如「Perf Artist 42」）。
+    // 全表读 + 单字段 includes 已是 M3 优化后的最优形态（避免旧实现 3 字段各做 toLowerCase）；
+    // 真正的「去全表扫」在 P1-B 检索闭环落地为「按平台 / 专辑筛选」（走 where 前缀 + 反向列），
+    // 而非本通用搜索框。故此处保留 M3 行为，不过度收窄。
     const all = await this.db.songs.toArray()
-    // M3：优先走 searchKey（单字段 O(n)），避免对 3 字段各做一次 toLowerCase + includes（O(3n)）
     const prefixHits = new Set<string>()
     const result: Song[] = []
     for (const s of all) {
@@ -772,6 +799,130 @@ export class MusicLibrary {
   }
 
   // ========================================================================
+  // C-1：侵权取证记录（infringementReports）
+  //
+  // 产品边界：软件只登记用户手动填写的库外证据，不做任何自动判定。
+  // 本地歌曲重复属于数据治理（governance 去重），不在此表。
+  // 附件文件由主进程 song:save-infringement-attachment 写入
+  // userData/attachments/{songId}/infringement/，删歌时 attachment:cascade-remove
+  // 整体回收该目录（含 infringement/ 子目录），本表记录随之级联清理。
+  // ========================================================================
+
+  /**
+   * 登记一条侵权取证记录（用户手动填写平台 / 来源 URL / 备注 / 附件 / 状态）。
+   * 返回带 id / createdAt / version 的完整记录。
+   */
+  async addInfringementReport(
+    input: Omit<InfringementReport, 'id' | 'createdAt' | 'updatedAt' | 'version'>,
+  ): Promise<InfringementReport> {
+    const now = Date.now()
+    const report: InfringementReport = {
+      ...input,
+      id: generateId(),
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+    }
+    await this.db.infringementReports.put(report)
+    return report
+  }
+
+  /** 某首歌的全部侵权取证记录（按登记时间倒序） */
+  async getInfringementReportsBySong(songId: string): Promise<InfringementReport[]> {
+    const all = await this.db.infringementReports.where('songId').equals(songId).toArray()
+    return all.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  /** 单条取证记录（删除前取附件路径 / 详情刷新用）；不存在返回 undefined */
+  async getInfringementReport(id: string): Promise<InfringementReport | undefined> {
+    return this.db.infringementReports.get(id)
+  }
+
+  /** 全库取证记录（工具页列表 / 证据包导出用） */
+  async getAllInfringementReports(): Promise<InfringementReport[]> {
+    const all = await this.db.infringementReports.toArray()
+    return all.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  /**
+   * 更新记录字段（状态 / 平台 / 来源 / 备注 / 附件），带版本号 CAS。
+   * @param expectedVersion 缺省不校验（兼容旧调用）；不匹配抛 VersionConflictError。
+   */
+  async updateInfringementReport(
+    id: string,
+    updates: Partial<Omit<InfringementReport, 'id' | 'createdAt' | 'version' | 'updatedAt'>>,
+    expectedVersion?: number,
+  ): Promise<void> {
+    await this.db.transaction('rw', this.db.infringementReports, async () => {
+      const current = await this.db.infringementReports.get(id)
+      if (!current) return
+      assertEntityVersion('infringement', id, expectedVersion, entityVersion(current))
+      await this.db.infringementReports.update(id, {
+        ...updates,
+        version: entityVersion(current) + 1,
+        updatedAt: Date.now(),
+      })
+    })
+  }
+
+  /** 删除单条记录 */
+  async removeInfringementReport(id: string): Promise<void> {
+    await this.db.infringementReports.delete(id)
+  }
+
+  /**
+   * 删歌级联：回收该歌曲的全部取证记录（文件附件由主进程 attachment:cascade-remove 处理）。
+   * 返回删除条数。
+   */
+  async removeAllInfringementReportsBySong(songId: string): Promise<number> {
+    const ids = await this.db.infringementReports.where('songId').equals(songId).primaryKeys()
+    if (ids.length === 0) return 0
+    await this.db.infringementReports.bulkDelete(ids)
+    return ids.length
+  }
+
+  /**
+   * 备份导入：按 id 补齐缺失的取证记录（本地已有同 id 记录不覆盖，本地优先）。
+   * songId 指向的歌曲不在曲库内的孤儿记录跳过，不重建悬空引用。返回实际新增条数。
+   */
+  async importInfringementReports(reports: InfringementReport[]): Promise<number> {
+    if (reports.length === 0) return 0
+    const songIds = new Set((await this.db.songs.toArray()).map((s) => s.id))
+    let added = 0
+    await this.db.transaction('rw', this.db.infringementReports, async () => {
+      for (const report of reports) {
+        if (!songIds.has(report.songId)) continue
+        if (await this.db.infringementReports.get(report.id)) continue
+        await this.db.infringementReports.put(report)
+        added++
+      }
+    })
+    return added
+  }
+
+  /** 备份回滚：按快照原值覆盖写回取证记录 */
+  async restoreInfringementReports(reports: InfringementReport[]): Promise<void> {
+    if (reports.length === 0) return
+    await this.db.transaction('rw', this.db.infringementReports, async () => {
+      for (const report of reports) await this.db.infringementReports.put(report)
+    })
+  }
+
+  /** 备份回滚：删除本次导入新增的取证记录，返回删除条数 */
+  async removeInfringementReports(ids: string[]): Promise<number> {
+    if (ids.length === 0) return 0
+    let removed = 0
+    await this.db.transaction('rw', this.db.infringementReports, async () => {
+      for (const id of ids) {
+        if (!(await this.db.infringementReports.get(id))) continue
+        await this.db.infringementReports.delete(id)
+        removed++
+      }
+    })
+    return removed
+  }
+
+  // ========================================================================
   // 清理
   // ========================================================================
 
@@ -779,6 +930,8 @@ export class MusicLibrary {
     await this.db.songs.clear()
     await this.db.artists.clear()
     await this.db.albums.clear()
+    // C-1：取证记录挂歌曲外键，清库时一并回收（否则残留孤儿记录指向已不存在的 songId）
+    await this.db.infringementReports.clear()
     // 表已清空：分类基线一并重置，否则下次同步会误以为「内容未变」而跳过写入
     this.lastArtistSig = null
     this.lastAlbumSig = null

@@ -13,12 +13,11 @@
  */
 
 import { app, BrowserWindow, globalShortcut, session } from 'electron'
-import { autoUpdater } from '@electron/updater'
 import { dirname, join } from 'path'
 import { readFileSync } from 'fs'
 import { authorizeDirForSession, loadAuthorizedRoots } from './path-auth'
 import { registerMediaProtocolHandler, registerMediaScheme } from './media-protocol'
-import { isDev, log, warn, err, safeSend } from './runtime'
+import { isDev, log, warn, err, safeSend, getBuildVersion } from './runtime'
 import { startupMark } from './startup-timing'
 import { state, type ShortcutRegisterResult } from './state'
 import { createMainWindow, ensureMiniWindowVisible, toggleMiniWindow } from './windows'
@@ -28,7 +27,7 @@ import { registerIPCHandlers } from './ipc'
 import { getLaunchPrefs, loadLaunchPrefs } from './launch-prefs'
 import { classifyCommandLineFiles, createOpenFileQueue, markExternalLaunch } from './open-files'
 import { CUE_UNSUPPORTED_HINT } from '../shared/audio-formats'
-import { resolveUpdateSecurity } from './update-config'
+import { initAutoUpdate, setAutoUpdateNotifier } from './auto-update'
 import { scheduleFsWatcherStart, stopFsWatcher } from './fs-watcher'
 import { stopInspection } from './inspection'
 import { startPowerMonitor } from './power-monitor'
@@ -155,23 +154,25 @@ if (e2eUserDataDir) {
 // ============================================================================
 
 function setupAutoUpdater(): void {
-  if (isDev() || !app.isPackaged) return
-  if (process.env.MUSIC_PLAYER_ENABLE_AUTO_UPDATE !== '1') return
-
-  const { enabled, feedUrl, reason, warnings } = resolveUpdateSecurity({
+  // 状态变化推送给渲染层（主窗口）：AboutView / 顶栏更新横幅消费
+  setAutoUpdateNotifier((updateState) => {
+    safeSend(state.mainWindow?.webContents, 'app:update-status', updateState)
+  })
+  // 默认关闭：需同时满足「打包态 + MUSIC_PLAYER_ENABLE_AUTO_UPDATE=1 + https 更新源」才启用
+  // （判定与事件接线见 auto-update.ts；未启用时状态恒为 disabled，UI 保持手动检查链路）
+  const { state: updateState, warnings } = initAutoUpdate({
+    isDev: isDev(),
+    isPackaged: app.isPackaged,
+    envEnabled: process.env.MUSIC_PLAYER_ENABLE_AUTO_UPDATE === '1',
     feedUrl: process.env.MUSIC_PLAYER_UPDATE_FEED_URL,
     updateConfigYaml: readUpdateConfigYaml(),
+    currentVersion: getBuildVersion(),
   })
   for (const w of warnings) warn(`[Update] ${w}`)
-  if (!enabled) {
-    // 更新源缺失 / 非 https：明确记录原因，不静默跳过
-    warn(`[Update] 自动更新未启用：${reason}`)
-    return
+  if (updateState.status === 'disabled' && app.isPackaged) {
+    // 打包态未启用时记录原因，避免「以为开了自动更新」排查无门
+    log(`[Update] 自动更新未启用：${updateState.disabledReason ?? '未知原因'}`)
   }
-
-  autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl })
-  autoUpdater.autoDownload = false
-  autoUpdater.autoInstallOnAppQuit = true
 }
 
 /** 读取打包产物里的更新配置（publisherName 等）；不存在时返回 null */

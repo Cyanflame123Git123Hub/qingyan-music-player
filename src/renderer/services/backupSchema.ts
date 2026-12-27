@@ -10,7 +10,10 @@
  * 避免第三方备份把无关数据带进持久层。
  */
 
-import type { Song } from '@/types/base'
+import type {
+  Song, CopyrightRecord, LicensingContract, ReleasePlatform, CopyrightEvidenceType,
+  InfringementReport, InfringementStatus,
+} from '@/types/base'
 import type { Playlist } from '@/types/playlist'
 import { validateSmartRule } from '@/utils/smartRule'
 import {
@@ -37,6 +40,8 @@ export interface ValidatedBackup {
   source: 'full' | 'snapshot'
   songs: Song[]
   playlists: Playlist[]
+  /** C-1 侵权取证记录（旧备份无该字段时为空数组） */
+  infringementReports: InfringementReport[]
   storage: Partial<Record<BackupStorageKey, BackupStorageEnvelope>>
 }
 
@@ -92,6 +97,105 @@ const SONG_OPTIONAL_NUMBER_FIELDS = [
   'bitrate', 'sampleRate', 'year', 'releaseDate', 'fileMtime', 'fileSize', 'version',
 ] as const
 
+/** 可选字符串字段：缺省 / null 视为未填；出现但非字符串记 issue（不再静默丢弃） */
+function optionalString(
+  obj: Record<string, unknown>, field: string, path: string, issues: IssueCollector,
+): string | undefined {
+  const v = obj[field]
+  if (v === undefined || v === null) return undefined
+  if (typeof v !== 'string') { issues.add(`${path}.${field}`, '期望字符串'); return undefined }
+  return v
+}
+
+/** 可选数字字段：缺省 / null 视为未填；出现但非有限数字记 issue */
+function optionalNumber(
+  obj: Record<string, unknown>, field: string, path: string, issues: IssueCollector,
+): number | undefined {
+  const v = obj[field]
+  if (v === undefined || v === null) return undefined
+  if (!isFiniteNumber(v)) { issues.add(`${path}.${field}`, '期望有限数字'); return undefined }
+  return v
+}
+
+/** 发行平台内层校验（name 必填字符串，url 可选字符串） */
+function normalizeReleasePlatforms(raw: unknown, path: string, issues: IssueCollector): ReleasePlatform[] | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) { issues.add(path, '期望发行平台数组'); return undefined }
+  const before = issues.issues.length
+  const out: ReleasePlatform[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const p = raw[i]
+    if (!isPlainObject(p)) { issues.add(`${path}[${i}]`, '期望对象'); continue }
+    if (!isNonEmptyString(p.name)) { issues.add(`${path}[${i}].name`, '缺少平台名'); continue }
+    const item: ReleasePlatform = { name: p.name }
+    const url = optionalString(p, 'url', `${path}[${i}]`, issues)
+    if (url !== undefined) item.url = url
+    out.push(item)
+  }
+  return issues.issues.length === before ? out : undefined
+}
+
+/** 版权记录内层校验：id / organization / evidenceType / createdAt 必填，证明字段按类型可选 */
+function normalizeCopyrightRecords(raw: unknown, path: string, issues: IssueCollector): CopyrightRecord[] | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) { issues.add(path, '期望版权记录数组'); return undefined }
+  const before = issues.issues.length
+  const out: CopyrightRecord[] = []
+  const EVIDENCE_TYPES = new Set(['certificate', 'link', 'text'])
+  for (let i = 0; i < raw.length; i++) {
+    const r = raw[i]
+    if (!isPlainObject(r)) { issues.add(`${path}[${i}]`, '期望对象'); continue }
+    if (!isNonEmptyString(r.id)) { issues.add(`${path}[${i}].id`, '缺少记录 id'); continue }
+    if (!isNonEmptyString(r.organization)) { issues.add(`${path}[${i}].organization`, '缺少管理机构'); continue }
+    if (typeof r.evidenceType !== 'string' || !EVIDENCE_TYPES.has(r.evidenceType)) {
+      issues.add(`${path}[${i}].evidenceType`, '证明类型须为 certificate / link / text'); continue
+    }
+    const evidenceType = r.evidenceType as CopyrightEvidenceType
+    if (!isFiniteNumber(r.createdAt)) { issues.add(`${path}[${i}].createdAt`, '期望创建时间戳'); continue }
+    // 可选字段：缺省 / null 视为未填；出现但类型不符记 issue（整份拒绝并定位到字段）
+    const p = `${path}[${i}]`
+    const rec: CopyrightRecord = {
+      id: r.id, organization: r.organization, evidenceType, createdAt: r.createdAt,
+      registrationNo: optionalString(r, 'registrationNo', p, issues),
+      evidencePath: optionalString(r, 'evidencePath', p, issues),
+      evidenceUrl: optionalString(r, 'evidenceUrl', p, issues),
+      evidenceText: optionalString(r, 'evidenceText', p, issues),
+      note: optionalString(r, 'note', p, issues),
+      effectiveDate: optionalNumber(r, 'effectiveDate', p, issues),
+    }
+    out.push(rec)
+  }
+  return issues.issues.length === before ? out : undefined
+}
+
+/** 签约合同内层校验：id / platform / startDate / autoRenew / createdAt 必填，endDate 可选 */
+function normalizeLicensingContracts(raw: unknown, path: string, issues: IssueCollector): LicensingContract[] | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) { issues.add(path, '期望签约合同数组'); return undefined }
+  const before = issues.issues.length
+  const out: LicensingContract[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i]
+    if (!isPlainObject(c)) { issues.add(`${path}[${i}]`, '期望对象'); continue }
+    if (!isNonEmptyString(c.id)) { issues.add(`${path}[${i}].id`, '缺少合同 id'); continue }
+    if (!isNonEmptyString(c.platform)) { issues.add(`${path}[${i}].platform`, '缺少平台名'); continue }
+    if (!isFiniteNumber(c.startDate)) { issues.add(`${path}[${i}].startDate`, '期望开始时间戳'); continue }
+    if (typeof c.autoRenew !== 'boolean') { issues.add(`${path}[${i}].autoRenew`, '期望布尔值'); continue }
+    if (!isFiniteNumber(c.createdAt)) { issues.add(`${path}[${i}].createdAt`, '期望创建时间戳'); continue }
+    const p = `${path}[${i}]`
+    const item: LicensingContract = {
+      id: c.id, platform: c.platform, startDate: c.startDate, autoRenew: c.autoRenew, createdAt: c.createdAt,
+      endDate: optionalNumber(c, 'endDate', p, issues),
+      contractNo: optionalString(c, 'contractNo', p, issues),
+      fileRef: optionalString(c, 'fileRef', p, issues),
+      note: optionalString(c, 'note', p, issues),
+      updatedAt: optionalNumber(c, 'updatedAt', p, issues),
+    }
+    out.push(item)
+  }
+  return issues.issues.length === before ? out : undefined
+}
+
 /** 校验并规范化单首歌曲；不合规时把问题写进收集器并返回 null */
 function normalizeSong(raw: unknown, path: string, issues: IssueCollector): Song | null {
   if (!isPlainObject(raw)) {
@@ -121,6 +225,15 @@ function normalizeSong(raw: unknown, path: string, issues: IssueCollector): Song
   }
   if (issues.issues.length !== before) return null
 
+  // 发行平台 / 版权记录 / 签约合同：结构化数组，按类型逐条校验后规范化
+  const releasePlatforms = normalizeReleasePlatforms(raw.releasePlatforms, `${path}.releasePlatforms`, issues)
+  const copyrightRecords = normalizeCopyrightRecords(raw.copyrightRecords, `${path}.copyrightRecords`, issues)
+  const licensingContracts = normalizeLicensingContracts(raw.licensingContracts, `${path}.licensingContracts`, issues)
+  // null 与缺省同义（视为未填），只有「出现且非 null 却被判非法（undefined）」才整首拒绝
+  if (releasePlatforms === undefined && raw.releasePlatforms != null) return null
+  if (copyrightRecords === undefined && raw.copyrightRecords != null) return null
+  if (licensingContracts === undefined && raw.licensingContracts != null) return null
+
   // 规范化：只保留已知字段（未知字段不进持久层）
   const song: Record<string, unknown> = {
     id: raw.id,
@@ -138,6 +251,9 @@ function normalizeSong(raw: unknown, path: string, issues: IssueCollector): Song
   for (const field of SONG_OPTIONAL_NUMBER_FIELDS) {
     if (raw[field] !== undefined) song[field] = raw[field]
   }
+  if (releasePlatforms !== undefined) song.releasePlatforms = releasePlatforms
+  if (copyrightRecords !== undefined) song.copyrightRecords = copyrightRecords
+  if (licensingContracts !== undefined) song.licensingContracts = licensingContracts
   return song as unknown as Song
 }
 
@@ -180,6 +296,52 @@ function normalizePlaylist(raw: unknown, path: string, issues: IssueCollector): 
   if (raw.version !== undefined) playlist.version = raw.version
   if (normalizedRule) playlist.rule = normalizedRule
   return playlist as unknown as Playlist
+}
+
+/**
+ * 侵权取证记录内层校验（顶层数组）：id / songId / platform / status / 时间戳与版本号必填，
+ * sourceUrl / note 须为字符串（可为空串），attachmentPath 可选。
+ * 缺省 / null 视为空（旧版备份不含该字段，保持兼容）。
+ */
+function normalizeInfringementReports(
+  raw: unknown, path: string, issues: IssueCollector,
+): InfringementReport[] | undefined {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) { issues.add(path, '期望取证记录数组'); return undefined }
+  const before = issues.issues.length
+  const STATUSES = new Set(['pending', 'filed', 'resolved'])
+  const out: InfringementReport[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const r = raw[i]
+    const p = `${path}[${i}]`
+    if (!isPlainObject(r)) { issues.add(p, '期望对象'); continue }
+    if (!isNonEmptyString(r.id)) { issues.add(`${p}.id`, '缺少记录 id'); continue }
+    if (!isNonEmptyString(r.songId)) { issues.add(`${p}.songId`, '缺少关联歌曲 id'); continue }
+    if (!isNonEmptyString(r.platform)) { issues.add(`${p}.platform`, '缺少平台名'); continue }
+    if (typeof r.sourceUrl !== 'string') { issues.add(`${p}.sourceUrl`, '期望字符串'); continue }
+    if (typeof r.note !== 'string') { issues.add(`${p}.note`, '期望字符串'); continue }
+    if (typeof r.status !== 'string' || !STATUSES.has(r.status)) {
+      issues.add(`${p}.status`, '状态须为 pending / filed / resolved'); continue
+    }
+    if (!isFiniteNumber(r.createdAt)) { issues.add(`${p}.createdAt`, '期望创建时间戳'); continue }
+    if (!isFiniteNumber(r.updatedAt)) { issues.add(`${p}.updatedAt`, '期望更新时间戳'); continue }
+    if (!isFiniteNumber(r.version)) { issues.add(`${p}.version`, '期望版本号'); continue }
+    const attachmentPath = optionalString(r, 'attachmentPath', p, issues)
+    const item: InfringementReport = {
+      id: r.id,
+      songId: r.songId,
+      platform: r.platform,
+      sourceUrl: r.sourceUrl,
+      note: r.note,
+      status: r.status as InfringementStatus,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      version: r.version,
+    }
+    if (attachmentPath !== undefined) item.attachmentPath = attachmentPath
+    out.push(item)
+  }
+  return issues.issues.length === before ? out : undefined
 }
 
 /** 校验 storage 块：必须是 { 已知键: { state: 对象, version?: 数字 } } */
@@ -272,12 +434,21 @@ export function validateBackupPayload(data: unknown): BackupValidation {
     // 完整备份允许缺省（视为空），与旧版本产物兼容
   }
 
-  // 4) 偏好块
+  // 4) 侵权取证记录（C-1）：旧版备份无该字段 → 空数组；出现但畸形 → 整份拒绝
+  const infringementReports = normalizeInfringementReports(data.infringementReports, 'infringementReports', issues)
+
+  // 5) 偏好块
   const storage = normalizeStorage(data.storage, issues)
 
   if (!issues.ok) return { ok: false, issues: issues.toIssues() }
   return {
     ok: true,
-    backup: { source: hasFormat ? 'full' : 'snapshot', songs, playlists, storage },
+    backup: {
+      source: hasFormat ? 'full' : 'snapshot',
+      songs,
+      playlists,
+      infringementReports: infringementReports ?? [],
+      storage,
+    },
   }
 }

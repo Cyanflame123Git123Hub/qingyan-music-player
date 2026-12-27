@@ -15,10 +15,10 @@
  * path-auth / windows / runtime 各做替身，避免触碰真实文件系统与 electron 实例化。
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { readFileSync, rmSync, mkdtempSync } from 'fs'
+import { readFileSync, rmSync, mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'fs'
 import { state } from '@main/state'
 
 /** 捕获 registerIPCHandlers 注册的全部处理器（handle 型 + on 型） */
@@ -80,6 +80,9 @@ const runtimeSpies = vi.hoisted(() => ({
 /** net.fetch 替身：手动检查更新通道测试用 */
 const netSpy = vi.hoisted(() => ({ fetch: vi.fn() }))
 
+/** shell 替身：attachment:open 用 */
+const shellSpy = vi.hoisted(() => ({ openPath: vi.fn(async () => '') }))
+
 /**
  * electron 模块替身
  * 注意：ipc.ts 内部通过 `await import('electron')` 取 app，
@@ -106,6 +109,7 @@ vi.mock('electron', () => ({
     on: vi.fn(),
   },
   net: netSpy,
+  shell: shellSpy,
 }))
 
 vi.mock('@main/path-auth', () => ({
@@ -191,7 +195,7 @@ vi.mock('@main/runtime', () => ({
 
 import { registerIPCHandlers } from '@main/ipc'
 import { getRealtimeConfig, resetRealtimeConfig } from '@main/realtime-config'
-import { dialog } from 'electron'
+import { dialog, app } from 'electron'
 
 /** 触发某个已注册的 handle 型处理器（默认以当前主窗口 webContents 身份调用） */
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
@@ -274,6 +278,8 @@ beforeEach(() => {
   vi.mocked(dialog.showOpenDialog).mockReset()
   vi.mocked(dialog.showSaveDialog).mockReset()
   netSpy.fetch.mockReset()
+  shellSpy.openPath.mockReset()
+  shellSpy.openPath.mockResolvedValue('')
   registerIPCHandlers()
 })
 
@@ -374,6 +380,15 @@ describe('应用信息（版本单一真源）', () => {
       latestVersion: '2.5.6',
     })
     expect(netSpy.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('自动更新默认关闭：状态查询返回 disabled，检查/下载/安装均为空操作', async () => {
+    const status = (await invoke('app:update-status')) as { status: string; disabledReason?: string }
+    expect(status.status).toBe('disabled')
+    expect(status.disabledReason).toBeTruthy()
+    expect(await invoke('app:update-check')).toMatchObject({ status: 'disabled' })
+    expect(await invoke('app:update-download')).toMatchObject({ status: 'disabled' })
+    expect(await invoke('app:update-install')).toBe(false)
   })
 })
 
@@ -929,5 +944,105 @@ describe('迷你窗口播放控制白名单', () => {
   it('mini:control 无主窗口时静默跳过', () => {
     state.mainWindow = null
     expect(() => emit('mini:control', 'play-pause')).not.toThrow()
+  })
+})
+
+
+describe('歌曲附件 IPC（白名单 / 穿越 / 回收）', () => {
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'qymp-att-'))
+    mkdirSync(join(root, 'attachments'), { recursive: true })
+    // 附件根目录 = 临时 userData/attachments（handler 每次调用时读 app.getPath）
+    vi.mocked(app.getPath).mockReturnValue(root)
+    pathAuth.isAllowed.mockImplementation(() => true)
+  })
+
+  afterEach(() => {
+    vi.mocked(app.getPath).mockReturnValue('/userdata')
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('song:save-attachment 拒绝非白名单扩展名、非法 songId 与不存在的源文件', async () => {
+    const exe = join(root, 'a.exe')
+    writeFileSync(exe, 'x')
+    expect(await invoke('song:save-attachment', { songId: 's1', filePath: exe })).toBeNull()
+
+    const pdf = join(root, 'a.pdf')
+    writeFileSync(pdf, 'x')
+    // 含路径字符的 songId 直接拒绝（不清洗干净后落盘到另一个目录）
+    expect(await invoke('song:save-attachment', { songId: '../evil', filePath: pdf })).toBeNull()
+    expect(await invoke('song:save-attachment', { songId: 's1', filePath: join(root, 'missing.pdf') })).toBeNull()
+    expect(await invoke('song:save-attachment', { songId: '', filePath: pdf })).toBeNull()
+    expect(await invoke('song:save-attachment', { songId: 's1', filePath: '' })).toBeNull()
+  })
+
+  it('证件 / 合同落入 attachments/{songId}，侵权附件落入 infringement 子目录，文件名删除分隔符', async () => {
+    const pdf = join(root, 'cert.pdf')
+    writeFileSync(pdf, 'hello')
+    const saved = (await invoke('song:save-attachment', {
+      songId: 'song_1', filePath: pdf, fileName: '证书.pdf',
+    })) as string
+    expect(saved).toBe(join(root, 'attachments', 'song_1', '证书.pdf'))
+    expect(readFileSync(saved, 'utf8')).toBe('hello')
+
+    const savedInf = (await invoke('song:save-infringement-attachment', {
+      songId: 'song_1', filePath: pdf,
+    })) as string
+    expect(savedInf).toBe(join(root, 'attachments', 'song_1', 'infringement', 'cert.pdf'))
+
+    // 文件名中的路径分隔符被清洗，始终留在目标目录内
+    const escaped = (await invoke('song:save-attachment', {
+      songId: 'song_1', filePath: pdf, fileName: 'sub/evil.pdf',
+    })) as string
+    expect(escaped).toBe(join(root, 'attachments', 'song_1', 'subevil.pdf'))
+    // 清洗后仍以 .. 开头的文件名直接拒绝
+    expect(await invoke('song:save-attachment', {
+      songId: 'song_1', filePath: pdf, fileName: '../../evil.pdf',
+    })).toBeNull()
+  })
+
+  it('attachment:open / remove-file 只允许 attachments 内白名单普通文件', async () => {
+    const outside = join(root, 'outside.pdf')
+    writeFileSync(outside, 'x')
+    expect(await invoke('attachment:open', outside)).toBe(false)
+    expect(await invoke('attachment:remove-file', outside)).toBe(false)
+    expect(existsSync(outside)).toBe(true)
+
+    mkdirSync(join(root, 'attachments', 's1'), { recursive: true })
+    const txt = join(root, 'attachments', 's1', 'note.txt')
+    writeFileSync(txt, 'x')
+    expect(await invoke('attachment:open', txt)).toBe(false)
+    expect(await invoke('attachment:remove-file', txt)).toBe(false)
+    expect(existsSync(txt)).toBe(true)
+
+    const pdf = join(root, 'attachments', 's1', 'cert.pdf')
+    writeFileSync(pdf, 'x')
+    expect(await invoke('attachment:open', pdf)).toBe(true)
+    expect(shellSpy.openPath).toHaveBeenCalledTimes(1)
+    expect(await invoke('attachment:remove-file', pdf)).toBe(true)
+    expect(existsSync(pdf)).toBe(false)
+    // 已删除 / 不存在
+    expect(await invoke('attachment:remove-file', pdf)).toBe(false)
+    // 非字符串入参
+    expect(await invoke('attachment:open', 123)).toBe(false)
+    expect(await invoke('attachment:remove-file', null)).toBe(false)
+  })
+
+  it('attachment:cascade-remove 仅删除合法 songId 对应的歌曲目录', async () => {
+    mkdirSync(join(root, 'attachments', 's1', 'infringement'), { recursive: true })
+    writeFileSync(join(root, 'attachments', 's1', 'cert.pdf'), 'x')
+    writeFileSync(join(root, 'attachments', 's1', 'infringement', 'shot.png'), 'x')
+    mkdirSync(join(root, 'attachments', 'keep'), { recursive: true })
+    writeFileSync(join(root, 'attachments', 'keep', 'cert.pdf'), 'x')
+
+    const res = (await invoke('attachment:cascade-remove', ['s1', '../keep', 'nope', 42, ''])) as { removed: number }
+    expect(res.removed).toBe(1)
+    expect(existsSync(join(root, 'attachments', 's1'))).toBe(false)
+    // 异常 songId 被跳过，不误删同名合法目录；空目录不计入 removed
+    expect(existsSync(join(root, 'attachments', 'keep', 'cert.pdf'))).toBe(true)
+    expect(await invoke('attachment:cascade-remove', 's1')).toEqual({ removed: 0 })
+    expect(await invoke('attachment:cascade-remove', [])).toEqual({ removed: 0 })
   })
 })

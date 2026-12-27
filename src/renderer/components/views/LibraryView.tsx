@@ -141,6 +141,18 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
   // 行引用映射：songId → DOM 节点（用于定位滚动）
   const rowRefs = useRef(new Map<string, HTMLElement | null>())
   const [detailSong, setDetailSong] = useState<Song | null>(null)
+  // 签约到期横幅「查看」：目标歌曲由 uiStore 派生（不靠 effect 同步 state，避免多余渲染）
+  const contractAlertTargetSongId = useUIStore((s) => s.contractAlertTargetSongId)
+  const contractAlertTargetSong = contractAlertTargetSongId
+    ? songs.get(contractAlertTargetSongId) ?? null
+    : null
+  /** 当前展示详情的歌曲：本地打开的优先，否则取横幅目标（歌曲被删则自动回落 null） */
+  const activeDetailSong = detailSong ?? contractAlertTargetSong
+  /** 关闭详情：同时清空横幅目标，避免派生回落把详情重新撑开 */
+  const closeDetail = () => {
+    setDetailSong(null)
+    if (useUIStore.getState().contractAlertTargetSongId) useUIStore.getState().clearContractAlertTarget()
+  }
   const [editingSong, setEditingSong] = useState<Song | null>(null)
   /** 歌曲操作菜单（竖三点 / 鼠标右键共用）：null 表示关闭 */
   const [songMenu, setSongMenu] = useState<{ song: Song; x: number; y: number } | null>(null)
@@ -185,7 +197,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
 
   // 详情视图 → 编辑面板：先关详情再打开编辑，避免两层模态叠放造成文字重影
   const openEditorFromDetail = (song: Song) => {
-    setDetailSong(null)
+    closeDetail()
     setEditingSong(song)
   }
 
@@ -970,10 +982,10 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
           onPlay={playSongFromDetail}
         />
       )}
-      {detailSong && (
+      {activeDetailSong && (
         <SongDetailView
-          song={detailSong}
-          onClose={() => setDetailSong(null)}
+          song={activeDetailSong}
+          onClose={closeDetail}
           onEdit={openEditorFromDetail}
           onPlay={playSongFromDetail}
         />

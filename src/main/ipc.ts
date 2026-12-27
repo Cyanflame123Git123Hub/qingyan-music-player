@@ -26,6 +26,7 @@ import { clearRegenerableCacheFiles } from './cache-cleaner'
 import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
 import { checkForUpdate } from './update-check'
+import { getAutoUpdateState, checkForAutoUpdate, downloadAutoUpdate, installAutoUpdate } from './auto-update'
 import { getBranding, getCustomTrayIcon, setBranding, resetBranding, rebuildShortcuts, getEffectiveAppName } from './branding'
 import { getMpvManager } from './mpv/MpvManager'
 import type { MpvAudioOutputOptions } from './mpv/MpvController'
@@ -51,8 +52,74 @@ import {
  * 与渲染层 SongDetailPanel 文件选择器 filters 保持同一集合。
  */
 const COVER_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif']
+/** 歌曲附件白名单（版权证书 / 签约合同文件）：图片 + PDF。存到 userData/attachments/{songId}/，
+ * 与封面目录解耦（附件可非图片，封面必须可解码位图）；大小上限同封面 20MB。 */
+const SONG_ATTACHMENT_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.pdf']
 /** 单张封面大小上限（20MB）：封面仅作显示用，防止超大原图灌满缓存目录 */
 const COVER_MAX_BYTES = 20 * 1024 * 1024
+
+interface SaveAttachmentOptions {
+  songId: string
+  filePath: string
+  fileName?: string
+}
+
+/**
+ * 歌曲附件保存公共实现（版权证书 / 签约合同 / 侵权取证附件共用）。
+ * 源文件须在已授权目录内、扩展名限 SONG_ATTACHMENT_EXTS（图片 + PDF）、普通文件且 ≤ 20MB；
+ * 复制到 userData/attachments/{songId}/[subDir]/{fileName}，返回绝对路径。
+ * 任一校验失败返回 null（校验前置，不产生磁盘副作用）。
+ */
+async function saveSongAttachmentImpl(options: SaveAttachmentOptions, subDir?: string): Promise<string | null> {
+  if (!options?.songId || !options?.filePath) return null
+  if (!isPathInAllowedRoot(options.filePath)) return null
+  try {
+    const ext = extname(options.filePath).toLowerCase()
+    if (!SONG_ATTACHMENT_EXTS.includes(ext)) return null
+    // songId 只允许 [A-Za-z0-9_-]（真实 id 均由 generateId / generateSafeId 生成）；
+    // 含路径分隔符 / 点号等异常字符直接拒绝，不做「清洗后改名写盘」避免落点与调用方 id 不一致
+    const safeSongId = options.songId
+    if (!/^[A-Za-z0-9_-]+$/.test(safeSongId)) return null
+    const rawBase = options.fileName?.trim() || basename(options.filePath)
+    // 非法字符清洗 + 限长（与 cover:rename 同口径）
+    const safeBase = rawBase.replace(/[/\\:*?"<>|]/g, '').trim().slice(0, 120)
+    if (!safeBase) return null
+    const attRoot = join(app.getPath('userData'), 'attachments', safeSongId)
+    const attDir = subDir ? join(attRoot, subDir) : attRoot
+    const dest = join(attDir, safeBase)
+    // 相对路径包含性校验：确保最终写入位置始终位于目标目录内
+    const relToAtt = relative(attDir, dest)
+    if (relToAtt === '' || relToAtt.startsWith('..') || isAbsolute(relToAtt)) return null
+    const st = await fsPromises.stat(options.filePath)
+    if (!st.isFile() || st.size > COVER_MAX_BYTES) return null
+    await fsPromises.mkdir(attDir, { recursive: true })
+    await fsPromises.copyFile(options.filePath, dest)
+    return dest
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 校验并返回 attachments 目录内合法附件文件的真实路径；不合法返回 null。
+ * 约束：位于 userData/attachments 内（realpath 包含校验，防符号链接逃逸）、
+ * 扩展名在 SONG_ATTACHMENT_EXTS 白名单、且为普通文件。供 attachment:open / attachment:remove-file 共用。
+ */
+async function resolveAttachmentFile(input: unknown): Promise<string | null> {
+  if (typeof input !== 'string' || input.length === 0) return null
+  try {
+    const root = await fsPromises.realpath(join(app.getPath('userData'), 'attachments'))
+    const real = await fsPromises.realpath(input)
+    const rel = relative(root, real)
+    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null
+    if (!SONG_ATTACHMENT_EXTS.includes(extname(real).toLowerCase())) return null
+    const st = await fsPromises.stat(real)
+    if (!st.isFile()) return null
+    return real
+  } catch {
+    return null
+  }
+}
 
 /**
  * 目录授权一次性令牌：仅允许授权“主窗口刚通过系统目录对话框选择”的目录。
@@ -154,6 +221,34 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   // 手动检查更新：仅用户点击时查询 GitHub 最新正式版，只读比较版本；
   // 不下载、不安装、不做后台轮询。网络异常在 checkForUpdate 内归一为 error 结果。
   ipcMain.handle('app:check-update', () => checkForUpdate(getBuildVersion()))
+
+  /**
+   * 静默检查一次（仅由渲染层「更新提醒」开启时经 preload.checkSilentUpdate 触发；
+   * 关闭时不调用、不联网）：
+   * 自动更新启用时走更新源检查（结果经状态推送，AutoUpdateBanner 消费），
+   * 未启用时 GitHub 只读查询一次，仅「发现新版本」才推送给渲染层（UpdateReminderBanner
+   * 顶栏横幅消费，不下载不安装；手动「检查更新」仍走 app:check-update）。
+   * 防重复：同一版本/状态不重复推送（updateNotice / 自动更新状态机各自的去重逻辑）。
+   */
+  ipcMain.handle('app:check-update-silent', async () => {
+    const autoState = getAutoUpdateState()
+    if (autoState.status !== 'disabled') {
+      // 自动更新启用：重入保护（checking/downloading/downloaded）由状态机保证
+      return checkForAutoUpdate()
+    }
+    const result = await checkForUpdate(getBuildVersion())
+    if (result.status === 'update-available') {
+      safeSend(state.mainWindow?.webContents, 'app:update-check-result', result)
+    }
+    return result
+  })
+
+  // ===== 自动更新（默认关闭：启用条件见 auto-update.ts）=====
+  // 未启用时均为无副作用空操作：状态查询返回 disabled，检查/下载/安装不改任何状态
+  ipcMain.handle('app:update-status', () => getAutoUpdateState())
+  ipcMain.handle('app:update-check', () => checkForAutoUpdate())
+  ipcMain.handle('app:update-download', () => downloadAutoUpdate())
+  ipcMain.handle('app:update-install', () => installAutoUpdate())
 
   // ===== 品牌自定义（安装后）：名称 / 图标 / 快捷方式 =====
   ipcMain.handle('branding:get', () => getBranding())
@@ -660,6 +755,16 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     }
   })
 
+  // 歌曲附件（版权证书 / 签约合同）：复制到 userData/attachments/{songId}/{fileName}；
+  // 不写封面关联索引（附件独立于封面生命周期）。返回绝对路径；校验失败返回 null。
+  ipcMain.handle('song:save-attachment', (_event, options: SaveAttachmentOptions) =>
+    saveSongAttachmentImpl(options))
+
+  // C-1：侵权取证附件（截图 / PDF）：复制到 userData/attachments/{songId}/infringement/，
+  // 与证书 / 合同目录平级（attachment:cascade-remove 删歌时整体回收）。校验失败返回 null。
+  ipcMain.handle('song:save-infringement-attachment', (_event, options: SaveAttachmentOptions) =>
+    saveSongAttachmentImpl(options, 'infringement'))
+
   // 重命名封面文件（covers 目录内的副本）：封面图库「修改文件名」用。
   // 仅允许在 covers 目录内、且保持 COVER_IMAGE_EXTS 合法扩展名地改名；
   // 文件名做非法字符清洗（Windows 保留字符 + 限长），越权 / 非 covers 内 / 非普通文件均返回 null。
@@ -915,6 +1020,60 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       await fsPromises.rm(join(coversDir, name), { force: true }).catch(() => {})
     }
     return { orphanedFiles: r.orphanedFiles }
+  })
+
+  /**
+   * 删除歌曲附件目录（userData/attachments/{songId}/，整体移除）。
+   * 歌曲删除时 fire-and-forget 调用：附件随歌曲生命周期回收，目录不存在时静默忽略。
+   */
+  ipcMain.handle('attachment:cascade-remove', async (_event, songIds: unknown) => {
+    if (!Array.isArray(songIds) || songIds.length === 0) return { removed: 0 }
+    const attachmentsRoot = join(app.getPath('userData'), 'attachments')
+    let removed = 0
+    for (const raw of songIds) {
+      if (typeof raw !== 'string' || raw.length === 0) continue
+      // 与 save-attachment 同口径：songId 必须满足 [A-Za-z0-9_-]+；
+      // 不满足则跳过（防 "../" 穿越，也避免清洗后误删另一个合法歌曲目录）
+      if (!/^[A-Za-z0-9_-]+$/.test(raw)) continue
+      const dir = join(attachmentsRoot, raw)
+      // relative 包含校验：确保删除目标始终位于 attachmentsRoot 内
+      const rel = relative(attachmentsRoot, dir)
+      if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) continue
+      const st = await fsPromises.stat(dir).catch(() => null)
+      if (!st?.isDirectory()) continue
+      await fsPromises.rm(dir, { recursive: true, force: true }).catch(() => {})
+      removed++
+    }
+    return { removed }
+  })
+
+  /**
+   * 打开单个歌曲附件（用系统默认程序查看证书 / 合同 / 取证截图；仅 attachments 目录内白名单文件）。
+   * shell.openPath 成功返回空串，失败返回错误描述；任何校验失败返回 false。
+   */
+  ipcMain.handle('attachment:open', async (_event, filePath: unknown) => {
+    const target = await resolveAttachmentFile(filePath)
+    if (!target) return false
+    try {
+      return (await shell.openPath(target)) === ''
+    } catch {
+      return false
+    }
+  })
+
+  /**
+   * 删除单个附件文件（移除取证记录时回收其附件，避免磁盘残留孤儿文件）。
+   * 仅允许 attachments 目录内白名单普通文件；文件不存在 / 越权返回 false。
+   */
+  ipcMain.handle('attachment:remove-file', async (_event, filePath: unknown) => {
+    const target = await resolveAttachmentFile(filePath)
+    if (!target) return false
+    try {
+      await fsPromises.unlink(target)
+      return true
+    } catch {
+      return false
+    }
   })
 
   /**

@@ -2,14 +2,15 @@
  * DataBackup - 统一数据备份/恢复服务
  *
  * 覆盖全部持久化介质，产出单一可迁移的 JSON 备份文件：
- * - Dexie 曲库（songs / artists / albums）与歌单（playlists）
+ * - Dexie 曲库（songs / artists / albums）、侵权取证记录（infringementReports）与歌单（playlists）
  * - localStorage 各 zustand persist 块（settings / ui / audio / queue / diary）
  *
  * 导入安全合并语义（不删除本地独有数据）：
  * - 先做字段级 schema 校验（services/backupSchema），畸形备份整份拒绝，不写持久层
- * - 写入前采集快照，任一阶段失败按快照回滚（曲库 / 歌单 / 偏好 / 内存），全有或全无
+ * - 写入前采集快照，任一阶段失败按快照回滚（曲库 / 取证记录 / 歌单 / 偏好 / 内存），全有或全无
  * - 歌曲：upsertSongs(override=false)——补缺 + 只填充 undefined 字段，
  *   本地用户编辑值永不覆盖；artists/albums 由全量歌曲重新派生
+ * - 侵权取证记录：只补本地缺失的 id（同 id 本地优先）；songId 不在曲库内的记录跳过
  * - 歌单：importMissing——只补齐本地缺失的（本地编辑优先）
  * - storage 块：按键合并写回 localStorage，本地已有字段优先；
  *   diary 的 dailyRecords/posts 按 key/id 并集（两边都保留）
@@ -27,7 +28,7 @@ import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useDiaryStore } from '@/stores/diaryStore'
 import { validateBackupPayload } from '@/services/backupSchema'
-import type { Song } from '@/types/base'
+import type { Song, InfringementReport } from '@/types/base'
 import type { Playlist } from '@/types/playlist'
 import {
   BACKUP_FORMAT,
@@ -84,9 +85,10 @@ async function resolveAppVersion(): Promise<string> {
 export async function buildBackup(): Promise<DataBackup> {
   const library = getMusicLibrary()
   await library.init()
-  const [libData, playlists] = await Promise.all([
+  const [libData, playlists, infringementReports] = await Promise.all([
     library.getAll(),
     getPlaylistService().getAll('name'),
+    library.getAllInfringementReports(),
   ])
 
   const storage: DataBackup['storage'] = {}
@@ -104,6 +106,7 @@ export async function buildBackup(): Promise<DataBackup> {
     artists: libData.artists,
     albums: libData.albums,
     playlists,
+    infringementReports,
     storage,
   }
 }
@@ -116,6 +119,8 @@ export async function buildBackup(): Promise<DataBackup> {
 interface BackupSnapshot {
   songs: Song[]
   playlists: Playlist[]
+  /** 取证记录（C-1）；缺省表示旧调用未采集，回滚时跳过该步 */
+  infringementReports?: InfringementReport[]
   storage: Partial<Record<BackupStorageKey, PersistEnvelope>>
   /** 内存 store 状态（含动作引用；回滚时整体 setState 回去） */
   stores: {
@@ -138,6 +143,11 @@ export interface BackupRollbackDeps {
   syncTaxonomy: () => Promise<void>
   getAllPlaylists: () => Promise<Playlist[]>
   deletePlaylist: (id: string) => Promise<void>
+  getAllInfringementReports: () => Promise<InfringementReport[]>
+  /** 删除本次导入新增的取证记录 */
+  removeInfringementReports: (ids: string[]) => Promise<number>
+  /** 用快照原值覆盖写回取证记录 */
+  restoreInfringementReports: (reports: InfringementReport[]) => Promise<void>
   writeStorage: (key: BackupStorageKey, envelope: PersistEnvelope) => void
   removeStorage: (key: BackupStorageKey) => void
   /** 内存 store / 列表复位 */
@@ -155,6 +165,9 @@ function defaultRollbackDeps(): BackupRollbackDeps {
     },
     getAllPlaylists: () => getPlaylistService().getAll(),
     deletePlaylist: (id) => getPlaylistService().delete(id),
+    getAllInfringementReports: () => getMusicLibrary().getAllInfringementReports(),
+    removeInfringementReports: (ids) => getMusicLibrary().removeInfringementReports(ids),
+    restoreInfringementReports: (reports) => getMusicLibrary().restoreInfringementReports(reports),
     writeStorage: (key, envelope) => writeEnvelope(key, envelope),
     removeStorage: (key) => localStorage.removeItem(key),
     reloadMemory: async (snapshot) => {
@@ -183,6 +196,7 @@ async function captureSnapshot(): Promise<BackupSnapshot> {
   return {
     songs: await library.getAllSongs(),
     playlists: await getPlaylistService().getAll(),
+    infringementReports: await library.getAllInfringementReports(),
     storage,
     stores: {
       settings: useSettingsStore.getState(),
@@ -219,6 +233,21 @@ export async function rollbackImport(
     await deps.syncTaxonomy()
   } catch (e) {
     failures.push(`曲库回滚失败：${describe(e)}`)
+  }
+
+  if (snapshot.infringementReports !== undefined) {
+    try {
+      const beforeIds = new Set(snapshot.infringementReports.map((r) => r.id))
+      const current = await deps.getAllInfringementReports()
+      const addedIds = current.filter((r) => !beforeIds.has(r.id)).map((r) => r.id)
+      if (addedIds.length > 0) await deps.removeInfringementReports(addedIds)
+      // 原值覆盖写回：被本次导入补写 / 改版本的记录都回到导入前
+      if (snapshot.infringementReports.length > 0) {
+        await deps.restoreInfringementReports(snapshot.infringementReports)
+      }
+    } catch (e) {
+      failures.push(`取证记录回滚失败：${describe(e)}`)
+    }
   }
 
   try {
@@ -332,6 +361,7 @@ export async function importBackup(data: unknown): Promise<BackupImportResult> {
   let songsAdded = 0
   let songsUpdated = 0
   let playlistsAdded = 0
+  let infringementReportsAdded = 0
   const storageMerged: string[] = []
 
   try {
@@ -347,13 +377,18 @@ export async function importBackup(data: unknown): Promise<BackupImportResult> {
       await useLibraryStore.getState().loadLibrary()
     }
 
-    // ── 2. 歌单：只补缺失 ──
+    // ── 2. 侵权取证记录：只补缺失（本地已有同 id 不覆盖；依赖上一步歌曲已入库） ──
+    if (parsed.infringementReports.length > 0) {
+      infringementReportsAdded = await getMusicLibrary().importInfringementReports(parsed.infringementReports)
+    }
+
+    // ── 3. 歌单：只补缺失 ──
     if (parsed.playlists.length > 0) {
       playlistsAdded = await getPlaylistService().importMissing(parsed.playlists)
       await usePlaylistStore.getState().loadPlaylists()
     }
 
-    // ── 3. localStorage 块：按键合并写回 + 应用到内存 store ──
+    // ── 4. localStorage 块：按键合并写回 + 应用到内存 store ──
     for (const key of BACKUP_STORAGE_KEYS) {
       const backupBlock = parsed.storage[key]
       if (!backupBlock) continue
@@ -379,7 +414,12 @@ export async function importBackup(data: unknown): Promise<BackupImportResult> {
       ...rollbackFailures,
     ]
     err('[DataBackup] 导入失败：', errors)
-    return { ok: false, errors, stats: { songsAdded, songsUpdated, playlistsAdded, storageMerged }, rolledBack }
+    return {
+      ok: false,
+      errors,
+      stats: { songsAdded, songsUpdated, playlistsAdded, infringementReportsAdded, storageMerged },
+      rolledBack,
+    }
   }
 
   if (storageMerged.length > 0) {
@@ -387,13 +427,13 @@ export async function importBackup(data: unknown): Promise<BackupImportResult> {
   }
   log(
     `[DataBackup] 导入完成：歌曲 +${songsAdded}/~${songsUpdated}，歌单 +${playlistsAdded}，` +
-      `storage ${storageMerged.length} 块`,
+      `取证记录 +${infringementReportsAdded}，storage ${storageMerged.length} 块`,
   )
 
   return {
     ok: true,
     errors: [],
-    stats: { songsAdded, songsUpdated, playlistsAdded, storageMerged },
+    stats: { songsAdded, songsUpdated, playlistsAdded, infringementReportsAdded, storageMerged },
     rolledBack: false,
   }
 }
@@ -473,7 +513,10 @@ function applyMergedStorageToStores(key: BackupStorageKey, state: Record<string,
 }
 
 function emptyStats() {
-  return { songsAdded: 0, songsUpdated: 0, playlistsAdded: 0, storageMerged: [] as string[] }
+  return {
+    songsAdded: 0, songsUpdated: 0, playlistsAdded: 0, infringementReportsAdded: 0,
+    storageMerged: [] as string[],
+  }
 }
 
 // ============================================================================

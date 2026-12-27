@@ -11,8 +11,10 @@
 import { useEffect, useState } from 'react'
 import { Icon } from '@/components/Icon'
 import { pageContainerStyle } from '@/components/layout/pageLayout'
+import { useUIStore } from '@/stores/uiStore'
 import type { UpdateCheckResult } from '@/types'
 import { CHANGELOG } from '../../../shared/changelog'
+import { formatAutoUpdateError } from '@/utils/autoUpdateError'
 
 interface AppInfo {
   version: string
@@ -49,6 +51,18 @@ export function AboutView() {
   const [runtimeVersion, setRuntimeVersion] = useState<string | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null)
+  // 安装触发中：防止重复点击「重启并安装」；安装失败（返回 false）时恢复可点
+  const [installing, setInstalling] = useState(false)
+  // 自动更新状态（默认 disabled：此时保持原「GitHub 只读查询 + 前往下载」手动链路）
+  const autoUpdate = useUIStore((s) => s.autoUpdate)
+  const autoUpdateActive = autoUpdate.status !== 'disabled'
+  const autoDownloading = autoUpdate.status === 'downloading'
+  const autoChecking = autoUpdate.status === 'checking' || autoDownloading
+  // 已下载待安装：禁用「检查更新」，避免重查把安装包就绪态冲掉
+  const autoDownloaded = autoUpdate.status === 'downloaded'
+  // 手动链路更新提醒（启动检查写入；关于页无本地检查结果时回退展示，保证从顶部横幅「查看」进来即见下载入口）
+  const updateNotice = useUIStore((s) => s.updateNotice)
+  const setUpdateNotice = useUIStore((s) => s.setUpdateNotice)
   // 历史版本展开集合：默认全部折叠，仅最新一条常驻展开
   const [expandedVersions, setExpandedVersions] = useState<Set<string>>(() => new Set())
 
@@ -83,9 +97,19 @@ export function AboutView() {
 
   /** 手动检查更新：只读查询 GitHub 最新正式版，不自动下载或安装 */
   const handleCheckUpdate = async () => {
-    if (checkingUpdate) return
+    if (checkingUpdate || autoChecking || autoDownloaded) return
+    // 自动更新已启用：走 electron-updater 检查，结果由主进程推送写入 uiStore（下方状态行展示）
+    if (autoUpdateActive) {
+      try {
+        await window.electronAPI?.checkAutoUpdate?.()
+      } catch {
+        // 失败状态已由主进程推送为 error
+      }
+      return
+    }
     setCheckingUpdate(true)
     setUpdateResult(null)
+    // 不先清空全局 updateNotice：同版本结果写回时保留此前关闭态（避免关过的横幅因手动检查又弹出）
     try {
       const result = await window.electronAPI?.checkForUpdates?.()
       if (!result) {
@@ -96,6 +120,8 @@ export function AboutView() {
         })
       } else {
         setUpdateResult(result)
+        // 同步到全局更新提醒：离开关于页后（提醒开启且未关闭横幅）仍由顶部横幅提示
+        setUpdateNotice(result)
       }
     } catch {
       setUpdateResult({
@@ -107,6 +133,21 @@ export function AboutView() {
       setCheckingUpdate(false)
     }
   }
+
+  /** 触发重启并安装：进行中防重，未触发（返回 false / 抛错）时恢复按钮，失败原因由主进程推送的 error 展示 */
+  const handleInstallUpdate = async () => {
+    if (installing) return
+    setInstalling(true)
+    try {
+      const triggered = await window.electronAPI?.installAutoUpdate?.()
+      if (!triggered) setInstalling(false)
+    } catch {
+      setInstalling(false)
+    }
+  }
+
+  // 关于页展示用的手动检查结果：优先本次点击结果，其次回退全局更新提醒（从横幅进入时直接可见「前往下载」）
+  const shownUpdateResult = updateResult ?? (updateNotice?.status === 'update-available' ? updateNotice : null)
 
   const h3Style: React.CSSProperties = {
     fontSize: 'var(--fs-lg)', fontWeight: 600, color: 'var(--text-primary)',
@@ -170,46 +211,52 @@ export function AboutView() {
               type="button"
               className="glass-btn glass-btn--sm"
               onClick={handleCheckUpdate}
-              disabled={checkingUpdate || !appInfo}
-              title="向 GitHub 查询最新正式版（仅检测，不自动下载）"
+              disabled={checkingUpdate || autoChecking || autoDownloaded || !appInfo}
+              title={
+                autoDownloaded
+                  ? '新版本已下载，请先点击「重启并安装」'
+                  : autoUpdateActive
+                    ? '检查是否有新版本（自动更新已启用）'
+                    : '向 GitHub 查询最新正式版（仅检测，不自动下载）'
+              }
               aria-label="检查更新"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
               <Icon
-                name={checkingUpdate ? 'Loader' : 'RefreshCw'}
+                name={checkingUpdate || autoChecking ? 'Loader' : 'RefreshCw'}
                 size="xs"
-                style={checkingUpdate ? { animation: 'spin 1s linear infinite' } : undefined}
+                style={checkingUpdate || autoChecking ? { animation: 'spin 1s linear infinite' } : undefined}
               />
-              {checkingUpdate ? '正在检查…' : '检查更新'}
+              {checkingUpdate || autoChecking ? (autoDownloading ? '正在下载…' : '正在检查…') : '检查更新'}
             </button>
-            {updateResult && (
+            {shownUpdateResult && (
               <span
                 role="status"
                 aria-live="polite"
                 style={{
                   fontSize: 'var(--fs-sm)',
                   color:
-                    updateResult.status === 'update-available'
+                    shownUpdateResult.status === 'update-available'
                       ? 'var(--accent)'
-                      : updateResult.status === 'error'
+                      : shownUpdateResult.status === 'error'
                         ? 'var(--danger)'
                         : 'var(--text-muted)',
                 }}
               >
-                {updateResult.status === 'update-available'
-                  ? `发现新版本 v${updateResult.latestVersion}（当前 v${updateResult.currentVersion}）`
-                  : updateResult.status === 'up-to-date'
-                    ? updateResult.currentVersion === updateResult.latestVersion
-                      ? `已是最新版本（v${updateResult.currentVersion}）`
-                      : `当前版本 v${updateResult.currentVersion} 高于最新发布版 v${updateResult.latestVersion}`
-                    : updateResult.message}
+                {shownUpdateResult.status === 'update-available'
+                  ? `发现新版本 v${shownUpdateResult.latestVersion}（当前 v${shownUpdateResult.currentVersion}）`
+                  : shownUpdateResult.status === 'up-to-date'
+                    ? shownUpdateResult.currentVersion === shownUpdateResult.latestVersion
+                      ? `已是最新版本（v${shownUpdateResult.currentVersion}）`
+                      : `当前版本 v${shownUpdateResult.currentVersion} 高于最新发布版 v${shownUpdateResult.latestVersion}`
+                    : shownUpdateResult.message}
               </span>
             )}
-            {updateResult?.status === 'update-available' && (
+            {shownUpdateResult?.status === 'update-available' && (
               <button
                 type="button"
                 className="glass-btn glass-btn--accent glass-btn--sm"
-                onClick={() => void window.electronAPI?.openExternal?.(updateResult.releaseUrl)}
+                onClick={() => void window.electronAPI?.openExternal?.(shownUpdateResult.releaseUrl)}
                 title="在浏览器打开 GitHub Releases 下载新版安装包"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
               >
@@ -218,6 +265,116 @@ export function AboutView() {
             )}
           </div>
         </div>
+        {/* 自动更新状态行（仅自动更新启用时渲染；默认 disabled 时整块不出现，保持手动链路） */}
+        {autoUpdateActive && (
+          <div
+            data-testid="auto-update-row"
+            style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 10, fontSize: 'var(--fs-sm)' }}
+          >
+            {autoUpdate.status === 'idle' && (
+              <span role="status" style={{ color: 'var(--text-muted)' }}>自动更新已启用，点击「检查更新」检测新版本</span>
+            )}
+            {autoUpdate.status === 'checking' && (
+              <span role="status" style={{ color: 'var(--text-muted)' }}>正在检查更新…</span>
+            )}
+            {autoUpdate.status === 'not-available' && (
+              <span role="status" style={{ color: 'var(--text-muted)' }}>已是最新版本（v{autoUpdate.currentVersion}）</span>
+            )}
+            {autoUpdate.status === 'available' && (
+              <>
+                <span role="status" style={{ color: 'var(--accent)' }}>
+                  {autoUpdate.version
+                    ? `发现新版本 v${autoUpdate.version}（当前 v${autoUpdate.currentVersion}）`
+                    : `发现新版本（当前 v${autoUpdate.currentVersion}）`}
+                </span>
+                <button
+                  type="button"
+                  className="glass-btn glass-btn--accent glass-btn--sm"
+                  onClick={() => void window.electronAPI?.downloadAutoUpdate?.()}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                >
+                  <Icon name="Download" size="xs" /> 下载更新
+                </button>
+              </>
+            )}
+            {autoUpdate.status === 'downloading' && (
+              <>
+                {/* 进度文本高频变化：不加 status/aria-live，避免读屏刷屏；语义由下方 progressbar 的 aria-valuenow 承载 */}
+                <span aria-hidden="true" style={{ color: 'var(--accent)' }}>
+                  正在下载{autoUpdate.version ? ` v${autoUpdate.version}` : ''}（{Math.round(autoUpdate.percent ?? 0)}%）
+                </span>
+                <div
+                  role="progressbar"
+                  aria-label="下载进度"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(autoUpdate.percent ?? 0)}
+                  style={{ width: 160, height: 6, borderRadius: 3, background: 'var(--glass-subtle)', overflow: 'hidden' }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.max(0, Math.min(100, autoUpdate.percent ?? 0))}%`,
+                      height: '100%',
+                      background: 'var(--accent)',
+                      transition: 'width var(--transition-fast)',
+                    }}
+                  />
+                </div>
+              </>
+            )}
+            {autoUpdate.status === 'downloaded' && (
+              <>
+                <span role="status" style={{ color: 'var(--accent)' }}>
+                  {autoUpdate.version ? `新版本 v${autoUpdate.version} 已下载` : '新版本已下载'}
+                </span>
+                {autoUpdate.error && (
+                  <span
+                    role="alert"
+                    title={autoUpdate.error}
+                    style={{ color: 'var(--danger)', maxWidth: '100%', wordBreak: 'break-word' }}
+                  >
+                    安装失败：{formatAutoUpdateError(autoUpdate.error)}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="glass-btn glass-btn--accent glass-btn--sm"
+                  disabled={installing}
+                  onClick={() => void handleInstallUpdate()}
+                  title="退出当前版本并安装更新"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                >
+                  <Icon
+                    name={installing ? 'Loader' : 'RefreshCw'}
+                    size="xs"
+                    style={installing ? { animation: 'spin 1s linear infinite' } : undefined}
+                  />
+                  {installing ? '正在安装…' : '重启并安装'}
+                </button>
+              </>
+            )}
+            {autoUpdate.status === 'error' && (
+              <>
+                <span
+                  role="alert"
+                  title={autoUpdate.error}
+                  style={{ color: 'var(--danger)', maxWidth: '100%', wordBreak: 'break-word' }}
+                >
+                  更新失败：{formatAutoUpdateError(autoUpdate.error)}
+                </span>
+                <button
+                  type="button"
+                  className="glass-btn glass-btn--sm"
+                  onClick={() => void window.electronAPI?.checkAutoUpdate?.()}
+                  title="重新检查更新源"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                >
+                  <Icon name="RefreshCw" size="xs" /> 重试
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {appInfo && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 8, marginTop: 12, fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)' }}>
             <div>构建平台 <b style={{ color: 'var(--text-primary)' }}>{appInfo.platform}-{appInfo.arch}</b></div>

@@ -228,7 +228,7 @@ export type CleanupReport = Omit<CleanupLogEntry, 'snapshot'>
 // 版本号
 // ============================================================================
 
-export type VersionedEntity = 'song' | 'playlist'
+export type VersionedEntity = 'song' | 'playlist' | 'infringement'
 
 export interface VersionStamp {
   version: number

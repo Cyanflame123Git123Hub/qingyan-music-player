@@ -165,3 +165,61 @@ describe('importBackup 对畸形备份整份拒绝', () => {
     expect(result.errors.join()).toContain('songs')
   })
 })
+
+describe('rollbackImport 取证记录回滚', () => {
+  const makeReport = (id: string, songId = 's1') => ({
+    id, songId, platform: '平台', sourceUrl: '', note: '', status: 'pending' as const,
+    createdAt: 1, updatedAt: 1, version: 1,
+  })
+
+  it('删除本次导入新增的取证记录，并把同 id 记录覆盖回快照原值', async () => {
+    const calls: string[] = []
+    const snapshot = {
+      ...makeSnapshot(),
+      infringementReports: [makeReport('r1')],
+    } as Snapshot
+    const failures = await rollbackImport(snapshot, {
+      getAllSongs: async () => [makeSong('s1')],
+      removeSongs: async () => 0,
+      restoreSongs: async () => {},
+      syncTaxonomy: async () => {},
+      getAllPlaylists: async () => [],
+      deletePlaylist: async () => {},
+      writeStorage: () => {},
+      removeStorage: () => {},
+      reloadMemory: async () => {},
+      getAllInfringementReports: async () => [makeReport('r1', 's1'), makeReport('r-new', 's1')],
+      removeInfringementReports: async (ids) => {
+        calls.push(`removeReports:${ids.join(',')}`)
+        return ids.length
+      },
+      restoreInfringementReports: async (reports) => {
+        calls.push(`restoreReports:${reports.map((r) => r.id).join(',')}`)
+      },
+    })
+    expect(failures).toEqual([])
+    expect(calls).toEqual(['removeReports:r-new', 'restoreReports:r1'])
+  })
+
+  it('取证记录回滚失败只记录错误，不阻断其余步骤', async () => {
+    const snapshot = {
+      ...makeSnapshot(),
+      infringementReports: [makeReport('r1')],
+    } as Snapshot
+    const failures = await rollbackImport(snapshot, {
+      getAllSongs: async () => [makeSong('s1')],
+      removeSongs: async () => 0,
+      restoreSongs: async () => {},
+      syncTaxonomy: async () => {},
+      getAllPlaylists: async () => [],
+      deletePlaylist: async () => {},
+      writeStorage: () => {},
+      removeStorage: () => {},
+      reloadMemory: async () => {},
+      getAllInfringementReports: async () => { throw new Error('db locked') },
+      removeInfringementReports: async () => 0,
+      restoreInfringementReports: async () => {},
+    })
+    expect(failures.some((f) => f.includes('取证记录回滚失败'))).toBe(true)
+  })
+})

@@ -8,8 +8,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { CoverFileInfo, Song } from '@/types'
+import type { CoverFileInfo, Song, InfringementReport } from '@/types'
+import type { ContractStatus } from '@/types/base'
+import { deriveContractStatus } from '@/types/base'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { Icon } from '@/components/Icon'
 import { resolveCoverUrl } from '@/utils/coverUrl'
@@ -132,12 +135,24 @@ function useSongStats(songPath: string): { count: number; lastPlayed: number } |
   return stats
 }
 
-export function SongDetailView({ song, onClose, onEdit, onPlay }: SongDetailViewProps) {
+export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: SongDetailViewProps) {
+  // 从 store 实时取该歌曲最新值：编辑面板保存合同/证书/元数据后，
+  // 详情仍打开时也能即时回显（songProp 是打开那一刻的快照，编辑后不会自动更新）。
+  // 歌曲被删时 store 取不到，回落 songProp（避免白屏）。
+  const song = useLibraryStore((s) => s.songs.get(songProp.id) ?? songProp)
   const updateSong = useLibraryStore((s) => s.updateSong)
   const [analysis, setAnalysis] = useState<SongAudioAnalysis | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
   const [covers, setCovers] = useState<CoverFileInfo[]>([])
   const [toast, setToast] = useState<string | null>(null)
+  // 签约状态派生用的「当前时间」：挂载取一次 + 每 60s 刷新（跨天 / 临期边界无需重开详情页）
+  const [nowTs, setNowTs] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNowTs(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  // 临期阈值与到期提醒扫描同口径（设置 → 签约到期提醒提前天数）
+  const remindDays = useSettingsStore((s) => s.contractRemindDays ?? 7)
   const stats = useSongStats(song.path)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -167,6 +182,18 @@ export function SongDetailView({ song, onClose, onEdit, onPlay }: SongDetailView
     const id = setTimeout(() => void analyze(), 0)
     return () => clearTimeout(id)
   }, [analyze])
+
+  // 侵权取证记录（C-1）：存在独立表，按 songId 读取（只读展示；增删改在编辑面板）
+  const [infringementReports, setInfringementReports] = useState<InfringementReport[]>([])
+  useEffect(() => {
+    let alive = true
+    const id = setTimeout(() => {
+      void useLibraryStore.getState().getInfringementReportsBySong(song.id)
+        .then((list) => { if (alive) setInfringementReports(list) })
+        .catch(() => { /* 取证表不可用时静默 */ })
+    }, 0)
+    return () => { alive = false; clearTimeout(id) }
+  }, [song.id])
 
   // 多封面预览（只读；增删/主图设置在编辑面板中完成）
   useEffect(() => {
@@ -374,6 +401,160 @@ export function SongDetailView({ song, onClose, onEdit, onPlay }: SongDetailView
                 } />
                 <InfoRow label="歌词文件" value={song.lyricPath} mono />
                 <InfoRow label="文件路径" value={song.path} mono />
+              </div>
+            </section>
+
+            <section style={cardS}>
+              <SectionHeader icon="ShieldCheck" title="版权与签约"
+                extra={<span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>编辑在「编辑歌曲」中</span>} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {/* 版权记录 */}
+                <div>
+                  <div style={labelS}>版权记录（{song.copyrightRecords?.length ?? 0}）</div>
+                  {song.copyrightRecords && song.copyrightRecords.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                      {song.copyrightRecords.map((rec) => (
+                        <div key={rec.id} style={{
+                          padding: '8px 10px', borderRadius: 8,
+                          background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--text-primary)' }}>
+                              {rec.organization}
+                            </span>
+                            {rec.registrationNo && (
+                              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>登记号 {rec.registrationNo}</span>
+                            )}
+                            {rec.effectiveDate && (
+                              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{new Date(rec.effectiveDate).toLocaleDateString('zh-CN')}</span>
+                            )}
+                          </div>
+                          {rec.evidenceType === 'link' && rec.evidenceUrl && (
+                            <button onClick={() => void window.electronAPI.openExternal(rec.evidenceUrl!)}
+                              style={{ ...actionBtnS, padding: '2px 8px', marginTop: 4, color: 'var(--accent)' }}>
+                              <Icon name="ExternalLink" size={12} /> 查看链接
+                            </button>
+                          )}
+                          {rec.evidenceType === 'text' && rec.evidenceText && (
+                            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', marginTop: 4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                              {rec.evidenceText}
+                            </div>
+                          )}
+                          {rec.evidenceType === 'certificate' && rec.evidencePath && (
+                            <button onClick={() => void window.electronAPI.openAttachment?.(rec.evidencePath!)}
+                              style={{ ...actionBtnS, padding: '2px 8px', marginTop: 4, color: 'var(--accent)' }}>
+                              <Icon name="ExternalLink" size={12} /> 打开证书文件
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>暂无版权记录。</div>
+                  )}
+                </div>
+
+                {/* 侵权取证记录（C-1，只读；增删改在编辑面板） */}
+                <div>
+                  <div style={labelS}>侵权取证记录（{infringementReports.length}）</div>
+                  {infringementReports.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                      {infringementReports.map((report) => {
+                        const statusLabel: Record<InfringementReport['status'], string> = {
+                          pending: '待处理', filed: '已提交', resolved: '已解决',
+                        }
+                        const statusColor: Record<InfringementReport['status'], string> = {
+                          pending: 'var(--warning, #d29922)',
+                          filed: 'var(--accent)',
+                          resolved: 'var(--success, #3fb950)',
+                        }
+                        return (
+                          <div key={report.id} style={{
+                            padding: '8px 10px', borderRadius: 8,
+                            background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
+                            display: 'flex', flexDirection: 'column', gap: 4,
+                          }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--text-primary)' }}>{report.platform}</span>
+                              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                                {new Date(report.createdAt).toLocaleDateString('zh-CN')}
+                              </span>
+                              <span style={{ fontSize: 'var(--fs-xs)', marginLeft: 'auto', color: statusColor[report.status], fontWeight: 600 }}>
+                                {statusLabel[report.status]}
+                              </span>
+                            </div>
+                            {report.sourceUrl && (
+                              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {report.sourceUrl}
+                              </div>
+                            )}
+                            {report.note && (
+                              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                                {report.note}
+                              </div>
+                            )}
+                            {report.attachmentPath && (
+                              <button onClick={() => void window.electronAPI.openAttachment?.(report.attachmentPath!)}
+                                style={{ ...actionBtnS, padding: '2px 8px', alignSelf: 'flex-start', color: 'var(--accent)' }}>
+                                <Icon name="ExternalLink" size={12} /> 打开证据附件
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>暂无取证记录。</div>
+                  )}
+                </div>
+
+                {/* 签约合同 */}
+                <div>
+                  <div style={labelS}>签约合同（{song.licensingContracts?.length ?? 0}）</div>
+                  {song.licensingContracts && song.licensingContracts.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                      {song.licensingContracts.map((c) => {
+                        const status: ContractStatus = deriveContractStatus(c, nowTs, remindDays)
+                        const statusColor: Record<ContractStatus, string> = {
+                          active: 'var(--success, #3fb950)',
+                          expiring: 'var(--warning, #d29922)',
+                          expired: 'var(--danger)',
+                          perpetual: 'var(--text-muted)',
+                        }
+                        const statusLabel: Record<ContractStatus, string> = {
+                          active: '生效中', expiring: '即将到期', expired: '已过期', perpetual: '长期有效',
+                        }
+                        return (
+                          <div key={c.id} style={{
+                            padding: '8px 10px', borderRadius: 8,
+                            background: 'var(--glass-base)',
+                            border: `1px solid ${status === 'expired' ? 'var(--danger)' : status === 'expiring' ? 'var(--warning, #d29922)' : 'var(--border-subtle)'}`,
+                            display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+                          }}>
+                            <span style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--text-primary)' }}>{c.platform}</span>
+                            {c.contractNo && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{c.contractNo}</span>}
+                            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                              {new Date(c.startDate).toLocaleDateString('zh-CN')}
+                              {c.endDate ? ` → ${new Date(c.endDate).toLocaleDateString('zh-CN')}` : ' → 长期'}
+                            </span>
+                            {c.autoRenew && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>自动续约</span>}
+                            <span style={{ fontSize: 'var(--fs-xs)', marginLeft: 'auto', color: statusColor[status], fontWeight: 600 }}>
+                              {statusLabel[status]}
+                            </span>
+                            {c.fileRef && (
+                              <button onClick={() => void window.electronAPI.openAttachment?.(c.fileRef!)}
+                                style={{ ...actionBtnS, padding: '2px 8px', color: 'var(--accent)' }}>
+                                <Icon name="ExternalLink" size={12} /> 打开合同文件
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>暂无签约合同。</div>
+                  )}
+                </div>
               </div>
             </section>
           </div>

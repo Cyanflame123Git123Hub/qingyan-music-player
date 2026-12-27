@@ -2,14 +2,14 @@
  * 统一数据备份/恢复 类型定义
  *
  * 覆盖全部持久化介质：
- * - Dexie 曲库（songs / artists / albums）+ 歌单（playlists）
+ * - Dexie 曲库（songs / artists / albums）+ 侵权取证记录（infringementReports）+ 歌单（playlists）
  * - localStorage 各 zustand persist 块（settings / ui / audio / queue / diary）
  *
  * 兼容：主进程 D7 曲库快照（library:export-snapshot 产物，无 format 字段、
  * 仅 songs/artists/albums）可被识别并导入（playlists/storage 视为空）。
  */
 
-import type { Song, Artist, Album } from './base'
+import type { Song, Artist, Album, InfringementReport } from './base'
 import type { Playlist } from './playlist'
 
 /** 备份文件魔数 */
@@ -38,6 +38,11 @@ export interface DataBackup {
   artists: Artist[]
   albums: Album[]
   playlists: Playlist[]
+  /**
+   * 侵权取证记录（C-1）。旧版备份没有该字段，导入时视为空（不影响兼容）；
+   * 记录里的附件路径（attachmentPath）指向本机附件目录，附件文件本身不在备份内。
+   */
+  infringementReports?: InfringementReport[]
   /** localStorage persist 块原样（zustand persist 信封 { state, version }） */
   storage: Partial<Record<BackupStorageKey, unknown>>
 }
@@ -50,6 +55,8 @@ export interface BackupImportStats {
   songsUpdated: number
   /** 歌单：新增（本地缺失的才导入） */
   playlistsAdded: number
+  /** 侵权取证记录：新增（本地已有同 id 记录不覆盖；songId 已不存在的孤儿记录跳过） */
+  infringementReportsAdded: number
   /** 写回并应用到内存的 localStorage 块键名 */
   storageMerged: string[]
 }

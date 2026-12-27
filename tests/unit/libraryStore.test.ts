@@ -43,6 +43,7 @@ const libMocks = vi.hoisted(() => ({
   estimateHeaderDurations: vi.fn(async (_paths: string[]) => new Map<string, number>()),
   removeStaleSongs: vi.fn(async (_ids: string[]) => 0),
   removeDuplicates: vi.fn(async (): Promise<unknown[]> => []),
+  removeAllInfringementReportsBySong: vi.fn(async (_songId: string) => 0),
   syncArtistsAndAlbums: vi.fn(async (_songs: unknown[]) => ({
     artists: [] as unknown[],
     albums: [] as unknown[],
@@ -67,6 +68,7 @@ vi.mock('@/services/MusicLibrary', async (importOriginal) => {
     updateDurations = libMocks.updateDurations
     removeStaleSongs = libMocks.removeStaleSongs
     removeDuplicates = libMocks.removeDuplicates
+    removeAllInfringementReportsBySong = libMocks.removeAllInfringementReportsBySong
     syncArtistsAndAlbums = libMocks.syncArtistsAndAlbums
     validate = libMocks.validate
     static songsFromPaths = actual.MusicLibrary.songsFromPaths
@@ -240,6 +242,7 @@ describe('useLibraryStore', () => {
     libMocks.removeStaleSongs.mockResolvedValue(0)
     libMocks.removeDuplicates.mockClear()
     libMocks.removeDuplicates.mockResolvedValue([])
+    libMocks.removeAllInfringementReportsBySong.mockClear()
     libMocks.syncArtistsAndAlbums.mockClear()
     libMocks.syncArtistsAndAlbums.mockResolvedValue({ artists: [], albums: [] })
     libMocks.validate.mockClear()
@@ -322,6 +325,23 @@ describe('useLibraryStore', () => {
       expect(useQueueStore.getState().activeInterrupt).toBeNull()
       expect(useAudioStore.getState().currentSong).toBeNull()
       expect(useAudioStore.getState().isPlaying).toBe(false)
+    })
+
+    it('removeSongsByIds 级联回收封面关联 / 附件目录 / 取证记录', async () => {
+      const api = (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI
+      const coverCascadeRemove = vi.fn(async () => ({ removed: 0 }))
+      const attachmentCascadeRemove = vi.fn(async () => ({ removed: 0 }))
+      api.coverCascadeRemove = coverCascadeRemove
+      api.attachmentCascadeRemove = attachmentCascadeRemove
+      useLibraryStore.getState().setSongs([makeSong('a'), makeSong('b')])
+
+      await useLibraryStore.getState().removeSongsByIds(['a', 'b'])
+
+      expect(coverCascadeRemove).toHaveBeenCalledWith(['a', 'b'])
+      expect(attachmentCascadeRemove).toHaveBeenCalledWith(['a', 'b'])
+      expect(libMocks.removeAllInfringementReportsBySong).toHaveBeenCalledTimes(2)
+      expect(libMocks.removeAllInfringementReportsBySong).toHaveBeenCalledWith('a')
+      expect(libMocks.removeAllInfringementReportsBySong).toHaveBeenCalledWith('b')
     })
 
     it('updateSong 局部更新字段', async () => {
@@ -828,6 +848,22 @@ describe('useLibraryStore', () => {
       expect(libMocks.clear).toHaveBeenCalledTimes(1)
     })
 
+    it('clearLibrary 清空前级联回收封面关联 / 附件目录 / 取证记录', async () => {
+      const api = (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI
+      const coverCascadeRemove = vi.fn(async () => ({ removed: 0 }))
+      const attachmentCascadeRemove = vi.fn(async () => ({ removed: 0 }))
+      api.coverCascadeRemove = coverCascadeRemove
+      api.attachmentCascadeRemove = attachmentCascadeRemove
+      useLibraryStore.getState().setSongs([makeSong('a'), makeSong('b')])
+
+      await useLibraryStore.getState().clearLibrary()
+
+      expect(coverCascadeRemove).toHaveBeenCalledWith(['a', 'b'])
+      expect(attachmentCascadeRemove).toHaveBeenCalledWith(['a', 'b'])
+      expect(libMocks.removeAllInfringementReportsBySong).toHaveBeenCalledWith('a')
+      expect(libMocks.removeAllInfringementReportsBySong).toHaveBeenCalledWith('b')
+    })
+
     it('clearLibrary 同步清空播放队列并停止当前曲目（避免孤儿 Song 引用）', async () => {
       // 预置：曲库有歌、队列持有引用、播放器正在播放
       useLibraryStore.getState().setSongs([makeSong('a'), makeSong('b')])
@@ -930,6 +966,28 @@ describe('useLibraryStore', () => {
       expect(useQueueStore.getState().activeInterrupt).toBeNull()
       expect(useAudioStore.getState().currentSong).toBeNull()
       expect(useAudioStore.getState().isPlaying).toBe(false)
+    })
+
+    it('失效清理同时级联回收封面关联 / 附件目录 / 取证记录', async () => {
+      const api = (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI
+      const coverCascadeRemove = vi.fn(async () => ({ removed: 0 }))
+      const attachmentCascadeRemove = vi.fn(async () => ({ removed: 0 }))
+      api.coverCascadeRemove = coverCascadeRemove
+      api.attachmentCascadeRemove = attachmentCascadeRemove
+      const a = makeSong('a')
+      const b = makeSong('b')
+      useLibraryStore.getState().setSongs([a, b])
+      statFilesMock.mockResolvedValue(new Map<string, StatEntry>([
+        [a.path, statExists()],
+        [b.path, statMissing()],
+      ]))
+
+      const result = await useLibraryStore.getState().pruneStaleSongs()
+
+      expect(result.removed).toBe(1)
+      expect(coverCascadeRemove).toHaveBeenCalledWith(['b'])
+      expect(attachmentCascadeRemove).toHaveBeenCalledWith(['b'])
+      expect(libMocks.removeAllInfringementReportsBySong).toHaveBeenCalledWith('b')
     })
 
     it('空库时返回 checked=0 / removed=0，不调用 statFiles', async () => {

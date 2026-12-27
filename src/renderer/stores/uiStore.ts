@@ -7,7 +7,47 @@ import { persist } from 'zustand/middleware'
 import type { LibraryFilter } from '@/utils/libraryFilter'
 import { EMPTY_FILTER } from '@/utils/libraryFilter'
 import { createStoreStorage } from '@/utils/storeStorage'
-import type { Song } from '@/types'
+import type { Song, AutoUpdateState, UpdateCheckResult } from '@/types'
+
+/** 签约到期提醒扫描结果（App 顶部横幅消费；expiringCount / expiredCount 为条目数，songs 为命中歌曲去重列表） */
+export type ContractAlerts = { expiringCount: number; expiredCount: number; songs: Song[] }
+
+/**
+ * 两次扫描结果是否等价（计数 + 命中歌曲 id 序列）。
+ * 用于 setContractAlerts：快照未变化时不重置 contractAlertDismissed，
+ * 否则任意曲库写入（改歌词、保存歌曲）重扫后会把用户已关闭的横幅重新刷出来。
+ */
+function isSameContractAlerts(a: ContractAlerts | null, b: ContractAlerts | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  if (a.expiringCount !== b.expiringCount || a.expiredCount !== b.expiredCount) return false
+  if (a.songs.length !== b.songs.length) return false
+  for (let i = 0; i < a.songs.length; i++) {
+    if (a.songs[i].id !== b.songs[i].id) return false
+  }
+  return true
+}
+
+/** 自动更新初始状态：默认未启用（disabled），与主进程默认关闭口径一致 */
+const INITIAL_AUTO_UPDATE_STATE: AutoUpdateState = {
+  status: 'disabled',
+  currentVersion: '',
+  disabledReason: '自动更新尚未初始化',
+}
+
+/** 两次自动更新状态是否完全等价（用于 setAutoUpdate 去重，避免重复推送触发渲染与重置关闭态） */
+function isSameAutoUpdateState(a: AutoUpdateState, b: AutoUpdateState): boolean {
+  return (
+    a.status === b.status &&
+    a.currentVersion === b.currentVersion &&
+    a.version === b.version &&
+    a.percent === b.percent &&
+    a.transferred === b.transferred &&
+    a.total === b.total &&
+    a.error === b.error &&
+    a.disabledReason === b.disabledReason
+  )
+}
 
 export type ViewKey = 'center' | 'diary' | 'player' | 'playlist' | 'library' | 'album' | 'settings' | 'lyrics' | 'covers' | 'visualizer' | 'about' | 'theme'
 /**
@@ -71,6 +111,23 @@ interface UIStore {
    * 点击底部播放器封面时递增：切到音乐库并驱动 LibraryView 滚动到当前歌曲行。
    */
   locateCurrentSongRequest: number
+  /**
+   * 签约到期提醒（纯运行时，不持久化）：App 挂载 / 曲库变化 / 提醒天数变化时扫描
+   * 全部 licensingContracts，命中的歌曲 + 临期/过期条目数；null = 无提醒或已关闭。
+   */
+  contractAlerts: ContractAlerts | null
+  /** 本会话内用户关闭了到期横幅（纯运行时，不持久化） */
+  contractAlertDismissed: boolean
+  /** 横幅「查看」待打开详情的歌曲 id（LibraryView 打开详情后清空；纯运行时） */
+  contractAlertTargetSongId: string | null
+  /** 自动更新状态（纯运行时，不持久化；默认 disabled，由 useAutoUpdate 订阅主进程推送） */
+  autoUpdate: AutoUpdateState
+  /** 本会话内用户关闭了更新横幅（新版本号变化时重新允许展示；纯运行时） */
+  autoUpdateDismissed: boolean
+  /** 手动链路（自动更新未启用）的更新提醒结果：仅 update-available 时写入（纯运行时） */
+  updateNotice: UpdateCheckResult | null
+  /** 本会话内用户关闭了手动链路的新版本提醒横幅（同版本重复写入不重置；纯运行时） */
+  updateNoticeDismissed: boolean
 
   // Actions
   setTab: (tab: ViewKey) => void
@@ -104,8 +161,24 @@ interface UIStore {
   setLyricTabOverride: (tab: 'lyrics' | 'library' | 'cards' | null) => void
   setLyricLibraryQuery: (query: string) => void
   setLyricLibraryTargetSongId: (songId: string | null) => void
+  /** 写入签约到期提醒扫描结果（null = 无到期/临期，清除横幅；结果与上次等价时不重置关闭状态） */
+  setContractAlerts: (alerts: ContractAlerts | null) => void
+  /** 关闭本会话到期横幅（纯运行时，不持久化） */
+  dismissContractAlert: () => void
+  /** 横幅「查看」：切到音乐库并请求打开首个命中歌曲的详情 */
+  openContractAlertSong: () => void
+  /** LibraryView 消费完待打开歌曲后清空 */
+  clearContractAlertTarget: () => void
   /** 请求定位到音乐库中当前播放歌曲（同时切到音乐库视图） */
   requestLocateCurrentSong: () => void
+  /** 写入自动更新状态（等价状态不重写；新版本出现时重置横幅关闭态） */
+  setAutoUpdate: (state: AutoUpdateState) => void
+  /** 关闭本会话更新横幅（纯运行时，不持久化） */
+  dismissAutoUpdate: () => void
+  /** 写入手动链路更新提醒结果（非 update-available 视为清除；同版本不重置关闭态，新版本号重置） */
+  setUpdateNotice: (result: UpdateCheckResult | null) => void
+  /** 关闭本会话手动链路新版本提醒横幅（纯运行时） */
+  dismissUpdateNotice: () => void
 }
 
 const SPECTRUM_MODES: SpectrumMode[] = ['particles', 'waterfall', 'planet', 'fire', 'butterfly', 'radar', 'clock', 'bars', 'wave', 'circle']
@@ -142,6 +215,15 @@ export const useUIStore = create<UIStore>()(
       lyricLibraryQuery: '',
       lyricLibraryTargetSongId: null,
       locateCurrentSongRequest: 0,
+
+      contractAlerts: null,
+      contractAlertDismissed: false,
+      contractAlertTargetSongId: null,
+
+      autoUpdate: INITIAL_AUTO_UPDATE_STATE,
+      autoUpdateDismissed: false,
+      updateNotice: null,
+      updateNoticeDismissed: false,
 
       setTab: (tab) => set({ activeTab: tab }),
 
@@ -206,6 +288,60 @@ export const useUIStore = create<UIStore>()(
       setLyricLibraryQuery: (lyricLibraryQuery) => set({ lyricLibraryQuery }),
 
       setLyricLibraryTargetSongId: (lyricLibraryTargetSongId) => set({ lyricLibraryTargetSongId }),
+
+      setContractAlerts: (contractAlerts) =>
+        set((s) => {
+          // 快照等价（曲库写了无关字段 / 重复扫描）：保持原样，不把已关闭的横幅重新打开
+          if (isSameContractAlerts(s.contractAlerts, contractAlerts)) return {}
+          // 提醒内容实际变化（新增临期/过期、或由有到无）：允许横幅重新出现
+          return { contractAlerts, contractAlertDismissed: false }
+        }),
+
+      dismissContractAlert: () => set({ contractAlertDismissed: true }),
+
+      openContractAlertSong: () =>
+        set((s) => ({
+          activeTab: 'library',
+          // 首个命中歌曲：跳转后由 LibraryView 打开其详情（详情内含版权与签约状态）
+          contractAlertTargetSongId: s.contractAlerts?.songs[0]?.id ?? null,
+        })),
+
+      clearContractAlertTarget: () => set({ contractAlertTargetSongId: null }),
+
+      setAutoUpdate: (autoUpdate) =>
+        set((s) => {
+          // 进度 / 状态等价：保持原对象与关闭态，避免重复推送触发重渲染
+          if (isSameAutoUpdateState(s.autoUpdate, autoUpdate)) return {}
+          // 出现新的目标版本号时，允许已经关闭过的更新横幅重新展示
+          const versionChanged = autoUpdate.version !== s.autoUpdate.version
+          // 下载完成是更强的可操作信号：即使此前关闭过 available 横幅，也重新展示「重启并安装」提醒
+          const justDownloaded = autoUpdate.status === 'downloaded' && s.autoUpdate.status !== 'downloaded'
+          return {
+            autoUpdate,
+            autoUpdateDismissed: versionChanged || justDownloaded ? false : s.autoUpdateDismissed,
+          }
+        }),
+
+      dismissAutoUpdate: () => set({ autoUpdateDismissed: true }),
+
+      setUpdateNotice: (result) =>
+        set((s) => {
+          if (!result || result.status !== 'update-available') {
+            // 已是空态时不写新对象（提醒关闭时每次挂载都会调用本方法）
+            if (!s.updateNotice && !s.updateNoticeDismissed) return {}
+            return { updateNotice: null, updateNoticeDismissed: false }
+          }
+          const same =
+            s.updateNotice?.status === 'update-available' &&
+            s.updateNotice.latestVersion === result.latestVersion &&
+            s.updateNotice.currentVersion === result.currentVersion
+          return {
+            updateNotice: result,
+            updateNoticeDismissed: same ? s.updateNoticeDismissed : false,
+          }
+        }),
+
+      dismissUpdateNotice: () => set({ updateNoticeDismissed: true }),
     }),
     {
       name: 'qingyan-ui',

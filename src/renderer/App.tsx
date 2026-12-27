@@ -23,6 +23,9 @@ import { _resetGovernanceScheduler } from '@/stores/governanceStore'
 import { useAppBootstrap } from '@/hooks/useAppBootstrap'
 import { useAppEventListeners } from '@/hooks/useAppEventListeners'
 import { useMpvAudioOutputSync } from '@/hooks/useMpvAudioOutputSync'
+import { useContractAlerts } from '@/hooks/useContractAlerts'
+import { useAutoUpdate } from '@/hooks/useAutoUpdate'
+import { useUpdateReminder } from '@/hooks/useUpdateReminder'
 import { useDiaryAutoLog } from '@/hooks/useDiaryAutoLog'
 import { useMusicCalendarLog } from '@/hooks/useMusicCalendarLog'
 import { pushAudioMirrorSnapshot, subscribeQueueModeMirror } from '@/utils/audioMirror'
@@ -95,6 +98,15 @@ export function App() {
 
   // 音乐日历自动日志：监听 settingsStore 变更，自动写入日历事件（纯后台，用户无感）
   useMusicCalendarLog()
+
+  // 签约到期提醒扫描（§9.18 批次 2）：启动一次 + 曲库/提醒天数变化 debounce 重扫
+  useContractAlerts()
+
+  // 自动更新状态订阅（默认关闭：disabled 时 uiStore 保持 disabled，不改变手动检查链路）
+  useAutoUpdate()
+
+  // 更新提醒（独立于自动更新，由设置项 updateReminderEnabled 控制，默认关闭不联网）
+  useUpdateReminder()
 
   // 应用卸载时：重置治理调度器 + 销毁音频服务（插件系统销毁由 useAppBootstrap 清理函数负责）
   useEffect(() => {

@@ -57,6 +57,11 @@ vi.mock('dexie', () => {
     async delete(id: string) {
       return this.rows.delete(id) ? 1 : 0
     }
+    async bulkDelete(ids: string[]) {
+      let n = 0
+      for (const id of ids) if (this.rows.delete(String(id))) n++
+      return n
+    }
     async bulkGet(ids: string[]) {
       return ids.map((id) => this.rows.get(id))
     }
@@ -74,11 +79,19 @@ vi.mock('dexie', () => {
     }
     where(field: string) {
       const snapshot = [...this.rows.values()]
+      const pk = this.pk
       return {
         startsWith: (prefix: string) => ({
           toArray: async () =>
             snapshot.filter((r) => String(r[field] ?? '').startsWith(prefix)),
         }),
+        equals: (value: unknown) => {
+          const matched = snapshot.filter((r) => r[field] === value)
+          return {
+            toArray: async () => matched,
+            primaryKeys: async () => matched.map((r) => String(r[pk])),
+          }
+        },
       }
     }
     filter(fn: (row: any) => boolean) {
@@ -449,6 +462,80 @@ describe('MusicLibrary 实例方法（dexie mock）', () => {
     expect(result.artists).toEqual([])
     expect(result.albums).toEqual([])
     expect(result.folders).toBeInstanceOf(Map)
+  })
+
+  describe('C-1 取证记录（备份导入 / 回滚）', () => {
+    const incoming = (id: string, songId: string, overrides: Record<string, unknown> = {}) => ({
+      id, songId, platform: '备份平台', sourceUrl: '', note: '', status: 'pending' as const,
+      createdAt: 1, updatedAt: 1, version: 1, ...overrides,
+    })
+
+    it('importInfringementReports 只补缺失 id，本地同 id 记录不覆盖', async () => {
+      await library.addSongs([makeSong('s1')])
+      const local = await library.addInfringementReport({
+        songId: 's1', platform: '本地平台', sourceUrl: '', note: '', status: 'pending',
+      })
+      const added = await library.importInfringementReports([
+        incoming(local.id, 's1', { platform: '备份平台' }),
+        incoming('inf_new', 's1'),
+      ])
+      expect(added).toBe(1)
+      const all = await library.getAllInfringementReports()
+      expect(all.map((r) => r.id).sort()).toEqual([local.id, 'inf_new'].sort())
+      expect(all.find((r) => r.id === local.id)?.platform).toBe('本地平台')
+    })
+
+    it('songId 不在曲库的记录跳过（不产生悬空引用）', async () => {
+      await library.addSongs([makeSong('s1')])
+      const added = await library.importInfringementReports([incoming('inf_orphan', 'ghost')])
+      expect(added).toBe(0)
+      expect(await library.getAllInfringementReports()).toEqual([])
+    })
+
+    it('updateInfringementReport 版本 CAS：不传版本直接自增；过期版本抛冲突；当前版本成功', async () => {
+      await library.addSongs([makeSong('s1')])
+      const report = await library.addInfringementReport({
+        songId: 's1', platform: '平台', sourceUrl: '', note: '', status: 'pending',
+      })
+      expect(report.version).toBe(1)
+      await library.updateInfringementReport(report.id, { status: 'filed' })
+      expect(await library.getInfringementReport(report.id)).toMatchObject({ status: 'filed', version: 2 })
+      await expect(
+        library.updateInfringementReport(report.id, { status: 'resolved' }, report.version),
+      ).rejects.toThrow(/版本冲突/)
+      await library.updateInfringementReport(report.id, { status: 'resolved' }, 2)
+      expect(await library.getInfringementReport(report.id)).toMatchObject({ status: 'resolved', version: 3 })
+    })
+
+    it('removeAllInfringementReportsBySong 只清理指定歌曲的记录', async () => {
+      await library.addSongs([makeSong('s1'), makeSong('s2')])
+      await library.addInfringementReport({ songId: 's1', platform: 'A', sourceUrl: '', note: '', status: 'pending' })
+      await library.addInfringementReport({ songId: 's1', platform: 'B', sourceUrl: '', note: '', status: 'filed' })
+      const keep = await library.addInfringementReport({ songId: 's2', platform: 'C', sourceUrl: '', note: '', status: 'pending' })
+      expect(await library.removeAllInfringementReportsBySong('s1')).toBe(2)
+      expect((await library.getAllInfringementReports()).map((r) => r.id)).toEqual([keep.id])
+      expect(await library.removeAllInfringementReportsBySong('s1')).toBe(0)
+    })
+
+    it('clear 同时清空取证记录表', async () => {
+      await library.addSongs([makeSong('s1')])
+      await library.addInfringementReport({ songId: 's1', platform: 'A', sourceUrl: '', note: '', status: 'pending' })
+      await library.clear()
+      expect(await library.getAllInfringementReports()).toEqual([])
+    })
+
+    it('removeInfringementReports 删除指定记录，restoreInfringementReports 覆盖写回', async () => {
+      await library.addSongs([makeSong('s1')])
+      const report = await library.addInfringementReport({
+        songId: 's1', platform: '本地平台', sourceUrl: '', note: '', status: 'pending',
+      })
+      expect(await library.removeInfringementReports([report.id, 'not-exist'])).toBe(1)
+      expect(await library.getAllInfringementReports()).toEqual([])
+      await library.restoreInfringementReports([{ ...report, status: 'resolved', version: 2 }])
+      const restored = await library.getAllInfringementReports()
+      expect(restored).toHaveLength(1)
+      expect(restored[0]).toMatchObject({ id: report.id, status: 'resolved', version: 2 })
+    })
   })
 
   describe('syncArtistsAndAlbums（分类表增量写库）', () => {

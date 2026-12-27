@@ -4,7 +4,7 @@
 
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { Song, Artist, Album, ValidationResult, FileStatEntry } from '@/types'
+import type { Song, Artist, Album, InfringementReport, ValidationResult, FileStatEntry } from '@/types'
 import { MusicLibrary, generateSearchKey } from '@/services/MusicLibrary'
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
@@ -309,6 +309,28 @@ interface LibraryStore {
   /** 批量删除歌曲（数据治理 / 文件变更共用）：DB + 内存 + 队列 + 当前播放一次性收敛 */
   removeSongsByIds: (ids: string[]) => Promise<void>
   updateSong: (id: string, updates: Partial<Song>) => Promise<void>
+  /**
+   * C-1：登记一条侵权取证记录（挂歌曲外键；证据附件先经 saveInfringementAttachment
+   * 存到 attachments/{songId}/infringement/，把返回路径作为 attachmentPath 传入）。
+   */
+  addInfringementReport: (
+    songId: string,
+    input: Omit<InfringementReport, 'id' | 'songId' | 'createdAt' | 'updatedAt' | 'version'>,
+  ) => Promise<InfringementReport>
+  /** C-1：某首歌的全部取证记录（按登记时间倒序） */
+  getInfringementReportsBySong: (songId: string) => Promise<InfringementReport[]>
+  /** C-1：全库取证记录（工具页列表 / 证据包导出） */
+  getAllInfringementReports: () => Promise<InfringementReport[]>
+  /** C-1：更新取证记录（状态 / 平台 / 来源 / 备注 / 附件），带版本号 CAS */
+  updateInfringementReport: (
+    id: string,
+    updates: Partial<Omit<InfringementReport, 'id' | 'createdAt' | 'version' | 'updatedAt'>>,
+    expectedVersion?: number,
+  ) => Promise<void>
+  /** C-1：删除单条取证记录 */
+  removeInfringementReport: (id: string) => Promise<void>
+  /** C-1：删歌级联——回收该歌曲全部取证记录（附件目录由 attachmentCascadeRemove 整体移除） */
+  removeAllInfringementReportsBySong: (songId: string) => Promise<number>
   setArtists: (artists: Artist[]) => void
   setAlbums: (albums: Album[]) => void
   setFolders: (folders: Map<string, Song[]>) => void
@@ -553,6 +575,23 @@ function removeSongsFromPlayback(removedIds: Set<string>): void {
   }
 }
 
+/**
+ * 删歌级联回收（fire-and-forget，失败不影响主流程；可选调用兜底测试桩 / 旧 preload 未提供通道）：
+ * - 封面关联与零引用专有副本（主进程 coverCascadeRemove）
+ * - 附件目录 userData/attachments/{songId}/（证书 / 合同 / 侵权取证附件）
+ * - 侵权取证记录（DB 级联；旧版 MusicLibrary 无该方法时静默跳过）
+ * 所有删歌路径（逐条删除 / 失效清理 / 去重 / 清库）统一走这里，避免漏清孤儿数据。
+ */
+function cascadeCleanupRemovedSongs(library: MusicLibrary, ids: string[]): void {
+  if (ids.length === 0) return
+  void window.electronAPI.coverCascadeRemove?.(ids)?.catch(() => {})
+  void window.electronAPI.attachmentCascadeRemove?.(ids)?.catch(() => {})
+  for (const id of ids) {
+    const fn = library.removeAllInfringementReportsBySong?.(id)
+    if (fn) void fn.catch(() => {})
+  }
+}
+
 /** 分类表浅比较：内容无变化时不替换 Map，避免无谓的 React 重渲染 */
 function sameEntityMaps<T extends object>(
   prev: Map<string, T>,
@@ -721,9 +760,50 @@ export const useLibraryStore = create<LibraryStore>()(
         const remaining = Array.from(get().songs.values())
         if (remaining.length > 0) void syncArtistsAlbumsInMemory(remaining, library)
         else useLibraryStore.setState({ artists: new Map(), albums: new Map() })
-        // 歌曲删除级联清理封面关联与零引用专有副本（fire-and-forget，失败不影响主流程；
-        // 可选调用兜底测试桩 / 旧 preload 未提供该通道的场景）
-        void window.electronAPI.coverCascadeRemove?.(ids)?.catch(() => {})
+        // 歌曲删除级联：封面关联 / 附件目录 / 侵权取证记录（fire-and-forget，失败不影响主流程）
+        cascadeCleanupRemovedSongs(library, ids)
+      },
+
+      /**
+       * C-1：登记一条侵权取证记录（落库；证据附件先经主进程通道存入 attachments/{songId}/infringement/）。
+       */
+      addInfringementReport: async (songId, input) => {
+        const library = getLibrary()
+        return library.addInfringementReport({ ...input, songId })
+      },
+
+      /** C-1：某首歌的全部取证记录（按登记时间倒序） */
+      getInfringementReportsBySong: async (songId) => {
+        const library = getLibrary()
+        return library.getInfringementReportsBySong(songId)
+      },
+
+      /** C-1：全库取证记录 */
+      getAllInfringementReports: async () => {
+        const library = getLibrary()
+        return library.getAllInfringementReports()
+      },
+
+      /** C-1：更新取证记录（状态 / 平台 / 来源 / 备注 / 附件），带版本号 CAS */
+      updateInfringementReport: async (id, updates, expectedVersion) => {
+        const library = getLibrary()
+        await library.updateInfringementReport(id, updates, expectedVersion)
+      },
+
+      /** C-1：删除单条取证记录（先取记录 → 删库 → 回收其附件文件，避免磁盘残留孤儿文件） */
+      removeInfringementReport: async (id) => {
+        const library = getLibrary()
+        const report = await library.getInfringementReport?.(id)
+        await library.removeInfringementReport(id)
+        if (report?.attachmentPath) {
+          void window.electronAPI.removeAttachmentFile?.(report.attachmentPath)?.catch(() => {})
+        }
+      },
+
+      /** C-1：删歌级联回收取证记录 */
+      removeAllInfringementReportsBySong: async (songId) => {
+        const library = getLibrary()
+        return library.removeAllInfringementReportsBySong(songId)
       },
 
       /**
@@ -962,6 +1042,8 @@ export const useLibraryStore = create<LibraryStore>()(
           return { songs: newSongs, staleIds, lastScanTime: Date.now() }
         })
         removeSongsFromPlayback(new Set(stale.map((song) => song.id)))
+        // 失效歌曲同样走级联回收：封面关联 / 附件目录 / 侵权取证记录
+        cascadeCleanupRemovedSongs(library, stale.map((s) => s.id))
         // F3：歌曲删除后同步 artists/albums，移除已无歌曲的分类条目
         const remaining = Array.from(get().songs.values())
         if (remaining.length > 0) {
@@ -985,8 +1067,8 @@ export const useLibraryStore = create<LibraryStore>()(
         })
         removeSongsFromPlayback(removedIds)
         void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
-        // 级联清理被删歌曲的封面关联与专有副本
-        void window.electronAPI.coverCascadeRemove?.(Array.from(removedIds))?.catch(() => {})
+        // 级联回收封面关联 / 附件目录 / 侵权取证记录（与 removeSongsByIds 同口径）
+        cascadeCleanupRemovedSongs(library, Array.from(removedIds))
         return { removed: removed.length }
       },
 
@@ -1439,8 +1521,8 @@ export const useLibraryStore = create<LibraryStore>()(
         if (currentSong) {
           useAudioStore.setState({ currentSong: null, isPlaying: false })
         }
-        // 同 removeSongsByIds：级联清理封面关联与零引用专有副本（fire-and-forget）
-        void window.electronAPI.coverCascadeRemove?.(ids)?.catch(() => {})
+        // 同 removeSongsByIds：级联清理封面关联 / 附件目录 / 侵权取证记录（清库前先收集 ids）
+        cascadeCleanupRemovedSongs(library, ids)
       },
 
       /**

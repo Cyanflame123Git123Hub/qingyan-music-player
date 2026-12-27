@@ -41,6 +41,7 @@ describe('useSettingsStore', () => {
       expect(s.spectrumBackgroundEnabled).toBe(true)
       expect(s.autoBackupEnabled).toBe(false)
       expect(s.autoBackupIntervalDays).toBe(7)
+      expect(s.updateReminderEnabled).toBe(false)
       expect(s.baseFontSize).toBe(13)
     })
   })
@@ -125,7 +126,7 @@ describe('useSettingsStore', () => {
   })
 
   describe('persist partialize', () => {
-    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'spectrumBackgroundEnabled', 'desktopBackgroundEnabled', 'autoBackupEnabled', 'autoBackupIntervalDays', 'baseFontSize', 'reduceMotion', 'showWelcome', 'audioEngine', 'mpvAudioOutput', 'mpvDirectMode', 'mpvSpectrumEnabled', 'libraryColumns', 'librarySort', 'simpleMode']
+    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'spectrumBackgroundEnabled', 'desktopBackgroundEnabled', 'autoBackupEnabled', 'autoBackupIntervalDays', 'baseFontSize', 'reduceMotion', 'showWelcome', 'audioEngine', 'mpvAudioOutput', 'mpvDirectMode', 'mpvSpectrumEnabled', 'libraryColumns', 'librarySort', 'simpleMode', 'updateReminderEnabled', 'contractRemindDays']
 
     it('localStorage 仅持久化 partialize 中列出的字段', () => {
       useSettingsStore.getState().setTheme('light')
@@ -147,6 +148,25 @@ describe('useSettingsStore', () => {
       expect(parsed.state.volume).toBe(0.5)
       expect(parsed.state.globalShortcuts).toEqual({ playPause: 'Space' })
       expect(parsed.state.rememberLastPosition).toBe(false)
+    })
+  })
+
+  describe('持久化数据收敛', () => {
+    it('contractRemindDays：越界钳位到 1-90，非数字回落默认 7', async () => {
+      const seed = (value: unknown) => {
+        localStorage.setItem('qingyan-settings', JSON.stringify({ state: { contractRemindDays: value }, version: 0 }))
+      }
+      seed(999)
+      await useSettingsStore.persist.rehydrate()
+      expect(useSettingsStore.getState().contractRemindDays).toBe(90)
+
+      seed(1.6)
+      await useSettingsStore.persist.rehydrate()
+      expect(useSettingsStore.getState().contractRemindDays).toBe(2)
+
+      seed('abc')
+      await useSettingsStore.persist.rehydrate()
+      expect(useSettingsStore.getState().contractRemindDays).toBe(7)
     })
   })
 })

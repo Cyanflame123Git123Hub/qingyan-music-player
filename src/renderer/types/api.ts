@@ -190,6 +190,13 @@ export interface AppSettings {
    * 隐藏侧边栏 / 统计 / 筛选条 / 背景动效等装饰性内容
    */
   simpleMode: boolean
+  /**
+   * 更新提醒：启动时检查一次新版本，发现后在主窗口顶部横幅提示（仅提醒、不下载不安装，默认关闭）。
+   * 独立于自动更新：自动更新是构建级能力（下载 / 安装），本项只控制是否主动提醒。
+   */
+  updateReminderEnabled: boolean
+  /** 签约到期提醒提前天数（默认 7 天；App 挂载/曲库变化时扫描 licensingContracts） */
+  contractRemindDays?: number
 }
 
 /** 迷你窗口邻曲条目：只保留展示所需字段（整首 Song 跨进程传输过重） */
@@ -290,6 +297,42 @@ export type UpdateCheckResult =
       message: string
     }
 
+/**
+ * 自动更新状态机（与 src/main/auto-update.ts 同口径）。
+ * - disabled：未启用（开发态 / 未打包 / 环境变量未开启 / 更新源非 https），此时走手动检查链路
+ * - idle：已启用待检查；checking：检查中
+ * - not-available：已是最新；available：发现新版本（可下载）
+ * - downloading：下载中（带进度）；downloaded：下载完成（可重启安装；安装失败保留此状态并带 error）
+ * - error：检查 / 下载失败（error 为可展示文案）
+ */
+export type AutoUpdateStatus =
+  | 'disabled'
+  | 'idle'
+  | 'checking'
+  | 'not-available'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+
+export interface AutoUpdateState {
+  status: AutoUpdateStatus
+  /** 当前应用版本 */
+  currentVersion: string
+  /** 检测到 / 已下载的新版本号 */
+  version?: string
+  /** 下载进度百分比 0-100（downloading 时提供） */
+  percent?: number
+  /** 已下载字节数（downloading 时提供） */
+  transferred?: number
+  /** 总字节数（downloading 时提供） */
+  total?: number
+  /** error 状态的可展示文案 */
+  error?: string
+  /** disabled 状态的原因 */
+  disabledReason?: string
+}
+
 /** 主进程启动偏好（与 src/main/launch-prefs.ts 同口径） */
 export interface LaunchPrefs {
   fileAssocMiniOnly: boolean
@@ -305,6 +348,20 @@ export interface ElectronAPI {
   closeWindow: () => void
   /** 手动检查更新（主进程请求 GitHub Releases API；仅用户点击时发起，不下载不安装） */
   checkForUpdates: () => Promise<UpdateCheckResult>
+  /** 触发一次静默更新检查（「更新提醒」开启时由渲染层调用；不下载不安装） */
+  checkSilentUpdate: () => Promise<void>
+  /** 静默更新检查结果推送（仅「发现新版本」才推送，写入 uiStore.updateNotice 供顶栏横幅展示）；返回取消订阅函数 */
+  onSilentUpdateCheck: (callback: (result: UpdateCheckResult) => void) => () => void
+  /** 自动更新：查询当前状态（未启用返回 disabled 与原因） */
+  getAutoUpdateState: () => Promise<AutoUpdateState>
+  /** 自动更新：触发一次检查（检查/下载中重入为空操作） */
+  checkAutoUpdate: () => Promise<AutoUpdateState>
+  /** 自动更新：下载已发现的新版本（仅 available 状态有效） */
+  downloadAutoUpdate: () => Promise<AutoUpdateState>
+  /** 自动更新：重启并安装已下载版本（仅 downloaded 状态生效，返回是否已触发） */
+  installAutoUpdate: () => Promise<boolean>
+  /** 自动更新：订阅主进程推送的状态变化，返回取消订阅函数 */
+  onAutoUpdateStatus: (callback: (state: AutoUpdateState) => void) => () => void
   /** 应用信息（版本号单一真源：构建期冻结，回退运行时 app.getVersion()） */
   getAppInfo: () => Promise<{
     version: string
@@ -417,6 +474,26 @@ export interface ElectronAPI {
   saveSongCover: (songId: string, filePath: string) => Promise<string | null>
   /** 重命名封面（covers 副本）：封面图库「修改文件名」用；越权 / 非法扩展名返回 null */
   renameCover: (songId: string, currentCover: string, newBaseName: string) => Promise<string | null>
+
+  // ===== 歌曲附件（版权证书 / 签约合同文件）=====
+  /**
+   * 保存歌曲附件：源文件须已授权目录内，扩展名限 图片 + PDF，复制到
+   * `userData/attachments/{songId}/{fileName}` 并返回绝对路径；越权 / 非白名单 / 超 20MB / 非普通文件返回 null。
+   * fileName 缺省取源文件基名（渲染层可传业务名如「音著协登记证书.pdf」）。
+   */
+  saveSongAttachment: (songId: string, filePath: string, fileName?: string) => Promise<string | null>
+  /**
+   * C-1：保存侵权取证附件（截图 / PDF）：源文件须已授权目录内，扩展名同 saveSongAttachment（图片 + PDF），
+   * 复制到 `userData/attachments/{songId}/infringement/{fileName}` 并返回绝对路径；越权 / 非白名单 / 超 20MB / 非普通文件返回 null。
+   * 与版权证书 / 合同附件目录平级共存，删歌时 attachmentCascadeRemove 整体回收（含 infringement 子目录）。
+   */
+  saveInfringementAttachment: (songId: string, filePath: string, fileName?: string) => Promise<string | null>
+  /** 歌曲删除级联：回收该歌曲的附件目录（userData/attachments/{songId}/ 整体移除）；目录不存在静默忽略 */
+  attachmentCascadeRemove: (songIds: string[]) => Promise<{ removed: number }>
+  /** 打开单个歌曲附件（系统默认程序；仅 attachments 目录内图片 + PDF 白名单文件；越权 / 不存在返回 false） */
+  openAttachment: (filePath: string) => Promise<boolean>
+  /** 删除单个附件文件（移除取证记录时回收其附件；仅 attachments 目录内白名单文件；越权 / 不存在返回 false） */
+  removeAttachmentFile: (filePath: string) => Promise<boolean>
 
   // ===== 封面图库 =====
   /** 列举 covers 目录全部封面（按修改时间降序；associatedSongs = 引用该文件的歌曲） */

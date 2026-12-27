@@ -26,6 +26,11 @@ function getSystemReduceMotion(): boolean {
     : false
 }
 
+/** 签约到期提醒天数：仅接受有限数字，取整并钳位 1-90，非法 / 缺省回落 7 天 */
+function clampRemindDays(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(1, Math.min(90, Math.round(v))) : 7
+}
+
 const defaultSettings: AppSettings = {
   theme: 'dark',
   themePreset: 'default',
@@ -55,6 +60,10 @@ const defaultSettings: AppSettings = {
   libraryColumns: [...DEFAULT_LIBRARY_COLUMNS],
   librarySort: { key: 'title', dir: 'asc' },
   simpleMode: false,
+  // 更新提醒默认关闭：不主动联网（隐私承诺「默认不联网」）；开启后仅启动检查一次并提示，不下载
+  updateReminderEnabled: false,
+  /** 签约到期提醒提前天数（默认 7 天） */
+  contractRemindDays: 7,
 }
 
 export const useSettingsStore = create<SettingsStore>()(
@@ -105,6 +114,8 @@ export const useSettingsStore = create<SettingsStore>()(
         libraryColumns: s.libraryColumns,
         librarySort: s.librarySort,
         simpleMode: s.simpleMode,
+        updateReminderEnabled: s.updateReminderEnabled,
+        contractRemindDays: s.contractRemindDays,
       }),
       // 旧持久化数据缺少 autoBackup*/baseFontSize 字段：rehydrate 时补齐默认值，避免 undefined 污染
       merge: (persisted, current) => {
@@ -142,6 +153,13 @@ export const useSettingsStore = create<SettingsStore>()(
           // R9：排序偏好旧数据缺失 / 非法值收敛到默认标题升序
           librarySort: normalizeLibrarySort(saved.librarySort),
           simpleMode: typeof saved.simpleMode === 'boolean' ? saved.simpleMode : current.simpleMode,
+          // 旧数据无该字段时默认关闭（不主动联网）
+          updateReminderEnabled:
+            typeof saved.updateReminderEnabled === 'boolean'
+              ? saved.updateReminderEnabled
+              : current.updateReminderEnabled,
+          // 手改 localStorage / 旧数据非法值收敛到 1-90 整数
+          contractRemindDays: clampRemindDays(saved.contractRemindDays),
         }
       },
     }

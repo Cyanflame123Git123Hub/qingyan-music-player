@@ -3,7 +3,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ElectronAPI, LaunchPrefs, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload, UpdateCheckResult } from '../renderer/types/api'
+import type { ElectronAPI, AutoUpdateState, LaunchPrefs, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload, UpdateCheckResult } from '../renderer/types/api'
 import type { Song, PlayMode, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
 import type { RealtimeWatcherConfig } from '../renderer/types/governance'
 import type { DataBackup } from '../renderer/types/backup'
@@ -61,6 +61,29 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }>,
   /** 手动检查更新（主进程请求 GitHub Releases API；只读检测，不下载不安装） */
   checkForUpdates: () => ipcRenderer.invoke('app:check-update') as Promise<UpdateCheckResult>,
+  /** 触发一次静默更新检查（由渲染层「更新提醒」开启时调用；结果经 onSilentUpdateCheck 推送）：
+   * 自动更新未启用且「发现新版本」时主进程推送结果，供顶栏横幅展示；不下载不安装。 */
+  checkSilentUpdate: () => ipcRenderer.invoke('app:check-update-silent').then(() => undefined) as Promise<void>,
+  /** 订阅静默更新检查结果推送（仅「发现新版本」才推送）；返回取消订阅函数 */
+  onSilentUpdateCheck: (callback: (result: UpdateCheckResult) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, result: UpdateCheckResult) => callback(result)
+    ipcRenderer.on('app:update-check-result', handler)
+    return () => ipcRenderer.removeListener('app:update-check-result', handler)
+  },
+  /** 自动更新：查询当前状态（未启用返回 disabled） */
+  getAutoUpdateState: () => ipcRenderer.invoke('app:update-status') as Promise<AutoUpdateState>,
+  /** 自动更新：触发一次检查（结果经状态推送 / 返回值回传） */
+  checkAutoUpdate: () => ipcRenderer.invoke('app:update-check') as Promise<AutoUpdateState>,
+  /** 自动更新：下载已发现的新版本（仅 available 状态有效） */
+  downloadAutoUpdate: () => ipcRenderer.invoke('app:update-download') as Promise<AutoUpdateState>,
+  /** 自动更新：重启并安装已下载版本（仅 downloaded 状态生效） */
+  installAutoUpdate: () => ipcRenderer.invoke('app:update-install') as Promise<boolean>,
+  /** 自动更新：订阅状态变化推送，返回取消订阅函数 */
+  onAutoUpdateStatus: (callback: (state: AutoUpdateState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: AutoUpdateState) => callback(state)
+    ipcRenderer.on('app:update-status', handler)
+    return () => ipcRenderer.removeListener('app:update-status', handler)
+  },
   toggleMiniWindow: () => ipcRenderer.send('mini-window:toggle'),
   closeMiniWindow: () => ipcRenderer.send('mini-window:close'),
   /** 权威查询：迷你窗口真实可见状态（主进程为真相源，用于启动/失步时纠正渲染层镜像） */
@@ -332,6 +355,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** 重命名封面（covers 副本）：封面图库「修改文件名」用；越权 / 非法扩展名返回 null */
   renameCover: (songId: string, currentCover: string, newBaseName: string) =>
     ipcRenderer.invoke('cover:rename', { songId, currentCover, newBaseName }),
+  /** 保存歌曲附件（版权证书 / 签约合同）：图片 + PDF，复制到 userData/attachments/{songId}/，返回绝对路径；越权 / 非白名单 / 超 20MB 返回 null */
+  saveSongAttachment: (songId: string, filePath: string, fileName?: string) =>
+    ipcRenderer.invoke('song:save-attachment', { songId, filePath, fileName }) as Promise<string | null>,
+  /** C-1：保存侵权取证附件（截图 / PDF）：复制到 userData/attachments/{songId}/infringement/，返回绝对路径；越权 / 非白名单 / 超 20MB 返回 null */
+  saveInfringementAttachment: (songId: string, filePath: string, fileName?: string) =>
+    ipcRenderer.invoke('song:save-infringement-attachment', { songId, filePath, fileName }) as Promise<string | null>,
+  /** 歌曲删除级联：回收该歌曲的附件目录（userData/attachments/{songId}/，整体移除）；目录不存在静默忽略 */
+  attachmentCascadeRemove: (songIds: string[]) =>
+    ipcRenderer.invoke('attachment:cascade-remove', songIds) as Promise<{ removed: number }>,
+  /** 打开单个歌曲附件（系统默认程序；仅 attachments 目录内图片/PDF 白名单文件，失败返回 false） */
+  openAttachment: (filePath: string) =>
+    ipcRenderer.invoke('attachment:open', filePath) as Promise<boolean>,
+  /** 删除单个附件文件（移除取证记录时回收其附件；仅 attachments 目录内白名单文件） */
+  removeAttachmentFile: (filePath: string) =>
+    ipcRenderer.invoke('attachment:remove-file', filePath) as Promise<boolean>,
 
   // ===== 封面图库 =====
   listCovers: () => ipcRenderer.invoke('cover:list'),

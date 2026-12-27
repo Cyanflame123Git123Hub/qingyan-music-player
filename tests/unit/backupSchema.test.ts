@@ -205,3 +205,114 @@ describe('validateBackupPayload 智能歌单规则白名单', () => {
     expect(result.issues.map((i) => i.path)).toContain('playlists[0].rule')
   })
 })
+
+describe('validateBackupPayload 结构化数组（版权记录 / 签约合同 / 发行平台）', () => {
+  const validCopyright = {
+    id: 'cert_1', organization: '音著协', evidenceType: 'certificate',
+    evidencePath: '/data/attachments/s1/cert.pdf', createdAt: 1_700_000_000_000,
+  }
+  const validContract = {
+    id: 'cert_2', platform: '网易云', startDate: 1_700_000_000_000,
+    endDate: 1_800_000_000_000, autoRenew: true, createdAt: 1_700_000_000_000,
+  }
+
+  it('合法版权记录 / 签约合同保留并规范化', () => {
+    const result = validateBackupPayload(
+      fullBackup({ songs: [song({ copyrightRecords: [validCopyright], licensingContracts: [validContract] })] }),
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.backup.songs[0].copyrightRecords).toEqual([validCopyright])
+    expect(result.backup.songs[0].licensingContracts).toEqual([validContract])
+  })
+
+  it('数组字段为 null 视为未填（不静默拒绝整首歌）', () => {
+    const result = validateBackupPayload(
+      fullBackup({ songs: [song({ copyrightRecords: null, licensingContracts: null, releasePlatforms: null })] }),
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.backup.songs[0].copyrightRecords).toBeUndefined()
+    expect(result.backup.songs[0].licensingContracts).toBeUndefined()
+    expect(result.backup.songs[0].releasePlatforms).toBeUndefined()
+  })
+
+  it('可选字段类型错误（registrationNo 为数字）整份拒绝并定位到字段路径', () => {
+    const result = validateBackupPayload(
+      fullBackup({ songs: [song({ copyrightRecords: [{ ...validCopyright, registrationNo: 123 }] })] }),
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.issues.map((i) => i.path)).toContain('songs[0].copyrightRecords[0].registrationNo')
+  })
+
+  it('签约合同缺少必填 platform 时整份拒绝', () => {
+    const result = validateBackupPayload(
+      fullBackup({ songs: [song({ licensingContracts: [{ ...validContract, platform: '' }] })] }),
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.issues.map((i) => i.path)).toContain('songs[0].licensingContracts[0].platform')
+  })
+})
+
+describe('validateBackupPayload 侵权取证记录（顶层数组）', () => {
+  const validReport = {
+    id: 'inf_1',
+    songId: 's1',
+    platform: '某短视频平台',
+    sourceUrl: 'https://example.com/v/1',
+    note: '未授权搬运',
+    attachmentPath: '/data/attachments/s1/infringement/a.png',
+    status: 'pending',
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_500,
+    version: 1,
+  }
+
+  it('合法取证记录保留（含可选 attachmentPath）', () => {
+    const result = validateBackupPayload(fullBackup({ infringementReports: [validReport] }))
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.backup.infringementReports).toEqual([validReport])
+  })
+
+  it('旧版备份缺少 infringementReports 字段 → 视为空数组（兼容）', () => {
+    const result = validateBackupPayload(fullBackup())
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.backup.infringementReports).toEqual([])
+  })
+
+  it('非数组整份拒绝并定位到 infringementReports', () => {
+    const result = validateBackupPayload(fullBackup({ infringementReports: 'oops' }))
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.issues.map((i) => i.path)).toContain('infringementReports')
+  })
+
+  it('非法状态 / 缺少 songId 整份拒绝并定位到具体字段', () => {
+    const badStatus = validateBackupPayload(
+      fullBackup({ infringementReports: [{ ...validReport, status: 'done' }] }),
+    )
+    expect(badStatus.ok).toBe(false)
+    if (badStatus.ok) return
+    expect(badStatus.issues.map((i) => i.path)).toContain('infringementReports[0].status')
+
+    const missingSong = validateBackupPayload(
+      fullBackup({ infringementReports: [{ ...validReport, songId: '' }] }),
+    )
+    expect(missingSong.ok).toBe(false)
+    if (missingSong.ok) return
+    expect(missingSong.issues.map((i) => i.path)).toContain('infringementReports[0].songId')
+  })
+
+  it('可选字段类型错误（attachmentPath 为数字）整份拒绝', () => {
+    const result = validateBackupPayload(
+      fullBackup({ infringementReports: [{ ...validReport, attachmentPath: 123 }] }),
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.issues.map((i) => i.path)).toContain('infringementReports[0].attachmentPath')
+  })
+})

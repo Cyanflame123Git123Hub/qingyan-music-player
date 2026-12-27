@@ -13,6 +13,110 @@ export interface ReleasePlatform {
   url?: string
 }
 
+// ============================================================================
+// 版权记录 / 签约合同（歌曲信息联动，内嵌到 Song）
+// ============================================================================
+
+/** 版权证明类型：证书文件（主进程复制到 appData）/ 在线链接 / 纯文本声明 */
+export type CopyrightEvidenceType = 'certificate' | 'link' | 'text'
+
+/** 版权记录：一首歌可在多机构登记（如音著协 + 独立声明），1 证书 = 1 歌 */
+export interface CopyrightRecord {
+  id: string
+  /** 管理机构：'mcsc'（中国音著协）| 'gema' | 'ascap' | 自由文本 */
+  organization: string
+  /** 机构编号 / 作品登记号（自由文本，音著协无统一标准格式） */
+  registrationNo?: string
+  evidenceType: CopyrightEvidenceType
+  /** 证书文件绝对路径（evidenceType=certificate 时，主进程复制到 appData） */
+  evidencePath?: string
+  /** 在线链接（evidenceType=link 时） */
+  evidenceUrl?: string
+  /** 纯文本版权声明（evidenceType=text 时；可从 ID3 TCOP 标签回填） */
+  evidenceText?: string
+  /** 登记 / 生效日期（epoch ms） */
+  effectiveDate?: number
+  /** 备注 */
+  note?: string
+  createdAt: number
+}
+
+/** 签约合同：与某平台的签约记录（独占/非独占），内嵌到 Song */
+export interface LicensingContract {
+  id: string
+  /** 平台 / 合作方名称 */
+  platform: string
+  /** 签约起始日期（epoch ms） */
+  startDate: number
+  /** 到期日期（epoch ms）；空 = 长期有效 / 未约定 */
+  endDate?: number
+  /** 是否自动续约 */
+  autoRenew: boolean
+  /** 合同编号 / 参考号 */
+  contractNo?: string
+  /** 合同文件路径（证书 / PDF / 截图） */
+  fileRef?: string
+  /** 备注 */
+  note?: string
+  createdAt: number
+  updatedAt?: number
+}
+
+/** 签约状态（纯函数派生，供 UI 着色与到期提醒） */
+export type ContractStatus = 'active' | 'expiring' | 'expired' | 'perpetual'
+
+/**
+ * 签约状态派生：endDate 为空=perpetual；now 晚于到期日当日 24:00=expired；距到期日结束 ≤ 阈值=expiring；否则=active。
+ * 到期日按本地自然日的**结束时刻**（23:59:59.999）判定：日期选择器存的是当日零点，
+ * 直接比较会在到期日当天 00:00 就判过期（少算一天）；统一取自然日结束也兼容历史零点数据。
+ */
+export function deriveContractStatus(
+  contract: Pick<LicensingContract, 'endDate' | 'autoRenew'>,
+  now: number,
+  thresholdDays: number,
+): ContractStatus {
+  if (contract.endDate === undefined || contract.endDate <= 0) return 'perpetual'
+  const endOfDay = new Date(contract.endDate)
+  endOfDay.setHours(23, 59, 59, 999)
+  const endMs = endOfDay.getTime()
+  if (now > endMs) return 'expired'
+  const thresholdMs = thresholdDays * 86400_000
+  if (endMs - now <= thresholdMs) return 'expiring'
+  return 'active'
+}
+
+// ============================================================================
+// 侵权取证记录（C-1：库外侵权证据管理，判定权在用户/法律，软件不自动判定）
+// ============================================================================
+
+/** 处理状态：待处理 / 已提交平台或法务 / 已解决 */
+export type InfringementStatus = 'pending' | 'filed' | 'resolved'
+
+/**
+ * 侵权取证记录：一条 = 一处外部侵权证据（用户手动登记，软件只做证据整理）。
+ * 挂在歌曲上（songId 外键）；删歌时记录随歌曲生命周期级联回收，
+ * 证据附件文件存 userData/attachments/{songId}/infringement/（由 attachment:cascade-remove 整体移除）。
+ */
+export interface InfringementReport {
+  id: string
+  /** 关联歌曲 ID（歌曲是唯一核心实体，证据挂在歌曲上） */
+  songId: string
+  /** 外部平台 / 来源（自由文本，如「某短视频平台」） */
+  platform: string
+  /** 侵权证据链接（用户手填） */
+  sourceUrl: string
+  /** 用户备注（侵权情形描述） */
+  note: string
+  /** 证据附件绝对路径（截图 / PDF；存 attachments/{songId}/infringement/，未上传时缺省） */
+  attachmentPath?: string
+  /** 处理状态 */
+  status: InfringementStatus
+  createdAt: number
+  updatedAt: number
+  /** 数据版本号（并发控制）：每次写入 +1 */
+  version: number
+}
+
 export interface Song {
   id: string
   path: string
@@ -41,6 +145,10 @@ export interface Song {
   releaseCompany?: string
   /** 发行平台（多平台，每平台可附外链；可选，手动输入） */
   releasePlatforms?: ReleasePlatform[]
+  /** 版权记录（结构化版权管理：管理机构 + 登记号 + 证明（证书文件/链接/文本）；1 证书 = 1 歌，可选，旧数据无此字段） */
+  copyrightRecords?: CopyrightRecord[]
+  /** 签约合同（平台 + 起止 + 自动续约 + 合同编号；可选，旧数据无此字段；到期提醒由 deriveContractStatus 派生） */
+  licensingContracts?: LicensingContract[]
   /** 封面图片绝对路径（由主进程复制到 appData 目录后写入） */
   cover?: string
   /** 检索键：小写拼接 `${title} ${artist} ${album}`，M3 用于 where 前缀搜索（IndexedDB 复合索引） */

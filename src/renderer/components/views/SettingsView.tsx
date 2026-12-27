@@ -55,8 +55,10 @@ export function SettingsView() {
   const setMusicFolders = useSettingsStore((s) => s.setMusicFolders)
   const rememberLastPosition = useSettingsStore((s) => s.rememberLastPosition)
   const showWelcome = useSettingsStore((s) => s.showWelcome)
+  const updateReminderEnabled = useSettingsStore((s) => s.updateReminderEnabled)
   const autoBackupEnabled = useSettingsStore((s) => s.autoBackupEnabled)
   const autoBackupIntervalDays = useSettingsStore((s) => s.autoBackupIntervalDays)
+  const contractRemindDays = useSettingsStore((s) => s.contractRemindDays ?? 7)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
 
   // ===== 启动偏好（主进程为真相源：冷启动首帧可读，故不写入渲染层 settingsStore）=====
@@ -335,7 +337,7 @@ export function SettingsView() {
         const result = await importBackup(data)
         setBackupMsg(
           result.ok
-            ? `导入完成：新增歌曲 ${result.stats.songsAdded}、更新 ${result.stats.songsUpdated}、歌单 +${result.stats.playlistsAdded}、偏好 ${result.stats.storageMerged.length} 项`
+            ? `导入完成：新增歌曲 ${result.stats.songsAdded}、更新 ${result.stats.songsUpdated}、歌单 +${result.stats.playlistsAdded}、取证记录 +${result.stats.infringementReportsAdded}、偏好 ${result.stats.storageMerged.length} 项`
             : result.rolledBack
               ? `导入失败，已回滚（数据保持导入前状态）：${result.errors.join('；')}`
               : `导入失败：${result.errors.join('；')}`,
@@ -435,6 +437,38 @@ export function SettingsView() {
               ))}
             </div>
           )}
+          {/* 更新提醒：独立于自动更新（仅提醒，不下载不安装；默认关闭，开启后启动时联网检查一次） */}
+          <label style={labelStyle}>
+            <input
+              type="checkbox"
+              checked={updateReminderEnabled}
+              onChange={(e) => updateSetting('updateReminderEnabled', e.target.checked)}
+              style={checkboxStyle}
+            />
+            <span style={{ flex: 1 }}>更新提醒（启动时检查一次新版本，发现后在顶部横幅提示；不自动下载）</span>
+          </label>
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: -2, paddingLeft: 2, lineHeight: 1.5 }}>
+            开启后每次启动会联网检查一次：自动更新已启用时走其更新源，否则仅查询 GitHub Releases；只提醒，不下载不安装，下载与安装仍在「关于」页手动操作。关闭后不影响「关于」页手动「检查更新」。
+          </div>
+          {/* 签约到期提醒提前天数（§9.18 批次 2：默认 7 天，改后立即重扫生效） */}
+          <label style={labelStyle}>
+            <span style={{ flex: 1 }}>签约到期提醒：合同到期前</span>
+            <input
+              type="number"
+              min={1}
+              max={90}
+              value={contractRemindDays}
+              onChange={(e) => {
+                const v = Math.max(1, Math.min(90, Math.round(Number(e.target.value) || 7)))
+                updateSetting('contractRemindDays', v)
+              }}
+              style={{ ...govNumberInputStyle, width: 64 }}
+            />
+            <span>天</span>
+          </label>
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: -2, paddingLeft: 2, lineHeight: 1.5 }}>
+            启动时以及曲库 / 本项变化后扫描签约合同，临期或过期在主窗口顶部横幅提醒；长期有效（未设到期日）的合同不提醒。
+          </div>
         </>
       ),
     },
@@ -925,7 +959,7 @@ export function SettingsView() {
           <div style={subCardStyle}>
             <div style={blockTitleStyle}>数据备份</div>
             <div style={hintStyle}>
-              备份包含曲库、歌单、设置、播放偏好与日记，可跨设备迁移。导入采用安全合并，不删除本地独有数据。
+              备份包含曲库（含版权记录与签约合同）、侵权取证记录、歌单、设置、播放偏好与日记，可跨设备迁移。导入采用安全合并，不删除本地独有数据。
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button onClick={handleExportBackup} className="glass-btn glass-btn--accent">
