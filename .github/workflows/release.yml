@@ -7,7 +7,7 @@
 #   2. build：Windows / macOS / Linux 三平台矩阵构建（与本地 build:win|mac|linux 同口径）
 #      + 构建后 embedded 版本校验
 #   3. publish：把三平台产物（.exe / .dmg / .AppImage 及更新元数据）作为附件发布到 GitHub Release
-#      （附 CHANGELOG 摘要）
+#      （附 CHANGELOG 摘要）。预发布先建草稿、传齐资产后再发布，兼容仓库的不可变 Release 设置。
 #
 # 版本单一真源：package.json version。
 #   - tag 形态 vX.Y.Z[-prerelease]，去前导 v 后必须等于 package.json version（gate 1 校验）
@@ -23,6 +23,11 @@ on:
 
 permissions:
   contents: write # 创建 GitHub Release
+
+# 同一 tag 串行发布，避免并发创建 / 更新草稿导致资产竞争
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   # ------------------------------------------------------------------
@@ -239,21 +244,38 @@ jobs:
           echo '--- release-notes.md ---'
           cat release-notes.md
 
-      - name: 创建 / 更新 GitHub Release
+      - name: 拒绝重跑已发布版本（不可变 Release 禁止改资产）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq '.isDraft' 2>/dev/null)" = "false" ]; then
+            echo "::error::${GITHUB_REF_NAME} 已发布且为不可变 Release，禁止重跑；请 bump 新版本号"
+            exit 1
+          fi
+
+      - name: 创建 GitHub Release（预发布先存草稿，资产传齐后再发布）
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: 青焰音乐日记 ${{ github.ref_name }}
           body_path: release-notes.md
           generate_release_notes: false
-          draft: false
+          # 正式版：action 先建 draft → 上传资产 → 发布；
+          # 预发布：先建 draft 并上传资产，由下一步发布（不可变 Release 禁止发布后上传资产）
+          draft: ${{ contains(github.ref_name, '-') }}
           # 含 -alpha/-beta/-rc 的标签按预发布；正式版（如 v2.5.1）为 Latest
           prerelease: ${{ contains(github.ref_name, '-') }}
-          # 允许更新已存在的 Release：手工预发布 / 重跑工作流时不因 already_exists 失败
-          allowUpdates: true
+          fail_on_unmatched_files: true
+          # 不可变 Release 下禁止覆盖已发布资产：发错包只能 bump 新版本号重发，不要重跑同 tag
           files: |
             artifacts/**/*.exe
             artifacts/**/*.blockmap
             artifacts/**/*.dmg
             artifacts/**/*.AppImage
             artifacts/**/*.yml
+
+      - name: 发布预发布草稿
+        if: ${{ contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${GITHUB_REF_NAME}" -R "${{ github.repository }}" --draft=false
