@@ -305,6 +305,12 @@ export interface ReleaseMetadataSuggestion {
   releaseCompany?: string
   /** 由发行平台链接域名本地识别出的平台名 */
   platformName?: string
+  /** Cover Art Archive 封面地址（仅由 MusicBrainz release MBID 拼出） */
+  coverUrl?: string
+  /** 主进程取回的封面 data URL 预览（不落盘，符合渲染层 CSP） */
+  coverPreview?: string
+  /** LRCLIB 歌词建议值（同步 LRC 优先，纯文本兜底） */
+  lyrics?: { synced?: string; plain?: string }
   source: 'musicbrainz' | 'itunes' | 'none'
   message?: string
 }
@@ -314,6 +320,14 @@ export interface ReleaseMetadataQuery {
   url?: string
   title: string
   artist: string
+  album?: string
+  duration?: number
+}
+
+/** 手动保存建议歌词的结果（skipped=true 表示已有 .lrc，未覆盖） */
+export interface SaveFetchedLyricResult {
+  path: string
+  skipped: boolean
 }
 
 /**
@@ -576,6 +590,10 @@ export interface ElectronAPI {
 
   /** 手动获取发行信息建议值；仅用户点击时调用，不随扫描自动联网 */
   fetchReleaseMetadata?: (query: ReleaseMetadataQuery) => Promise<ReleaseMetadataSuggestion>
+  /** 从 Cover Art Archive 白名单下载封面到 covers 目录，返回绝对路径 */
+  downloadCoverArt?: (url: string, songId: string) => Promise<string | null>
+  /** 把建议歌词写入歌曲同目录 .lrc（已有文件则跳过不覆盖） */
+  saveFetchedLyric?: (songPath: string, text: string) => Promise<SaveFetchedLyricResult | null>
 
   /** 在系统文件管理器中定位文件（右键菜单「打开文件所在位置」）；路径未授权或不存在返回 false */
   showItemInFolder: (filePath: string) => Promise<boolean>

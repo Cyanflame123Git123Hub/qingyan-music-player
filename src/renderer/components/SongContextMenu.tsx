@@ -35,7 +35,7 @@ interface SongContextMenuProps {
   x: number
   y: number
   onClose: () => void
-  /** 「查看歌曲信息」里的编辑入口；缺省时详情面板不提供编辑按钮的跳转目标 */
+  /** 「查看歌曲信息」里的编辑入口；缺省时回退到 uiStore 全局编辑面板（Shell 挂载） */
   onEdit?: (song: Song) => void
   /** 「查看歌曲信息」里的播放入口；缺省时按单曲播放 */
   onPlay?: (song: Song) => void
@@ -175,11 +175,12 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
         song={detailSong}
         onClose={() => { setDetailSong(null); onClose() }}
         onEdit={(target) => {
-          // 未提供编辑入口时保持详情打开，避免点击「编辑」后详情莫名消失
-          if (!onEdit) return
           setDetailSong(null)
           onClose()
-          onEdit(target)
+          // 局部入口优先（音乐库 / 封面图库管理页）；其余页面回退到全局编辑面板，
+          // 避免「查看歌曲信息 → 编辑歌曲」在播放页 / 专辑页 / 歌单页 / 全局右键下点击无反应
+          if (onEdit) onEdit(target)
+          else useUIStore.getState().requestGlobalEdit(target)
         }}
 
         onPlay={handleDetailPlay}

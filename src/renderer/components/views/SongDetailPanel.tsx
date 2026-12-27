@@ -20,6 +20,7 @@ import { Icon, type IconName } from '@/components/Icon'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { analyzeSongAudio, type SongAudioAnalysis } from '@/utils/audioAnalysis'
+import { invalidateLyricText } from '@/services/LyricCache'
 import { PluginManager } from '@/plugins/PluginManager'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 import { applyPlatformUrl, parseReleaseDateTag } from '../../../shared/releasePlatform'
@@ -824,16 +825,33 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
   }
   const handleRemovePlatform = (idx: number) => setPlatforms((prev) => prev.filter((_, i) => i !== idx))
 
-  // ===== 手动获取发行信息（不主动联网，结果预览确认后才回填表单） =====
+  // ===== 手动获取发行信息（链接识别平台 + 公开元数据查询 + 主进程落盘 + 用户确认） =====
   const [releaseFetching, setReleaseFetching] = useState(false)
   const [releaseSuggestion, setReleaseSuggestion] = useState<ReleaseMetadataSuggestion | null>(null)
+  const [releaseInfoApplied, setReleaseInfoApplied] = useState(false)
+  const [coverApplying, setCoverApplying] = useState(false)
+  const [coverApplied, setCoverApplied] = useState(false)
+  const [lyricApplying, setLyricApplying] = useState(false)
+  const [lyricApplied, setLyricApplied] = useState(false)
+  const [releaseActionMsg, setReleaseActionMsg] = useState<string | null>(null)
+
   const handleFetchReleaseMetadata = async () => {
     if (!window.electronAPI?.fetchReleaseMetadata) return
     const firstUrl = platforms.find((p) => p.url?.trim())?.url?.trim()
     setReleaseFetching(true)
     setReleaseSuggestion(null)
+    setReleaseInfoApplied(false)
+    setCoverApplied(false)
+    setLyricApplied(false)
+    setReleaseActionMsg(null)
     try {
-      const suggestion = await window.electronAPI.fetchReleaseMetadata({ url: firstUrl, title, artist })
+      const suggestion = await window.electronAPI.fetchReleaseMetadata({
+        url: firstUrl,
+        title,
+        artist,
+        album: album.trim() || undefined,
+        duration: typeof song.duration === 'number' && song.duration > 0 ? song.duration : undefined,
+      })
       setReleaseSuggestion(suggestion)
     } catch {
       setReleaseSuggestion({ source: 'none', message: '获取失败，请检查网络后重试' })
@@ -851,7 +869,69 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         p.url?.trim() && !p.name.trim() ? { ...p, name: s.platformName! } : p,
       ))
     }
-    setReleaseSuggestion(null)
+    setReleaseInfoApplied(true)
+  }
+  /** 封面：仅下载 Cover Art Archive 白名单 URL，落盘后复用现有封面关联流程 */
+  const handleApplySuggestedCover = async () => {
+    const url = releaseSuggestion?.coverUrl
+    if (!url || !window.electronAPI?.downloadCoverArt || !window.electronAPI?.addCoversToSong) return
+    setCoverApplying(true)
+    setReleaseActionMsg(null)
+    try {
+      const downloaded = await window.electronAPI.downloadCoverArt(url, song.id)
+      if (!downloaded) {
+        setReleaseActionMsg('封面下载失败或来源校验未通过')
+        return
+      }
+      const res = await window.electronAPI.addCoversToSong(song.id, [downloaded])
+      if (!res?.added?.length) {
+        setReleaseActionMsg('封面关联失败')
+        return
+      }
+      const assoc = await window.electronAPI.getCoverAssociations()
+      const primary = assoc[song.id]?.primary ?? ''
+      const list = await window.electronAPI.listCoversBySong(song.id)
+      const primaryItem = list.find((c) => c.name === primary)
+      if (primaryItem) {
+        setCover(primaryItem.path)
+        await updateSong(song.id, { cover: primaryItem.path })
+        // 清理下载临时文件（已复制为歌曲专有副本并登记关联）
+        await window.electronAPI.deleteCover(downloaded).catch(() => false)
+        setCoverApplied(true)
+        setReleaseActionMsg('封面已下载并关联')
+      }
+    } catch {
+      setReleaseActionMsg('封面应用失败，请重试')
+    } finally {
+      setCoverApplying(false)
+    }
+  }
+  /** 歌词：主进程写入歌曲同目录 .lrc（已有则跳过），再关联到曲库并刷新缓存 */
+  const handleApplySuggestedLyric = async () => {
+    const lyrics = releaseSuggestion?.lyrics
+    const text = lyrics?.synced ?? lyrics?.plain
+    if (!text || !window.electronAPI?.saveFetchedLyric) return
+    setLyricApplying(true)
+    setReleaseActionMsg(null)
+    try {
+      const res = await window.electronAPI.saveFetchedLyric(song.path, text)
+      if (!res) {
+        setReleaseActionMsg('歌词写入失败，请检查曲库目录权限')
+        return
+      }
+      if (res.skipped) {
+        setReleaseActionMsg('歌曲目录已有 .lrc 歌词，未覆盖')
+        return
+      }
+      await updateSong(song.id, { lyricPath: res.path })
+      invalidateLyricText(res.path)
+      setLyricApplied(true)
+      setReleaseActionMsg('歌词已保存到歌曲目录并关联')
+    } catch {
+      setReleaseActionMsg('歌词应用失败，请重试')
+    } finally {
+      setLyricApplying(false)
+    }
   }
 
   // ===== 版权记录 / 签约合同 CRUD（歌曲维度内嵌） =====
@@ -1158,9 +1238,9 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                   onClick={() => void handleFetchReleaseMetadata()}
                   disabled={releaseFetching}
                   style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', opacity: releaseFetching ? 0.6 : 1 }}
-                  title="仅手动点击时联网查询公开元数据；结果需确认后应用，不会自动覆盖"
+                  title="链接仅本地识别平台；按需查询 MusicBrainz / iTunes / Cover Art Archive / LRCLIB 公开元数据，结果需确认后应用"
                 >
-                  {releaseFetching ? '获取中…' : '从链接获取'}
+                  {releaseFetching ? '获取中…' : '获取发行信息'}
                 </button>
               </div>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -1179,31 +1259,78 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                   <Field label="发行公司" value={releaseCompany ?? ''} onChange={(v) => setReleaseCompany(v || undefined)} placeholder="如：环球唱片" />
                 </div>
               </div>
-              {releaseSuggestion && (
-                <div role="status" style={{
-                  display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8,
-                  background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
-                  fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.6,
-                }}>
-                  <div>
-                    {releaseSuggestion.source !== 'none' && (
-                      <strong>建议值（来源：{releaseSuggestion.source === 'musicbrainz' ? 'MusicBrainz' : 'iTunes'}）：</strong>
+              {releaseSuggestion && (() => {
+                const hasInfo = releaseSuggestion.releaseDate !== undefined
+                  || Boolean(releaseSuggestion.releaseCompany)
+                  || Boolean(releaseSuggestion.platformName)
+                const lyricText = releaseSuggestion.lyrics?.synced ?? releaseSuggestion.lyrics?.plain
+                const lyricPreview = lyricText
+                  ? lyricText.split(/\r?\n/).slice(0, 2).join(' / ').slice(0, 100)
+                  : ''
+                return (
+                  <div role="status" style={{
+                    display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8,
+                    background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
+                    fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.6,
+                  }}>
+                    <div>
+                      {releaseSuggestion.source !== 'none' && (
+                        <strong>建议值（来源：{releaseSuggestion.source === 'musicbrainz' ? 'MusicBrainz' : 'iTunes'}）：</strong>
+                      )}
+                      {[
+                        releaseSuggestion.releaseDate !== undefined ? `发行日期 ${toDateInputValue(releaseSuggestion.releaseDate)}` : '',
+                        releaseSuggestion.releaseCompany ? `发行公司 ${releaseSuggestion.releaseCompany}` : '',
+                        releaseSuggestion.platformName ? `平台 ${releaseSuggestion.platformName}` : '',
+                      ].filter(Boolean).join(' · ') || '无可用字段'}
+                      {releaseSuggestion.message ? `（${releaseSuggestion.message}）` : ''}
+                    </div>
+                    {releaseSuggestion.coverUrl && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        {releaseSuggestion.coverPreview && (
+                          <img
+                            src={releaseSuggestion.coverPreview}
+                            alt="封面建议"
+                            style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border-subtle)' }}
+                          />
+                        )}
+                        <span style={{ flex: 1, minWidth: 0 }}>封面来源：Cover Art Archive</span>
+                        {!coverApplied && (
+                          <button
+                            onClick={() => void handleApplySuggestedCover()}
+                            disabled={coverApplying}
+                            style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)' }}
+                          >
+                            {coverApplying ? '下载中…' : '应用封面'}
+                          </button>
+                        )}
+                      </div>
                     )}
-                    {[
-                      releaseSuggestion.releaseDate !== undefined ? `发行日期 ${toDateInputValue(releaseSuggestion.releaseDate)}` : '',
-                      releaseSuggestion.releaseCompany ? `发行公司 ${releaseSuggestion.releaseCompany}` : '',
-                      releaseSuggestion.platformName ? `平台 ${releaseSuggestion.platformName}` : '',
-                    ].filter(Boolean).join(' · ') || '无可用字段'}
-                    {releaseSuggestion.message ? `（${releaseSuggestion.message}）` : ''}
-                  </div>
-                  {(releaseSuggestion.releaseDate !== undefined || releaseSuggestion.releaseCompany) && (
+                    {lyricText && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div style={{ color: 'var(--text-muted)' }}>
+                          {releaseSuggestion.lyrics?.synced ? '同步歌词（LRCLIB）' : '纯文本歌词（LRCLIB）'}：{lyricPreview}
+                        </div>
+                        {!lyricApplied && (
+                          <button
+                            onClick={() => void handleApplySuggestedLyric()}
+                            disabled={lyricApplying}
+                            style={{ ...btnS, alignSelf: 'flex-start', border: 'none', background: 'var(--glass-subtle)' }}
+                          >
+                            {lyricApplying ? '保存中…' : '保存歌词'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {releaseActionMsg && <div style={{ color: 'var(--accent)' }}>{releaseActionMsg}</div>}
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        onClick={handleApplyReleaseSuggestion}
-                        style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)' }}
-                      >
-                        应用建议值
-                      </button>
+                      {hasInfo && !releaseInfoApplied && (
+                        <button
+                          onClick={handleApplyReleaseSuggestion}
+                          style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)' }}
+                        >
+                          应用发行信息
+                        </button>
+                      )}
                       <button
                         onClick={() => setReleaseSuggestion(null)}
                         style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)' }}
@@ -1211,9 +1338,9 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                         忽略
                       </button>
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )
+              })()}
               <Field label="版权来源" value={copyright ?? ''} onChange={(v) => setCopyright(v || undefined)} placeholder="如：© 2024 Universal Music" />
 
               {/* 发行平台（多平台，名称 + 链接，点击链接经 openExternal 跳转） */}

@@ -410,7 +410,7 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     await mainPage.getByRole('button', { name: /添加平台/ }).click()
     await mainPage.getByPlaceholder('https://...（可选）').fill('https://open.spotify.com/track/e2e')
     await expect(mainPage.getByPlaceholder('平台名')).toHaveValue('Spotify')
-    await expect(mainPage.getByRole('button', { name: '从链接获取' })).toBeVisible()
+    await expect(mainPage.getByRole('button', { name: '获取发行信息' })).toBeVisible()
     await mainPage.getByRole('button', { name: '保存', exact: true }).click()
     await expect(mainPage.getByText('保存成功')).toBeVisible()
 
@@ -418,6 +418,34 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     await clickNav(mainPage, '播放')
     await expect(mainPage.getByRole('button', { name: '播放 E2E-已改名' }).first()).toBeVisible()
 
+    expectNoPageError(pageErrors)
+  })
+
+  // P0 回归：播放页等未提供局部 onEdit 的页面，详情内「编辑歌曲」也必须打开编辑面板
+  // （此前 SongContextMenu 静默 return，点击无反应；现回退到 uiStore.globalEditSong + Shell 全局挂载）
+  test('播放页详情内「编辑歌曲」可打开编辑面板并保存', async ({
+    electronApp,
+    mainPage,
+  }) => {
+    const { pageErrors } = attachErrorCollectors(mainPage)
+    await enterApp(mainPage)
+    await injectMusic(electronApp, mainPage)
+    await playSong(mainPage, 'e2e-song-a')
+
+    await clickNav(mainPage, '播放')
+    await mainPage.getByRole('button', { name: '更多操作 e2e-song-a' }).first().click()
+    await mainPage.getByRole('menuitem', { name: '查看歌曲信息' }).click()
+    await expect(mainPage.getByRole('button', { name: '编辑歌曲', exact: true })).toBeVisible()
+    await mainPage.getByRole('button', { name: '编辑歌曲', exact: true }).click()
+
+    // 全局编辑面板出现（不再静默无反应）
+    await expect(mainPage.getByText('编辑歌曲信息').first()).toBeVisible()
+    await expect(mainPage.getByPlaceholder('歌曲标题')).toHaveValue('e2e-song-a')
+    await mainPage.getByPlaceholder('歌曲标题').fill('E2E-全局编辑')
+    await mainPage.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(mainPage.getByText('保存成功')).toBeVisible()
+
+    await expect(mainPage.getByRole('button', { name: '播放 E2E-全局编辑' }).first()).toBeVisible()
     expectNoPageError(pageErrors)
   })
 

@@ -27,6 +27,7 @@ import { startInspection } from './inspection'
 import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
 import { checkForUpdate } from './update-check'
 import { fetchReleaseMetadata } from './release-metadata'
+import { downloadCoverArt, fetchCoverPreviewDataUrl, saveFetchedLyric } from './release-media'
 import { getAutoUpdateState, checkForAutoUpdate, downloadAutoUpdate, installAutoUpdate } from './auto-update'
 import { getBranding, getCustomTrayIcon, setBranding, resetBranding, rebuildShortcuts, getEffectiveAppName } from './branding'
 import { getMpvManager } from './mpv/MpvManager'
@@ -263,16 +264,41 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   // 手动重建入口：删除旧名快捷方式并补写当前品牌名/图标的新入口（桌面 / 开始菜单 / 任务栏固定）
   ipcMain.handle('branding:rebuild-shortcuts', () => rebuildShortcuts())
 
-  // 发行信息手动获取：仅用户点击「从链接获取」时调用，不随扫描 / 启动自动联网
-  ipcMain.handle('song:fetch-release-metadata', (_event, query: {
+  // 发行信息手动获取：仅用户点击「获取发行信息」时调用，不随扫描 / 启动自动联网
+  ipcMain.handle('song:fetch-release-metadata', async (_event, query: {
     url?: unknown
     title?: unknown
     artist?: unknown
-  }) => fetchReleaseMetadata({
-    url: typeof query?.url === 'string' ? query.url : undefined,
-    title: typeof query?.title === 'string' ? query.title : '',
-    artist: typeof query?.artist === 'string' ? query.artist : '',
-  }, { appVersion: getBuildVersion() }))
+    album?: unknown
+    duration?: unknown
+  }) => {
+    const suggestion = await fetchReleaseMetadata({
+      url: typeof query?.url === 'string' ? query.url : undefined,
+      title: typeof query?.title === 'string' ? query.title : '',
+      artist: typeof query?.artist === 'string' ? query.artist : '',
+      album: typeof query?.album === 'string' ? query.album : undefined,
+      duration: typeof query?.duration === 'number' && Number.isFinite(query.duration) ? query.duration : undefined,
+    }, { appVersion: getBuildVersion() })
+    // 预览走 data URL：渲染层 CSP img-src 不放行远程 https，且未确认前不落盘
+    if (suggestion.coverUrl) {
+      suggestion.coverPreview = await fetchCoverPreviewDataUrl(suggestion.coverUrl, {
+        userAgent: `QingyanMusicPlayer/${getBuildVersion()} ( https://github.com/Cyanflame123Git123Hub/qingyan-music-player )`,
+      }) ?? undefined
+    }
+    return suggestion
+  })
+
+  // 封面落盘：仅允许 Cover Art Archive 白名单 URL，下载到 covers 目录后复用已有关联流程
+  ipcMain.handle('cover:download-from-url', (_event, url: unknown, songId: unknown) =>
+    typeof url === 'string' && typeof songId === 'string'
+      ? downloadCoverArt(url, songId, { userAgent: `QingyanMusicPlayer/${getBuildVersion()} ( https://github.com/Cyanflame123Git123Hub/qingyan-music-player )` })
+      : null)
+
+  // 建议歌词落盘：写歌曲同目录 .lrc，已有文件跳过不覆盖
+  ipcMain.handle('lyric:save-fetched', (_event, songPath: unknown, text: unknown) =>
+    typeof songPath === 'string' && typeof text === 'string'
+      ? saveFetchedLyric(songPath, text)
+      : null)
 
   // ===== 外链跳转（发行平台链接等）：仅放行 http/https，经 shell.openExternal 用系统浏览器打开 =====
   ipcMain.handle('shell:open-external', (_event, url: unknown) => {

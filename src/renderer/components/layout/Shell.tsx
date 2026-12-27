@@ -13,7 +13,7 @@
  *  └────────────────────────────────────────┘
  */
 
-import { useEffect, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@/components/Icon'
 import { Titlebar } from './Titlebar'
@@ -28,6 +28,11 @@ import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { isTransparentWindow } from '@/utils/transparentWindow'
 import type { ViewKey } from '@/stores/uiStore'
+
+/** 全局歌曲编辑面板：非音乐库页面详情内「编辑歌曲」的统一回退挂载点（按需分包，不拖慢冷启动） */
+const SongDetailPanel = lazy(() =>
+  import('@/components/views/SongDetailPanel').then((m) => ({ default: m.SongDetailPanel })),
+)
 
 interface ShellProps {
   children: ReactNode
@@ -70,6 +75,22 @@ function ContractAlertBanner() {
   )
 }
 
+/**
+ * 全局歌曲编辑面板宿主：消费 uiStore.globalEditSong。
+ * SongContextMenu 在各视图未提供局部 onEdit 时调用 requestGlobalEdit，
+ * 避免「查看歌曲信息 → 编辑歌曲」在播放页 / 专辑页 / 歌单页 / 全局右键下静默无反应。
+ * 面板自身 portal 到 body（zIndex 1600），与局部编辑入口互斥，不会重复弹窗。
+ */
+export function GlobalSongEditor() {
+  const song = useUIStore((s) => s.globalEditSong)
+  if (!song) return null
+  return (
+    <Suspense fallback={null}>
+      <SongDetailPanel song={song} onClose={() => useUIStore.getState().clearGlobalEdit()} />
+    </Suspense>
+  )
+}
+
 export function Shell({ children, currentView, onNavigate }: ShellProps) {
   const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed)
   const playerCollapsed = useUIStore((s) => s.playerCollapsed)
@@ -105,6 +126,8 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
       <UpdateReminderBanner />
       {/* 全局歌曲右键菜单（音乐库空白处 / 侧栏） */}
       <GlobalSongContextMenu />
+      {/* 全局歌曲编辑面板（详情内「编辑歌曲」缺少局部 onEdit 时的回退入口） */}
+      <GlobalSongEditor />
 
       {/* 主体区域：开启任一背景层（封面 / 频谱）时透明化，让背景透过 app-main 的玻璃态显现 */}
       <div className="app-body" style={{ display: 'flex', flex: 1, overflow: 'hidden', background: transparentBg ? 'transparent' : 'var(--bg-secondary)', position: 'relative', zIndex: 2 }}>

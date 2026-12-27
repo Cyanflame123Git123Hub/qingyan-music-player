@@ -93,6 +93,12 @@ interface UIStore {
    */
   lyricFocusSong: Song | null
   /**
+   * 全局歌曲编辑目标（纯运行时，不持久化）：
+   * 非音乐库页面（播放页 / 专辑页 / 歌单页 / 全局右键）通过 SongContextMenu 打开歌曲详情后，
+   * 详情内「编辑歌曲」缺少局部 onEdit 时回退到这里，由 Shell 挂载的全局编辑面板承接。
+   */
+  globalEditSong: Song | null
+  /**
    * L7：歌词小窗（右键「查看歌词」就地预览，不切页）。
    * null = 关闭；打开期间不改动 activeTab，关闭即清理。
    */
@@ -155,6 +161,10 @@ interface UIStore {
   resetLibraryFilter: () => void
   setPreviewLyricPath: (path: string | null) => void
   setLyricFocusSong: (song: Song | null) => void
+  /** 打开全局歌曲编辑面板（局部 onEdit 缺失时的统一回退入口） */
+  requestGlobalEdit: (song: Song) => void
+  /** 关闭全局歌曲编辑面板 */
+  clearGlobalEdit: () => void
   /** L7：打开 / 关闭歌词小窗（传入 null 关闭） */
   setLyricPreview: (preview: { song: Song; x: number; y: number } | null) => void
   /** L7：设置歌词页分段 tab 覆盖（null 恢复跟随播放态自动） */
@@ -210,6 +220,7 @@ export const useUIStore = create<UIStore>()(
       libraryFilter: EMPTY_FILTER,
       previewLyricPath: null,
       lyricFocusSong: null,
+      globalEditSong: null,
       lyricPreview: null,
       lyricTabOverride: null,
       lyricLibraryQuery: '',
@@ -280,6 +291,10 @@ export const useUIStore = create<UIStore>()(
       setPreviewLyricPath: (previewLyricPath) => set({ previewLyricPath }),
 
       setLyricFocusSong: (lyricFocusSong) => set({ lyricFocusSong }),
+
+      requestGlobalEdit: (globalEditSong) => set({ globalEditSong }),
+
+      clearGlobalEdit: () => set({ globalEditSong: null }),
 
       setLyricPreview: (lyricPreview) => set({ lyricPreview }),
 
