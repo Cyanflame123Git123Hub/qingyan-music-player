@@ -60,7 +60,7 @@ const valueS: React.CSSProperties = {
 function InfoRow({ label, value, mono }: { label: string; value?: React.ReactNode; mono?: boolean }) {
   return (
     <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, minWidth: 0 }}>
-      <span style={{ ...labelS, flex: '0 0 88px' }}>{label}</span>
+      <span style={{ ...labelS, flex: '0 0 96px' }}>{label}</span>
       <span style={{ ...valueS, flex: 1, minWidth: 0, fontFamily: mono ? 'var(--font-mono)' : 'inherit' }}>
         {value === undefined || value === null || value === '' ? '—' : value}
       </span>
@@ -258,8 +258,8 @@ export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: Song
       <div
         style={{
           position: 'relative',
-          width: 'min(940px, 94vw)',
-          maxHeight: '88vh',
+          width: 'min(880px, 94vw)',
+          maxHeight: '86vh',
           background: 'var(--modal-surface)',
           border: '1px solid var(--border-glass)',
           borderRadius: 18,
@@ -356,8 +356,8 @@ export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: Song
             </div>
           </div>
 
-          {/* 双栏：基础信息 / 发行信息 */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+          {/* 双栏：基础信息 / 发行信息；第三张「版权与签约」整行铺满，内部再分三栏 */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
             <section style={cardS}>
               <SectionHeader icon="Info" title="基础信息" />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -400,16 +400,15 @@ export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: Song
                     : undefined
                 } />
                 <InfoRow label="歌词文件" value={song.lyricPath} mono />
-                <InfoRow label="文件路径" value={song.path} mono />
               </div>
             </section>
 
-            <section style={cardS}>
+            <section style={{ ...cardS, gridColumn: '1 / -1' }}>
               <SectionHeader icon="ShieldCheck" title="版权与签约"
                 extra={<span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>编辑在「编辑歌曲」中</span>} />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, alignItems: 'start' }}>
                 {/* 版权记录 */}
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <div style={labelS}>版权记录（{song.copyrightRecords?.length ?? 0}）</div>
                   {song.copyrightRecords && song.copyrightRecords.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
@@ -455,7 +454,7 @@ export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: Song
                 </div>
 
                 {/* 侵权取证记录（C-1，只读；增删改在编辑面板） */}
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <div style={labelS}>侵权取证记录（{infringementReports.length}）</div>
                   {infringementReports.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
@@ -509,7 +508,7 @@ export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: Song
                 </div>
 
                 {/* 签约合同 */}
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <div style={labelS}>签约合同（{song.licensingContracts?.length ?? 0}）</div>
                   {song.licensingContracts && song.licensingContracts.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
@@ -666,7 +665,7 @@ export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: Song
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
             <section style={cardS}>
               <SectionHeader icon="Images" title={`关联封面（${covers.length}）`}
-                extra={<span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>增删与设主图请在「编辑歌曲」中操作</span>} />
+                extra={<span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>在「编辑歌曲」中管理</span>} />
               {covers.length === 0 ? (
                 <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无关联封面。</div>
               ) : (
@@ -691,7 +690,20 @@ export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: Song
             </section>
 
             <section style={cardS}>
-              <SectionHeader icon="FolderOpen" title="文件位置" />
+              <SectionHeader icon="FolderOpen" title="文件位置"
+                extra={
+                  <button
+                    onClick={() => {
+                      void window.electronAPI.showItemInFolder(song.path).then((ok) => {
+                        if (!ok) setToast('未能定位文件（目录可能未授权）')
+                      }).catch(() => setToast('未能定位文件（目录可能未授权）'))
+                    }}
+                    style={actionBtnS}
+                    title="在文件管理器中定位该音频文件"
+                  >
+                    <Icon name="FolderOpen" size={12} /> 打开文件位置
+                  </button>
+                } />
               <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', wordBreak: 'break-all', lineHeight: 1.6 }}>
                 {song.path}
               </div>
@@ -708,12 +720,9 @@ export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: Song
           padding: '12px 20px', borderTop: '1px solid var(--border-subtle)', flexShrink: 0,
         }}>
           <span style={{ flex: 1, fontSize: 'var(--fs-xs)', color: toast ? 'var(--accent)' : 'var(--text-muted)' }}>
-            {toast ?? '提示：修改元数据请点击「编辑歌曲」'}
+            {toast ?? '提示：修改元数据请点击顶部「编辑歌曲」'}
           </span>
           <button onClick={onClose} style={actionBtnS}>关闭</button>
-          <button onClick={() => onEdit(song)} style={primaryBtnS}>
-            <Icon name="Pencil" size="xs" /> 编辑歌曲
-          </button>
         </div>
       </div>
     </div>

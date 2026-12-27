@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties, type Rea
 import { createPortal } from 'react-dom'
 import type { LyricCardRecord } from '@/types'
 import { getLyricCardDimensions, lyricCardColors, renderLyricCard } from '@/utils/lyricCard'
+import { loadCoverImage, resolveCoverUrl } from '@/utils/coverUrl'
 import { getLyricCardService } from '@/services/LyricCardService'
 import { FX_LABELS, type FxMode } from '@/components/views/visualizerFx'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
@@ -211,6 +212,22 @@ interface CardPreviewProps {
 function CardPreview({ record, onClose, onDelete }: CardPreviewProps) {
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
+  const [coverState, setCoverState] = useState<{ url: string; img: HTMLImageElement } | null>(null)
+  const coverUrl = resolveCoverUrl(record.cover)
+
+  // 重绘封面底图：与生成弹窗一样预加载后同步传入 renderLyricCard；连同 URL 一起记避免串图
+  useEffect(() => {
+    if (!coverUrl) {
+      const id = setTimeout(() => setCoverState(null), 0)
+      return () => clearTimeout(id)
+    }
+    return loadCoverImage(
+      coverUrl,
+      (img) => setCoverState({ url: coverUrl, img }),
+      () => setCoverState(null),
+    )
+  }, [coverUrl])
+  const coverImage = coverState?.url === coverUrl ? coverState.img : null
 
   // 记录只存参数：预览时按同一配色 / 背景效果重绘，避免持久化数 MB PNG
   const dataUrl = useMemo(() => {
@@ -226,11 +243,17 @@ function CardPreview({ record, onClose, onDelete }: CardPreviewProps) {
       textPrimary: c.textPrimary,
       textSecondary: c.textSecondary,
       backgroundFx: record.fxMode as FxMode | undefined,
+      coverAsBg: record.coverAsBg && coverImage !== null,
+      fxBlend: record.fxBlend,
       size: (record.size ?? '1:1') as import('@/utils/lyricCard').LyricCardSizeId,
-    })
-  }, [record])
+    }, { coverImage })
+  }, [record, coverImage])
 
   const dims = getLyricCardDimensions(record.size)
+  const bgLabel = [
+    record.coverAsBg && coverImage ? '封面底图' : null,
+    record.fxMode ? FX_LABELS[record.fxMode as FxMode]?.label ?? record.fxMode : null,
+  ].filter(Boolean).join(' + ') || '纯渐变'
 
   const handleSave = useCallback(async () => {
     if (!dataUrl || saving) return
@@ -319,7 +342,7 @@ function CardPreview({ record, onClose, onDelete }: CardPreviewProps) {
             {record.analysis}
           </span>
           <span style={{ flexShrink: 0, color: 'var(--text-muted)' }}>
-            {KIND_LABELS[record.kind ?? (record.animated ? 'animated' : 'static')]} · {record.size ?? '1:1'} · {record.fxMode ? FX_LABELS[record.fxMode as FxMode]?.label ?? record.fxMode : '纯渐变'}
+            {KIND_LABELS[record.kind ?? (record.animated ? 'animated' : 'static')]} · {record.size ?? '1:1'} · {bgLabel}
           </span>
         </div>
 

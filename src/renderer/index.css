@@ -720,22 +720,9 @@ table tbody tr:hover {
   .sidebar { width: 116px !important; }
 }
 
-/* ── 歌词视图 / 歌曲详情面板高度响应式（inline style 优先级高，覆盖需 !important） ── */
+/* ── 歌词视图响应式（inline style 优先级高，覆盖需 !important） ── */
 @media (max-width: 768px) { /* ≤ --bp-md */
   /* 歌词视图：头部与滚动区留白收敛，矮窗下把空间让给歌词本体 */
   .lyrics-header { padding: 10px 14px !important; }
   .lyrics-scroll { padding: 12px 14px !important; }
-
-  /* 歌曲详情面板：窄窗下封面与字段纵向堆叠，封面居中且上下留白对称；保持正方形比例 */
-  .song-detail-content {
-    flex-direction: column !important;
-    align-items: center !important;
-    gap: 14px !important;
-    padding: 14px !important;
-  }
-  .song-detail-cover,
-  .song-detail-cover > div {
-    width: 150px !important;
-    height: 150px !important;
-  }
 }

@@ -34,6 +34,7 @@ import {
   resolveQuoteStartSeconds,
 } from '@/utils/lyricCardVideo'
 import { resolveTheme } from '@/theme/themeInk'
+import { loadCoverImage, resolveCoverUrl } from '@/utils/coverUrl'
 import { getLyricCardService } from '@/services/LyricCardService'
 import { err } from '@/utils/helpers'
 import { FX_MODES, FX_LABELS, createFxState, type FxMode } from '@/components/views/visualizerFx'
@@ -55,6 +56,25 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
   /** T12：卡片背景是否用可视化效果渲染（默认跟随当前播放模式） */
   const [fxEnabled, setFxEnabled] = useState(true)
   const [fxMode, setFxMode] = useState<FxMode>(spectrumMode)
+  /** 是否用歌曲封面作背景底图（与可视化效果可同时开启） */
+  const [coverAsBg, setCoverAsBg] = useState(true)
+  /** 可视化叠加在封面上的强度（0.15–1） */
+  const [fxBlend, setFxBlend] = useState(0.5)
+  /** 封面异步预加载：canvas 逐帧绘制同步调用，不能每帧 new Image；连同 URL 一起记，避免切歌串图 */
+  const [coverState, setCoverState] = useState<{ url: string; img: HTMLImageElement } | null>(null)
+  const coverUrl = resolveCoverUrl(song.cover)
+  useEffect(() => {
+    if (!coverUrl) {
+      const id = setTimeout(() => setCoverState(null), 0)
+      return () => clearTimeout(id)
+    }
+    return loadCoverImage(
+      coverUrl,
+      (img) => setCoverState({ url: coverUrl, img }),
+      () => setCoverState(null),
+    )
+  }, [coverUrl])
+  const coverImage = coverState?.url === coverUrl ? coverState.img : null
   /** 卡片比例（9:16 / 3:4 / 4:3 / 16:9 / 1:1） */
   const [size, setSize] = useState<LyricCardSizeId>('1:1')
   /**
@@ -92,9 +112,11 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       textPrimary: c.textPrimary,
       textSecondary: c.textSecondary,
       backgroundFx: fxEnabled ? fxMode : undefined,
+      coverAsBg: coverAsBg && coverImage !== null,
+      fxBlend,
       size,
     }
-  }, [quoteLines, song.title, song.artist, song.album, accentColor, theme, fxEnabled, fxMode, size])
+  }, [quoteLines, song.title, song.artist, song.album, accentColor, theme, fxEnabled, fxMode, coverAsBg, coverImage, fxBlend, size])
 
   // 静态 PNG 预览（动图卡预览改为 canvas 逐帧直绘，不再每帧生成 PNG dataURL）
   const dataUrl = useMemo(
@@ -123,11 +145,11 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
     // 预览开场先预热少量帧，首屏就有完整画面
     for (let i = 0; i < 16; i++) {
       now += 50
-      renderLyricCardCanvas(cardOpts, { fxState, maxWidth: maxW, animatedMs: now })
+      renderLyricCardCanvas(cardOpts, { fxState, maxWidth: maxW, animatedMs: now, coverImage })
     }
     const drawFrame = () => {
       now += 50
-      const frame = renderLyricCardCanvas(cardOpts, { fxState, maxWidth: maxW, animatedMs: now })
+      const frame = renderLyricCardCanvas(cardOpts, { fxState, maxWidth: maxW, animatedMs: now, coverImage })
       if (!frame) return
       ctx.clearRect(0, 0, cw, ch)
       ctx.drawImage(frame, 0, 0, cw, ch)
@@ -135,7 +157,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
     drawFrame()
     const timer = window.setInterval(drawFrame, 60)
     return () => window.clearInterval(timer)
-  }, [cardKind, quoteLines.length, cardOpts, size])
+  }, [cardKind, quoteLines.length, cardOpts, size, coverImage])
 
   /** 本次打开对应的记录 id：StrictMode 双调用与切换尺寸/效果都复用同一条，避免记录堆积 */
   const recordIdRef = useRef<string | null>(null)
@@ -155,6 +177,9 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       analysis: analysis.summary,
       random: analysis.random,
       fxMode: fxEnabled ? fxMode : undefined,
+      cover: song.cover || undefined,
+      coverAsBg: coverAsBg && coverImage !== null,
+      fxBlend,
       size,
       animated: cardKind !== 'static',
       kind: cardKind,
@@ -163,7 +188,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       createdAt: Date.now(),
     }
     void getLyricCardService().add(record).catch((e) => err('[LyricCard] record failed:', e))
-  }, [dataUrl, quoteLines, analysis, song.id, song.title, song.artist, song.album, fxEnabled, fxMode, size, cardKind, accentColor, theme])
+  }, [dataUrl, quoteLines, analysis, song.id, song.title, song.artist, song.album, song.cover, fxEnabled, fxMode, coverAsBg, coverImage, fxBlend, size, cardKind, accentColor, theme])
 
   // 生成失败 / 空卡片 → 不渲染模态主体（让调用方隐藏按钮逻辑判断）
   const handleSave = useCallback(async () => {
@@ -183,7 +208,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
         url = await buildLyricCardGif(
           (now, fxState) => renderLyricCardCanvas(
             { ...cardOpts, backgroundFx: fx },
-            { fxState, maxWidth: 400, animatedMs: now },
+            { fxState, maxWidth: 400, animatedMs: now, coverImage },
           ),
           {
             onProgress: (done, total) => setEncodeProgress(
@@ -222,6 +247,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
               fxState,
               maxWidth: frameDims.width,
               animatedMs: 1000 + elapsed,
+              coverImage,
             })
             if (frame) ctx.drawImage(frame, 0, 0, frameDims.width, frameDims.height)
           },
@@ -239,7 +265,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       setSaving(false)
       setEncodeProgress(null)
     }
-  }, [dataUrl, saving, cardKind, cardOpts, fxEnabled, fxMode, size, song.path, lines, analysis.indexes])
+  }, [dataUrl, saving, cardKind, cardOpts, fxEnabled, fxMode, size, song.path, lines, analysis.indexes, coverImage])
 
   // Escape 关闭（复用全局 useEscapeClose；onClose 经 ref 始终取最新，无需依赖数组）
   useEscapeClose(onClose)
@@ -250,10 +276,11 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
   }
 
   const dims = getLyricCardDimensions(size)
+  // 预览高度随视口收缩：主窗最小 900×600，竖图固定 330px 会挤掉底部保存按钮
   const previewStyle = {
     ...(dims.height >= dims.width
-      ? { height: 330, width: 'auto' }
-      : { width: '100%', maxWidth: 380, height: 'auto' }),
+      ? { height: 'min(320px, 36vh)', width: 'auto' }
+      : { width: '100%', maxWidth: 360, height: 'auto' }),
     maxWidth: '100%', objectFit: 'contain' as const, borderRadius: 10,
     border: '1px solid var(--border-subtle)',
     boxShadow: '0 8px 24px var(--shadow-deep)', display: 'block',
@@ -284,6 +311,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       <div
         style={{
           width: 'min(520px, 92vw)',
+          maxHeight: 'calc(100vh - 40px)',
           background: 'var(--modal-surface)',
           border: '1px solid var(--border-glass)',
           borderRadius: 14,
@@ -295,8 +323,8 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       >
         {/* 头部 */}
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 8,
-          padding: '14px 16px', borderBottom: '1px solid var(--border)',
+          display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
+          padding: '10px 16px', borderBottom: '1px solid var(--border)',
         }}>
           <Icon name="Share2" size="sm" style={{ color: 'var(--accent)' }} />
           <span style={{ flex: 1, fontSize: 'var(--fs-md)', fontWeight: 600 }}>生成歌词金句卡片</span>
@@ -305,8 +333,11 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
           </button>
         </div>
 
+        {/* 中间区：矮窗下内部滚动，头部与底部保存按钮始终可见 */}
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+
         {/* 卡片预览（按所选比例等比缩放，竖图限高、横图限宽） */}
-        <div style={{ padding: 14, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+        <div style={{ padding: '10px 14px', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
           {cardKind !== 'static' ? (
             <canvas
               ref={animPreviewRef}
@@ -326,7 +357,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
         {/* 常见分享比例切换 */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
-          padding: '0 16px 10px',
+          padding: '0 16px 8px',
         }}>
           <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>尺寸</span>
           {LYRIC_CARD_SIZE_IDS.map((id) => (
@@ -353,7 +384,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
         {/* 静态图片 / 动图卡 / 实况图 / 短视频切换：全部复用可视化效果逐帧渲染 */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
-          padding: '0 16px 10px',
+          padding: '0 16px 8px',
         }}>
           <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>类型</span>
           {([
@@ -404,7 +435,7 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
         {/* 金句分析结论：展示挑选依据（无分析结果时为随机兜底） */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 6,
-          padding: '0 16px 10px', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+          padding: '0 16px 8px', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
         }}>
           <Icon name="Sparkles" size="xs" style={{ color: 'var(--accent)', flexShrink: 0 }} />
           <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={analysis.summary}>
@@ -419,12 +450,26 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
           )}
         </div>
 
-        {/* T12：卡片背景可选「可视化效果」渲染 */}
+        {/* 卡片背景：「封面底图」与「可视化效果」可同时开启，叠加压暗蒙层保可读性 */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-          padding: '10px 16px', border: '1px solid var(--border-subtle)',
+          padding: '8px 16px', border: '1px solid var(--border-subtle)',
           borderTop: 'none',
         }}>
+          <label style={{
+            display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)',
+            color: coverUrl ? 'var(--text-secondary)' : 'var(--text-muted)',
+            cursor: coverUrl ? 'pointer' : 'not-allowed',
+          }} title={coverUrl ? undefined : '当前歌曲没有可用封面'}>
+            <input
+              type="checkbox"
+              checked={coverAsBg && coverUrl !== null}
+              disabled={!coverUrl}
+              onChange={(e) => setCoverAsBg(e.target.checked)}
+              style={{ width: 14, height: 14, accentColor: 'var(--accent)' }}
+            />
+            用封面做背景
+          </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
             <input
               type="checkbox"
@@ -447,12 +492,33 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
               <option key={m} value={m}>{FX_LABELS[m].label}</option>
             ))}
           </select>
+          {coverAsBg && coverUrl && fxEnabled && (
+            <label style={{
+              display: 'flex', alignItems: 'center', gap: 6, width: '100%',
+              fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+            }}>
+              可视化强度
+              <input
+                type="range"
+                min={0.15}
+                max={1}
+                step={0.05}
+                value={fxBlend}
+                onChange={(e) => setFxBlend(Number(e.target.value))}
+                aria-label="可视化叠加强度"
+                style={{ flex: 1, accentColor: 'var(--accent)' }}
+              />
+              <span>{Math.round(fxBlend * 100)}%</span>
+            </label>
+          )}
+        </div>
+
         </div>
 
         {/* 底部操作 */}
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 10,
-          padding: '12px 16px', borderTop: '1px solid var(--border)',
+          display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0,
+          padding: '10px 16px', borderTop: '1px solid var(--border)',
         }}>
           <span style={{ flex: 1, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
             {savedMsg ?? `已挑选 ${quoteLines.length} 句金句`}

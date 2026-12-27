@@ -13,6 +13,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import type { Song, ReleasePlatform, CoverFileInfo, CopyrightRecord, LicensingContract, InfringementReport } from '@/types'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { Icon, type IconName } from '@/components/Icon'
@@ -85,6 +86,8 @@ interface CoverSectionProps {
 
 function CoverSection({ song, cover, onChange, onError }: CoverSectionProps) {
   const [uploading, setUploading] = useState(false)
+  /** 封面 hover 状态由父级承载：遮罩自身 pointerEvents: none，无法接管 mouseenter */
+  const [coverHover, setCoverHover] = useState(false)
   /** 加载失败的封面路径（换图后自动恢复显示，避免一次失败后永久占位） */
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const coverSrc = cover ?? null
@@ -114,7 +117,7 @@ function CoverSection({ song, cover, onChange, onError }: CoverSectionProps) {
   }
 
   return (
-    <div className="song-detail-cover" style={{ position: 'relative', width: 180, height: 180, flexShrink: 0 }}>
+    <div style={{ position: 'relative', width: 180, height: 180, flexShrink: 0 }}>
       <div
         role="button"
         tabIndex={0}
@@ -142,11 +145,13 @@ function CoverSection({ song, cover, onChange, onError }: CoverSectionProps) {
           }
         }}
         onMouseEnter={(e) => {
-          (e.currentTarget as HTMLDivElement).style.borderColor = 'var(--border-highlight)'
+          setCoverHover(true)
+          ;(e.currentTarget as HTMLDivElement).style.borderColor = 'var(--border-highlight)'
           ;(e.currentTarget as HTMLDivElement).style.transform = 'scale(1.02)'
         }}
         onMouseLeave={(e) => {
-          (e.currentTarget as HTMLDivElement).style.borderColor = 'var(--border-glass)'
+          setCoverHover(false)
+          ;(e.currentTarget as HTMLDivElement).style.borderColor = 'var(--border-glass)'
           ;(e.currentTarget as HTMLDivElement).style.transform = 'scale(1)'
         }}
       >
@@ -174,13 +179,11 @@ function CoverSection({ song, cover, onChange, onError }: CoverSectionProps) {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            opacity: 0,
+            opacity: coverHover ? 1 : 0,
             transition: 'opacity var(--transition-fast)',
             borderRadius: 12,
             pointerEvents: 'none',
           }}
-          onMouseEnter={(e) => { (e.currentTarget as HTMLDivElement).style.opacity = '1' }}
-          onMouseLeave={(e) => { (e.currentTarget as HTMLDivElement).style.opacity = '0' }}
         >
           <span style={{ color: 'var(--text-on-accent)', fontSize: 'var(--fs-sm)', fontWeight: 500 }}>
             {uploading ? '处理中…' : '更换封面'}
@@ -201,12 +204,19 @@ interface FieldProps {
   placeholder?: string
 }
 
+/** 表单字段标签统一样式（Field 与日期字段共用，保持「标签在上、输入在下」一致） */
+const fieldLabelS: React.CSSProperties = {
+  fontSize: 'var(--fs-xs)',
+  fontWeight: 600,
+  color: 'var(--text-muted)',
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+}
+
 function Field({ label, value, onChange, error, type = 'text', maxLength, placeholder }: FieldProps) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <label style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-        {label}
-      </label>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+      <label style={fieldLabelS}>{label}</label>
       <input
         type={type}
         value={value ?? ''}
@@ -214,6 +224,9 @@ function Field({ label, value, onChange, error, type = 'text', maxLength, placeh
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         style={{
+          width: '100%',
+          minWidth: 0,
+          boxSizing: 'border-box',
           background: 'var(--glass-subtle)',
           border: `1px solid ${error ? 'var(--danger-border)' : 'var(--border-subtle)'}`,
           borderRadius: 8,
@@ -476,14 +489,14 @@ function MultiCoverSection({ song, onPrimaryChange }: {
         </div>
       )}
 
-      {/* 从图库选择：多选已有封面 → 只登记共享引用，不复制文件 */}
-      {pickerOpen && (
+      {/* 从图库选择：多选已有封面 → 只登记共享引用，不复制文件；portal 到 body 避免被编辑面板容器查询包含 */}
+      {pickerOpen && typeof document !== 'undefined' && createPortal(
         <div
           role="dialog"
           aria-label="从图库选择封面"
           onClick={(e) => { if (e.target === e.currentTarget) setPickerOpen(false) }}
           style={{
-            position: 'fixed', inset: 0, zIndex: 320,
+            position: 'fixed', inset: 0, zIndex: 1700,
             background: 'color-mix(in srgb, var(--bg-primary) 55%, transparent)',
             backdropFilter: 'blur(4px)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -572,7 +585,8 @@ function MultiCoverSection({ song, onPrimaryChange }: {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )
@@ -935,7 +949,8 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
   // ===== 本机播放数据（StatsPlugin 已启用时取该歌曲统计；未启用不显示） =====
   const stats = useSongStats(song.path)
 
-  return (
+  // portal 到 body 并置于详情弹窗（1500）之上，避免嵌套入口被详情遮罩盖住
+  const panel = (
     <>
       {/* CSS 动画 */}
       <style>{`
@@ -957,7 +972,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
           background: 'var(--modal-scrim)',
           backdropFilter: 'blur(8px)',
           WebkitBackdropFilter: 'blur(8px)',
-          zIndex: 200,
+          zIndex: 1600,
           animation: 'fadeOverlay 0.18s ease',
         }}
         onClick={onClose}
@@ -970,17 +985,18 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
           top: '50%',
           left: '50%',
           transform: 'translate(-50%, -50%)',
-          // 响应式：窄窗（<540px 视口）收窄为 94vw，避免面板溢出屏幕两侧；
-          // 540px 让封面 + 字段两列更舒展（旧 480px 把字段列挤到 ~244px，平台双输入行/年份流派双列触发内部横向滚动）
-          width: 'min(540px, 94vw)',
-          maxHeight: '85vh',
+          // 响应式：窄窗收窄为 94vw，避免面板溢出屏幕两侧；
+          // 720px：720 - 36 内边距 - 180 封面 - 20 间距 = 484px 字段列（两列字段每列约 236px），
+          // 既容纳版权/取证/合同表单，又不像 820px 那样在 900px 最小主窗下几乎贴边
+          width: 'min(720px, 94vw)',
+          maxHeight: '86vh',
           background: 'var(--modal-surface)',
           backdropFilter: 'blur(var(--blur-lg))',
           WebkitBackdropFilter: 'blur(var(--blur-lg))',
           border: '1px solid var(--border-glass)',
           borderRadius: 16,
           boxShadow: 'var(--shadow-glass-lg)',
-          zIndex: 201,
+          zIndex: 1601,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -1021,10 +1037,9 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         </div>
 
         {/* 内容区：flex:1 + minHeight:0 使 maxHeight 约束下 overflowY 真正生效，
-            内容超高时在面板内部滚动而非把底部操作栏推出 85vh 可视区；
+            内容超高时在面板内部滚动而非把底部操作栏推出 86vh 可视区；
             flexWrap + 字段列 minWidth:0：两列放不下时自动上下堆叠，且字段内部不再撑出横向滚动条 */}
         <div
-          className="song-detail-content"
           style={{ display: 'flex', gap: 20, padding: '18px', overflowY: 'auto', overflowX: 'hidden', flex: 1, minHeight: 0, flexWrap: 'wrap' }}
         >
           {/* 封面 */}
@@ -1032,64 +1047,63 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
 
           {/* 字段 */}
           <div style={{ flex: '1 1 240px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <Field label="标题" value={title} onChange={setTitle} error={errors.title} maxLength={MAX_FIELD_LEN.title} placeholder="歌曲标题" />
-            <Field label="艺术家" value={artist} onChange={setArtist} error={errors.artist} maxLength={MAX_FIELD_LEN.artist} placeholder="艺术家名称" />
-            <Field label="专辑" value={album} onChange={setAlbum} error={errors.album} maxLength={MAX_FIELD_LEN.album} placeholder="专辑名称" />
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-              <div style={{ flex: '1 1 120px', minWidth: 0 }}>
-                <Field label="发行年份" value={year} onChange={(v) => setYear(v ? Number(v) : undefined)} error={errors.year} type="number" placeholder="如：2024" maxLength={4} />
-              </div>
-              <div style={{ flex: '1 1 160px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <Field label="流派" value={genre} onChange={setGenre} error={errors.genre} maxLength={MAX_FIELD_LEN.genre} placeholder="如：流行" />
-                {/* 全量文件标签自动分析（原流派分析升级）：头 2MB + 尾 128KB */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <button
-                    onClick={() => void handleAnalyzeGenre()}
-                    disabled={genreAnalyzing}
-                    aria-label="自动分析全部歌曲数据"
-                    title="分析文件内全部标签（ID3v2 / ID3v1 / Vorbis / MP4 / APEv2）"
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 4,
-                      padding: '3px 10px', borderRadius: 6,
-                      border: '1px solid var(--border-subtle)',
-                      background: 'var(--glass-subtle)',
-                      color: genreAnalyzing ? 'var(--text-muted)' : 'var(--text-secondary)',
-                      cursor: genreAnalyzing ? 'wait' : 'pointer',
-                      fontSize: 'var(--fs-xs)',
-                      transition: 'color var(--transition-fast), background var(--transition-fast)',
-                    }}
-                    onMouseEnter={(e) => { if (!genreAnalyzing) { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--glass-hover)' } }}
-                    onMouseLeave={(e) => { if (!genreAnalyzing) { e.currentTarget.style.color = 'var(--text-secondary)'; e.currentTarget.style.background = 'var(--glass-subtle)' } }}
-                  >
-                    <Icon name={genreAnalyzing ? 'Loader' : 'Wand2'} size="xs" />
-                    {genreAnalyzing ? '分析中…' : '自动分析全部数据'}
-                  </button>
-                  {analysis && analysis.tags.length > 0 && (
-                    <button onClick={handleApplyAnalysis} style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)', padding: '3px 8px' }}
-                      title="将文件标签中的标题/艺术家/专辑/年份/流派/版权回填到表单">
-                      回填字段
-                    </button>
-                  )}
-                  {genreMsg && (
-                    <span style={{
-                      fontSize: 'var(--fs-xs)',
-                      color: genreMsg.startsWith('已') ? 'var(--accent)' : 'var(--text-muted)',
-                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    }} title={genreMsg}>
-                      {genreMsg}
-                    </span>
-                  )}
-                </div>
+            {/* 基础字段两列：标题 + 艺术家、专辑 + 发行年份，显著减少首屏滚动高度 */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+              <Field label="标题" value={title} onChange={setTitle} error={errors.title} maxLength={MAX_FIELD_LEN.title} placeholder="歌曲标题" />
+              <Field label="艺术家" value={artist} onChange={setArtist} error={errors.artist} maxLength={MAX_FIELD_LEN.artist} placeholder="艺术家名称" />
+              <Field label="专辑" value={album} onChange={setAlbum} error={errors.album} maxLength={MAX_FIELD_LEN.album} placeholder="专辑名称" />
+              <Field label="发行年份" value={year} onChange={(v) => setYear(v ? Number(v) : undefined)} error={errors.year} type="number" placeholder="如：2024" maxLength={4} />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <Field label="流派" value={genre} onChange={setGenre} error={errors.genre} maxLength={MAX_FIELD_LEN.genre} placeholder="如：流行" />
+              {/* 全量文件标签自动分析（原流派分析升级）：头 2MB + 尾 128KB */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  onClick={() => void handleAnalyzeGenre()}
+                  disabled={genreAnalyzing}
+                  aria-label="自动分析全部歌曲数据"
+                  title="分析文件内全部标签（ID3v2 / ID3v1 / Vorbis / MP4 / APEv2）"
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 4,
+                    padding: '3px 10px', borderRadius: 6,
+                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--glass-subtle)',
+                    color: genreAnalyzing ? 'var(--text-muted)' : 'var(--text-secondary)',
+                    cursor: genreAnalyzing ? 'wait' : 'pointer',
+                    fontSize: 'var(--fs-xs)',
+                    transition: 'color var(--transition-fast), background var(--transition-fast)',
+                  }}
+                  onMouseEnter={(e) => { if (!genreAnalyzing) { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'var(--glass-hover)' } }}
+                  onMouseLeave={(e) => { if (!genreAnalyzing) { e.currentTarget.style.color = 'var(--text-secondary)'; e.currentTarget.style.background = 'var(--glass-subtle)' } }}
+                >
+                  <Icon name={genreAnalyzing ? 'Loader' : 'Wand2'} size="xs" />
+                  {genreAnalyzing ? '分析中…' : '自动分析全部数据'}
+                </button>
                 {analysis && analysis.tags.length > 0 && (
-                  <div style={{
-                    padding: '7px 9px', borderRadius: 8, background: 'var(--glass-subtle)',
-                    border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
-                    lineHeight: 1.6,
-                  }}>
-                    标签来源：{Array.from(new Set(analysis.tags.map((t) => t.source))).join(' + ')} · 共 {analysis.tags.length} 项（完整明细见「歌曲详情」）
-                  </div>
+                  <button onClick={handleApplyAnalysis} style={{ ...btnS, border: 'none', background: 'var(--accent-light)', color: 'var(--accent)', padding: '3px 8px' }}
+                    title="将文件标签中的标题/艺术家/专辑/年份/流派/版权回填到表单">
+                    回填字段
+                  </button>
+                )}
+                {genreMsg && (
+                  <span style={{
+                    fontSize: 'var(--fs-xs)',
+                    color: genreMsg.startsWith('已') ? 'var(--accent)' : 'var(--text-muted)',
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }} title={genreMsg}>
+                    {genreMsg}
+                  </span>
                 )}
               </div>
+              {analysis && analysis.tags.length > 0 && (
+                <div style={{
+                  padding: '7px 9px', borderRadius: 8, background: 'var(--glass-subtle)',
+                  border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+                  lineHeight: 1.6,
+                }}>
+                  标签来源：{Array.from(new Set(analysis.tags.map((t) => t.source))).join(' + ')} · 共 {analysis.tags.length} 项（完整明细见「歌曲详情」）
+                </div>
+              )}
             </div>
 
             {/* 发行信息：发行日期 / 发行公司 / 多平台（支持链接跳转） */}
@@ -1158,9 +1172,9 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                     {copyrightRecords.map((rec, idx) => (
                       <div key={rec.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <input value={rec.organization} onChange={(e) => handleCopyrightChange(idx, 'organization', e.target.value)} placeholder="管理机构（音著协 / GEMA…）" style={{ flex: '1 1 120px', ...inputS }} />
-                          <input value={rec.registrationNo ?? ''} onChange={(e) => handleCopyrightChange(idx, 'registrationNo', e.target.value)} placeholder="登记号（可选）" style={{ flex: '1 1 100px', ...inputS }} />
-                          <select value={rec.evidenceType} onChange={(e) => handleCopyrightChange(idx, 'evidenceType', e.target.value)} style={{ flex: '0 0 100px', ...inputS }}>
+                          <input value={rec.organization} onChange={(e) => handleCopyrightChange(idx, 'organization', e.target.value)} placeholder="管理机构（音著协 / GEMA…）" style={{ flex: '1 1 120px', minWidth: 0, ...inputS }} />
+                          <input value={rec.registrationNo ?? ''} onChange={(e) => handleCopyrightChange(idx, 'registrationNo', e.target.value)} placeholder="登记号（可选）" style={{ flex: '1 1 100px', minWidth: 0, ...inputS }} />
+                          <select value={rec.evidenceType} onChange={(e) => handleCopyrightChange(idx, 'evidenceType', e.target.value)} style={{ flex: '0 0 100px', minWidth: 0, ...inputS }}>
                             <option value="certificate">证书文件</option>
                             <option value="link">在线链接</option>
                             <option value="text">纯文本</option>
@@ -1188,16 +1202,20 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                         {rec.evidenceType === 'text' && (
                           <input value={rec.evidenceText ?? ''} onChange={(e) => handleCopyrightChange(idx, 'evidenceText', e.target.value)} placeholder="版权声明（如 © 2024 Universal）" style={{ ...inputS }} />
                         )}
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                          <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>生效日期（可选）
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ flex: '0 1 170px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <label style={fieldLabelS}>生效日期（可选）</label>
                             <input
                               type="date"
                               value={rec.effectiveDate ? toDateInputValue(rec.effectiveDate) : ''}
                               onChange={(e) => handleCopyrightChange(idx, 'effectiveDate', parseDateInputValue(e.target.value))}
-                              style={{ ...inputS, marginLeft: 4 }}
+                              style={{ ...inputS, width: '100%' }}
                             />
-                          </label>
-                          <input value={rec.note ?? ''} onChange={(e) => handleCopyrightChange(idx, 'note', e.target.value)} placeholder="备注（可选）" style={{ flex: '1 1 120px', ...inputS }} />
+                          </div>
+                          <div style={{ flex: '1 1 120px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <label style={fieldLabelS}>备注（可选）</label>
+                            <input value={rec.note ?? ''} onChange={(e) => handleCopyrightChange(idx, 'note', e.target.value)} placeholder="备注（可选）" style={{ ...inputS, width: '100%' }} />
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1216,9 +1234,9 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                 {/* 登记表单 */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <input value={infringementForm.platform} onChange={(e) => setInfringementForm((f) => ({ ...f, platform: e.target.value }))} placeholder="平台（如某短视频平台）" style={{ flex: '1 1 140px', ...inputS }} />
-                    <input value={infringementForm.sourceUrl} onChange={(e) => setInfringementForm((f) => ({ ...f, sourceUrl: e.target.value }))} placeholder="证据链接 https://…（可选）" style={{ flex: '1 1 160px', ...inputS }} />
-                    <input value={infringementForm.note} onChange={(e) => setInfringementForm((f) => ({ ...f, note: e.target.value }))} placeholder="备注（侵权情形描述，可选）" style={{ flex: '1 1 140px', ...inputS }} />
+                    <input value={infringementForm.platform} onChange={(e) => setInfringementForm((f) => ({ ...f, platform: e.target.value }))} placeholder="平台（如某短视频平台）" style={{ flex: '1 1 140px', minWidth: 0, ...inputS }} />
+                    <input value={infringementForm.sourceUrl} onChange={(e) => setInfringementForm((f) => ({ ...f, sourceUrl: e.target.value }))} placeholder="证据链接 https://…（可选）" style={{ flex: '1 1 160px', minWidth: 0, ...inputS }} />
+                    <input value={infringementForm.note} onChange={(e) => setInfringementForm((f) => ({ ...f, note: e.target.value }))} placeholder="备注（侵权情形描述，可选）" style={{ flex: '1 1 140px', minWidth: 0, ...inputS }} />
                   </div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <button onClick={() => void handleUploadInfringementAttachment()} style={{ ...btnS, border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)' }}>
@@ -1279,21 +1297,26 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
                     {licensingContracts.map((c, idx) => (
                       <div key={c.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: 'var(--glass-base)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <input value={c.platform} onChange={(e) => handleContractChange(idx, 'platform', e.target.value)} placeholder="平台名" style={{ flex: '1 1 100px', ...inputS }} />
-                          <input value={c.contractNo ?? ''} onChange={(e) => handleContractChange(idx, 'contractNo', e.target.value)} placeholder="合同编号（可选）" style={{ flex: '1 1 100px', ...inputS }} />
+                          <input value={c.platform} onChange={(e) => handleContractChange(idx, 'platform', e.target.value)} placeholder="平台名" style={{ flex: '1 1 100px', minWidth: 0, ...inputS }} />
+                          <input value={c.contractNo ?? ''} onChange={(e) => handleContractChange(idx, 'contractNo', e.target.value)} placeholder="合同编号（可选）" style={{ flex: '1 1 100px', minWidth: 0, ...inputS }} />
                           <button onClick={() => handleRemoveContract(idx)} style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', color: 'var(--danger)' }} title="移除"><Icon name="Trash2" size="xs" /></button>
                         </div>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                          <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>起
-                            <input type="date" value={toDateInputValue(c.startDate)} onChange={(e) => { const ms = parseDateInputValue(e.target.value); if (e.target.value && ms !== undefined) handleContractChange(idx, 'startDate', ms) }} style={{ ...inputS, marginLeft: 4 }} />
-                          </label>
-                          <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>止（空=长期）
-                            <input type="date" value={toDateInputValue(c.endDate ?? 0)} onChange={(e) => handleContractChange(idx, 'endDate', parseDateInputValue(e.target.value))} style={{ ...inputS, marginLeft: 4 }} />
-                          </label>
-                          <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                          <div style={{ flex: '1 1 150px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <label style={fieldLabelS}>起始日期</label>
+                            <input type="date" value={toDateInputValue(c.startDate)} onChange={(e) => { const ms = parseDateInputValue(e.target.value); if (e.target.value && ms !== undefined) handleContractChange(idx, 'startDate', ms) }} style={{ ...inputS, width: '100%' }} />
+                          </div>
+                          <div style={{ flex: '1 1 150px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <label style={fieldLabelS}>结束日期（空=长期）</label>
+                            <input type="date" value={toDateInputValue(c.endDate ?? 0)} onChange={(e) => handleContractChange(idx, 'endDate', parseDateInputValue(e.target.value))} style={{ ...inputS, width: '100%' }} />
+                          </div>
+                          <label style={{ ...fieldLabelS, display: 'inline-flex', alignItems: 'center', gap: 4, height: 32 }}>
                             <input type="checkbox" checked={c.autoRenew} onChange={(e) => handleContractChange(idx, 'autoRenew', e.target.checked)} /> 自动续约
                           </label>
-                          <input value={c.note ?? ''} onChange={(e) => handleContractChange(idx, 'note', e.target.value)} placeholder="备注（可选）" style={{ flex: '1 1 120px', ...inputS }} />
+                          <div style={{ flex: '1 1 120px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <label style={fieldLabelS}>备注（可选）</label>
+                            <input value={c.note ?? ''} onChange={(e) => handleContractChange(idx, 'note', e.target.value)} placeholder="备注（可选）" style={{ ...inputS, width: '100%' }} />
+                          </div>
                         </div>
                         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                           <button onClick={() => void handleUploadContractFile(idx)} style={{ ...btnS, border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)' }}>
@@ -1402,4 +1425,6 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
       </div>
     </>
   )
+
+  return typeof document !== 'undefined' ? createPortal(panel, document.body) : panel
 }

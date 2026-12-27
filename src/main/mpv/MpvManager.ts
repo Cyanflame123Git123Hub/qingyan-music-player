@@ -104,7 +104,7 @@ export class MpvManager {
     return this.controller.listAudioDevices()
   }
 
-  /** 更新音频输出配置；mpv 进程已运行时先停，下次播放按新参数重启生效 */
+  /** 更新音频输出配置；mpv 进程已运行时按新参数重启并恢复原曲目与进度 */
   async setAudioOutput(options: MpvAudioOutputOptions): Promise<void> {
     this.audioOutput = { ...options }
     await this.controller.setAudioOutput(options)

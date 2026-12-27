@@ -398,12 +398,13 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     await expect(mainPage.getByText('最近 7 天播放').first()).toBeVisible()
     await expect(mainPage.getByRole('button', { name: '播放 e2e-song-a' }).first()).toBeVisible()
 
-    // ② 编辑歌曲信息：音乐库 → 该行「查看歌曲详情」→ 详情内「编辑歌曲」→ 改标题 → 保存
+    // ② 编辑歌曲信息：音乐库 → 该行「更多操作」→「查看歌曲信息」→ 详情内「编辑歌曲」→ 改标题 → 保存
     await clickNav(mainPage, '音乐库')
     const rowA = mainPage.locator('tr').filter({ hasText: 'e2e-song-a' })
     await expect(rowA.first()).toBeVisible({ timeout: 10000 })
-    await rowA.first().getByRole('button', { name: '查看歌曲详情' }).click()
-    await mainPage.getByRole('button', { name: '编辑歌曲' }).first().click()
+    await rowA.first().getByRole('button', { name: /^更多操作/ }).click()
+    await mainPage.getByRole('menuitem', { name: '查看歌曲信息' }).click()
+    await mainPage.getByRole('button', { name: '编辑歌曲', exact: true }).first().click()
     await mainPage.getByPlaceholder('歌曲标题').fill('E2E-已改名')
     await mainPage.getByRole('button', { name: '保存', exact: true }).click()
     await expect(mainPage.getByText('保存成功')).toBeVisible()
@@ -430,9 +431,11 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     const libSearch = mainPage.locator('#library-search-input')
     await expect(libSearch).toBeVisible()
 
-    // 先选一个筛选维度（格式 wav），再叠加搜索词：结果应同时满足两者（AND 结合）
+    // 先选一个筛选维度（格式 wav）：展开「音乐库筛选」→ 展开「格式」二级下拉 → 勾选 wav
     await mainPage.getByRole('button', { name: '音乐库筛选', exact: true }).click()
-    await mainPage.getByRole('button', { name: 'wav', exact: true }).click()
+    const filterDialog = mainPage.getByRole('dialog', { name: '音乐库筛选' })
+    await filterDialog.getByRole('button', { name: /全部|已选 \d+ 项/ }).click()
+    await mainPage.getByText('wav', { exact: true }).click()
     await mainPage.keyboard.press('Escape')
     await mainPage.getByPlaceholder('搜索歌曲 / 歌手 / 专辑…').fill('e2e-song-a')
     // 命中：e2e-song-a（wav）保留；其他同名搜索词但格式不符的歌曲被筛掉

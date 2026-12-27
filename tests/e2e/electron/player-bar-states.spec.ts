@@ -1,6 +1,6 @@
 /**
  * 底部播放栏关键状态回归：
- * 1) 播放中更改音频输出配置（mpv 被停止重启）后，点击播放必须重新加载并真正播放，
+ * 1) 播放中更改音频输出配置（mpv 按新参数重启）后，必须自动恢复原曲目与进度并真正播放，
  *    不能出现「按钮翻转为暂停但实际无声」的幽灵态；
  * 2) 暂停后切换下一首自动开始播放，音量 / 静音在切歌后保持；
  */
@@ -34,7 +34,7 @@ async function readMpvState(page: import('@playwright/test').Page) {
 }
 
 test.describe('底部播放器状态与恢复', () => {
-  test('更改输出配置重启 mpv 后，点击播放可重新加载并真正播放', async ({ electronApp, mainPage }) => {
+  test('更改输出配置重启 mpv 后，自动恢复原曲目并真正播放', async ({ electronApp, mainPage }) => {
     const { pageErrors } = attachErrorCollectors(mainPage)
     await enterApp(mainPage)
     await injectMusic(electronApp, mainPage)
@@ -42,24 +42,14 @@ test.describe('底部播放器状态与恢复', () => {
 
     await expect.poll(async () => (await readMpvState(mainPage))?.mediaLoaded ?? false).toBe(true)
 
-    // 播放中修改输出参数 → 主进程停止 mpv 待下次播放按新参数重启
+    // 播放中修改输出参数 → 主进程按新参数重启 mpv，并自动恢复原曲目与进度（无需再点播放）
     await mainPage.evaluate(async () => {
       await window.electronAPI.mpv.setAudioOutput({ ao: 'wasapi' })
     })
-    await expect(controlButton(mainPage, '播放')).toBeVisible()
     await expect.poll(async () => {
       const s = await readMpvState(mainPage)
       return s ? `${s.connected}:${s.mediaLoaded}:${s.isPlaying}` : 'null'
-    }).toBe('false:false:false')
-
-    // 点击播放：应重新 load 曲目而不是对空闲 mpv 发 pause=false
-    await controlButton(mainPage, '播放').click()
-    await expect(controlButton(mainPage, '暂停')).toBeVisible()
-    await expect.poll(async () => readMpvState(mainPage), { timeout: 10000 }).toMatchObject({
-      connected: true,
-      mediaLoaded: true,
-      isPlaying: true,
-    })
+    }).toBe('true:true:true')
     expect((await readMpvState(mainPage))?.path ?? '').toContain('e2e-song-a.wav')
     // 真正有音频输出参数（空闲幽灵态下 audio-params 为 null）
     expect(await mainPage.evaluate(() => window.electronAPI.mpv.getAudioParams())).not.toBeNull()

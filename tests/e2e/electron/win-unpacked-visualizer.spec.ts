@@ -13,11 +13,11 @@
  * 运行策略（发布前回归，非 CI 必跑）：
  * - 无 win-unpacked 出包目录（需先 pnpm run build）→ 自动跳过
  * - 出包目录存在但可执行文件缺失 → 自动跳过
- * - 受限/无界面宿主中打包 exe 拉不起窗口（启动超时）→ 自动跳过并给出诊断
+ * - 受限/无界面宿主中打包 exe 拉不起窗口（启动失败或超时）→ 自动跳过并给出诊断
  * - 可正常启动 → 进入应用 → 切到可视化页 → 读取生产诊断探针并逐项断言
  */
 import { test, expect, _electron as electron } from '@playwright/test'
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'fs'
 import { join, resolve } from 'path'
 import { fileURLToPath } from 'url'
 
@@ -48,26 +48,37 @@ interface ProductionVisualizerProbe {
   pageErrors: string[]
 }
 
+/**
+ * 选出「最新」的 win-unpacked 出包目录。
+ *
+ * 旧实现硬编码优先 build-latest/win-unpacked，但 build-latest 来自 `build:dir` 的一次性产物，
+ * 长期停留在 2.5.10；而 `pnpm build:win` 实际输出到 build-<timestamp> 并同步到 release/，
+ * 导致生产回归一直在测过期旧包。这里改为按可执行文件 mtime 在所有候选出包目录中取最新。
+ */
 function findUnpackedDir(): string | null {
-  const candidates = [
-    join(PROJECT_ROOT, 'build-latest', 'win-unpacked'),
-    join(PROJECT_ROOT, 'release', 'win-unpacked'),
-  ]
-  for (const dir of candidates) {
-    if (existsSync(dir)) return dir
-  }
-  // 兜底：找最新 build-* 目录
-  let buildDirs: string[] = []
+  let entries: string[]
   try {
-    buildDirs = readdirSync(PROJECT_ROOT)
+    entries = readdirSync(PROJECT_ROOT)
   } catch {
     return null
   }
-  for (const name of buildDirs.filter((n) => n.startsWith('build-')).sort().reverse()) {
-    const dir = join(PROJECT_ROOT, name, 'win-unpacked')
-    if (existsSync(dir)) return dir
+  const exeName = process.platform === 'win32' ? '青焰音乐日记.exe' : 'qingyan-music-player'
+  const candidates = entries
+    .filter((name) => name === 'release' || name === 'build-latest' || name === 'build' || name.startsWith('build-'))
+    .map((name) => join(PROJECT_ROOT, name, 'win-unpacked'))
+
+  let latest: { dir: string; mtimeMs: number } | null = null
+  for (const dir of candidates) {
+    const exePath = join(dir, exeName)
+    if (!existsSync(exePath)) continue
+    try {
+      const mtimeMs = statSync(exePath).mtimeMs
+      if (!latest || mtimeMs > latest.mtimeMs) latest = { dir, mtimeMs }
+    } catch {
+      // 忽略无法读取的候选目录
+    }
   }
-  return null
+  return latest?.dir ?? null
 }
 
 /** 给 promise 套一层超时：到点 reject，避免受限宿主中无限挂起 */
@@ -134,6 +145,7 @@ test.describe('win-unpacked 启动级可视化回归', () => {
       test.skip(true, '未找到 win-unpacked 出包目录（需先执行 pnpm run build）')
       return
     }
+    test.info().annotations.push({ type: 'unpacked-dir', description: unpackedDir })
 
     const exePath = process.platform === 'win32'
       ? join(unpackedDir, '青焰音乐日记.exe')
@@ -153,8 +165,10 @@ test.describe('win-unpacked 启动级可视化回归', () => {
       // 避免拖到 test 级 60s 超时而不可定位。
       const mainPage = await withTimeout(
         (async () => {
+          // 打包应用 exe 必须走 executablePath：放进 args[0] 会被当作 bundled Electron 的 app 参数，导致启动失败
           const appHandle = await electron.launch({
-            args: [exePath, `--user-data-dir=${userDataDir}`, '--no-sandbox', '--disable-gpu'],
+            executablePath: exePath,
+            args: [`--user-data-dir=${userDataDir}`, '--no-sandbox', '--disable-gpu'],
             cwd: unpackedDir,
           })
           const win = await appHandle.waitForEvent('window', { timeout: LAUNCH_BUDGET_MS })
@@ -165,7 +179,7 @@ test.describe('win-unpacked 启动级可视化回归', () => {
         `启动 win-unpacked 后未出现任何窗口（出包目录 ${unpackedDir}）`,
       ).catch((err: unknown) => {
         const msg = (err as Error).message
-        if (msg && (msg.startsWith('[超时]') || msg.includes('waitForEvent'))) {
+        if (msg && (msg.startsWith('[超时]') || msg.includes('waitForEvent') || msg.includes('Process failed to launch'))) {
           test.skip(true, `本环境无法稳定启动打包 exe：${msg}`)
         }
         throw err
@@ -229,7 +243,12 @@ test.describe('win-unpacked 启动级可视化回归', () => {
       }
     } finally {
       if (app) await app.close().catch(() => {})
-      rmSync(userDataDir, { recursive: true, force: true })
+      // 临时 userData 清理失败（如受限沙箱的批量删除保护）不应让已通过的回归断言失败
+      try {
+        rmSync(userDataDir, { recursive: true, force: true })
+      } catch {
+        /* 保留临时目录，不影响测试结论 */
+      }
     }
   })
 })

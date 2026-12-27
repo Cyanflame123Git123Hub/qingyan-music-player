@@ -261,7 +261,7 @@ export function PlayerView() {
           <table className="data-table">
             <thead>
               <tr style={{ position: 'sticky', top: 0, background: 'var(--bg-secondary)', zIndex: 1 }}>
-                <th style={thStyle}>#</th>
+                <th style={{ ...thStyle, width: 32, textAlign: 'center' }}>#</th>
                 <th style={thStyle}>标题</th>
                 <th style={thStyle}>艺术家</th>
                 <th style={{ ...thStyle, width: 60, textAlign: 'right' }}>时长</th>

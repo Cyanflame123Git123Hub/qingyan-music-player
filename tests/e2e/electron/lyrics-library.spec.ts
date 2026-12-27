@@ -110,9 +110,10 @@ test.describe('歌词库（未播放态全库歌词管理）', () => {
       })
     }, target)
 
-    // 点 e2e-song-b 行的「关联」按钮
+    // 行内操作收进「更多」菜单：点 e2e-song-b 行「更多」→「关联歌词文件」
     const rowB = mainPage.locator('tr').filter({ hasText: SONG_TITLES[1] })
-    await rowB.getByRole('button', { name: /关联/ }).click()
+    await rowB.getByRole('button', { name: `更多 ${SONG_TITLES[1]}` }).click()
+    await mainPage.getByRole('menuitem', { name: '关联歌词文件' }).click()
 
     // 状态徽标刷新为「已关联」（stat 探测新路径存在）
     await expect(mainPage.locator('tr').filter({ hasText: SONG_TITLES[1] }).getByText('已关联').first())
@@ -127,9 +128,10 @@ test.describe('歌词库（未播放态全库歌词管理）', () => {
     await injectMusic(electronApp, mainPage)
     await clickNav(mainPage, '歌词')
 
-    // e2e-song-a 有同名 lrc：编辑其歌词
+    // e2e-song-a 有同名 lrc：行内「更多」→「编辑歌词」
     const rowA = mainPage.locator('tr').filter({ hasText: SONG_TITLES[0] })
-    await rowA.getByRole('button', { name: /编辑/ }).click()
+    await rowA.getByRole('button', { name: `更多 ${SONG_TITLES[0]}` }).click()
+    await mainPage.getByRole('menuitem', { name: '编辑歌词' }).click()
 
     // 编辑器模态出现，载入原内容
     const editor = mainPage.getByRole('dialog')

@@ -6,7 +6,8 @@
  *
  * 支持常见社交分享比例（9:16 / 3:4 / 4:3 / 16:9 / 1:1），按画布短边等比缩放
  * 边距、字号与布局区间；横版自动切换为居中排版，长金句自动缩字号防溢出。
- * 可选 backgroundFx 复用可视化效果渲染一帧（animatedMs 可驱动动图卡逐帧）。
+ * 可选 backgroundFx 复用可视化效果渲染一帧（animatedMs 可驱动动图卡逐帧），
+ * 可选 coverAsBg 以歌曲封面作背景底图，两者可叠加为「封面底图 → 可视化 → 压暗蒙层/阅读带」三层。
  */
 
 import { createFxState, renderFx, type FxMode, type FxState } from '@/components/views/visualizerFx'
@@ -70,6 +71,10 @@ export interface LyricCardOptions {
   textSecondary: string
   /** 可选的可视化效果背景（用该效果渲染一帧作背景纹理）；缺省时用纯渐变背景 */
   backgroundFx?: FxMode
+  /** 是否用歌曲封面作背景底图（需 env.coverImage 已预加载；无封面自动回落渐变） */
+  coverAsBg?: boolean
+  /** 可视化叠加在封面上的强度（0.15–1，默认 0.5）；仅封面+可视化同时启用时生效 */
+  fxBlend?: number
   /** 卡片比例，默认 1:1 */
   size?: LyricCardSizeId
   /** 动图卡帧序号：>0 时推进可视化动画时间相位，静态卡保持默认 */
@@ -88,6 +93,19 @@ export interface LyricCardRenderEnv {
   animatedMs?: number
   /** 输出最大宽度（px）：预览 / 动图按此宽度输出，缺省按卡片原始尺寸 */
   maxWidth?: number
+  /** 预加载完成的封面图片；同步逐帧渲染不能内部 new Image，必须由调用方持有并传入 */
+  coverImage?: HTMLImageElement | null
+}
+
+/**
+ * 封面「铺满裁切」绘制矩形（cover 语义，额外放大 4% 避免圆角/边缘露白）。
+ * 返回源图目标绘制位置与尺寸，供 canvas.drawImage 使用。
+ */
+export function coverDrawRect(W: number, H: number, iw: number, ih: number) {
+  const scale = Math.max(W / iw, H / ih) * 1.04
+  const dw = iw * scale
+  const dh = ih * scale
+  return { dx: (W - dw) / 2, dy: (H - dh) / 2, dw, dh }
 }
 
 /** 十六进制色 → rgba 字符串（alpha 0-1） */
@@ -202,53 +220,64 @@ function paintLyricCard(
   // 动图时间相位（ms）：仅显式传入 animatedMs 时视为动图帧
   const animated = env.animatedMs !== undefined
   const phase = animated ? env.animatedMs! / 1000 : null
-  // 整屏压暗蒙层：保留可视化纹理可见度（旧值 0.88/0.90 几乎把效果完全盖掉），
-  // 文字区再由下方高不透明度阅读带托底保可读性
-  const scrimAlpha = isLight ? 0.58 : 0.54
+  // 三层背景：封面底图 → 透明可视化叠加 → 压暗蒙层 / 阅读带
+  const coverImg = opts.coverAsBg && env.coverImage?.complete && env.coverImage.naturalWidth > 0
+    ? env.coverImage
+    : null
+  const hasFx = Boolean(opts.backgroundFx)
+  // 封面纹理比纯渐变更易抢文字，蒙层相应提高；无封面时保持原口径
+  const scrimAlpha = coverImg ? (isLight ? 0.72 : 0.66) : (isLight ? 0.58 : 0.54)
 
-  // ── 背景 ──
-  if (opts.backgroundFx) {
-    // 复用可视化效果渲染一帧（空闲律动帧）；逐帧渲染时复用调用方传入的 fxState
-    const fxCanvas = document.createElement('canvas')
-    fxCanvas.width = W
-    fxCanvas.height = H
-    const fxCtx = fxCanvas.getContext('2d')
-    if (fxCtx) {
-      const fxState = env.fxState ?? createFxState()
-      const now = env.animatedMs ?? (1000 + (opts.animatedFrame ?? 0) * 90)
-      renderFx(fxCtx, W, H, opts.backgroundFx, opts.accent, new Uint8Array(0), false, now, fxState, {
-        title: opts.title,
-        ink: opts.textPrimary,
-      })
-      ctx.drawImage(fxCanvas, 0, 0)
-      // 统一用同色系中高不透明度蒙层覆盖可视化光束，保留纹理但不让亮斑吃掉文字对比度
-      ctx.fillStyle = hexToRgba(readBandColor, scrimAlpha)
-      ctx.fillRect(0, 0, W, H)
-      // 动图卡叠加缓慢游走的强调色呼吸光晕：整体有节律，不再只有底层纹理在动
-      if (phase !== null) {
-        const gx = W * (0.5 + 0.32 * Math.cos(phase * 1.05))
-        const gy = H * (0.36 + 0.2 * Math.sin(phase * 0.85))
-        const glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, short * 0.58)
-        const glowAlpha = (isLight ? 0.08 : 0.14) + (isLight ? 0.04 : 0.07) * (0.5 + 0.5 * Math.sin(phase * 1.55))
-        glow.addColorStop(0, hexToRgba(opts.accent, glowAlpha))
-        glow.addColorStop(1, hexToRgba(opts.accent, 0))
-        ctx.fillStyle = glow
-        ctx.fillRect(0, 0, W, H)
-      }
-    } else {
-      const bg = ctx.createLinearGradient(0, 0, W, H)
-      bg.addColorStop(0, opts.bgFrom)
-      bg.addColorStop(1, opts.bgTo)
-      ctx.fillStyle = bg
-      ctx.fillRect(0, 0, W, H)
-    }
+  // ── 层 1：封面底图（无封面 / 未加载完成时回落主题渐变）──
+  if (coverImg) {
+    const { dx, dy, dw, dh } = coverDrawRect(W, H, coverImg.naturalWidth, coverImg.naturalHeight)
+    ctx.drawImage(coverImg, dx, dy, dw, dh)
   } else {
     const bg = ctx.createLinearGradient(0, 0, W, H)
     bg.addColorStop(0, opts.bgFrom)
     bg.addColorStop(1, opts.bgTo)
     ctx.fillStyle = bg
     ctx.fillRect(0, 0, W, H)
+  }
 
+  // ── 层 2：可视化透明叠加（renderFx 只 clearRect 不填底色，可直接叠在封面上）──
+  if (hasFx) {
+    const fxCanvas = document.createElement('canvas')
+    fxCanvas.width = W
+    fxCanvas.height = H
+    const fxCtx = fxCanvas.getContext('2d')
+    if (fxCtx) {
+      // 复用可视化效果渲染一帧（空闲律动帧）；逐帧渲染时复用调用方传入的 fxState
+      const fxState = env.fxState ?? createFxState()
+      const now = env.animatedMs ?? (1000 + (opts.animatedFrame ?? 0) * 90)
+      renderFx(fxCtx, W, H, opts.backgroundFx!, opts.accent, new Uint8Array(0), false, now, fxState, {
+        title: opts.title,
+        ink: opts.textPrimary,
+      })
+      ctx.save()
+      // 封面作底时按强度半透明叠加，避免特效盖住封面；纯渐变背景维持原全强度
+      ctx.globalAlpha = coverImg ? Math.max(0.15, Math.min(1, opts.fxBlend ?? 0.5)) : 1
+      ctx.drawImage(fxCanvas, 0, 0)
+      ctx.restore()
+    }
+  }
+
+  // ── 层 3：统一同色系压暗蒙层 + 动图呼吸光晕 ──
+  if (hasFx || coverImg) {
+    ctx.fillStyle = hexToRgba(readBandColor, scrimAlpha)
+    ctx.fillRect(0, 0, W, H)
+    // 动图卡叠加缓慢游走的强调色呼吸光晕：整体有节律，不再只有底层纹理在动
+    if (phase !== null) {
+      const gx = W * (0.5 + 0.32 * Math.cos(phase * 1.05))
+      const gy = H * (0.36 + 0.2 * Math.sin(phase * 0.85))
+      const glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, short * 0.58)
+      const glowAlpha = (isLight ? 0.08 : 0.14) + (isLight ? 0.04 : 0.07) * (0.5 + 0.5 * Math.sin(phase * 1.55))
+      glow.addColorStop(0, hexToRgba(opts.accent, glowAlpha))
+      glow.addColorStop(1, hexToRgba(opts.accent, 0))
+      ctx.fillStyle = glow
+      ctx.fillRect(0, 0, W, H)
+    }
+  } else {
     // 柔光压低透明度，避免高亮强调色（浅色主题下尤其明显）冲淡正文；
     // 动图卡让光晕中心缓慢游走并呼吸（纯渐变背景也有轻微生命感）
     const glowX = W * (0.15 + (phase !== null ? 0.06 * Math.sin(phase * 0.9) : 0))
@@ -266,8 +295,8 @@ function paintLyricCard(
   const bandBottom = Math.round(H * 0.80)
   const bandHeight = bandBottom - bandTop
 
-  // 文字阅读保护区：叠加半实色圆角托底，任何可视化效果/强调色下都保证文字可读
-  if (opts.backgroundFx) {
+  // 文字阅读保护区：叠加半实色圆角托底，任何可视化效果/封面下都保证文字可读
+  if (hasFx || coverImg) {
     const pad = Math.round(short * 0.035)
     paintReadingBand(
       ctx,
@@ -277,7 +306,7 @@ function paintLyricCard(
       bandHeight + pad * 2,
       readBandColor,
       Math.round(short * 0.036),
-      isLight ? 0.72 : 0.68,
+      coverImg ? (isLight ? 0.78 : 0.74) : (isLight ? 0.72 : 0.68),
     )
     paintReadingBand(
       ctx,
@@ -287,7 +316,7 @@ function paintLyricCard(
       Math.round(margin * 1.7),
       readBandColor,
       Math.round(short * 0.028),
-      isLight ? 0.66 : 0.62,
+      coverImg ? (isLight ? 0.72 : 0.68) : (isLight ? 0.66 : 0.62),
     )
   }
 

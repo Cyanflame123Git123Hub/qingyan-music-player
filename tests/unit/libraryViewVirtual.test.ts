@@ -117,6 +117,13 @@ describe('PlayerView 虚拟滚动结构守护', () => {
     const dataRow = src.slice(src.indexOf('filteredSongs.slice(start, end).map'), src.indexOf('{bottomPad > 0'))
     expect((thead.match(/<th\b/g) ?? []).length).toBe(5)
     expect((dataRow.match(/<td\b/g) ?? []).length).toBe(5)
+    // 表头与数据行同列宽、同对齐，避免「标题栏和列表内容不统一」
+    for (const width of [32, 60, 56]) {
+      expect(thead).toContain(`width: ${width}`)
+      expect(dataRow).toContain(`width: ${width}`)
+    }
+    expect((thead.match(/textAlign: 'center'/g) ?? []).length).toBe(2)
+    expect((thead.match(/textAlign: 'right'/g) ?? []).length).toBe(1)
     expect(dataRow).toContain("song.duration > 0 ? formatDuration(song.duration) : '-:--'")
     expect(dataRow).toContain('title="更多操作"')
     expect(dataRow).toContain('setSongMenu({ song, x: rect.right - 196, y: rect.bottom + 4 })')

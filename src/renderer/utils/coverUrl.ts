@@ -34,3 +34,27 @@ export function preloadCover(cover: string | undefined | null): boolean {
   img.src = url
   return true
 }
+
+/**
+ * 加载可绘制到 canvas 的封面图：远程 http(s) 源加 anonymous CORS 请求。
+ * 未授权 CORS 的远程封面会在 onerror 阶段被丢弃（调用方回落到主题渐变），
+ * 避免先画进 canvas 再于 toDataURL / captureStream 抛 SecurityError。
+ * 返回清理函数（取消回调，避免组件卸载后 setState）。
+ */
+export function loadCoverImage(
+  url: string,
+  onLoad: (img: HTMLImageElement) => void,
+  onError: () => void,
+): () => void {
+  let alive = true
+  const img = new Image()
+  if (/^https?:/i.test(url)) img.crossOrigin = 'anonymous'
+  img.onload = () => { if (alive) onLoad(img) }
+  img.onerror = () => { if (alive) onError() }
+  img.src = url
+  return () => {
+    alive = false
+    img.onload = null
+    img.onerror = null
+  }
+}

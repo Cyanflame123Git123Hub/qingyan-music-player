@@ -31,7 +31,8 @@ test.describe('歌词金句卡片动图卡', () => {
 
     // 预览画面非空白，且相隔一段时间帧内容发生变化（有状态动画连贯推进，非静止/非空）
     const snapshot = () => mainPage.evaluate(() => {
-      const c = document.querySelector<HTMLCanvasElement>('canvas[aria-label*="歌词卡片动图预览"]')
+      // 与上方 canvas 定位同口径：按 role 而非中文 aria-label 文案匹配，避免文案调整导致 selector 失效
+      const c = document.querySelector<HTMLCanvasElement>('[role="dialog"] canvas[role="img"]')
       if (!c) return null
       const ctx = c.getContext('2d')
       if (!ctx) return null

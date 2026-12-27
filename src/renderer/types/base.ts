@@ -250,6 +250,12 @@ export interface LyricCardRecord {
   random: boolean
   /** 卡片背景可视化效果（FxMode）；缺省 = 纯渐变背景 */
   fxMode?: string
+  /** 生成时的歌曲封面路径/URL（用于重绘封面背景底图；缺省 = 旧记录无封面） */
+  cover?: string
+  /** 是否用歌曲封面作背景底图（可与 fxMode 叠加） */
+  coverAsBg?: boolean
+  /** 可视化叠加在封面上的强度（0.15–1，缺省 0.5） */
+  fxBlend?: number
   /** 卡片比例（1:1 / 9:16 / 3:4 / 4:3 / 16:9；缺省 = 1:1） */
   size?: string
   /** 是否为动图卡记录 */

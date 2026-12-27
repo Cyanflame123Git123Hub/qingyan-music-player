@@ -227,9 +227,10 @@ test.describe('边界与容错', () => {
     await enterApp(mainPage)
     await injectMusic(electronApp, mainPage)
 
-    // 点击损坏曲：无法解码 → AudioService error → uiStore.pushAudioError → 播放栏 alert toast
+    // 点击损坏曲：无法解码 → AudioService error → uiStore.pushAudioError → 播放栏上方 alert toast
+    // Toast 层在 footer 之外（footer overflow:hidden 会裁剪，见 UnifiedPlayerBar.tsx:324）
     await openPlayViewAndClick(mainPage, BROKEN_TITLE)
-    const toast = mainPage.locator('footer.unified-player-bar [role="alert"]')
+    const toast = mainPage.locator('[role="alert"]')
     await expect(toast).toBeVisible({ timeout: 10000 })
     await expect(toast).toContainText('无法播放')
 
@@ -354,10 +355,8 @@ test.describe('播完行为（短队列 0.5s × 2）', () => {
       })
       .toBe(false)
 
-    // 队列耗尽 toast（1.8s 自动清除，与 isPlaying=false 几乎同时出现）
-    await expect(mainPage.locator('footer.unified-player-bar')).toContainText('播放列表已结束', {
-      timeout: 3000,
-    })
+    // 队列耗尽 toast（1.8s 自动清除，与 isPlaying=false 几乎同时出现；渲染在 footer 之外的 Toast 层）
+    await expect(mainPage.getByText('播放列表已结束')).toBeVisible({ timeout: 3000 })
 
     expectNoPageError(pageErrors)
   })
