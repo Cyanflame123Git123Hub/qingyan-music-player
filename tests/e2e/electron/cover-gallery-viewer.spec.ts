@@ -86,10 +86,15 @@ test.describe('封面图库拆分（管理 + 阅览）', () => {
     expectNoPageError(pageErrors)
   })
 
-  test('「退出管理页」归属单歌曲管理层级：图库总览无此按钮，退出后返回图库总览', async ({ electronApp, mainPage }) => {
+  test('「退出管理页」归属单歌曲管理层级：图库总览无此按钮，网格「管理封面」进入后退出返回总览', async ({ electronApp, mainPage }) => {
     const { pageErrors } = attachErrorCollectors(mainPage)
     await enterApp(mainPage)
     await injectMusic(electronApp, mainPage)
+
+    // 上传与 e2e-song-a 同名的封面（同名推断态），供网格卡片「管理封面」进入单歌曲管理页
+    const pngPath = join(MUSIC_DIR, 'e2e-song-a.png')
+    writeFileSync(pngPath, PNG_BYTES)
+    await stubOpenDialog(electronApp, [pngPath])
 
     await clickNav(mainPage, '封面图库')
     await expect(mainPage.getByRole('heading', { name: '封面图库', level: 2 })).toBeVisible()
@@ -98,8 +103,13 @@ test.describe('封面图库拆分（管理 + 阅览）', () => {
     await expect(mainPage.getByRole('button', { name: '退出管理页', exact: true })).toHaveCount(0)
     await expect(mainPage.getByRole('group', { name: '视图切换' })).toBeVisible()
 
-    // 进入单歌曲管理页（与时间轴「管理」同一管理视图）：显示「退出管理页」
-    await mainPage.getByLabel('按歌曲筛选').fill('e2e-song-a - 未知艺术家')
+    // 上传后切「全部 / 网格」显示同名推断封面 → 点卡片「管理封面」进入（与时间轴「管理」同一管理视图）
+    await mainPage.getByRole('button', { name: '上传封面' }).click()
+    await expect(mainPage.getByText('1 张')).toBeVisible({ timeout: 10000 })
+    await mainPage.getByRole('button', { name: /^全部/ }).click()
+    await mainPage.getByRole('button', { name: /网格/ }).click()
+    await mainPage.getByRole('button', { name: '管理封面', exact: true }).first().click()
+
     await expect(mainPage.getByRole('button', { name: '退出管理页', exact: true })).toBeVisible()
     await expect(mainPage.getByText('该歌曲暂无关联封面')).toBeVisible({ timeout: 10000 })
 

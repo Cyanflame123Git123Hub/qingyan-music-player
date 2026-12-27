@@ -17,7 +17,6 @@ import { useUIStore } from '@/stores/uiStore'
 import { formatDuration } from '@/utils/helpers'
 import { matchSongQuery } from '@/utils/libraryFilter'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
-import { requestNextPlay } from '@/utils/requestNextPlay'
 import { PlayerStatsPanel, readPlayerOverviewStats } from './PlayerStatsPanel'
 import { Icon } from '@/components/Icon'
 import { EmptyState } from '@/components/EmptyState'
@@ -321,15 +320,20 @@ export function PlayerView() {
                     <td style={{ ...tdStyle, color: 'var(--text-secondary)' }}>
                       {song.artist}
                     </td>
-                  <td className="col-muted" style={{ ...tdStyle, width: 56, textAlign: 'center' }}>
+                    <td className="col-muted" style={{ ...tdStyle, width: 60, textAlign: 'right' }}>
+                      {song.duration > 0 ? formatDuration(song.duration) : '-:--'}
+                    </td>
+                    <td className="col-muted" style={{ ...tdStyle, width: 56, textAlign: 'center' }}>
                       <button
                         className="player-song-row-action"
                         onClick={(event) => {
                           event.stopPropagation()
-                          requestNextPlay(song)
+                          // 与音乐库同一套歌曲操作菜单，锚定在按钮右下角（靠近边缘由菜单自身夹紧）
+                          const rect = event.currentTarget.getBoundingClientRect()
+                          setSongMenu({ song, x: rect.right - 196, y: rect.bottom + 4 })
                         }}
-                        title="更多"
-                        aria-label={`更多 ${song.title}`}
+                        title="更多操作"
+                        aria-label={`更多操作 ${song.title}`}
                         aria-haspopup="menu"
                         style={{
                           background: 'transparent', border: 'none', color: 'var(--text-secondary)',

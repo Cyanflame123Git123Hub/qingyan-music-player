@@ -2,7 +2,7 @@
  * ManageGalleryPanel - 封面图库管理模块
  *
  * 职责边界：仅承担图库「管理能力」——上传、改名、删除、批量操作、手动关联、
- * 自动关联推断、按歌曲筛选（单歌曲管理模式：设主封面 / 重排 / 移除）。
+ * 自动关联推断、单歌曲管理模式（设主封面 / 重排 / 移除；由时间轴「管理」或网格卡片「管理封面」进入）。
  * 图片阅览（放大 / 幻灯片 / 时间轴）不在本模块内：通过 onOpenViewer 回调把
  * 纯数据图片列表交给上层，由独立可复用的 CoverViewer 模块承接（见 CoverViewer.tsx）。
  * 全部 IPC / store 交互经由 galleryService 统一接口，数据派生经由 useGalleryData。
@@ -13,7 +13,6 @@ import { createPortal } from 'react-dom'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { resolveCoverUrl } from '@/utils/coverUrl'
-import { filterSongCandidates } from '@/utils/songFilterCandidates'
 import { resolveDetailTargets } from '@/utils/galleryDetailTargets'
 import { computeAnchoredPosition } from '@/utils/popoverPosition'
 import { Icon, type IconName } from '@/components/Icon'
@@ -37,7 +36,7 @@ const accentBtnS: React.CSSProperties = {
   fontSize: 'var(--fs-sm)', fontWeight: 600, transition: 'opacity var(--transition-fast)',
 }
 
-function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onRequestDetail }: {
+function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onRequestDetail, onRequestManage }: {
   item: GalleryItem
   songs: Song[]
   onRefresh: () => void
@@ -47,6 +46,8 @@ function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onReques
   onOpenViewer: () => void
   /** 直达歌曲详情：单引用直跳、多引用选择、推断态确认由父级统一处理 */
   onRequestDetail: (item: GalleryItem, anchor: HTMLElement) => void
+  /** 进入单歌曲封面管理模式：单引用直跳、多引用选择由父级统一处理 */
+  onRequestManage: (item: GalleryItem, anchor: HTMLElement) => void
 }) {
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(item.baseName)
@@ -60,6 +61,7 @@ function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onReques
   const [assocNotice, setAssocNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const detailBtnRef = useRef<HTMLButtonElement>(null)
+  const manageBtnRef = useRef<HTMLButtonElement>(null)
   const updateSong = useLibraryStore((s) => s.updateSong)
 
   /** 歌曲 id → 歌曲（展示已关联歌曲名、判断是否已关联） */
@@ -288,8 +290,8 @@ function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onReques
           </div>
         )}
 
-        {/* 关联歌曲 / 直达歌曲详情（单引用直跳、多引用选择、推断态确认） */}
-        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+        {/* 关联歌曲 / 直达歌曲详情 / 管理封面（单引用直跳、多引用选择、推断态确认） */}
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => (assocOpen ? closeAssocPanel() : openAssocPanel())}
@@ -308,6 +310,17 @@ function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onReques
               style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4 }}
             >
               <Icon name="Info" size="xs" /> 查看详情
+            </button>
+          )}
+          {item.linkState !== 'unlinked' && (
+            <button
+              ref={manageBtnRef}
+              type="button"
+              onClick={() => { if (manageBtnRef.current) onRequestManage(item, manageBtnRef.current) }}
+              title="进入该歌曲的封面管理（设主封面 / 重排 / 批量添加）"
+              style={{ ...btnS, display: 'flex', alignItems: 'center', gap: 4 }}
+            >
+              <Icon name="Settings" size="xs" /> 管理封面
             </button>
           )}
         </div>
@@ -582,14 +595,8 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   const deferredGalleryQuery = useDeferredValue(galleryQuery)
   /** 视图模式：timeline（默认，按歌曲聚合多封面的时间轴列表）/ grid（全量封面网格） */
   const [viewMode, setViewMode] = useState<'timeline' | 'grid'>('timeline')
-  /** 按歌曲筛选：空串 = 全部歌曲（网格模式）；songId = 单歌曲管理模式 */
+  /** 单歌曲管理模式：空串 = 图库总览；songId = 该歌曲的封面管理（设主封面 / 重排 / 移除） */
   const [songFilter, setSongFilter] = useState('')
-  /** 歌曲筛选输入框显示文本（与 songFilter 解耦：输入中绝不改 songFilter，选中候选才切换） */
-  const [songFilterLabel, setSongFilterLabel] = useState('')
-  /** 按歌曲筛选候选下拉（模糊匹配 ≤30 条，点击直传 song.id） */
-  const [songDropdownOpen, setSongDropdownOpen] = useState(false)
-  const [songDropdownIndex, setSongDropdownIndex] = useState(-1)
-  const songFilterBoxRef = useRef<HTMLDivElement>(null)
   /** 单歌曲模式当前预览的封面文件名（基名） */
   const [previewName, setPreviewName] = useState<string | null>(null)
   /** 页面内提示条（共享引用 / 重复跳过） */
@@ -612,7 +619,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   const [detailSong, setDetailSong] = useState<Song | null>(null)
   const [editingSong, setEditingSong] = useState<Song | null>(null)
   const [detailPicker, setDetailPicker] = useState<{
-    kind: 'multiple' | 'inferred'
+    kind: 'multiple' | 'inferred' | 'manage'
     songs: Song[]
     anchor: { left: number; right: number; top: number; bottom: number }
   } | null>(null)
@@ -704,28 +711,9 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
     setAssocNotice(null)
   }
 
-  /** 模糊候选（≤30 条）；仅下拉打开时计算，避免上千首歌每次渲染排序 */
-  const songCandidates = useMemo(
-    () => (songDropdownOpen ? filterSongCandidates(songs, songFilterLabel) : []),
-    [songDropdownOpen, songs, songFilterLabel],
-  )
-
-  /** 点击外部关闭候选下拉 */
-  useEffect(() => {
-    if (!songDropdownOpen) return
-    const onMouseDown = (e: MouseEvent) => {
-      if (!songFilterBoxRef.current?.contains(e.target as Node)) setSongDropdownOpen(false)
-    }
-    document.addEventListener('mousedown', onMouseDown)
-    return () => document.removeEventListener('mousedown', onMouseDown)
-  }, [songDropdownOpen])
-
-  /** 选中候选：直传 song.id 进入单歌曲管理模式（重名歌曲按 ID 区分） */
-  const selectSongCandidate = (song: Song) => {
-    setSongFilter(song.id)
-    setSongFilterLabel(`${song.title} - ${song.artist ?? ''}`)
-    setSongDropdownOpen(false)
-    setSongDropdownIndex(-1)
+  /** 进入单歌曲管理模式（时间轴「管理」与网格卡片「管理封面」共用入口） */
+  const enterSongMode = (songId: string) => {
+    setSongFilter(songId)
     setPreviewName(null)
     setNotice(null)
     resetAssocState()
@@ -734,37 +722,32 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   /** 退出单歌曲管理模式（唯一出口，避免清空分支与按钮重复） */
   const exitSongMode = () => {
     setSongFilter('')
-    setSongFilterLabel('')
-    setSongDropdownOpen(false)
-    setSongDropdownIndex(-1)
     setPreviewName(null)
     setNotice(null)
     resetAssocState()
     void refresh()
   }
 
-  /** 输入中只更新文本与候选下拉，绝不改动 songFilter（保护已选管理态） */
-  const handleSongFilterInput = (raw: string) => {
-    setSongFilterLabel(raw)
-    setSongDropdownOpen(true)
-    setSongDropdownIndex(-1)
-  }
-
-  /** 键盘上下 / 回车 / Esc 操作候选下拉 */
-  const handleSongFilterKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') { setSongDropdownOpen(false); return }
-    if (e.key === 'ArrowDown' && !songDropdownOpen) { setSongDropdownOpen(true); return }
-    if (!songDropdownOpen || songCandidates.length === 0) return
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      setSongDropdownIndex((i) => (i + 1) % songCandidates.length)
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      setSongDropdownIndex((i) => (i <= 0 ? songCandidates.length - 1 : i - 1))
-    } else if (e.key === 'Enter' && songDropdownIndex >= 0) {
-      e.preventDefault()
-      selectSongCandidate(songCandidates[songDropdownIndex])
+  /** 网格卡片「管理封面」入口：单引用直进，多引用弹出候选选择 */
+  const handleRequestManage = (item: GalleryItem, anchor: HTMLElement) => {
+    const refs = item.refSongIds
+      .map((id) => songsMap.get(id))
+      .filter((s): s is Song => Boolean(s))
+    if (refs.length === 1) {
+      enterSongMode(refs[0].id)
+      return
     }
+    if (refs.length > 1) {
+      const rect = anchor.getBoundingClientRect()
+      setDetailPicker({
+        kind: 'manage',
+        songs: refs,
+        anchor: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+      })
+      return
+    }
+    // 仅同名推断态：可直接进入该歌曲管理页（批量添加/设主封面），不会误建关联
+    if (item.matchedSong) enterSongMode(item.matchedSong.id)
   }
 
   /** 单歌曲模式操作后刷新（主封面收敛在 loadSongMode 内完成） */
@@ -774,7 +757,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   }
 
   useEffect(() => {
-    // 按歌曲筛选变化：进入单歌曲管理模式时加载该歌曲全部关联封面（仅筛选变化时加载）
+    // 单歌曲管理模式变化：进入管理时加载该歌曲全部关联封面（仅在 songFilter 变化时加载）
     if (!songFilter) return
     let alive = true
     // setTimeout 宏任务延迟：避免在 effect 体内同步 setState（react-hooks/set-state-in-effect）
@@ -998,62 +981,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
             )}
           </div>
         )}
-        {/* 按歌曲筛选：模糊候选下拉（≤30 条），点击/回车直传 song.id；
-            输入中仅更新文本与候选，保留当前 songFilter 管理态。 */}
-        <div ref={songFilterBoxRef} style={{ position: 'relative' }}>
-          <input
-            value={songFilterLabel}
-            onChange={(e) => handleSongFilterInput(e.target.value)}
-            onFocus={() => setSongDropdownOpen(true)}
-            onKeyDown={handleSongFilterKeyDown}
-            placeholder="按歌曲筛选…"
-            title="输入歌名/歌手模糊查找，从候选中选择歌曲"
-            aria-label="按歌曲筛选"
-            aria-expanded={songDropdownOpen}
-            aria-autocomplete="list"
-            style={{
-              background: 'var(--glass-strong)', border: '1px solid var(--border-subtle)', borderRadius: 8,
-              color: 'var(--text-primary)', fontSize: 'var(--fs-sm)', padding: '6px 8px', outline: 'none',
-              maxWidth: 200, width: 160,
-            }}
-          />
-          {songDropdownOpen && songCandidates.length > 0 && (
-            <div
-              role="listbox"
-              aria-label="歌曲筛选候选"
-              style={{
-                position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 1200,
-                width: 260, maxHeight: 280, overflowY: 'auto',
-                background: 'var(--glass-base)', backdropFilter: 'blur(var(--blur-md))',
-                WebkitBackdropFilter: 'blur(var(--blur-md))',
-                border: '1px solid var(--border-subtle)', borderRadius: 8,
-                boxShadow: 'var(--shadow-glass-md)', padding: '4px 0',
-              }}
-            >
-              {songCandidates.map((cand, idx) => (
-                <button
-                  key={cand.id}
-                  type="button"
-                  role="option"
-                  aria-selected={songDropdownIndex === idx}
-                  onClick={() => selectSongCandidate(cand)}
-                  style={{
-                    display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2,
-                    width: '100%', padding: '6px 10px', border: 'none', textAlign: 'left',
-                    background: songDropdownIndex === idx ? 'var(--bg-hover)' : 'transparent',
-                    color: 'var(--text-primary)', cursor: 'pointer', fontSize: 'var(--fs-xs)',
-                  }}
-                >
-                  <span style={{ fontSize: 'var(--fs-sm)' }}>{cand.title}</span>
-                  <span style={{ color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
-                    {cand.artist || '未知歌手'} · {cand.path.split(/[\\/]/).pop() ?? cand.path}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        {/* 管理页（时间轴 → 管理）：退出入口归属当前管理层级，返回封面图库总览（保留原时间轴/网格视图） */}
+        {/* 管理页（时间轴「管理」/ 网格卡片「管理封面」）：退出入口归属当前管理层级，返回封面图库总览（保留原时间轴/网格视图） */}
         {songFilter && (
           <button
             type="button"
@@ -1434,6 +1362,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
                   onRefresh={() => void refresh()}
                   onDeleted={(path) => void handleCardDeleted(path)}
                   onRequestDetail={handleRequestDetail}
+                  onRequestManage={handleRequestManage}
                   onOpenViewer={() => {
                     // 以当前筛选后的网格顺序整体传入，阅览内可连续翻页
                     onOpenViewer(
@@ -1491,7 +1420,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
                   group={g}
                   onOpenViewer={onOpenViewer}
                   onOpenDetail={setDetailSong}
-                  onManage={(songId) => { setSongFilter(songId); setPreviewName(null); setNotice(null); resetAssocState() }}
+                  onManage={enterSongMode}
                 />
               ))}
             </div>
@@ -1510,7 +1439,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
         <div
           data-gallery-detail-picker
           role="dialog"
-          aria-label={detailPicker.kind === 'inferred' ? '同名推断确认' : '选择关联歌曲'}
+          aria-label={detailPicker.kind === 'manage' ? '选择管理歌曲封面' : detailPicker.kind === 'inferred' ? '同名推断确认' : '选择关联歌曲'}
           style={{
             position: 'fixed', left: pos.left, top: pos.top, width: 280, zIndex: 9999,
             background: 'var(--modal-surface)', border: '1px solid var(--border-glass)',
@@ -1519,15 +1448,21 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
           }}
         >
           <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-            {detailPicker.kind === 'inferred'
-              ? '此封面仅为同名推断，尚未确认真关联。可先确认关联，或直接查看详情：'
-              : '该封面被多首歌曲共享，选择查看详情：'}
+            {detailPicker.kind === 'manage'
+              ? '该封面被多首歌曲共享，选择进入哪首歌曲的封面管理：'
+              : detailPicker.kind === 'inferred'
+                ? '此封面仅为同名推断，尚未确认真关联。可先确认关联，或直接查看详情：'
+                : '该封面被多首歌曲共享，选择查看详情：'}
           </div>
           {detailPicker.songs.map((s) => (
             <button
               key={s.id}
               type="button"
-              onClick={() => { setDetailSong(s); closeDetailPicker() }}
+              onClick={() => {
+                if (detailPicker.kind === 'manage') enterSongMode(s.id)
+                else setDetailSong(s)
+                closeDetailPicker()
+              }}
               style={{
                 ...btnS, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                 display: 'flex', alignItems: 'center', gap: 6,

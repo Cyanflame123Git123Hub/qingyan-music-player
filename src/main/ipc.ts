@@ -847,7 +847,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
 
   /**
    * 列举 covers 目录内全部封面文件（含关联歌曲引用信息 associatedSongs，
-   * 供冲突检测展示与按歌曲筛选）。
+   * 供冲突检测展示与图库按关联歌曲搜索）。
    */
   ipcMain.handle('cover:list', async () => {
     try {

@@ -3,7 +3,7 @@
  *
  * 架构拆分后的职责仅剩「装配」：
  * - ManageGalleryPanel（cover-gallery/ManageGalleryPanel.tsx）：全部管理能力
- *   （上传 / 改名 / 删除 / 批量操作 / 手动关联 / 排序 / 按歌曲筛选）
+ *   （上传 / 改名 / 删除 / 批量操作 / 手动关联 / 排序 / 单歌曲封面管理）
  * - CoverViewer（cover-gallery/CoverViewer.tsx）：独立图片阅览模块
  *   （放大阅览 / 幻灯片 / 时间轴），纯 props 驱动、零 IPC / store 依赖，
  *   可独立嵌入其他业务场景复用

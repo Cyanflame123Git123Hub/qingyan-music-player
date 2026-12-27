@@ -111,4 +111,15 @@ describe('PlayerView 虚拟滚动结构守护', () => {
     expect(src).toMatch(/state\.songs\.size\s*>\s*0/)
     expect(src).not.toMatch(/\n\s*loadLibrary\(\)\n/)
   })
+
+  it('表头与数据行列数一致（5 列，含时长），「更多」锚定歌曲操作菜单', () => {
+    const thead = src.slice(src.indexOf('<thead>'), src.indexOf('</thead>'))
+    const dataRow = src.slice(src.indexOf('filteredSongs.slice(start, end).map'), src.indexOf('{bottomPad > 0'))
+    expect((thead.match(/<th\b/g) ?? []).length).toBe(5)
+    expect((dataRow.match(/<td\b/g) ?? []).length).toBe(5)
+    expect(dataRow).toContain("song.duration > 0 ? formatDuration(song.duration) : '-:--'")
+    expect(dataRow).toContain('title="更多操作"')
+    expect(dataRow).toContain('setSongMenu({ song, x: rect.right - 196, y: rect.bottom + 4 })')
+    expect(src).not.toContain("from '@/utils/requestNextPlay'")
+  })
 })
