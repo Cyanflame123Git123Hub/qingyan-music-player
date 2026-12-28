@@ -186,16 +186,35 @@ export function MiniPlayerApp() {
   }, [expanded])
 
   // ── 鼠标悬停展开 / 离开收起 ──
+  // 菜单与未授权提示期间不得排收起计时：收起态窗口仅 78px，会把 104px 三态菜单裁掉
+  const layoutMenuOpenRef = useRef(false)
+  const cardHoverRef = useRef(false)
+  const scheduleCollapse = useCallback(() => {
+    if (authHint || layoutMenuOpenRef.current || cardHoverRef.current) return
+    collapseTimerRef.current = setTimeout(() => setExpanded(false), COLLAPSE_DELAY)
+  }, [authHint])
+
   const handleMouseEnter = useCallback(() => {
+    cardHoverRef.current = true
     setExpanded(true)
     if (collapseTimerRef.current) clearTimeout(collapseTimerRef.current)
   }, [])
 
   const handleMouseLeave = useCallback(() => {
-    // 有未授权回退提示时保持展开，避免用户还没看到提示就自动收起
-    if (authHint) return
-    collapseTimerRef.current = setTimeout(() => setExpanded(false), COLLAPSE_DELAY)
-  }, [authHint])
+    cardHoverRef.current = false
+    scheduleCollapse()
+  }, [scheduleCollapse])
+
+  // 布局切换菜单展开时保持卡片与窗口展开；菜单关闭后按当前悬停状态恢复常规收起计时
+  const handleLayoutMenuOpenChange = useCallback((open: boolean) => {
+    layoutMenuOpenRef.current = open
+    if (!open) {
+      scheduleCollapse()
+      return
+    }
+    setExpanded(true)
+    if (collapseTimerRef.current) clearTimeout(collapseTimerRef.current)
+  }, [scheduleCollapse])
 
   const handleClose = () => {
     window.electronAPI.closeMiniWindow()
@@ -430,9 +449,9 @@ export function MiniPlayerApp() {
             <Icon name={isPlaying ? 'Pause' : 'Play'} size="xs" />
           </button>
 
-          {/* 三态布局单按钮（no-drag）：左键循环到完整版，右键直达完整/极简/迷你 */}
+          {/* 三态布局单按钮（no-drag）：左键弹出三态直达菜单，右键循环切下一态 */}
           <div data-no-drag style={{ flexShrink: 0, ...webkitNoDrag }}>
-            <LayoutModeSwitch mode="mini" variant="mini" />
+            <LayoutModeSwitch mode="mini" variant="mini" onMenuOpenChange={handleLayoutMenuOpenChange} />
           </div>
 
           {/* 窗口控制按钮（no-drag：否则点按 X 会被标题栏 drag 区吞掉） */}

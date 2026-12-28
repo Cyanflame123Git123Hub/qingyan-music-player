@@ -34,7 +34,7 @@ describe('迷你窗未授权文件可行动提示链路', () => {
   it('迷你窗保持展开显示提示，并提供「去添加目录」动作', () => {
     expect(mini).toContain('onAudioStateError')
     expect(mini).toContain("reason === 'unauthorized'")
-    expect(mini).toContain('if (authHint) return')
+    expect(mini).toContain('if (authHint || layoutMenuOpenRef.current || cardHoverRef.current) return')
     expect(mini).toContain('去添加目录')
     expect(mini).toContain('role="alert"')
   })

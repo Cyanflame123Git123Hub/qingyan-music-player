@@ -27,32 +27,50 @@ const noDrag: NoDragStyle = { WebkitAppRegion: 'no-drag' }
 export function LayoutModeSwitch({
   mode,
   variant = 'bar',
+  onMenuOpenChange,
 }: {
   mode: LayoutMode
   variant?: 'bar' | 'mini'
+  /** 迷你窗口菜单展开时通知宿主保持卡片/窗口展开，避免菜单被窗口边界裁掉 */
+  onMenuOpenChange?: (open: boolean) => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const onMenuOpenChangeRef = useRef(onMenuOpenChange)
+  useEffect(() => {
+    onMenuOpenChangeRef.current = onMenuOpenChange
+  }, [onMenuOpenChange])
   const next = nextLayoutMode(mode)
   const label = LAYOUT_MODE_LABELS[mode]
   const nextLabel = LAYOUT_MODE_LABELS[next]
 
-  const switchTo = (target: LayoutMode) => {
+  const closeMenu = () => {
     setMenuOpen(false)
+    onMenuOpenChangeRef.current?.(false)
+  }
+
+  const switchTo = (target: LayoutMode) => {
+    closeMenu()
     void window.electronAPI?.setLayoutMode?.(target)
   }
 
-  const openMenu = () => {
+  const computeMenuPos = () => {
     const anchor = btnRef.current?.getBoundingClientRect()
-    if (!anchor) return
+    if (!anchor) return null
     const pos = computeAnchoredPosition(
       { left: anchor.left, right: anchor.right, top: anchor.top, bottom: anchor.bottom },
       { width: MENU_WIDTH, height: MENU_HEIGHT },
       { width: window.innerWidth, height: window.innerHeight },
     )
-    setMenuPos({ left: pos.left, top: pos.top })
+    return { left: pos.left, top: pos.top }
+  }
+
+  const openMenu = () => {
+    // 迷你窗口收起态高度不足，先请求宿主展开窗口，再按展开后的视口重算锚点
+    onMenuOpenChangeRef.current?.(true)
+    setMenuPos(computeMenuPos())
     setMenuOpen(true)
   }
 
@@ -61,19 +79,23 @@ export function LayoutModeSwitch({
     const onMouseDown = (e: MouseEvent) => {
       const target = e.target as Node | null
       if (menuRef.current?.contains(target) || btnRef.current?.contains(target)) return
-      setMenuOpen(false)
+      closeMenu()
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape') closeMenu()
+    }
+    // 宿主展开迷你窗口会改变视口尺寸，重算位置避免菜单贴顶/裁切
+    const onResize = () => {
+      const pos = computeMenuPos()
+      if (pos) setMenuPos(pos)
     }
     document.addEventListener('mousedown', onMouseDown)
     document.addEventListener('keydown', onKeyDown)
-    // 3 秒无交互自动收起菜单（避免用户忘了关闭导致菜单常驻）
-    const autoClose = setTimeout(() => setMenuOpen(false), 3000)
+    window.addEventListener('resize', onResize)
     return () => {
       document.removeEventListener('mousedown', onMouseDown)
       document.removeEventListener('keydown', onKeyDown)
-      clearTimeout(autoClose)
+      window.removeEventListener('resize', onResize)
     }
   }, [menuOpen])
 
@@ -84,7 +106,7 @@ export function LayoutModeSwitch({
         type="button"
         data-layout-mode={mode}
         onClick={() => {
-          if (menuOpen) setMenuOpen(false)
+          if (menuOpen) closeMenu()
           else openMenu()
         }}
         onContextMenu={(e) => {
@@ -144,7 +166,9 @@ export function LayoutModeSwitch({
             border: '1px solid var(--border-glass)',
             borderRadius: 10,
             boxShadow: '0 12px 32px var(--shadow-deep)',
-            zIndex: 1900,
+            // 迷你窗口的播放器卡片 zIndex 为 9999（拖拽浮窗 10000），portal 到 body 的浮层必须高于它们，
+            // 否则菜单会被卡片本体连同 backdropFilter 完全遮住，表现为「点开却看不到菜单」
+            zIndex: variant === 'mini' ? 10001 : 1900,
             ...noDrag,
           }}
         >

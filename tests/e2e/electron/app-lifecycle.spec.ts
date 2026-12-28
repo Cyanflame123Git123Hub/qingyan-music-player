@@ -11,16 +11,19 @@ test.describe('应用启动与主窗口', () => {
     await expect(mainPage).toHaveTitle('青焰音乐日记')
     expect(mainPage.url()).toContain(MAIN_PAGE_MARKER)
 
+    // 窗口在 ready-to-show（首次绘制完成）后才显示：轮询等待可见，避免与首绘时序竞态
+    await expect
+      .poll(async () => (await readWindowInfo(electronApp, MAIN_PAGE_MARKER))?.visible, { timeout: 5000 })
+      .toBe(true)
     const info = await readWindowInfo(electronApp, MAIN_PAGE_MARKER)
     expect(info).not.toBeNull()
-    expect(info?.visible).toBe(true)
     // 主窗口按 windows.ts 的 1200x800 创建，且不小于 minWidth/minHeight 900x600
     expect(info?.bounds.width).toBeGreaterThanOrEqual(900)
     expect(info?.bounds.height).toBeGreaterThanOrEqual(600)
   })
 
   test('渲染层完成挂载（欢迎页可见，点击「开始使用」进入应用外壳）', async ({ mainPage }) => {
-    // 首启进入 AppBoot 的欢迎页（main.tsx：started 初始为 false），
+    // 首启进入 AppBoot 的欢迎页（main.tsx：welcomeVisible = showWelcome && !welcomeDismissed），
     // 这一步即证明 React 已完成首次挂载并渲染出真实内容
     await expect(mainPage.getByRole('heading', { name: '青焰音乐日记', level: 1 })).toBeVisible()
     const rootText = await mainPage.locator('#root').innerText()

@@ -26,32 +26,34 @@ let root = ''
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'qy-scan-stress-'))
+  // 按子目录分批并发落盘：6000 次串行 writeFile 在全量并行单测下会拖过 hook 超时
   for (let album = 0; album < 8; album++) {
     for (let disc = 0; disc < 10; disc++) {
       const dir = join(root, `album-${album}`, `disc-${disc}`)
       await mkdir(dir, { recursive: true })
-      for (let i = 0; i < 50; i++) {
-        await writeFile(join(dir, `track-${i}.mp3`), '')
-      }
-      for (let i = 0; i < 25; i++) {
-        const ext = i % 3 === 0 ? 'jpg' : i % 3 === 1 ? 'lrc' : 'txt'
-        await writeFile(join(dir, `asset-${i}.${ext}`), '')
-      }
+      await Promise.all([
+        ...Array.from({ length: 50 }, (_, i) => writeFile(join(dir, `track-${i}.mp3`), '')),
+        ...Array.from({ length: 25 }, (_, i) => {
+          const ext = i % 3 === 0 ? 'jpg' : i % 3 === 1 ? 'lrc' : 'txt'
+          return writeFile(join(dir, `asset-${i}.${ext}`), '')
+        }),
+      ])
     }
   }
   // 排除目录：node_modules / .git 内的音频一律不收录
   const excludedDirs = [join(root, 'node_modules', 'pkg'), join(root, '.git')]
   for (const dir of excludedDirs) {
     await mkdir(dir, { recursive: true })
-    for (let i = 0; i < EXCLUDED_AUDIO / excludedDirs.length; i++) {
-      await writeFile(join(dir, `vendored-${i}.wav`), '')
-    }
+    await Promise.all(
+      Array.from({ length: EXCLUDED_AUDIO / excludedDirs.length }, (_, i) =>
+        writeFile(join(dir, `vendored-${i}.wav`), '')),
+    )
   }
 }, 120_000)
 
 afterAll(async () => {
-  if (root) await rm(root, { recursive: true, force: true })
-})
+  if (root) await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+}, 120_000)
 
 describe('添加目录扫描压力 / 稳定', () => {
   it('4000 音频 + 2000 非音频：一次遍历结果完整且耗时可控', async () => {

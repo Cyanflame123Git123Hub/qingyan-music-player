@@ -8,7 +8,7 @@
  * 因此不放入依赖数组不会造成 stale closure。
  */
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useAudioStore, getAudioService, setSongLoadedHook, applyPersistedAudioSettings } from '@/stores/audioStore'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -23,6 +23,14 @@ import { err, log } from '@/utils/helpers'
 
 export function useAppBootstrap(onReady?: () => void): void {
   const loadLibrary = useLibraryStore((s) => s.loadLibrary)
+  // onReady 用 ref 持有，且不进 effect 依赖：调用方（AppBoot）重渲染时传入的内联回调
+  // 每次都是新引用，若进依赖会让 bootstrap effect 重跑 → 清理执行 pm.destroy() 销毁插件系统、
+  // 并把 loadLibrary / 治理 init 重复执行一遍（启动后插件全失效）
+  const onReadyRef = useRef(onReady)
+  // 在 effect 中同步 ref（渲染期写 ref 会触发 react-hooks/refs 规则）
+  useEffect(() => {
+    onReadyRef.current = onReady
+  }, [onReady])
 
   useEffect(() => {
     const pm = PluginManager.getInstance()
@@ -100,12 +108,12 @@ export function useAppBootstrap(onReady?: () => void): void {
       .catch((e) => err('[App] loadLibrary 失败:', e))
       .finally(() => {
         // 无论成功失败都触发 onReady，避免欢迎页遮罩卡死
-        onReady?.()
+        onReadyRef.current?.()
       })
 
     return () => {
       setSongLoadedHook(null)
       pm.destroy()
     }
-  }, [loadLibrary, onReady])
+  }, [loadLibrary])
 }

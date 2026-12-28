@@ -8,7 +8,7 @@
  * 4. launch-prefs.miniAutoHideOnMain 关闭时回到并行双窗口行为
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -43,8 +43,11 @@ vi.mock('electron', () => {
       setBackgroundThrottling: vi.fn(),
     }
     hide = vi.fn(() => { this.visible = false })
-    show = vi.fn(() => { this.visible = true })
-    showInactive = vi.fn(() => { this.visible = true })
+    show = vi.fn(() => { this.visible = true; this.emit('show') })
+    showInactive = vi.fn(() => { this.visible = true; this.emit('show') })
+    // Windows 语义：对隐藏窗口 maximize() 会把它提前显出来（回归用例要拦住这条路径）
+    maximize = vi.fn(() => { this.visible = true; this.emit('show') })
+    isMaximized = vi.fn(() => false)
     focus = vi.fn()
     setTitle = vi.fn()
     setIcon = vi.fn()
@@ -53,7 +56,9 @@ vi.mock('electron', () => {
     setAlwaysOnTop = vi.fn()
     setIgnoreMouseEvents = vi.fn()
     setFocusable = vi.fn()
-    loadURL = vi.fn()
+    // 主窗口 loadURL 后等价于首帧绘制完成：触发 ready-to-show
+    // （createMainWindow 现为 show:false + ready-to-show 显示，避免窗口先于内容出现的空窗）
+    loadURL = vi.fn(() => { this.emit('ready-to-show') })
 
     constructor(options: Record<string, unknown> = {}) {
       this.options = options
@@ -73,6 +78,16 @@ vi.mock('electron', () => {
       this.handlers.set(event, list)
     }
 
+    once(event: string, fn: () => void): void {
+      const wrapped = (): void => {
+        const list = this.handlers.get(event) ?? []
+        const idx = list.indexOf(wrapped)
+        if (idx >= 0) list.splice(idx, 1)
+        fn()
+      }
+      this.on(event, wrapped)
+    }
+
     emit(event: string): void {
       // 复刻真实窗口语义：最小化/隐藏/聚焦都会改变状态查询结果
       if (event === 'minimize') this.minimized = true
@@ -81,7 +96,8 @@ vi.mock('electron', () => {
       if (event === 'blur') this.focused = false
       if (event === 'hide') this.visible = false
       if (event === 'show') this.visible = true
-      for (const fn of this.handlers.get(event) ?? []) fn()
+      // 拷贝后遍历：once 包装器会在回调内把自己从数组移除，直接遍历会漏掉后续监听器
+      for (const fn of [...(this.handlers.get(event) ?? [])]) fn()
     }
 
     isVisible(): boolean { return this.visible }
@@ -134,6 +150,7 @@ type FakeWin = {
   hide: ReturnType<typeof vi.fn>
   show: ReturnType<typeof vi.fn>
   showInactive: ReturnType<typeof vi.fn>
+  maximize: ReturnType<typeof vi.fn<() => void>>
   setIgnoreMouseEvents: ReturnType<typeof vi.fn>
 }
 
@@ -274,6 +291,26 @@ describe('迷你播放器让位规则', () => {
 
     main.emit('minimize')
     expect(mini.showInactive).not.toHaveBeenCalled()
+  })
+})
+
+describe('冷启动首绘显示与几何恢复', () => {
+  it('仅迷你冷启动且存了最大化态时，隐藏的主窗口不得被 maximize() 带出屏幕', async () => {
+    writeFileSync(
+      join(m.userData, 'main-window-geometry.json'),
+      JSON.stringify({ x: 0, y: 0, width: 1200, height: 800, maximized: true }),
+    )
+    const main = createMainWindow({ show: false }) as unknown as FakeWin
+    // 给异步几何恢复留出窗口：若旧逻辑在隐藏态直接 maximize，这里会被拦住
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(main.visible).toBe(false)
+    expect(main.maximize).not.toHaveBeenCalled()
+
+    // 后续真实显示主窗口（托盘 / 布局切换）时再补最大化；
+    // 用 waitFor 等待异步几何恢复落地，避免高负载下固定 sleep 造成时序抖动
+    main.visible = true
+    main.emit('show')
+    await vi.waitFor(() => expect(main.maximize).toHaveBeenCalledTimes(1), { timeout: 5000 })
   })
 })
 

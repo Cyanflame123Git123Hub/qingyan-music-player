@@ -47,11 +47,23 @@ describe('单按钮入口与旧入口收敛', () => {
 
   it('底部播放栏与迷你播放器共用同一按钮，旧分散入口已移除', () => {
     expect(bar).toContain('<LayoutModeSwitch mode={layoutMode} variant="bar" />')
-    expect(mini).toContain('<LayoutModeSwitch mode="mini" variant="mini" />')
+    expect(mini).toContain('<LayoutModeSwitch mode="mini" variant="mini" onMenuOpenChange={handleLayoutMenuOpenChange} />')
     expect(titlebar).not.toContain("updateSetting('simpleMode'")
     expect(titlebar).not.toContain('进入极简模式（只留歌曲列表）')
     expect(sidebar).not.toContain('aria-label="迷你播放器"')
     expect(sidebar).not.toContain('toggleMiniWindow')
+  })
+
+  it('迷你窗口浮层高于卡片并随菜单展开保持窗口高度，避免菜单被遮挡/裁切', () => {
+    // 迷你播放器本体 .mini-player 为 zIndex 9999，portal 菜单必须高于它
+    expect(sw).toContain("zIndex: variant === 'mini' ? 10001 : 1900")
+    expect(sw).toContain('onMenuOpenChangeRef.current?.(true)')
+    expect(sw).toContain("window.addEventListener('resize', onResize)")
+    expect(mini).toContain("if (collapseTimerRef.current) clearTimeout(collapseTimerRef.current)")
+    expect(mini).toContain('const handleLayoutMenuOpenChange = useCallback((open: boolean) => {')
+    // 菜单展开期间鼠标离开卡片不得重排收起计时，否则 3s 后窗口缩回 78px 裁掉菜单
+    expect(mini).toContain('if (authHint || layoutMenuOpenRef.current || cardHoverRef.current) return')
+    expect(mini).toContain('layoutMenuOpenRef.current = open')
   })
 })
 

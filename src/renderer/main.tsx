@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import { HomePage } from './pages/HomePage'
 import { App } from './App'
@@ -42,9 +42,16 @@ function AppBoot() {
   // 启动超时兜底：App 5s 未就绪时显示错误提示，避免用户被永久挡在欢迎页
   const [bootTimedOut, setBootTimedOut] = useState(false)
 
-  // 派生可见性：设置关闭欢迎页、用户主动进入、外部文件唤起或 App 就绪后自动收起遮罩
-  const welcomeVisible = showWelcome && !welcomeDismissed && !appReady
-  const dismissWelcome = () => setWelcomeDismissed(true)
+  // onReady 必须保持稳定引用：内联箭头每次渲染都是新函数，会让 App 的
+  // useAppBootstrap effect 依赖（[loadLibrary, onReady]）变化 → 清理执行 pm.destroy()
+  // 销毁并清空插件系统（且把已启用插件清单写回空数组），同时 loadLibrary / 治理 init 重跑
+  const handleAppReady = useCallback(() => setAppReady(true), [])
+
+  // 遮罩可见性：仅由「设置开启」与「用户主动进入 / 外部文件唤起」决定。
+  // 不把 appReady 放进条件：否则 App 一就绪欢迎页立即卸载，3 条提示 / 首次引导 /
+  // 「不再显示」checkbox 全部来不及展示（HomePage 自身按 loading 从转圈切到「开始使用」CTA）
+  const welcomeVisible = showWelcome && !welcomeDismissed
+  const dismissWelcome = useCallback(() => setWelcomeDismissed(true), [])
 
   // 外部文件（文件关联 / 命令行）唤起时立即隐藏欢迎页：
   // App 已在后台挂载并监听文件关联，无需阻塞等待
@@ -55,29 +62,34 @@ function AppBoot() {
       .then((ctx) => { if (!cancelled && ctx?.externalFiles) dismissWelcome() })
       .catch(() => { /* 查询失败维持欢迎页默认行为 */ })
     return () => { cancelled = true }
-  }, [welcomeVisible])
+  }, [welcomeVisible, dismissWelcome])
 
-  // 启动超时兜底：欢迎页仍在显示时，5s 后标记超时；遮罩收起即清除计时
+  // 启动超时兜底：欢迎页仍在加载（App 未就绪）时，5s 后标记超时；就绪或遮罩收起即清除计时
   useEffect(() => {
-    if (!welcomeVisible) return
+    if (!welcomeVisible || appReady) return
     const timer = window.setTimeout(() => setBootTimedOut(true), 5000)
     return () => window.clearTimeout(timer)
-  }, [welcomeVisible])
+  }, [welcomeVisible, appReady])
 
   return (
     <>
       {/* App 后台挂载（欢迎页遮罩期间不可见），初始化插件/治理/曲库 */}
       <div style={{ visibility: appReady || !welcomeVisible ? 'visible' : 'hidden' }}>
-        <App onReady={() => setAppReady(true)} />
+        <App onReady={handleAppReady} />
       </div>
 
-      {/* 欢迎页遮罩（showWelcome=true 时覆盖在 App 之上） */}
+      {/* 欢迎页遮罩：必须是 fixed 覆盖层（inset:0）。原实现与 App 容器同为文档流兄弟，
+          App 容器即使 visibility:hidden 仍占 100vh 布局高度（.app-shell height:100vh），
+          会把 HomePage 顶到 y=100vh 处并被 #root{overflow:hidden} 裁掉 → 启动阶段整屏空白。
+          zIndex 高于应用内所有浮层（SongContextMenu 1200 / LayoutModeSwitch 1900） */}
       {welcomeVisible && (
-        <HomePage
-          loading={!appReady}
-          onStart={dismissWelcome}
-          bootTimedOut={bootTimedOut}
-        />
+        <div style={{ position: 'fixed', inset: 0, zIndex: 2000, overflowY: 'auto' }}>
+          <HomePage
+            loading={!appReady}
+            onStart={dismissWelcome}
+            bootTimedOut={bootTimedOut && !appReady}
+          />
+        </div>
       )}
     </>
   )

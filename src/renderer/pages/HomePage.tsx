@@ -55,6 +55,8 @@ export function HomePage({ onStart, loading = false, bootTimedOut = false }: Hom
       birthday: guideBirthday || undefined,
     })
     setStep('done')
+    // 首次引导保存即进入应用（与「开始使用」CTA 同义，避免保存后还要再点一次）
+    onStart?.()
   }
 
   return (

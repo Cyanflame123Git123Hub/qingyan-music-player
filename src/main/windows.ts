@@ -68,7 +68,10 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
     height: defaultGeom.height,
     minWidth: 900,
     minHeight: 600,
-    show: options.show ?? true,
+    // 统一先隐藏，等 ready-to-show（首次绘制完成）后再显示：
+    // 原 `show: options.show ?? true` 会让窗口在 loadURL 完成前就出现，
+    // 此时页面尚未首绘，用户先看到一整块纯 backgroundColor 空窗（即「欢迎页之前的空白」）
+    show: false,
     frame: false, // 无边框窗口
     backgroundColor: '#0a0a0f',
     icon: join(MAIN_DIR, '../../assets/build/icon.ico'),
@@ -85,13 +88,37 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
   // 品牌变更/清除时同步 setTitle，这里补启动即生效的第一帧）
   win.setTitle(getEffectiveAppName())
 
+  // 首次绘制完成后再显示窗口（冷启动文件关联「仅迷你」隐藏主窗口时保持隐藏）
+  let revealed = false
+  let pendingMaximize = false
+  let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null
+  const applyPendingMaximize = (): void => {
+    // 隐藏态 maximize 会在 Windows 上把窗口提前显出来，必须等窗口真正可见后再补
+    if (pendingMaximize && !win.isDestroyed() && win.isVisible()) {
+      pendingMaximize = false
+      win.maximize()
+    }
+  }
+  const reveal = (): void => {
+    if (revealed || win.isDestroyed()) return
+    revealed = true
+    if (options.show === false) return
+    win.show()
+    applyPendingMaximize()
+  }
+  win.once('ready-to-show', reveal)
+  win.on('show', applyPendingMaximize)
+
   // R3：恢复后应用持久化的位置 / 尺寸 / 最大化态；越界回落默认
   void savedGeometryPromise.then((savedGeom) => {
     const main = state.mainWindow
     if (!main || main.isDestroyed()) return
     const clamped = clampToBounds(savedGeom ?? defaultGeom, allWorkAreas())
     if (clamped.maximized) {
-      main.maximize()
+      // 仅迷你冷启动时主窗口未显示，不能 maximize（否则会被系统带出屏幕）；
+      // 记 pendingMaximize，由后续任意 show 路径在显示后补上
+      if (main.isVisible()) main.maximize()
+      else pendingMaximize = true
     } else {
       main.setBounds({ x: clamped.x, y: clamped.y, width: clamped.width, height: clamped.height })
     }
@@ -129,6 +156,8 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
   // P1-3：error 级走 err（生产保留 + 落文件取证通道），warn 级仍静默
   win.webContents.on('did-fail-load', (_event, code, desc, url) => {
     err(`[Main] did-fail-load code=${code} desc=${desc} url=${url}`)
+    // 加载失败也要让窗口可见：否则隐藏的窗口永远不出现，比展示失败页更糟
+    reveal()
   })
   win.webContents.on('did-finish-load', () => {
     // 启动计时单一真源：首帧锚点 + 完整分段汇总（生产环境经 startupLog 落盘）
@@ -136,6 +165,9 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
     startupLog(`[Main] index.html loaded (${startupSummary()})`)
     // R13：恢复最大化态时首帧同步一次，避免标题栏在挂载竞态中漏收广播
     broadcastMaximized()
+    // 兜底：个别环境下 ready-to-show 未触发时，加载完成 500ms 后强制显示，避免窗口永久隐藏
+    if (revealFallbackTimer) clearTimeout(revealFallbackTimer)
+    revealFallbackTimer = setTimeout(reveal, 500)
   })
 
   // 运行时设置任务栏图标（覆盖 Windows 11 的默认行为）
@@ -153,6 +185,7 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
   }
 
   win.on('closed', () => {
+    if (revealFallbackTimer) clearTimeout(revealFallbackTimer)
     state.mainWindow = null
   })
 

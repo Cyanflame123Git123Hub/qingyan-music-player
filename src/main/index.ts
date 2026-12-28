@@ -204,7 +204,7 @@ const preReadyFiles: string[] = []
  * 音频与 .lrc 走不同通道：.lrc 不可播放，交给渲染层打开歌词页（预览或绑定同名音频）。
  * 会话级授权仅覆盖文件所在目录，不持久化到白名单（见 path-auth.ts）。
  */
-function handleExternalFiles(argv: readonly string[]): void {
+function handleExternalFiles(argv: readonly string[], opts: { coldStart?: boolean } = {}): void {
   // ready 前不创建任何窗口、不投递队列：等 whenReady 合并 process.argv 后统一处理
   if (!app.isReady()) {
     preReadyFiles.push(...argv)
@@ -225,8 +225,12 @@ function handleExternalFiles(argv: readonly string[]): void {
     state.mainWindow?.hide()
     ensureMiniWindowVisible()
   } else {
-    // 含 .lrc 或关闭了迷你模式：显示主窗口
-    state.mainWindow?.show()
+    // 含 .lrc 或关闭了迷你模式：显示主窗口。
+    // 冷启动时主窗口尚未首绘（createMainWindow 已按 show:true 在 ready-to-show 后自行 reveal），
+    // 此处不能 show()（会把未首绘的空窗露出来）；只有热启动（窗口早已就绪）才在这里补显示。
+    // 不用 webContents.isLoading() 判断：它表示「资源加载中」，与「首次绘制完成」不是同一时序。
+    const main = state.mainWindow
+    if (!opts.coldStart && main && !main.isDestroyed()) main.show()
     if (audio.length > 0) ensureMiniWindowVisible()
   }
   openFileQueue.push(audio)
@@ -301,7 +305,7 @@ app.whenReady().then(async () => {
   createMainWindow({ show: !coldMiniOnly })
   // 冷启动文件关联：Windows/Linux 通过 argv 传入（macOS 走 open-file 事件）
   // 双队列等渲染层监听注册完成（app:renderer-ready）后再投递，避免 send 被丢弃
-  handleExternalFiles(coldArgs)
+  handleExternalFiles(coldArgs, { coldStart: true })
   // 应用持久化品牌（自定义名称/图标）：应用到托盘与窗口图标
   applyBrandingAtStartup()
   const tray = createTray()

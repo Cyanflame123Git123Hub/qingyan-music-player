@@ -29,9 +29,9 @@ async function makeTempRoot(prefix = 'scan-audio-'): Promise<string> {
 afterEach(async () => {
   while (tempRoots.length > 0) {
     const root = tempRoots.pop()!
-    await rm(root, { recursive: true, force: true }).catch(() => {})
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {})
   }
-})
+}, 120_000)
 
 /** 构造注入用的 Dirent 替身（fake 目录树不需要真实磁盘） */
 function dirent(name: string, kind: 'file' | 'dir'): Dirent {
