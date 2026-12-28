@@ -35,19 +35,50 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 function AppBoot() {
   // T9：showWelcome=false（欢迎页勾选「不再显示」或设置页关闭）时跳过欢迎页
   const showWelcome = useSettingsStore((s) => s.showWelcome)
-  const [started, setStarted] = useState(!showWelcome)
 
-  // 外部文件（文件关联 / 命令行）唤起时跳过欢迎页：
-  // 欢迎页期间 App 未挂载，事件监听未注册，文件关联投递会被阻塞直到用户点「开始使用」
+  // 欢迎页遮罩模式：App 后台挂载，就绪前不可见；欢迎页作为遮罩覆盖
+  const [appReady, setAppReady] = useState(false)
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false)
+  // 启动超时兜底：App 5s 未就绪时显示错误提示，避免用户被永久挡在欢迎页
+  const [bootTimedOut, setBootTimedOut] = useState(false)
+
+  // 派生可见性：设置关闭欢迎页、用户主动进入、外部文件唤起或 App 就绪后自动收起遮罩
+  const welcomeVisible = showWelcome && !welcomeDismissed && !appReady
+  const dismissWelcome = () => setWelcomeDismissed(true)
+
+  // 外部文件（文件关联 / 命令行）唤起时立即隐藏欢迎页：
+  // App 已在后台挂载并监听文件关联，无需阻塞等待
   useEffect(() => {
-    if (started) return
+    if (!welcomeVisible) return
     let cancelled = false
     void window.electronAPI?.getLaunchContext?.()
-      .then((ctx) => { if (!cancelled && ctx?.externalFiles) setStarted(true) })
+      .then((ctx) => { if (!cancelled && ctx?.externalFiles) dismissWelcome() })
       .catch(() => { /* 查询失败维持欢迎页默认行为 */ })
     return () => { cancelled = true }
-  }, [started])
+  }, [welcomeVisible])
 
-  if (!started) return <HomePage onStart={() => setStarted(true)} />
-  return <App />
+  // 启动超时兜底：欢迎页仍在显示时，5s 后标记超时；遮罩收起即清除计时
+  useEffect(() => {
+    if (!welcomeVisible) return
+    const timer = window.setTimeout(() => setBootTimedOut(true), 5000)
+    return () => window.clearTimeout(timer)
+  }, [welcomeVisible])
+
+  return (
+    <>
+      {/* App 后台挂载（欢迎页遮罩期间不可见），初始化插件/治理/曲库 */}
+      <div style={{ visibility: appReady || !welcomeVisible ? 'visible' : 'hidden' }}>
+        <App onReady={() => setAppReady(true)} />
+      </div>
+
+      {/* 欢迎页遮罩（showWelcome=true 时覆盖在 App 之上） */}
+      {welcomeVisible && (
+        <HomePage
+          loading={!appReady}
+          onStart={dismissWelcome}
+          bootTimedOut={bootTimedOut}
+        />
+      )}
+    </>
+  )
 }

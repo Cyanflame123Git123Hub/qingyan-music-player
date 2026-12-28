@@ -198,6 +198,11 @@ export function SettingsView() {
   const pluginList = pm.getAllPlugins()
   void pluginRefresh
 
+  // 插件注册 / 启用 / 失败状态变化实时驱动重渲染（注册、restoreEnabled 异步生效、
+  // 启用失败转 ERROR 均走 onStateChange），替代原 800ms 一次性延时刷新——
+  // 异步恢复超过 800ms 时列表勾选状态会停在旧值
+  React.useEffect(() => pm.onStateChange(() => setPluginRefresh((n) => n + 1)), [pm])
+
   const handleTogglePlugin = async (id: string, enabled: boolean) => {
     await pm.setEnabled(id, enabled)
     setPluginRefresh((n) => n + 1)
@@ -426,7 +431,7 @@ export function SettingsView() {
             <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6 }}>
               安装时已为上述格式注册文件关联，双击即可唤起应用。设为系统默认需由你在系统设置中确认，应用不会静默修改默认程序；
               {IS_WINDOWS
-                ? '点击上方按钮打开「默认应用 → 音乐播放器」，选择本应用。'
+                ? '点击上方按钮打开「默认应用 → 音乐播放器」，选择 MusicPlayer（系统层标识，固定不随品牌名变化；应用品牌名可在「个性主题」自定义）。'
                 : IS_MAC
                   ? 'macOS：在访达中右键音频文件 → 显示简介 → 打开方式 → 全部更改。'
                   : 'Linux：在桌面环境的「默认应用 → 音乐」中选择本应用。'}
@@ -1116,6 +1121,21 @@ export function SettingsView() {
     },
   ]
 
+  /** 分区卡片（h3 标题 + 内容）：网格与流式分列两种容器共用同一渲染 */
+  const renderSectionCard = (section: typeof sections[number]) => (
+    <div style={cardStyle}>
+      <h3 style={sectionTitleStyle}>
+        <Icon
+          name={SECTION_ICONS[section.title] ?? 'Settings'}
+          size="sm"
+          style={{ color: 'var(--accent)', flexShrink: 0 }}
+        />
+        {section.title}
+      </h3>
+      {section.content}
+    </div>
+  )
+
   return (
     <div style={pageStyle}>
       {/* 页头：标题 + 一句话说明（与个性主题页同一套视觉层级） */}
@@ -1128,44 +1148,48 @@ export function SettingsView() {
           管理启动行为、播放输出与本地数据
         </p>
       </div>
-      {/* 分组渲染：按主题分 3 组，组内自适应 2 栏网格；
-          长区块（音质与输出/数据治理/数据维护）跨整行。h3 section 标题保持不变，
-          兼容既有 E2E 断言（h2 设置 + h3 通用/音乐文件夹/播放设置/数据治理） */}
+      {/* 分组渲染：按主题分 3 组。纯常规区块组走流式分列（.settings-cards，列高随内容自动平衡），
+          含长区块（音质与输出/数据治理/数据维护）的组仍走等高网格、长区块跨整行。
+          h3 section 标题保持不变，兼容既有 E2E 断言（h2 设置 + h3 通用/音乐文件夹/播放设置/数据治理） */}
       {SETTINGS_GROUPS.map((group) => {
         const groupSections = group.items
           .map((t) => sections.find((s) => s.title === t))
           .filter((s): s is typeof sections[number] => Boolean(s))
         if (groupSections.length === 0) return null
+        // 含长区块的组用网格（长区块独占整行）；其余组用流式分列，
+        // 避免「通用」高卡与「播放设置」矮卡同行时矮卡下方留出大片空白
+        const hasLong = groupSections.some((s) => LONG_SECTION_TITLES.has(s.title))
         return (
           <div key={group.title} style={{ display: 'flex', flexDirection: 'column' }}>
             <div style={groupHeaderStyle}>
               <span style={groupTitleStyle}>{group.title}</span>
               <span style={{ flex: 1, height: 1, background: 'var(--border-subtle)' }} />
             </div>
-            {/* 双栏网格：min(420px,100%) 保证窄视口列宽不撑破容器（P4 回归） */}
-            <div style={sectionGridStyle}>
-              {groupSections.map((section) => {
-                const isLong = LONG_SECTION_TITLES.has(section.title)
-                return (
-                  <section
-                    key={section.title}
-                    style={{ minWidth: 0, gridColumn: isLong ? '1 / -1' : undefined }}
-                  >
-                    <div style={cardStyle}>
-                      <h3 style={sectionTitleStyle}>
-                        <Icon
-                          name={SECTION_ICONS[section.title] ?? 'Settings'}
-                          size="sm"
-                          style={{ color: 'var(--accent)', flexShrink: 0 }}
-                        />
-                        {section.title}
-                      </h3>
-                      {section.content}
-                    </div>
+            {hasLong ? (
+              /* 等高网格：min(420px,100%) 保证窄视口列宽不撑破容器（P4 回归） */
+              <div style={sectionGridStyle}>
+                {groupSections.map((section) => {
+                  const isLong = LONG_SECTION_TITLES.has(section.title)
+                  return (
+                    <section
+                      key={section.title}
+                      style={{ minWidth: 0, gridColumn: isLong ? '1 / -1' : undefined }}
+                    >
+                      {renderSectionCard(section)}
+                    </section>
+                  )
+                })}
+              </div>
+            ) : (
+              /* 流式分列：按卡片实际内容高度自动平衡各列（内容增减时浏览器自动重排） */
+              <div className="settings-cards">
+                {groupSections.map((section) => (
+                  <section key={section.title} style={{ minWidth: 0 }}>
+                    {renderSectionCard(section)}
                   </section>
-                )
-              })}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )
       })}

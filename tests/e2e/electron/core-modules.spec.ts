@@ -11,7 +11,7 @@ import { expect, test } from './fixtures/electronApp'
 import type { Page } from '@playwright/test'
 
 /** 侧边栏导航项（与 Sidebar.tsx 的 aria-label 一致；日记为默认首页） */
-const NAV_LABELS = ['个人中心', '日记', '播放', '歌单', '音乐库', '歌词', '设置', '个性主题', '关于'] as const
+const NAV_LABELS = ['艺术家', '个人中心', '日记', '播放', '歌单', '音乐库', '歌词', '设置', '个性主题', '关于'] as const
 type NavLabel = (typeof NAV_LABELS)[number]
 
 /** 点击「开始使用」从欢迎页进入应用外壳 */
@@ -50,14 +50,18 @@ async function clickNav(page: Page, label: NavLabel): Promise<void> {
 /** 断言当前视图渲染出预期根元素/特征元素 */
 async function expectViewReady(page: Page, label: NavLabel): Promise<void> {
   switch (label) {
-    case '个人中心':
-      // 个人中心：标题 + 未锁定艺术家时的空态提示（E2E 独立 userData 无锁定配置）
-      await expect(page.getByRole('heading', { name: '个人中心', level: 2 })).toBeVisible()
+    case '艺术家':
+      // 艺术家主页：标题 + 未锁定艺术家时的空态提示（E2E 独立 userData 无锁定配置）
+      await expect(page.getByRole('heading', { name: '艺术家主页', level: 2 })).toBeVisible()
       await expect(page.getByText('还没有锁定艺术家').first()).toBeVisible()
       break
+    case '个人中心':
+      // 个人中心：用户档案标题
+      await expect(page.getByRole('heading', { name: '个人中心', level: 2 })).toBeVisible()
+      break
     case '播放':
-      // 播放页特征元素：搜索框 + 歌曲列表容器
-      await expect(page.locator('#search-input')).toBeVisible()
+      // 播放页默认落在三标签页之首「在播队列」（在播队列 / 播放历史 / 全库列表）
+      await expect(page.locator('[data-player-tab="queue"]')).toBeVisible()
       break
     case '歌单':
       // 歌单页：未选中歌单时的占位提示（空库下无歌单）
@@ -119,10 +123,10 @@ test.describe('核心模块功能', () => {
     await enterApp(mainPage)
 
     await clickNav(mainPage, '播放')
-    await expect(mainPage.locator('#search-input')).toBeVisible()
-
-    // Ctrl+K 聚焦搜索框
+    // 默认标签页为「在播队列」；Ctrl+K 应自动切到「全库列表」并聚焦搜索框
+    await expect(mainPage.locator('[data-player-tab="queue"]')).toBeVisible()
     await mainPage.keyboard.press('Control+k')
+    await expect(mainPage.locator('#search-input')).toBeVisible()
     await expect(mainPage.locator('#search-input')).toBeFocused()
 
     // 输入一段不可能命中的文本：列表应保持正常（空结果提示），不崩溃

@@ -57,6 +57,8 @@ export function UnifiedPlayerBar() {
   const playerCollapsed = useUIStore((s) => s.playerCollapsed)
   const togglePlayerCollapsed = useUIStore((s) => s.togglePlayerCollapsed)
   const requestLocateCurrentSong = useUIStore((s) => s.requestLocateCurrentSong)
+  const setTab = useUIStore((s) => s.setTab)
+  const queueItems = useQueueStore((s) => s.items)
   // R5：引擎未连接（mpv 冷启动 1-3s）时显示「正在初始化音频引擎…」，避免首启/首播无反馈
   const engineReady = useAudioStore((s) => s.engineReady)
   const pushAudioError = useUIStore((s) => s.pushAudioError)
@@ -208,7 +210,8 @@ export function UnifiedPlayerBar() {
         bottom: 10,
         display: 'flex',
         justifyContent: 'center',
-        padding: `0 16px 0 ${sidebarW + 16}px`,
+        // 极简模式（simpleMode）无侧边栏，全宽居中；完整模式侧边栏存在，左侧留白避开侧边栏
+        padding: simpleMode ? '0 16px' : `0 16px 0 ${sidebarW + 16}px`,
         pointerEvents: 'none',
         zIndex: 100,
       }}
@@ -319,6 +322,16 @@ export function UnifiedPlayerBar() {
             <Icon name={playerCollapsed ? 'ChevronUp' : 'ChevronDown'} size="sm" />
           </button>
 
+          {/* 在播队列按钮：跳转播放页查看完整队列 */}
+          <button
+            onClick={() => setTab('player')}
+            title={`在播队列 (${queueItems.length} 首)`}
+            aria-label="在播队列"
+            className="upb-icon-btn"
+          >
+            <Icon name="ListMusic" size="sm" />
+          </button>
+
           {/* 完整 / 极简 / 迷你三态单按钮：左键循环，右键直达任意态 */}
           <LayoutModeSwitch mode={layoutMode} variant="bar" />
         </div>
@@ -341,7 +354,7 @@ export function UnifiedPlayerBar() {
           left: 0,
           right: 0,
           bottom: curH + 18,
-          padding: `0 16px 0 ${sidebarW + 16}px`,
+          padding: simpleMode ? '0 16px' : `0 16px 0 ${sidebarW + 16}px`,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',

@@ -126,7 +126,7 @@ describe('useSettingsStore', () => {
   })
 
   describe('persist partialize', () => {
-    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'spectrumBackgroundEnabled', 'desktopBackgroundEnabled', 'autoBackupEnabled', 'autoBackupIntervalDays', 'baseFontSize', 'reduceMotion', 'showWelcome', 'audioEngine', 'mpvAudioOutput', 'mpvDirectMode', 'mpvSpectrumEnabled', 'libraryColumns', 'librarySort', 'simpleMode', 'updateReminderEnabled', 'contractRemindDays']
+    const persistedKeys = ['theme', 'themePreset', 'accentColor', 'language', 'musicFolders', 'volume', 'globalShortcuts', 'rememberLastPosition', 'dynamicBackgroundEnabled', 'dynBgBlur', 'dynBgBrightness', 'dynBgTransitionMs', 'dynBgEffect', 'dynBgPulse', 'spectrumBackgroundEnabled', 'desktopBackgroundEnabled', 'autoBackupEnabled', 'autoBackupIntervalDays', 'baseFontSize', 'reduceMotion', 'showWelcome', 'audioEngine', 'mpvAudioOutput', 'mpvDirectMode', 'mpvSpectrumEnabled', 'libraryColumns', 'librarySort', 'simpleMode', 'updateReminderEnabled', 'contractRemindDays', 'userProfile', 'customGreeting']
 
     it('localStorage 仅持久化 partialize 中列出的字段', () => {
       useSettingsStore.getState().setTheme('light')
@@ -136,6 +136,9 @@ describe('useSettingsStore', () => {
       useSettingsStore.getState().updateSetting('volume', 0.5)
       useSettingsStore.getState().updateSetting('globalShortcuts', { playPause: 'Space' })
       useSettingsStore.getState().updateSetting('rememberLastPosition', false)
+      // 写入 userProfile / customGreeting，确保这两个字段出现在持久化列表
+      useSettingsStore.getState().updateSetting('userProfile', { nickname: '小明' })
+      useSettingsStore.getState().updateSetting('customGreeting', '早安')
 
       const raw = localStorage.getItem('qingyan-settings')
       expect(raw).toBeTruthy()

@@ -41,22 +41,24 @@ import { LyricPreviewPopover } from '@/components/LyricPreviewPopover'
 // 其余视图与沉浸层按需分包，避免冷启动一次性解析全部视图与重型依赖（频谱 / PDF / 封面图库）。
 const DiaryView = lazy(() => import('@/components/views/DiaryView').then((m) => ({ default: m.DiaryView })))
 const ArtistCenterView = lazy(() => import('@/components/views/ArtistCenterView').then((m) => ({ default: m.ArtistCenterView })))
+const ProfileView = lazy(() => import('@/components/views/ProfileView').then((m) => ({ default: m.ProfileView })))
 const PlaylistView = lazy(() => import('@/components/views/PlaylistView').then((m) => ({ default: m.PlaylistView })))
 const SettingsView = lazy(() => import('@/components/views/SettingsView').then((m) => ({ default: m.SettingsView })))
 const LyricsView = lazy(() => import('@/components/views/LyricsView').then((m) => ({ default: m.LyricsView })))
 const CoverGalleryView = lazy(() => import('@/components/views/CoverGalleryView').then((m) => ({ default: m.CoverGalleryView })))
 const VisualizerView = lazy(() => import('@/components/views/VisualizerView').then((m) => ({ default: m.VisualizerView })))
 const AboutView = lazy(() => import('@/components/views/AboutView').then((m) => ({ default: m.AboutView })))
+const HelpView = lazy(() => import('@/components/views/HelpView').then((m) => ({ default: m.HelpView })))
 const AlbumView = lazy(() => import('@/components/views/AlbumView').then((m) => ({ default: m.AlbumView })))
 const ThemeView = lazy(() => import('@/components/views/ThemeView').then((m) => ({ default: m.ThemeView })))
 const SpectrumImmersiveOverlay = lazy(() =>
   import('@/components/SpectrumImmersiveOverlay').then((m) => ({ default: m.SpectrumImmersiveOverlay })),
 )
 
-/** 极简模式仍允许直达的工具视图（FIX-P0-02）；其余视图统一回落歌曲列表 */
-/** 极简模式允许的视图：歌曲列表 / 播放页 / 歌单页 + 主题/设置/关于（顺序 3） */
+/** 极简模式允许的视图：与侧栏 / 顶部「导航」数据源（@/navigation）全量对齐 */
 const SIMPLE_MODE_VIEWS: ReadonlySet<ViewKey> = new Set([
-  'library', 'player', 'playlist', 'theme', 'settings', 'about',
+  'diary', 'player', 'lyrics', 'playlist', 'album', 'library',
+  'artist', 'visualizer', 'covers', 'profile', 'theme', 'settings', 'help', 'about',
 ])
 
 function ViewLoading() {
@@ -72,7 +74,7 @@ function ViewLoading() {
   )
 }
 
-export function App() {
+export function App({ onReady }: { onReady?: () => void } = {}) {
   const activeTab = useUIStore((s) => s.activeTab)
   const setTab = useUIStore((s) => s.setTab)
   const destroyAudio = useAudioStore((s) => s.destroy)
@@ -87,8 +89,8 @@ export function App() {
     setTab(view)
   }, [setTab])
 
-  // 初始化插件系统 / 治理 / 曲库加载
-  useAppBootstrap()
+  // 初始化插件系统 / 治理 / 曲库加载；完成后触发 onReady（供欢迎页遮罩切换）
+  useAppBootstrap(onReady)
 
   // 监听托盘 / 快捷键 / 文件关联 / FS 变更 / 巡检事件
   useAppEventListeners({ navigate })
@@ -320,11 +322,12 @@ export function App() {
   }, [isPlaying])
 
   const renderView = () => {
-    // 极简模式：白名单内视图正常渲染（歌曲列表/播放页/歌单页/主题/设置/关于），其余回落歌曲列表
+    // 极简模式：白名单内视图（与侧栏 / 顶部「导航」全量一致）正常渲染，其余回落歌曲列表
     if (simpleMode && !SIMPLE_MODE_VIEWS.has(currentView)) return <LibraryView simple />
     if (simpleMode && currentView === 'library') return <LibraryView simple />
     switch (currentView) {
-      case 'center': return <ArtistCenterView />
+      case 'artist': return <ArtistCenterView />
+      case 'profile': return <ProfileView onNavigate={navigate} />
       case 'diary': return <DiaryView />
       case 'playlist': return <PlaylistView />
       case 'library': return <LibraryView />
@@ -334,6 +337,7 @@ export function App() {
       case 'album': return <AlbumView />
       case 'visualizer': return <VisualizerView />
       case 'about': return <AboutView />
+      case 'help': return <HelpView />
       case 'theme': return <ThemeView />
       default: return <PlayerView />
     }

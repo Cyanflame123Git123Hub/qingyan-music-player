@@ -75,8 +75,8 @@
   },
   "build": {
     "appId": "com.qingyan.musicplayer",
-    "productName": "青焰音乐日记",
-    "artifactName": "qingyan-music-player-setup-${version}.${ext}",
+    "productName": "MusicPlayer",
+    "artifactName": "MusicPlayer-Setup-${version}.${ext}",
     "copyright": "Copyright © 2026 Music Player Team",
     "icon": "assets/build/icon.ico",
     "directories": {
@@ -197,12 +197,13 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
+      "include": "assets/build/installer.nsh",
       "installerIcon": "assets/build/icon.ico",
       "uninstallerIcon": "assets/build/icon.ico",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "installerSidebar": "assets/build/installerSidebar.bmp",
-      "uninstallerSidebar": "assets/build/uninstallerSidebar.bmp"
+      "installerSidebar": ".build-sidebar/installerSidebar.bmp",
+      "uninstallerSidebar": ".build-sidebar/uninstallerSidebar.bmp"
     },
     "mac": {
       "icon": "assets/build/icon-1024x1024.png",
@@ -230,6 +231,7 @@
       "category": "AudioVideo"
     },
     "win": {
+      "executableName": "MusicPlayer",
       "target": [
         {
           "target": "nsis",

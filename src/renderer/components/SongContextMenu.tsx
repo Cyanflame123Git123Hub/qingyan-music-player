@@ -200,6 +200,9 @@ export function SongContextMenu({ song, x, y, onClose, onEdit, onPlay }: SongCon
         top: pos.y,
         width: MENU_WIDTH,
         zIndex: 1200,
+        // 小窗口下展开「添加到歌单」后仍保持在视口内，不裁掉底部菜单项
+        maxHeight: 'calc(100vh - 16px)',
+        overflowY: 'auto',
         padding: 6,
         borderRadius: 10,
         background: 'var(--glass-panel, var(--bg-secondary))',

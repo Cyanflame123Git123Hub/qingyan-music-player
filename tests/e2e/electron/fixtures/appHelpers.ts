@@ -11,7 +11,7 @@ import type { Page } from '@playwright/test'
 export const NAV_LABELS = ['日记', '播放', '歌单', '音乐库', '歌词', '设置'] as const
 export type NavLabel = (typeof NAV_LABELS)[number]
 /** 导航标签（含 NAV_LABELS 之外的入口：个人中心 / 封面图库 / 可视化 / 个性主题 / 关于 等新视图） */
-export type AnyNavLabel = NavLabel | '个人中心' | '封面图库' | '可视化' | '个性主题' | '关于'
+export type AnyNavLabel = NavLabel | '艺术家' | '个人中心' | '封面图库' | '可视化' | '个性主题' | '关于'
 
 /** 点击「开始使用」从欢迎页进入应用外壳 */
 export async function enterApp(page: Page): Promise<void> {
@@ -87,10 +87,20 @@ export async function ensureExpandedPlayerBar(page: Page): Promise<void> {
   await expect(toggle).toHaveAttribute('aria-label', '折叠播放栏')
 }
 
+/**
+ * 播放页切到「全库列表」标签页。
+ * 播放页默认落在「在播队列」标签页，搜索框 / 统计卡 / 歌曲表格行都在全库列表内，
+ * 依赖这些元素的用例需先切页（data-player-tab 标记见 PlayerView）。
+ */
+export async function openPlayerLibraryTab(page: Page): Promise<void> {
+  await page.locator('[data-player-tab="library"]').click()
+  await page.locator('#search-input').waitFor({ state: 'visible' })
+}
+
 /** 进入播放视图并点击指定标题的歌曲行（不等待播放开始，供播放失败容错用例使用） */
 export async function openPlayViewAndClick(page: Page, title: string): Promise<void> {
   await clickNav(page, '播放')
-  await page.locator('#search-input').waitFor({ state: 'visible' })
+  await openPlayerLibraryTab(page)
   await page.getByText(title).first().click()
 }
 

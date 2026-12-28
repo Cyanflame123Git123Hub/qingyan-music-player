@@ -198,6 +198,17 @@ export interface AppSettings {
   updateReminderEnabled: boolean
   /** 签约到期提醒提前天数（默认 7 天；App 挂载/曲库变化时扫描 licensingContracts） */
   contractRemindDays?: number
+  /** 用户档案（首次引导填写；null = 未完成引导） */
+  userProfile?: {
+    /** 用户昵称（可空，问候语不称呼） */
+    nickname?: string
+    /** 用户生日 ISO "YYYY-MM-DD"（可空，跳过生日维度） */
+    birthday?: string
+    /** 个人签名 / 一句话座右铭（纯本地展示，不外送） */
+    bio?: string
+  }
+  /** 自定义欢迎语（非空时覆盖默认问候语逻辑） */
+  customGreeting?: string
 }
 
 /** 迷你窗口邻曲条目：只保留展示所需字段（整首 Song 跨进程传输过重） */
@@ -576,6 +587,8 @@ export interface ElectronAPI {
   }) => Promise<BrandingMutationResult>
   /** 清除全部自定义，名称/图标/快捷方式回落默认 */
   resetBranding: () => Promise<BrandingMutationResult>
+  resetBrandingName: () => Promise<BrandingMutationResult>
+  resetBrandingIcon: () => Promise<BrandingMutationResult>
   /**
    * 手动重建桌面 / 开始菜单 / 任务栏固定入口：按当前品牌名与图标删除旧名快捷方式并补写新入口。
    * 返回逐项目标结果，供 UI 展示「桌面 ✅ / 开始菜单 ⚠ 原因」。

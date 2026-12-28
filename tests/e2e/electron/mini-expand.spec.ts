@@ -26,6 +26,8 @@ test.describe('迷你播放器封面展开至主界面', () => {
 
     // 播放一首歌（真实播放链路）：展开前后 isPlaying 必须保持 true
     await clickNav(mainPage, '播放')
+    // 歌曲表格行在「全库列表」标签页内（默认标签页为「在播队列」）
+    await mainPage.locator('[data-player-tab="library"]').click()
     await attachAudioStateCollector(mainPage)
     await mainPage.locator('tr').filter({ hasText: SONG_TITLES[0] }).first().click()
     await expect
@@ -39,11 +41,10 @@ test.describe('迷你播放器封面展开至主界面', () => {
     // 点击迷你窗口封面（热区覆盖整个封面按钮）
     await miniPage.getByRole('button', { name: '展开到主播放器' }).click()
 
-    // 主窗口切回播放页。注意：v2.1 起播放页已移除内嵌频谱画布（实时频谱改由全局
-    // 背景层 VisualizerBackground 呈现，见 PlayerView.tsx / visualizer-spectrum.spec.ts），
-    // 故这里不再断言 canvas[aria-label="频谱可视化"]，改断言“播放页列表”这一稳定标志物，
+    // 主窗口切回播放页。注意：播放页现为三标签页（在播队列 / 播放历史 / 全库列表），
+    // 默认落在「在播队列」标签页，故这里以标签栏作为播放页已打开的稳定标志物，
     // 以及迷你窗口隐藏 + 播放未中断这两个本用例真正要锁定的语义。
-    await expect(mainPage.locator('table.data-table')).toBeVisible({ timeout: 5000 })
+    await expect(mainPage.locator('[data-player-tab="queue"]')).toBeVisible({ timeout: 5000 })
     // 底部播放栏为展开态（折叠按钮的 aria-label 翻转为「折叠播放栏」）
     await expect(
       mainPage.locator('footer.unified-player-bar').getByRole('button', { name: '折叠播放栏' }),

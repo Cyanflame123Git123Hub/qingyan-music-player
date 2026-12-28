@@ -11,6 +11,11 @@
  *
  * 图标文件复制进 userData/branding-icons/ 目录保存，避免用户移动原文件后失效。
  * 名称为空即视为清除自定义，回落构建期品牌（--app-name，否则「青焰音乐日记」）。
+ *
+ * 命名分层：本模块管理「品牌层」（窗口标题 / 托盘 tooltip / 快捷方式显示名，可自定义）；
+ * 「系统层」标识固定为 MusicPlayer（package.json productName / executableName 与
+ * assets/build/installer.nsh 的安装目录、注册表 Capabilities 与默认应用列表名），
+ * 两层独立，自定义品牌名不会改变系统默认应用列表中的 MusicPlayer 标识。
  */
 
 import { app, shell, BrowserWindow } from 'electron'
@@ -776,6 +781,27 @@ export async function resetBranding(): Promise<Branding & { shortcut?: ShortcutS
   applyBranding(next)
   // 无条件同步：即使只自定义过图标未改名，也要把快捷方式图标恢复为安装器默认
   const shortcut = await updateShortcuts(getDefaultAppName(), undefined)
+  return { ...next, shortcut }
+}
+
+/** 仅恢复默认应用名称（保留自定义图标），并同步快捷方式名称 */
+export async function resetBrandingName(): Promise<Branding & { shortcut?: ShortcutSyncResult }> {
+  const current = getBranding()
+  const next: Branding = { ...current, appName: undefined }
+  await writeBranding(next)
+  applyBranding(next)
+  const shortcut = await updateShortcuts(getDefaultAppName(), next.iconPath)
+  return { ...next, shortcut }
+}
+
+/** 仅恢复默认图标（保留自定义名称），清理自定义图标文件并同步快捷方式图标 */
+export async function resetBrandingIcon(): Promise<Branding & { shortcut?: ShortcutSyncResult }> {
+  const current = getBranding()
+  const next: Branding = { ...current, iconPath: undefined, presetId: undefined }
+  await cleanupCustomIconFiles()
+  await writeBranding(next)
+  applyBranding(next)
+  const shortcut = await updateShortcuts(getEffectiveAppName(), undefined)
   return { ...next, shortcut }
 }
 

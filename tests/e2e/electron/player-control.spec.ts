@@ -19,6 +19,7 @@ import {
   ensureExpandedPlayerBar,
   enterApp,
   expectNoPageError,
+  openPlayerLibraryTab,
   playSong,
   readAudioStates,
 } from './fixtures/appHelpers'
@@ -395,6 +396,7 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
 
     // ① 双栏并存（弱几何）：最近 7 天统计卡片出现且含刚播放的 e2e-song-a（起播即写入 dailyRecords）
     await clickNav(mainPage, '播放')
+    await openPlayerLibraryTab(mainPage)
     await expect(mainPage.getByText('最近 7 天播放').first()).toBeVisible()
     await expect(mainPage.getByRole('button', { name: '播放 e2e-song-a' }).first()).toBeVisible()
 
@@ -416,6 +418,7 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
 
     // ③ 回播放页：7 天卡片中该曲行标题即时变为「E2E-已改名」（未重载、经 libByPath 回查同步）
     await clickNav(mainPage, '播放')
+    await openPlayerLibraryTab(mainPage)
     await expect(mainPage.getByRole('button', { name: '播放 E2E-已改名' }).first()).toBeVisible()
 
     expectNoPageError(pageErrors)
@@ -433,6 +436,7 @@ test.describe('跨窗口联动（主窗口 ↔ 迷你窗口）', () => {
     await playSong(mainPage, 'e2e-song-a')
 
     await clickNav(mainPage, '播放')
+    await openPlayerLibraryTab(mainPage)
     await mainPage.getByRole('button', { name: '更多操作 e2e-song-a' }).first().click()
     await mainPage.getByRole('menuitem', { name: '查看歌曲信息' }).click()
     await expect(mainPage.getByRole('button', { name: '编辑歌曲', exact: true })).toBeVisible()

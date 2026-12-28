@@ -5,7 +5,8 @@
  * electron-builder 通过 nsis.installerSidebar / nsis.uninstallerSidebar 消费这份 BMP，
  * 让「安装 / 卸载」向导左侧不再是默认空白，而是带品牌视觉（青焰渐变 + 音符 + 竖排应用名）。
  *
- * 纯 node-canvas 实现（devDependency），生成 BMP 落盘到 assets/build/。
+ * 纯 node-canvas 实现（devDependency），生成 BMP 落盘到 .build-sidebar/（构建产物，不入库）。
+ * 侧栏竖排应用名属于品牌层，写入隔离目录可避免 --app-name 自定义构建污染 assets/build/ 跟踪资源。
  * 与 scripts/generate-ico.cjs 同一设计源（BRAND 色板），保证安装器与图标视觉一致。
  *
  * 用法：node scripts/generate-installer-sidebar.cjs
@@ -76,7 +77,8 @@ const BRAND = {
 const W = 164
 const H = 314
 
-const OUT_DIR = path.join(__dirname, '../assets/build')
+// 构建期临时产物目录（.gitignore 忽略）：品牌自定义只改这里的副本，不碰仓库跟踪素材
+const OUT_DIR = path.join(__dirname, '../.build-sidebar')
 
 function drawSidebar(ctx, { uninst = false } = {}) {
   // 背景竖渐变（上深下更深，接近应用「动态背景」基调）

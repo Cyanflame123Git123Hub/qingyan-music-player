@@ -1,7 +1,7 @@
 /**
  * LayoutModeSwitch - 完整 / 极简 / 迷你三态单按钮切换
  *
- * 左键按 完整 → 极简 → 迷你 → 完整 循环；右键弹出三态直达菜单。
+ * 左键弹出三态直达菜单；右键按 完整 → 极简 → 迷你 → 完整 循环。
  * 一个控件取代原先分散在侧栏底部与标题栏的两个入口，
  * 底部播放栏与迷你播放器共用本组件，保证三态随时可切换、随时可切回。
  */
@@ -68,9 +68,12 @@ export function LayoutModeSwitch({
     }
     document.addEventListener('mousedown', onMouseDown)
     document.addEventListener('keydown', onKeyDown)
+    // 3 秒无交互自动收起菜单（避免用户忘了关闭导致菜单常驻）
+    const autoClose = setTimeout(() => setMenuOpen(false), 3000)
     return () => {
       document.removeEventListener('mousedown', onMouseDown)
       document.removeEventListener('keydown', onKeyDown)
+      clearTimeout(autoClose)
     }
   }, [menuOpen])
 
@@ -80,14 +83,16 @@ export function LayoutModeSwitch({
         ref={btnRef}
         type="button"
         data-layout-mode={mode}
-        onClick={() => switchTo(next)}
-        onContextMenu={(e) => {
-          e.preventDefault()
+        onClick={() => {
           if (menuOpen) setMenuOpen(false)
           else openMenu()
         }}
-        title={`当前${label} · 点击切换到${nextLabel}，右键选择目标布局`}
-        aria-label={`布局模式：${label}，点击切换到${nextLabel}`}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          switchTo(next)
+        }}
+        title={`当前${label} · 左键选择目标布局，右键切换到${nextLabel}`}
+        aria-label={`布局模式：${label}，左键选择目标布局，右键切换到${nextLabel}`}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         style={{
@@ -130,13 +135,15 @@ export function LayoutModeSwitch({
             left: menuPos.left,
             top: menuPos.top,
             width: MENU_WIDTH,
-            padding: '4px 0',
-            background: 'var(--glass-base)',
+            padding: 4,
+            // 浮层必须用近不透明表面（--modal-surface）：原 --glass-base（暗 5% 白 / 亮 35% 白）
+            // 会让底层播放栏/页面文字穿透叠在菜单项上；迷你窗口 body 透明时更几乎无背景
+            background: 'var(--modal-surface)',
             backdropFilter: 'blur(var(--blur-md))',
             WebkitBackdropFilter: 'blur(var(--blur-md))',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 8,
-            boxShadow: 'var(--shadow-glass-md)',
+            border: '1px solid var(--border-glass)',
+            borderRadius: 10,
+            boxShadow: '0 12px 32px var(--shadow-deep)',
             zIndex: 1900,
             ...noDrag,
           }}
@@ -147,23 +154,30 @@ export function LayoutModeSwitch({
               <button
                 key={m}
                 type="button"
-                role="menuitem"
+                role="menuitemradio"
+                aria-checked={active}
                 onClick={() => switchTo(m)}
                 style={{
                   width: '100%',
                   height: 32,
-                  padding: '0 12px',
+                  padding: '0 10px',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
                   border: 'none',
+                  borderRadius: 6,
                   background: active ? 'var(--accent-light)' : 'transparent',
                   color: active ? 'var(--accent)' : 'var(--text-primary)',
+                  fontWeight: active ? 600 : 400,
                   cursor: 'pointer',
                   fontSize: 'var(--fs-xs)',
                   textAlign: 'left',
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-hover)' }}
+                onMouseEnter={(e) => {
+                  // 亮色主题的 --glass-hover 是 50% 白，在近白浮层上不可见；
+                  // --neutral-bg 是双向可见的中性叠加（暗：白 8% / 亮：深 5%）
+                  if (!active) e.currentTarget.style.background = 'var(--neutral-bg)'
+                }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = active ? 'var(--accent-light)' : 'transparent' }}
               >
                 <Icon name={MODE_ICONS[m]} size="xs" active={active} />

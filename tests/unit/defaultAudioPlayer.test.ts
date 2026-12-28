@@ -41,3 +41,54 @@ describe('设为默认音频播放器', () => {
     expect(read('src/renderer/types/api.ts')).toContain('openDefaultApps?: () => Promise<boolean>')
   })
 })
+
+describe('品牌层与系统层命名分离', () => {
+  it('系统层标识固定为 MusicPlayer，安装脚本与构建配置统一', () => {
+    const pkg = JSON.parse(read('package.json')) as {
+      build: {
+        productName: string
+        artifactName: string
+        win: { executableName: string }
+        nsis: { include: string }
+      }
+    }
+    expect(pkg.build.productName).toBe('MusicPlayer')
+    expect(pkg.build.win.executableName).toBe('MusicPlayer')
+    expect(pkg.build.artifactName).toContain('MusicPlayer')
+    expect(pkg.build.nsis.include).toBe('assets/build/installer.nsh')
+
+    const nsh = read('assets/build/installer.nsh')
+    expect(nsh).toContain('InstallDir "$PROGRAMFILES64')
+    expect(nsh).toContain('"ApplicationName" "MusicPlayer"')
+    expect(nsh).toContain('MusicPlayer.exe,0')
+    expect(nsh).toContain('系统层标识恒为 MusicPlayer')
+  })
+
+  it('--app-name 仅注入品牌层 QY_APP_NAME，不覆盖系统层 productName', () => {
+    const build = read('scripts/build-electron.cjs')
+    expect(build).toContain('process.env.QY_APP_NAME = customName')
+    expect(build).not.toContain('--config.productName=')
+    expect(read('vite.config.ts')).toContain('__BUILD_APP_NAME__: JSON.stringify(buildAppName)')
+    expect(read('src/main/branding.ts')).toContain("const FALLBACK_APP_NAME = '青焰音乐日记'")
+  })
+
+  it('用户可见文案明确区分系统层标识与可自定义的品牌名', () => {
+    expect(read('src/renderer/components/views/SettingsView.tsx')).toContain('系统层标识，固定不随品牌名变化')
+    expect(read('src/renderer/components/views/HelpView.tsx')).toContain('系统层标识，与可自定义的品牌名分离')
+    expect(read('src/renderer/components/views/ThemeView.tsx')).toContain('品牌与系统层分离')
+    expect(read('docs/user/guide/personalization.md')).toContain('品牌与系统层分离')
+  })
+
+  it('安装向导侧栏位图为隔离构建产物，自定义品牌名不污染 assets/build', () => {
+    const pkg = JSON.parse(read('package.json')) as {
+      build: { nsis: { installerSidebar: string; uninstallerSidebar: string } }
+    }
+    expect(pkg.build.nsis.installerSidebar).toBe('.build-sidebar/installerSidebar.bmp')
+    expect(pkg.build.nsis.uninstallerSidebar).toBe('.build-sidebar/uninstallerSidebar.bmp')
+    expect(read('scripts/generate-installer-sidebar.cjs')).toContain("path.join(__dirname, '../.build-sidebar')")
+    const ignore = read('.gitignore')
+    expect(ignore).toContain('/.build-sidebar/')
+    expect(ignore).toContain('/assets/build/installerSidebar.bmp')
+    expect(ignore).toContain('/assets/build/uninstallerSidebar.bmp')
+  })
+})

@@ -428,6 +428,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     presetId?: string | null
   }) => ipcRenderer.invoke('branding:set', patch),
   resetBranding: () => ipcRenderer.invoke('branding:reset'),
+  resetBrandingName: () => ipcRenderer.invoke('branding:reset-name'),
+  resetBrandingIcon: () => ipcRenderer.invoke('branding:reset-icon'),
   /** 重新删除旧名入口并创建当前品牌名/图标的桌面与开始菜单快捷方式 */
   rebuildBrandingShortcuts: () => ipcRenderer.invoke('branding:rebuild-shortcuts'),
 

@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useDiaryStore, todayKey } from '@/stores/diaryStore'
 import { useAudioStore } from '@/stores/audioStore'
+import { useLibraryStore } from '@/stores/libraryStore'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
@@ -64,9 +65,16 @@ function DailyCard({ entry }: { entry: DailyDiaryEntry }) {
   // 实时听歌态：播放中才显示「正在听」，暂停/停止后不残留该状态
   const isPlaying = useAudioStore((s) => s.isPlaying)
   const playingPath = useAudioStore((s) => s.currentSong?.path ?? null)
+  // 实时查询曲库：歌曲编辑艺术家名/锁定目录后，日记里的旧 artist 会被新值覆盖
+  const songsMap = useLibraryStore((s) => s.songs)
   const topSongs = [...entry.songs]
     .sort((a, b) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0) || (b.playCount ?? 1) - (a.playCount ?? 1))
     .slice(0, 3)
+    .map((s) => {
+      // 从曲库 Map 实时查询 artist，避免日记历史记录里的旧值/空值
+      const freshSong = [...songsMap.values()].find((x) => x.path === s.path)
+      return freshSong ? { ...s, artist: freshSong.artist || s.artist } : s
+    })
   const listening = isToday && isPlaying
   return (
     <CardShell accent={isToday}>

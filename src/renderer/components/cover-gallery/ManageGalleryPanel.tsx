@@ -1429,7 +1429,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
       </div>
     </div>
     {detailPicker && typeof document !== 'undefined' && (() => {
-      const height = 70 + detailPicker.songs.length * 34
+      const height = Math.min(70 + detailPicker.songs.length * 34, 380)
       const pos = computeAnchoredPosition(
         detailPicker.anchor,
         { width: 280, height },
@@ -1442,6 +1442,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
           aria-label={detailPicker.kind === 'manage' ? '选择管理歌曲封面' : detailPicker.kind === 'inferred' ? '同名推断确认' : '选择关联歌曲'}
           style={{
             position: 'fixed', left: pos.left, top: pos.top, width: 280, zIndex: 9999,
+            maxHeight: 'min(380px, calc(100vh - 16px))', overflowY: 'auto',
             background: 'var(--modal-surface)', border: '1px solid var(--border-glass)',
             borderRadius: 10, padding: 10, boxShadow: 'var(--shadow-glass-lg)',
             display: 'flex', flexDirection: 'column', gap: 6,

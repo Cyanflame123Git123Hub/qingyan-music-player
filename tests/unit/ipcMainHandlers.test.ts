@@ -850,8 +850,8 @@ describe('托盘状态', () => {
     state.trayInstance = win as never
     state.trayPlayingIconPath = '/tray/playing.png'
     emit('tray:set-playing', false)
-    // isPlaying=false → getTrayIconPath('icon.png') = '/tray/icon.png'
-    expect(win.setImage).toHaveBeenCalledWith('/tray/icon.png')
+    // isPlaying=false → getTrayIconPath('icon-32x32.png')（Windows 托盘标准尺寸）= '/tray/icon-32x32.png'
+    expect(win.setImage).toHaveBeenCalledWith('/tray/icon-32x32.png')
   })
 
   it('tray:set-playing 托盘已 destroy（will-quit 竞态期）时静默跳过', () => {

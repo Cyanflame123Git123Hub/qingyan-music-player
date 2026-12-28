@@ -86,7 +86,7 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
   const playerCollapsed = useUIStore((s) => s.playerCollapsed)
   const dynamicBg = useSettingsStore((s) => s.dynamicBackgroundEnabled)
   const spectrumBg = useSettingsStore((s) => s.spectrumBackgroundEnabled)
-  // 极简模式：覆盖歌曲列表 / 播放页 / 歌单页与主题/设置/关于，隐藏侧边栏与背景动效
+  // 极简模式：与侧栏 / 顶部「导航」同源的全量视图可达，隐藏侧边栏与背景动效
   const simpleMode = useSettingsStore((s) => s.simpleMode)
 
   const mainPaddingBottom = playerCollapsed ? 56 : 106

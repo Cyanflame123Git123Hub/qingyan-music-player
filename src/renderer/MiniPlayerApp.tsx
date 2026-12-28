@@ -248,7 +248,7 @@ export function MiniPlayerApp() {
           transformOrigin: 'bottom right',
           opacity: exiting ? 0 : 1,
           pointerEvents: exiting ? 'none' : undefined,
-          background: 'var(--glass-strong)',
+          background: 'var(--mini-player-surface, rgba(20, 20, 40, 0.92))',
           backdropFilter: isDragging ? 'blur(24px)' : 'blur(20px)',
           WebkitBackdropFilter: isDragging ? 'blur(24px)' : 'blur(20px)',
           // 拖拽时边框变为高亮 accent（用 --accent-glow 作强高亮、--glass-hover 作常态描边）

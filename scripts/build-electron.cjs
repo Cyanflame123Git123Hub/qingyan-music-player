@@ -101,8 +101,9 @@ try {
 }
 
 // 2.1 生成 NSIS 安装向导侧栏位图（T20 安装页美化：安装/卸载向导左侧品牌侧栏）
-//     落盘 assets/build/installerSidebar.bmp + uninstallerSidebar.bmp，
-//     electron-builder 构建时经 nsis.installerSidebar/uninstallerSidebar 消费
+//     落盘 .build-sidebar/installerSidebar.bmp + uninstallerSidebar.bmp（隔离的构建产物），
+//     electron-builder 构建时经 nsis.installerSidebar/uninstallerSidebar 消费；
+//     --app-name 自定义品牌只改这里，不污染 assets/build/ 跟踪资源
 console.log('\n🎨 Generating installer sidebar bitmaps...')
 try {
   execSync('node scripts/generate-installer-sidebar.cjs', { cwd: projectRoot, stdio: 'inherit' })
@@ -167,17 +168,20 @@ for (const icon of requiredIcons) {
 let extraBuilderArgs = builderArgs
 
 // 安装前可选自定义：--app-name="自定义名称" --app-icon=path\to\icon.ico
-// 通过 --config.productName / --config.icon 注入本次构建（不改动 package.json），
-// 产出的安装器/应用即以自定义名称与图标安装。名称会成为安装目录、快捷方式与
-// 任务栏名；图标需为 ≥256x256 的 .ico。仅校验存在性，规格问题由 electron-builder 报错。
+// 品牌与系统层严格分离：
+// - 品牌层：--app-name 经 QY_APP_NAME 注入 __BUILD_APP_NAME__（窗口标题 / 托盘 tooltip /
+//   快捷方式显示名 / 安装侧栏竖排名），仅影响用户可见的品牌展示；
+// - 系统层：productName / executableName / 安装目录 / 注册表 Capabilities 恒为 MusicPlayer，
+//   绝不被 --app-name 覆盖，避免自定义品牌导致文件关联、默认应用列表与卸载项错乱。
+//   图标需为 ≥256x256 的 .ico。仅校验存在性，规格问题由 electron-builder 报错。
 const args = process.argv.slice(2)
 const appNameArg = args.find((a) => a.startsWith('--app-name='))
 const appIconArg = args.find((a) => a.startsWith('--app-icon='))
 if (appNameArg) {
   const customName = appNameArg.split('=').slice(1).join('=').trim()
   if (customName) {
-    extraBuilderArgs += ` --config.productName="${customName}"`
-    console.log(`\n🏷️  自定义应用名（安装前）: ${customName}`)
+    process.env.QY_APP_NAME = customName
+    console.log(`\n🏷️  自定义品牌名（安装前）: ${customName}（系统层仍为 MusicPlayer）`)
   }
 }
 if (appIconArg) {

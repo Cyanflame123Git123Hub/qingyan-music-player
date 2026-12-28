@@ -77,7 +77,8 @@ export function createTray(): Tray | null {
   try {
     // 托盘统一走 getCustomTrayIcon：自定义图标（24×24 PNG 副本优先）全程生效，
     // 未自定义回落默认空闲图标（播放态切换由 ipc.ts tray:set-playing 处理）
-    const trayIconPath = getCustomTrayIcon() ?? getTrayIconPath('icon.png')
+    // Windows 托盘标准尺寸为 16/32，24×24 非标准会缩放透明导致空白
+    const trayIconPath = getCustomTrayIcon() ?? getTrayIconPath('icon-32x32.png')
     const playingIconPath = getTrayIconPath('icon-playing.png')
     log('[Main] Tray icon path:', trayIconPath)
     log('[Main] Icon exists:', existsSync(trayIconPath))

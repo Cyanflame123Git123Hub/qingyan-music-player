@@ -1,6 +1,7 @@
 /**
- * 三态布局单按钮守护：完整 / 极简 / 迷你聚合为一个循环按钮，
- * 左键循环、右键直达；主进程统一编排窗口显隐并广播状态。
+ * 三态布局单按钮守护：完整 / 极简 / 迷你聚合为一个按钮，
+ * 左键弹出三态直达菜单、右键按 完整 → 极简 → 迷你 → 完整 循环；
+ * 主进程统一编排窗口显隐并广播状态。
  */
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
@@ -31,10 +32,12 @@ describe('单按钮入口与旧入口收敛', () => {
   const titlebar = readSource('src/renderer/components/layout/Titlebar.tsx')
   const sidebar = readSource('src/renderer/components/layout/Sidebar.tsx')
 
-  it('同一组件左键循环切换、右键直达三态', () => {
-    expect(sw).toContain('onClick={() => switchTo(next)}')
+  it('同一组件左键弹出三态菜单、右键循环切换', () => {
+    expect(sw).toContain('else openMenu()')
     expect(sw).toContain('onContextMenu={(e) => {')
+    expect(sw).toContain('switchTo(next)')
     expect(sw).toContain('LAYOUT_MODE_CYCLE.map((m) =>')
+    expect(sw).toContain('createPortal')
     expect(sw).toContain('void window.electronAPI?.setLayoutMode?.(target)')
     expect(sw).toContain('WebkitAppRegion')
     for (const icon of ['LayoutGrid', 'ListMusic', 'Monitor']) {

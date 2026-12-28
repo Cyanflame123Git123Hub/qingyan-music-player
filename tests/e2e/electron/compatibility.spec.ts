@@ -123,8 +123,9 @@ test.describe('兼容性', () => {
     await mainPage.waitForTimeout(300)
 
     await expect(mainPage.locator('.app-shell')).toBeVisible()
-    // 导航到播放页并验证搜索框仍可见且可聚焦
+    // 导航到播放页并验证搜索框仍可见且可聚焦（搜索框在「全库列表」标签页内）
     await mainPage.getByRole('button', { name: '播放', exact: true }).click()
+    await mainPage.locator('[data-player-tab="library"]').click()
     const search = mainPage.locator('#search-input')
     await expect(search).toBeVisible()
     await search.focus()
@@ -198,7 +199,7 @@ test.describe('兼容性', () => {
 
     // 恢复在线后仍正常
     await mainPage.getByRole('button', { name: '播放', exact: true }).click()
-    await expect(mainPage.locator('#search-input')).toBeVisible()
+    await expect(mainPage.locator('[data-player-tab="queue"]')).toBeVisible()
     await expect(mainPage.locator('.app-shell')).toBeVisible()
 
     if (consoleErrors.length > 0) console.log('[console error 记录]', consoleErrors)

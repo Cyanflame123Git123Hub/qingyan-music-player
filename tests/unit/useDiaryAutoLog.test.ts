@@ -19,17 +19,19 @@ function setup() {
   let now = 0
   const seconds: number[] = []
   const played: DiarySongRef[] = []
+  const segments: Array<{ path: string; seconds: number }> = []
   let timers = 0
   let stops = 0
   const ctrl = createDiaryAutoLog({
     now: () => now,
     recordPlay: (s) => played.push(s),
     addListenSeconds: (n) => seconds.push(n),
+    onSegmentEnd: (song, n) => segments.push({ path: song.path, seconds: n }),
     startTimer: () => { timers += 1 },
     stopTimer: () => { stops += 1 },
   })
   const total = () => seconds.reduce((a, b) => a + b, 0)
-  return { ctrl, setNow: (v: number) => { now = v }, total, played, timers: () => timers, stops: () => stops }
+  return { ctrl, setNow: (v: number) => { now = v }, total, played, segments, timers: () => timers, stops: () => stops }
 }
 
 describe('createDiaryAutoLog', () => {
@@ -85,6 +87,19 @@ describe('createDiaryAutoLog', () => {
     expect(h.total()).toBe(2)
     expect(h.stops()).toBe(1)
     h.setNow(5000); h.ctrl.tick()
+    expect(h.total()).toBe(2)
+  })
+
+  it('切歌与暂停按播放段归还所属歌曲秒数，不重复回调', () => {
+    const h = setup()
+    h.ctrl.onAudioState({ isPlaying: true, currentSong: makeSong('a') })
+    h.setNow(1000); h.ctrl.onAudioState({ isPlaying: true, currentSong: makeSong('b') })
+    h.setNow(2500); h.ctrl.onAudioState({ isPlaying: false, currentSong: makeSong('b') })
+    h.ctrl.onAudioState({ isPlaying: false, currentSong: makeSong('b') })
+    expect(h.segments).toEqual([
+      { path: '/music/a.mp3', seconds: 1 },
+      { path: '/music/b.mp3', seconds: 1 },
+    ])
     expect(h.total()).toBe(2)
   })
 })

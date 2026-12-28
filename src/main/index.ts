@@ -243,7 +243,15 @@ if (!isFirstInstance) {
   app.quit()
 } else {
   app.on('second-instance', (_event, commandLine) => {
-    // 已有实例在运行时，外部再次打开音频/歌词文件
+    // 已有实例在运行时，外部再次唤起：
+    // 1) 先唤醒旧窗口（从隐藏/最小化态恢复并聚焦），避免用户以为"没启动"再点一次
+    // 2) 再处理命令行携带的音频/歌词文件（文件关联唤起）
+    const main = state.mainWindow
+    if (main && !main.isDestroyed()) {
+      if (main.isMinimized()) main.restore()
+      if (!main.isVisible()) main.show()
+      main.focus()
+    }
     handleExternalFiles(commandLine)
   })
 }
@@ -284,6 +292,11 @@ app.whenReady().then(async () => {
   const coldMiniOnly = coldLaunch.audio.length > 0
     && coldLaunch.lyric.length === 0
     && getLaunchPrefs().fileAssocMiniOnly
+  // 诊断日志：区分「冷启动文件关联进入迷你模式」与「窗口加载失败」，
+  // 否则用户感觉「应用启动后什么都没有」会被误判成白屏
+  if (coldMiniOnly) {
+    log(`[Main] cold launch mini-only: hide main window, show mini player (audio=${coldLaunch.audio.length}, lyric=${coldLaunch.lyric.length})`)
+  }
   startupMark('windowCreated')
   createMainWindow({ show: !coldMiniOnly })
   // 冷启动文件关联：Windows/Linux 通过 argv 传入（macOS 走 open-file 事件）
@@ -291,7 +304,24 @@ app.whenReady().then(async () => {
   handleExternalFiles(coldArgs)
   // 应用持久化品牌（自定义名称/图标）：应用到托盘与窗口图标
   applyBrandingAtStartup()
-  createTray()
+  const tray = createTray()
+  // 冷启动迷你模式兜底：托盘创建失败（图标缺失等）且主窗口被隐藏时，
+  // 延迟 800ms 检查迷你窗是否真正可见；仍不可见则显示主窗口，避免「应用启动后完全无窗口」
+  if (coldMiniOnly && !tray) {
+    warn('[Main] cold launch mini-only but tray creation failed; scheduling mini visibility fallback check')
+    setTimeout(() => {
+      const mini = state.miniWindow
+      const miniVisible = !!mini && !mini.isDestroyed() && mini.isVisible()
+      if (!miniVisible) {
+        log('[Main] mini window not visible after cold launch; showing main window as fallback')
+        const main = state.mainWindow
+        if (main && !main.isDestroyed()) {
+          main.show()
+          main.focus()
+        }
+      }
+    }, 800)
+  }
   registerIPCHandlers(() => {
     openFileQueue.markReady()
     openLyricQueue.markReady()

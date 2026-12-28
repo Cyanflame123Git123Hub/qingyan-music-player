@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon, type IconName } from '@/components/Icon'
+import { NAV_ITEMS, TOOL_ITEMS } from '@/navigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore, type ViewKey } from '@/stores/uiStore'
 import { activeFilterCount } from '@/utils/libraryFilter'
@@ -19,17 +20,9 @@ import {
   useLibraryFilterOptions,
 } from '@/components/library/LibraryFilterControls'
 
-/** FIX-P0-02：极简模式顶部「更多」下拉菜单项（B1 单入口，不挤压拖拽区） */
-const SIMPLE_MENU_ITEMS: ReadonlyArray<{ view: ViewKey; label: string; icon: IconName }> = [
-  { view: 'library', label: '歌曲列表', icon: 'ListMusic' },
-  { view: 'player', label: '播放页', icon: 'Music' },
-  { view: 'playlist', label: '歌单', icon: 'ListVideo' },
-  { view: 'theme', label: '个性主题', icon: 'Palette' },
-  { view: 'settings', label: '设置', icon: 'Settings' },
-  { view: 'about', label: '关于', icon: 'Info' },
-]
-/** 与浮层实际渲染高度对齐（6×34 + 上下内边距 8 = 212） */
-const SIMPLE_MENU_HEIGHT = 212
+/** 极简模式顶部「导航」下拉：复用侧栏导航数据源，按主导航 9 项 + 工具 5 项分组（B1 单入口，不挤压拖拽区） */
+/** 与浮层实际渲染高度对齐（14×34 + 分隔线 1 + 分隔线上下 margin 8 + 上下内边距 8 = 493） */
+const SIMPLE_MENU_HEIGHT = 493
 const SIMPLE_MENU_WIDTH = 168
 /** 仅列表类视图在顶部显示筛选/排序入口；工具页无对应列表，避免改动不可见的全局筛选 */
 const SIMPLE_LIST_VIEWS: ReadonlySet<ViewKey> = new Set(['library', 'player', 'playlist'])
@@ -53,7 +46,7 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
   const [isMaximized, setIsMaximized] = useState(false)
   // 极简模式由底部播放栏三态单按钮切换；标题栏只负责极简专属导航与筛选/排序
   const simpleMode = useSettingsStore((s) => s.simpleMode)
-  // FIX-P0-02：极简模式顶部「更多」下拉
+  // FIX-P0-02：极简模式顶部「导航」下拉
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null)
   const menuBtnRef = useRef<HTMLButtonElement>(null)
@@ -161,13 +154,43 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
       >
         {simpleMode && (
           <>
+            {/* 极简模式：固定「主页」按钮，点击回音乐库列表（替代隐藏的封面点击） */}
+            <button
+              onClick={() => onNavigate?.('library')}
+              title="返回音乐库"
+              aria-label="返回音乐库"
+              style={{
+                height: 26,
+                width: 26,
+                marginRight: 4,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 6,
+                background: 'transparent',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+                transition: 'all var(--transition-fast)',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.color = 'var(--accent)'
+                e.currentTarget.style.borderColor = 'var(--accent-glow)'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.color = 'var(--text-muted)'
+                e.currentTarget.style.borderColor = 'var(--border-subtle)'
+              }}
+            >
+              <Icon name="Library" size="xs" />
+            </button>
             {/* L10：极简模式筛选/排序入口，仅列表类视图显示，与常规模式共用同一筛选状态源 */}
             {activeView && SIMPLE_LIST_VIEWS.has(activeView) && <SimpleLibraryFilterSort />}
             <button
               ref={menuBtnRef}
               onClick={() => (menuOpen ? setMenuOpen(false) : openMenu())}
-              title="更多页面"
-              aria-label="更多页面"
+              title="导航"
+              aria-label="导航"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               style={{
@@ -196,19 +219,21 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
                 el.style.borderColor = menuOpen ? 'var(--border-accent)' : 'var(--border-subtle)'
               }}
             >
-              <Icon name="MoreHorizontal" size="xs" />
-              更多
+              <Icon name="Compass" size="xs" />
+              导航
             </button>
             {menuOpen && menuPos && createPortal(
               <div
                 ref={menuRef}
                 role="menu"
-                aria-label="更多页面"
+                aria-label="页面导航"
                 style={{
                   position: 'fixed',
                   left: menuPos.left,
                   top: menuPos.top,
                   width: SIMPLE_MENU_WIDTH,
+                  maxHeight: 'calc(100vh - 16px)',
+                  overflowY: 'auto',
                   padding: '4px 0',
                   background: 'var(--glass-base)',
                   backdropFilter: 'blur(var(--blur-md))',
@@ -221,22 +246,27 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
                   ..._webkitNoDrag,
                 }}
               >
-                {SIMPLE_MENU_ITEMS.map((item) => {
-                  const active = activeView === item.view
-                  return (
-                    <button
-                      key={item.view}
-                      role="menuitem"
-                      onClick={() => { setMenuOpen(false); onNavigate?.(item.view) }}
-                      style={menuItemStyle(active)}
-                      onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--bg-hover)' }}
-                      onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = active ? 'var(--accent-light)' : 'transparent' }}
-                    >
-                      <Icon name={item.icon} size="xs" active={active} />
-                      {item.label}
-                    </button>
-                  )
-                })}
+                {[NAV_ITEMS, TOOL_ITEMS].map((group, groupIndex) => (
+                  <div key={groupIndex} style={{ display: 'contents' }}>
+                    {groupIndex > 0 && <div style={{ height: 1, background: 'var(--border-subtle)', margin: '4px 6px' }} />}
+                    {group.map((item) => {
+                      const active = activeView === item.key
+                      return (
+                        <button
+                          key={item.key}
+                          role="menuitem"
+                          onClick={() => { setMenuOpen(false); onNavigate?.(item.key) }}
+                          style={menuItemStyle(active)}
+                          onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--bg-hover)' }}
+                          onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = active ? 'var(--accent-light)' : 'transparent' }}
+                        >
+                          <Icon name={item.icon} size="xs" active={active} />
+                          {item.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ))}
               </div>,
               document.body,
             )}
@@ -323,7 +353,7 @@ function SimpleLibraryFilterSort() {
   )
 }
 
-/** 极简模式「更多」下拉单项样式（当前视图高亮） */
+/** 极简模式「导航」下拉单项样式（当前视图高亮） */
 function menuItemStyle(active: boolean): React.CSSProperties {
   return {
     width: '100%',

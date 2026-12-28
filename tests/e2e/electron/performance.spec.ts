@@ -99,7 +99,7 @@ test.describe.serial('性能基准', () => {
         name: '播放',
         run: async () => {
           await page.getByRole('button', { name: '播放', exact: true }).click()
-          await expect(page.locator('#search-input')).toBeVisible()
+          await expect(page.locator('[data-player-tab="queue"]')).toBeVisible()
         },
       },
     ]

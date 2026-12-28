@@ -531,6 +531,10 @@ export function ensureMiniWindowVisible(): void {
   } else if (!win.isVisible()) {
     win.show()
   }
+  // 诊断日志：冷启动文件关联「主窗隐藏 + 迷你窗应显示」路径的最终可见性确认，
+  // 若此处 isVisible()=false 说明迷你窗创建或 show 失败，上层兜底（index.ts 冷启动检查）将接管
+  const finalWin = state.miniWindow
+  log(`[Main] ensureMiniWindowVisible: miniWindow exists=${!!finalWin}, destroyed=${finalWin?.isDestroyed() ?? true}, visible=${finalWin?.isVisible() ?? false}`)
   broadcastMiniWindowState()
 }
 

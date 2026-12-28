@@ -1,10 +1,10 @@
 ﻿/**
  * PlayerView - 播放视图（完整实现）
  *
- * 功能：
- * - 歌曲列表（搜索 + 点击播放 + 当前高亮）
- * - 双栏统计面板（最近 7 天播放 / 播放次数）
- * - 空状态提示
+ * 三标签页：在播队列（默认）/ 播放历史 / 全库列表
+ * - 在播队列：当前播放队列（虚拟滚动），点击切歌
+ * - 播放历史：最近播放记录（最新在前），点击重播
+ * - 全库列表：歌曲列表（搜索 + 点击播放 + 当前高亮）+ 双栏统计面板
  * 注：顶部频谱可视化已移除，实时频谱改由全局频谱背景层（VisualizerBackground，
  * 可调用插件）在任意页面背景呈现，见 可视化 页管理。
  */
@@ -18,7 +18,7 @@ import { formatDuration } from '@/utils/helpers'
 import { matchSongQuery } from '@/utils/libraryFilter'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
 import { PlayerStatsPanel, readPlayerOverviewStats } from './PlayerStatsPanel'
-import { Icon } from '@/components/Icon'
+import { Icon, type IconName } from '@/components/Icon'
 import { EmptyState } from '@/components/EmptyState'
 import { SongContextMenu } from '@/components/SongContextMenu'
 import type { Song } from '@/types'
@@ -62,6 +62,12 @@ export function PlayerView() {
   const currentSong = useAudioStore((s) => s.currentSong)
   const isPlaying = useAudioStore((s) => s.isPlaying)
   const play = useAudioStore((s) => s.play)
+
+  // 三标签页：在播队列 / 播放历史 / 全库列表
+  const [activeTab, setActiveTab] = useState<'queue' | 'history' | 'library'>('queue')
+  const queueItems = useQueueStore((s) => s.items)
+  const queueHistory = useQueueStore((s) => s.history)
+  const queueCurrentIndex = useQueueStore((s) => s.currentIndex)
 
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
@@ -129,7 +135,9 @@ export function PlayerView() {
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [hasRows])
+    // activeTab 必须进依赖：默认落在 queue 标签页时 scrollRef 尚未挂载（el=null 提前返回），
+    // 切到 library 后容器才出现；缺 activeTab 会导致 ResizeObserver 永不挂载、viewportHeight 恒为 0
+  }, [hasRows, activeTab])
 
   useEffect(() => () => {
     if (rafId.current !== null) cancelAnimationFrame(rafId.current)
@@ -150,6 +158,51 @@ export function PlayerView() {
     filteredSongs.length,
   )
 
+  // 在播队列标签页同样虚拟滚动：从音乐库播放时 queue.items 即全库（可能上千首），
+  // 作为默认标签页若整表 map 会阻塞主线程（与全库列表虚拟滚动同口径）
+  const queueWindow = computeVirtualWindow(
+    scrollTop,
+    viewportHeight,
+    queueItems.length,
+    QUEUE_ROW_HEIGHT,
+  )
+
+  // 切换标签页：两个列表共用 scrollTop / scrollRef 虚拟滚动状态，
+  // 容器重新挂载后 DOM scrollTop 归零，状态不重置会渲染错位
+  const switchTab = React.useCallback((tab: 'queue' | 'history' | 'library') => {
+    if (tab === activeTab) return
+    if (rafId.current !== null) {
+      cancelAnimationFrame(rafId.current)
+      rafId.current = null
+    }
+    setActiveTab(tab)
+    setScrollTop(0)
+    pendingScrollTop.current = 0
+  }, [activeTab])
+
+  // Ctrl+K 聚焦搜索联动：搜索框只在「全库列表」标签页渲染，队列 / 历史标签页下
+  // App 全局 Ctrl+K（找不到可见搜索框）会静默失效 → 这里先切到全库列表再聚焦
+  const pendingSearchFocus = useRef(false)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return
+      if (activeTab === 'library') return
+      pendingSearchFocus.current = true
+      switchTab('library')
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeTab, switchTab])
+
+  useEffect(() => {
+    if (activeTab !== 'library' || !pendingSearchFocus.current) return
+    pendingSearchFocus.current = false
+    // 全库列表标签页提交渲染后搜索框才在 DOM 中
+    const input = document.getElementById('search-input') as HTMLInputElement | null
+    input?.focus()
+    input?.select()
+  }, [activeTab])
+
   const handlePlay = (song: typeof currentSong) => {
     if (!song) return
     // 与 LibraryView.playFromLibrary 同口径：同时设置完整队列 + 当前歌曲，
@@ -163,6 +216,127 @@ export function PlayerView() {
   return (
     <>
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* 三标签页切换：在播队列 / 播放历史 / 全库列表 */}
+      <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+        {(([
+          { key: 'queue', label: `在播队列 (${queueItems.length})`, icon: 'ListMusic' as IconName },
+          { key: 'history', label: `播放历史 (${queueHistory.length})`, icon: 'History' as IconName },
+          { key: 'library', label: `全库列表 (${songs.length})`, icon: 'Library' as IconName },
+        ]) as Array<{ key: 'queue' | 'history' | 'library'; label: string; icon: IconName }>).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            data-player-tab={tab.key}
+            onClick={() => switchTab(tab.key)}
+            style={{
+              padding: '6px 12px',
+              border: '1px solid ' + (activeTab === tab.key ? 'var(--border-accent)' : 'var(--border-subtle)'),
+              borderRadius: 8,
+              background: activeTab === tab.key ? 'var(--accent-light)' : 'transparent',
+              color: activeTab === tab.key ? 'var(--accent)' : 'var(--text-muted)',
+              cursor: 'pointer',
+              fontSize: 'var(--fs-xs)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              transition: 'all var(--transition-fast)',
+            }}
+          >
+            <Icon name={tab.icon} size="xs" />
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* 在播队列 / 播放历史 标签页内容 */}
+      {activeTab === 'queue' && (
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          style={{ flex: 1, minHeight: 0, overflowY: 'auto', background: 'var(--glass-base)', border: '1px solid var(--border-subtle)', borderRadius: 12, padding: 8 }}
+        >
+          {queueItems.length === 0 && <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontSize: 'var(--fs-sm)' }}>队列为空，从音乐库点击歌曲开始播放</div>}
+          {queueItems.length > 0 && (
+            <div style={{ position: 'relative', height: queueItems.length * QUEUE_ROW_HEIGHT }}>
+              {queueItems.slice(queueWindow.start, queueWindow.end).map((item, i) => {
+                const idx = queueWindow.start + i
+                const isCurrent = idx === queueCurrentIndex
+                return (
+                  <div
+                    key={item.song.id}
+                    onClick={() => {
+                      useQueueStore.getState().setCurrentIndex(idx)
+                      useAudioStore.getState().setSong(item.song)
+                      void play()
+                    }}
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      top: idx * QUEUE_ROW_HEIGHT,
+                      height: QUEUE_ROW_HEIGHT,
+                      display: 'flex',
+                      alignItems: 'center',
+                      padding: '0 12px',
+                      borderRadius: 6,
+                      cursor: 'pointer',
+                      background: isCurrent ? 'var(--accent-light)' : 'transparent',
+                      color: isCurrent ? 'var(--accent)' : 'var(--text-primary)',
+                      fontSize: 'var(--fs-sm)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {isCurrent && <Icon name="AudioLines" size="xs" style={{ marginRight: 6, flexShrink: 0 }} />}
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {item.song.title} · {item.song.artist || '未知艺术家'}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'history' && (
+        <div style={{ flex: 1, overflowY: 'auto', background: 'var(--glass-base)', border: '1px solid var(--border-subtle)', borderRadius: 12, padding: 8 }}>
+          {queueHistory.length === 0 && <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontSize: 'var(--fs-sm)' }}>暂无播放历史</div>}
+          {[...queueHistory].reverse().map((item, i) => (
+            <div
+              key={`${item.song.id}-${i}`}
+              onClick={() => {
+                const qs = useQueueStore.getState()
+                let idx = qs.items.findIndex((q) => q.song.id === item.song.id)
+                if (idx === -1) {
+                  // 历史曲可能已不在当前队列（如插队歌）：补入队尾再定位，
+                  // 否则 setCurrentIndex(-1) 会让播放模式推进/上一首回溯全部错位
+                  qs.addToQueue(item.song)
+                  idx = useQueueStore.getState().items.length - 1
+                }
+                qs.setCurrentIndex(idx)
+                useAudioStore.getState().setSong(item.song)
+                void play()
+              }}
+              style={{
+                padding: '8px 12px',
+                cursor: 'pointer',
+                borderRadius: 6,
+                background: 'transparent',
+                color: 'var(--text-primary)',
+                fontSize: 'var(--fs-sm)',
+                marginBottom: 2,
+              }}
+            >
+              {item.song.title} · {item.song.artist || '未知艺术家'}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 全库列表（原内容，仅 activeTab === 'library' 时渲染） */}
+      {activeTab === 'library' && (
+        <>
       {/* 歌曲相关数据速览（T1：从日记页迁移） */}
       <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
         <div style={{ flex: 1, minWidth: 0, padding: '8px 12px', background: 'var(--glass-base)', border: '1px solid var(--border-glass)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -362,6 +536,8 @@ export function PlayerView() {
         <PlayerStatsPanel />
       </div>
       </div>
+        </>
+      )}
     </div>
     {songMenu && (
       <SongContextMenu
@@ -374,6 +550,9 @@ export function PlayerView() {
     </>
   )
 }
+
+/** 在播队列行高（固定行高供虚拟滚动计算） */
+const QUEUE_ROW_HEIGHT = 40
 
 const thStyle: React.CSSProperties = {
   textAlign: 'left',

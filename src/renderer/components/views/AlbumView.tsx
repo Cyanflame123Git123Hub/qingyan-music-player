@@ -171,7 +171,7 @@ function AlbumDetail({ album, songs, onBack }: AlbumDetailProps) {
                   }}
                   onMouseEnter={(e) => { if (!isCurrent) (e.currentTarget as HTMLElement).style.background = 'var(--glass-hover)' }}
                   onMouseLeave={(e) => { if (!isCurrent) (e.currentTarget as HTMLElement).style.background = isCurrent ? 'var(--accent-light)' : 'transparent' }}
-                  onContextMenu={(e) => { e.preventDefault(); const r = (e.target as HTMLElement).getBoundingClientRect(); setSongMenu({ song, x: r.right - 200, y: r.bottom + 4 }) }}
+                  onContextMenu={(e) => { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); setSongMenu({ song, x: r.right - 196, y: r.bottom + 4 }) }}
                 >
                   <span style={{ width: 24, textAlign: 'center', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', flexShrink: 0 }}>
                     {isCurrent && isPlaying ? <Icon name="Music" size="xs" active /> : idx + 1}

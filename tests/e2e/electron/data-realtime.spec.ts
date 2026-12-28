@@ -298,6 +298,7 @@ test.describe.serial('数据治理实时链路', () => {
     // 扫描在后台完成；用播放页搜索确认目标曲已重新入库（列表已虚拟滚动，不能直接数行）
     await mainPage.waitForTimeout(1200)
     await clickNav(mainPage, '播放')
+    await mainPage.locator('[data-player-tab="library"]').click()
     await mainPage.locator('#search-input').fill(title)
     await expect(mainPage.getByText(title).first()).toBeVisible({ timeout: 15_000 })
 

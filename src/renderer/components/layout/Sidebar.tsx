@@ -2,7 +2,7 @@
  * Sidebar - 侧边导航栏
  *
  * 功能：
- * - 9 个主导航项 + 3 个工具项（个性主题 / 设置 / 关于，与标题栏极简下拉同序）
+ * - 9 个主导航项 + 5 个工具项（个人中心 / 个性主题 / 设置 / 帮助 / 关于，与标题栏极简下拉同序）
  * - 折叠/展开切换
  * - 统一使用 Icon 组件（lucide-react）
  * - 键盘无障碍支持
@@ -10,25 +10,8 @@
 
 import { useUIStore } from '@/stores/uiStore'
 import type { ViewKey } from '@/stores/uiStore'
-import { Icon, type IconName } from '@/components/Icon'
-
-const NAV_ITEMS = [
-  { key: 'center' as const, label: '个人中心', icon: 'UserRound' },
-  { key: 'diary' as const, label: '日记', icon: 'NotebookPen' },
-  { key: 'player' as const, label: '播放', icon: 'Music' },
-  { key: 'playlist' as const, label: '歌单', icon: 'List' },
-  { key: 'library' as const, label: '音乐库', icon: 'Library' },
-  { key: 'lyrics' as const, label: '歌词', icon: 'FileText' },
-  { key: 'covers' as const, label: '封面图库', icon: 'Images' },
-  { key: 'album' as const, label: '专辑', icon: 'Disc3' },
-  { key: 'visualizer' as const, label: '可视化', icon: 'Activity' },
-] as const
-
-const TOOL_ITEMS = [
-  { key: 'theme' as const, label: '个性主题', icon: 'Palette' },
-  { key: 'settings' as const, label: '设置', icon: 'Settings' },
-  { key: 'about' as const, label: '关于', icon: 'Info' },
-] as const
+import { Icon } from '@/components/Icon'
+import { ALL_NAV_ITEMS, NAV_ITEMS } from '@/navigation'
 
 interface SidebarProps {
   collapsed: boolean
@@ -106,7 +89,7 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
 
       {/* 导航项（T8：折叠态图标+文字同显示） */}
       <nav style={{ flex: 1, padding: '4px 0', display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
-        {[...NAV_ITEMS, ...TOOL_ITEMS].map((item, i) => {
+        {ALL_NAV_ITEMS.map((item, i) => {
           const isActive = activeView === item.key
           const showDivider = i === NAV_ITEMS.length
           return (
@@ -163,7 +146,7 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
                   }} />
                 )}
                 <span style={{ flexShrink: 0 }}>
-                  <Icon name={item.icon as IconName} size="sm" active={isActive} />
+                  <Icon name={item.icon} size="sm" active={isActive} />
                 </span>
                 {/* T8：折叠态也显示文字（小号字体 + 截断） */}
                 <span style={{

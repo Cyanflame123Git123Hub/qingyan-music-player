@@ -116,6 +116,8 @@ export const useSettingsStore = create<SettingsStore>()(
         simpleMode: s.simpleMode,
         updateReminderEnabled: s.updateReminderEnabled,
         contractRemindDays: s.contractRemindDays,
+        userProfile: s.userProfile,
+        customGreeting: s.customGreeting,
       }),
       // 旧持久化数据缺少 autoBackup*/baseFontSize 字段：rehydrate 时补齐默认值，避免 undefined 污染
       merge: (persisted, current) => {
@@ -160,6 +162,10 @@ export const useSettingsStore = create<SettingsStore>()(
               : current.updateReminderEnabled,
           // 手改 localStorage / 旧数据非法值收敛到 1-90 整数
           contractRemindDays: clampRemindDays(saved.contractRemindDays),
+          // 旧数据无 userProfile 时保留 undefined（未完成引导）
+          userProfile: saved.userProfile,
+          // 旧数据无 customGreeting 时保留空字符串（用默认问候语）
+          customGreeting: typeof saved.customGreeting === 'string' ? saved.customGreeting : '',
         }
       },
     }

@@ -1,5 +1,5 @@
 /**
- * ArtistCenterView - 个人中心（锁定艺术家主页）
+ * ArtistCenterView - 艺术家（锁定艺术家主页）
  *
  * 三块能力：
  * 1. 艺术家主页：锁定艺术家、展示独家信息（展示名 / 简介），统计只汇总
@@ -170,6 +170,7 @@ export function ArtistCenterView() {
   const [showHomeSettings, setShowHomeSettings] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<ResultMsg>(null)
+  const [confirmRemove, setConfirmRemove] = useState(false)
 
   // activeArtistId 可能指向已被删除的艺术家：回落列表首项（不改写 store）
   const active = artists.find((a) => a.id === activeArtistId) ?? artists[0] ?? null
@@ -212,6 +213,8 @@ export function ArtistCenterView() {
   const pickPlay = (list: Song[], song: Song) => {
     const index = list.findIndex((s) => s.id === song.id)
     useQueueStore.getState().setQueue(list, index < 0 ? 0 : index)
+    // setQueue 只更新队列，不切当前曲；必须显式 setSong，否则播放的还是上一首
+    useAudioStore.getState().setSong(song)
     void useAudioStore.getState().play()
   }
 
@@ -321,7 +324,7 @@ export function ArtistCenterView() {
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 220 }}>
           <h2 style={{ fontSize: 'var(--fs-2xl)', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-            个人中心
+            {home.title || '艺术家主页'}
           </h2>
           <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
             {home.subtitle}
@@ -345,9 +348,27 @@ export function ArtistCenterView() {
         </div>
       </div>
 
+      {/* 结果反馈：紧随头部，长页面操作后无需滚到底部即可看到 */}
+      {msg && (
+        <div
+          role="status"
+          style={{
+            marginBottom: 12,
+            padding: '8px 12px',
+            borderRadius: 8,
+            fontSize: 'var(--fs-xs)',
+            background: msg.kind === 'warn' ? 'var(--danger-bg)' : 'var(--glass-base)',
+            border: '1px solid ' + (msg.kind === 'warn' ? 'var(--danger-border)' : 'var(--border-accent)'),
+            color: msg.kind === 'warn' ? 'var(--danger)' : msg.kind === 'ok' ? 'var(--accent)' : 'var(--text-secondary)',
+          }}
+        >
+          {msg.text}
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         {/* 左：锁定艺术家列表 */}
-        <aside style={{ width: 260, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <aside style={{ width: 260, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
           <div style={cardStyle}>
             <div style={{ ...sectionTitleStyle, display: 'flex', alignItems: 'center', gap: 6 }}>
               <Icon name="Lock" size="xs" style={{ color: 'var(--accent)' }} />
@@ -371,10 +392,10 @@ export function ArtistCenterView() {
                 <Icon name="Plus" size="xs" />
               </button>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: '46vh', overflowY: 'auto' }}>
               {artists.length === 0 && (
                 <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.7 }}>
-                  还没有锁定艺术家。添加后可锁定名称、绑定专属目录，个人中心只汇总锁定艺术家的数据。
+                  还没有锁定艺术家。添加后可锁定名称、绑定专属目录，艺术家主页只汇总锁定艺术家的数据。
                 </div>
               )}
               {artists.map((a) => {
@@ -384,7 +405,7 @@ export function ArtistCenterView() {
                   <button
                     key={a.id}
                     type="button"
-                    onClick={() => setActiveArtist(a.id)}
+                    onClick={() => { setActiveArtist(a.id); setConfirmRemove(false) }}
                     aria-current={isActive ? 'true' : undefined}
                     style={{
                       display: 'flex',
@@ -464,11 +485,7 @@ export function ArtistCenterView() {
         </aside>
 
         {/* 右：艺术家主页 */}
-        <div style={{ flex: 1, minWidth: 320, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {/* 艺术家主页标题（主页设置可改） */}
-          <div style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>
-            {home.title || '艺术家主页'}
-          </div>
+        <div style={{ flex: 1, minWidth: 280, display: 'flex', flexDirection: 'column', gap: 12, maxWidth: '100%' }}>
           {!active && (
             <div style={{ ...cardStyle, textAlign: 'center', padding: '46px 20px' }}>
               <Icon name="UserRound" size={40} style={{ color: 'var(--text-muted)' }} />
@@ -477,7 +494,7 @@ export function ArtistCenterView() {
               </div>
               <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.8 }}>
                 在左侧输入艺术家名称并锁定，再添加专属歌曲目录；<br />
-                专属目录内歌曲的艺术家名会自动修正为锁定名称，个人中心仅汇总锁定艺术家的数据。
+                专属目录内歌曲的艺术家名会自动修正为锁定名称，艺术家主页仅汇总锁定艺术家的数据。
               </div>
             </div>
           )}
@@ -558,7 +575,11 @@ export function ArtistCenterView() {
                   )}
                 </div>
                 {!editing && (
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{
+                    flex: '1 0 100%',
+                    display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end',
+                    borderTop: '1px solid var(--border-subtle)', marginTop: 14, paddingTop: 12,
+                  }}>
                     <button type="button" onClick={startEdit} style={smallBtnStyle}>
                       <Icon name="Pencil" size="xs" />
                       编辑资料
@@ -595,17 +616,33 @@ export function ArtistCenterView() {
                       <Icon name="RefreshCw" size="xs" />
                       立即应用
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        removeArtist(active.id)
-                        setMsg({ kind: 'info', text: '已移除锁定艺术家（歌曲艺术家名保持现状）' })
-                      }}
-                      aria-label="移除锁定艺术家"
-                      style={{ ...smallBtnStyle, color: 'var(--danger)' }}
-                    >
-                      <Icon name="Trash2" size="xs" />
-                    </button>
+                    {confirmRemove ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            removeArtist(active.id)
+                            setConfirmRemove(false)
+                            setMsg({ kind: 'info', text: '已移除锁定艺术家（歌曲艺术家名保持现状）' })
+                          }}
+                          style={{ ...smallBtnStyle, borderColor: 'var(--danger-border)', background: 'var(--danger-bg)', color: 'var(--danger)' }}
+                        >
+                          <Icon name="Trash2" size="xs" />
+                          确认移除
+                        </button>
+                        <button type="button" onClick={() => setConfirmRemove(false)} style={smallBtnStyle}>取消</button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemove(true)}
+                        aria-label="移除锁定艺术家"
+                        style={{ ...smallBtnStyle, color: 'var(--danger)' }}
+                      >
+                        <Icon name="Trash2" size="xs" />
+                        移除
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -633,13 +670,17 @@ export function ArtistCenterView() {
                   ))}
                 </div>
               )}
-              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-                统计范围：{summary.dirCount} 个锁定专属目录内的 {summary.songCount} 首歌曲（其它目录 / 其它艺术家不计入）
-              </div>
+              {home.showStats && (
+                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                  统计范围：{summary.dirCount} 个锁定专属目录内的 {summary.songCount} 首歌曲（其它目录 / 其它艺术家不计入）
+                </div>
+              )}
 
-              {/* 热门歌曲 */}
+              {/* 热门歌曲 / 最近播放：宽屏双列并排，窄窗自动单列 */}
+              {(home.showTopSongs || home.showRecent) && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12, alignItems: 'start' }}>
               {home.showTopSongs && (
-                <div style={cardStyle}>
+                <div style={{ ...cardStyle, minWidth: 0 }}>
                   <div style={sectionTitleStyle}>热门歌曲</div>
                   {summary.topSongs.length === 0 ? (
                     <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无播放记录</div>
@@ -676,7 +717,7 @@ export function ArtistCenterView() {
 
               {/* 最近播放 */}
               {home.showRecent && (
-                <div style={cardStyle}>
+                <div style={{ ...cardStyle, minWidth: 0 }}>
                   <div style={sectionTitleStyle}>最近播放</div>
                   {summary.recentSongs.length === 0 ? (
                     <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无播放记录</div>
@@ -707,6 +748,8 @@ export function ArtistCenterView() {
                   )}
                 </div>
               )}
+                </div>
+              )}
 
               {/* 专辑汇总 */}
               {home.showAlbums && (
@@ -715,16 +758,30 @@ export function ArtistCenterView() {
                   {summary.albums.length === 0 ? (
                     <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>锁定目录内暂无歌曲</div>
                   ) : (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 8 }}>
                       {summary.albums.map((album) => (
-                        <span key={album.name} style={{
-                          display: 'inline-flex', alignItems: 'center', gap: 6,
-                          padding: '4px 10px', borderRadius: 999, fontSize: 'var(--fs-xs)',
-                          background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
-                          color: 'var(--text-secondary)',
+                        <div key={album.name} style={{
+                          display: 'flex', alignItems: 'center', gap: 8, padding: 6, borderRadius: 8,
+                          background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)', minWidth: 0,
                         }}>
-                          {album.name} · {album.count} 首
-                        </span>
+                          {album.cover ? (
+                            <img src={album.cover} alt="" style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />
+                          ) : (
+                            <span style={{
+                              width: 36, height: 36, borderRadius: 6, flexShrink: 0,
+                              background: 'var(--accent-light)', color: 'var(--accent)',
+                              display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            }}>
+                              <Icon name="Disc3" size="sm" />
+                            </span>
+                          )}
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={album.name}>
+                              {album.name}
+                            </div>
+                            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 2 }}>{album.count} 首</div>
+                          </div>
+                        </div>
                       ))}
                     </div>
                   )}
@@ -755,18 +812,21 @@ export function ArtistCenterView() {
                     <div
                       key={dir.path}
                       style={{
-                        display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                        display: 'flex', flexDirection: 'column', gap: 6,
                         padding: '8px 10px', borderRadius: 8,
                         background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
                       }}
                     >
-                      <Icon name={dir.locked ? 'FolderLock' : 'FolderOpen'} size="sm" style={{ color: dir.locked ? 'var(--accent)' : 'var(--text-muted)', flexShrink: 0 }} />
-                      <span style={{
-                        flex: 1, minWidth: 160, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
-                        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                      }} title={dir.path}>
-                        {dir.path}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <Icon name={dir.locked ? 'FolderLock' : 'FolderOpen'} size="sm" style={{ color: dir.locked ? 'var(--accent)' : 'var(--text-muted)', flexShrink: 0 }} />
+                        <span style={{
+                          flex: 1, minWidth: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+                          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        }} title={dir.path}>
+                          {dir.path}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                       <select
                         value={dir.artistId}
                         onChange={(e) => handleDirArtistChange(dir.path, e.target.value, dir.locked)}
@@ -790,6 +850,7 @@ export function ArtistCenterView() {
                       >
                         <Icon name="X" size="xs" />
                       </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -798,24 +859,6 @@ export function ArtistCenterView() {
           )}
         </div>
       </div>
-
-      {/* 结果反馈 */}
-      {msg && (
-        <div
-          role="status"
-          style={{
-            marginTop: 14,
-            padding: '8px 12px',
-            borderRadius: 8,
-            fontSize: 'var(--fs-xs)',
-            background: msg.kind === 'warn' ? 'var(--danger-bg)' : 'var(--glass-base)',
-            border: '1px solid ' + (msg.kind === 'warn' ? 'var(--danger-border)' : 'var(--border-accent)'),
-            color: msg.kind === 'warn' ? 'var(--danger)' : msg.kind === 'ok' ? 'var(--accent)' : 'var(--text-secondary)',
-          }}
-        >
-          {msg.text}
-        </div>
-      )}
     </div>
   )
 }

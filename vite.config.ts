@@ -18,9 +18,10 @@ const enableInspect =
   : inspectEnv === '0' ? false
   : true // 默认保留，确保 dev / E2E 不受影响
 // 安装前品牌通道：build-electron.cjs 将 --app-name 经 QY_APP_NAME 传入，
-// 注入运行时默认名，使窗口标题/托盘提示/页面标题栏与构建期 productName 一致。
-// 注意：不通过 extraMetadata 改写 package.json productName，以免 app.getName()
-// 变化导致 userData 路径迁移（老用户曲库/设置丢失）。
+// 仅注入品牌层默认名（窗口标题 / 托盘提示 / 快捷方式显示名）。
+// 系统层标识恒为 MusicPlayer（package.json productName / executableName 与
+// assets/build/installer.nsh），不被品牌名覆盖，避免 app.getName() / userData 路径迁移
+// 以及文件关联、默认应用列表、卸载项与注册表 Capabilities 错乱。
 const buildAppName = (process.env.QY_APP_NAME || '').trim() || '青焰音乐日记'
 const versionDefines = {
   __APP_VERSION__: JSON.stringify(pkgVersion),

@@ -142,13 +142,22 @@ export function ThemeView() {
     setBrandMsg(formatBrandResult(res, '图标已更新：通知栏与主窗口任务栏即时生效；桌面/开始菜单/任务栏固定项图标已同步'))
   }
 
-  const handleResetBranding = async () => {
+  const handleResetBrandingName = async () => {
     if (!desktopOnly(setBrandMsg)) return
     setBrandMsg(null)
-    const res = await window.electronAPI.resetBranding()
+    const res = await window.electronAPI.resetBrandingName()
     setBrandingState(res)
     setBrandNameDraft('')
-    setBrandMsg(formatBrandResult(res, '已恢复默认名称与图标，快捷方式已还原'))
+    setBrandMsg(formatBrandResult(res, '已恢复默认应用名称，快捷方式名称已还原'))
+    refreshAppInfo()
+  }
+
+  const handleResetBrandingIcon = async () => {
+    if (!desktopOnly(setBrandMsg)) return
+    setBrandMsg(null)
+    const res = await window.electronAPI.resetBrandingIcon()
+    setBrandingState(res)
+    setBrandMsg(formatBrandResult(res, '已恢复默认图标，快捷方式图标已还原'))
     refreshAppInfo()
   }
 
@@ -630,8 +639,11 @@ export function ThemeView() {
               <button onClick={() => void handlePickBrandIcon()} className="glass-btn">
                 上传自定义图标（.ico / .png）
               </button>
-              <button onClick={() => void handleResetBranding()} className="glass-btn">
-                一键恢复默认
+              <button onClick={() => void handleResetBrandingName()} className="glass-btn">
+                恢复默认名称
+              </button>
+              <button onClick={() => void handleResetBrandingIcon()} className="glass-btn">
+                恢复默认图标
               </button>
             </div>
           </div>
@@ -682,8 +694,8 @@ export function ThemeView() {
             · 图标生效范围：通知栏（24×24 PNG）、主窗口任务栏、桌面/开始菜单/任务栏固定项快捷方式（PNG 自动转多尺寸 ICO）<br />
             · 任务栏固定项：先取消旧固定项，再固定新快捷方式，避免旧项残留；若 Explorer 缓存未刷新，可右键桌面「刷新」或注销重登<br />
             · 当前应用名：{(appInfo?.name || '青焰音乐日记')} {appInfo ? `v${appInfo.version}` : ''}<br />
-            · 安装前自定义：构建时传 --app-name="名称" --app-icon=图标.ico 或 .png（同步 EXE 版本资源/进程名、安装器与卸载器图标、运行时默认图标）<br />
-            · 进程名与系统通知来源名由构建期 productName / appId 决定；一键恢复默认会清空名称、图标与快捷方式残留，回落「{appInfo?.name || '青焰音乐日记'}」
+            · 安装前自定义：构建时传 --app-name="名称" --app-icon=图标.ico 或 .png（仅改品牌展示名、安装侧栏文字与图标，不改系统层）<br />
+            · 品牌与系统层分离：可执行文件名、安装目录、文件关联、默认应用列表与卸载项固定为 MusicPlayer，不随自定义品牌名变化；一键恢复默认会清空名称、图标与快捷方式残留，回落「{appInfo?.name || '青焰音乐日记'}」
           </div>
         </div>
       </section>

@@ -46,6 +46,8 @@ export class PluginManager {
   private readonly enabledIds = new Set<string>()
   private readonly eventBus = new Map<string, Array<{ source: string; handler: (data: unknown) => void }>>()
   private readonly _storageKey = 'plugin_manager_state'
+  /** 插件注册 / 状态变化订阅者（设置页实时同步 UI 用） */
+  private readonly stateListeners = new Set<() => void>()
 
   constructor() {
     this._loadState()
@@ -57,6 +59,26 @@ export class PluginManager {
 
   static reset(): void {
     PluginManagerInstance.reset()
+  }
+
+  /**
+   * 订阅插件注册 / 状态变化（register / load / enable / disable / uninstall / 错误态）。
+   * 返回退订函数。设置页据此实时刷新插件列表，替代一次性延时轮询。
+   */
+  onStateChange(listener: () => void): () => void {
+    this.stateListeners.add(listener)
+    return () => { this.stateListeners.delete(listener) }
+  }
+
+  /** 通知状态订阅者（单个监听器异常不影响其他监听器） */
+  private _notifyState(): void {
+    for (const listener of [...this.stateListeners]) {
+      try {
+        listener()
+      } catch (err) {
+        logger.warn('Plugin state listener error:', err)
+      }
+    }
   }
 
   // ========================================================================
@@ -81,6 +103,7 @@ export class PluginManager {
     })
 
     logger.info(`Registered plugin: ${plugin.manifest.id}`)
+    this._notifyState()
     return { ok: true }
   }
 
@@ -128,6 +151,7 @@ export class PluginManager {
     const ok = await this._runHook(pluginId, 'onLoad', record.plugin.onLoad.bind(record.plugin))
     if (ok) {
       record.status = PluginStatus.LOADED
+      this._notifyState()
     }
     return ok ? { ok: true } : { ok: false, error: `onLoad failed for ${pluginId}` }
   }
@@ -153,6 +177,7 @@ export class PluginManager {
       record.status = PluginStatus.ENABLED
       this.enabledIds.add(pluginId)
       this._saveState()
+      this._notifyState()
     }
     return ok ? { ok: true } : { ok: false, error: `onEnable failed for ${pluginId}` }
   }
@@ -172,6 +197,7 @@ export class PluginManager {
     record.status = PluginStatus.DISABLED
     this.enabledIds.delete(pluginId)
     this._saveState()
+    this._notifyState()
     return { ok: true }
   }
 
@@ -188,6 +214,7 @@ export class PluginManager {
     this.plugins.delete(pluginId)
     this.enabledIds.delete(pluginId)
     this._saveState()
+    this._notifyState()
     logger.info(`Uninstalled plugin: ${pluginId}`)
     return { ok: true }
   }
@@ -351,6 +378,7 @@ export class PluginManager {
         record.status = PluginStatus.ERROR
       }
       logger.error(`[${pluginId}] ${hookName} failed:`, error)
+      this._notifyState()
       return false
     }
   }
@@ -411,6 +439,7 @@ export class PluginManager {
           logger.error(`[PluginManager] ${pluginId} 兼容性校验失败: ${issue}`)
         }
       }
+      this._notifyState()
     }
   }
 

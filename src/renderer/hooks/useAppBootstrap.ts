@@ -21,7 +21,7 @@ import type { ResumePlugin } from '@/plugins/ResumePlugin'
 import { shouldRunAutoBackup, runAutoBackup } from '@/services/DataBackup'
 import { err, log } from '@/utils/helpers'
 
-export function useAppBootstrap(): void {
+export function useAppBootstrap(onReady?: () => void): void {
   const loadLibrary = useLibraryStore((s) => s.loadLibrary)
 
   useEffect(() => {
@@ -98,10 +98,14 @@ export function useAppBootstrap(): void {
         }
       })
       .catch((e) => err('[App] loadLibrary 失败:', e))
+      .finally(() => {
+        // 无论成功失败都触发 onReady，避免欢迎页遮罩卡死
+        onReady?.()
+      })
 
     return () => {
       setSongLoadedHook(null)
       pm.destroy()
     }
-  }, [loadLibrary])
+  }, [loadLibrary, onReady])
 }

@@ -30,7 +30,7 @@ import { checkForUpdate } from './update-check'
 import { fetchReleaseMetadata } from './release-metadata'
 import { downloadCoverArt, fetchCoverPreviewDataUrl, saveFetchedLyric } from './release-media'
 import { getAutoUpdateState, checkForAutoUpdate, downloadAutoUpdate, installAutoUpdate } from './auto-update'
-import { getBranding, getCustomTrayIcon, setBranding, resetBranding, rebuildShortcuts, getEffectiveAppName } from './branding'
+import { getBranding, getCustomTrayIcon, setBranding, resetBranding, resetBrandingName, resetBrandingIcon, rebuildShortcuts, getEffectiveAppName } from './branding'
 import { getMpvManager } from './mpv/MpvManager'
 import type { MpvAudioOutputOptions } from './mpv/MpvController'
 import {
@@ -272,6 +272,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     presetId?: string | null
   }) => setBranding(patch ?? {}))
   ipcMain.handle('branding:reset', () => resetBranding())
+  ipcMain.handle('branding:reset-name', () => resetBrandingName())
+  ipcMain.handle('branding:reset-icon', () => resetBrandingIcon())
   // 手动重建入口：删除旧名快捷方式并补写当前品牌名/图标的新入口（桌面 / 开始菜单 / 任务栏固定）
   ipcMain.handle('branding:rebuild-shortcuts', () => rebuildShortcuts())
 
@@ -767,7 +769,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     const icon = getCustomTrayIcon()
       ?? (isPlaying && state.trayPlayingIconPath
         ? state.trayPlayingIconPath
-        : getTrayIconPath('icon.png'))
+        : getTrayIconPath('icon-32x32.png'))
     try {
       tray.setImage(icon)
     } catch (e2) {

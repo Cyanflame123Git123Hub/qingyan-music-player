@@ -12,18 +12,21 @@
   --bg-tertiary: #161636;
   --bg-accent-glow: rgba(108, 92, 231, 0.25);
 
-  /* ── 玻璃材质透明度（0.03 ~ 0.15） ── */
-  --glass-base: rgba(255, 255, 255, 0.03);
-  --glass-subtle: rgba(255, 255, 255, 0.05);
-  --glass-panel: rgba(255, 255, 255, 0.08);
-  --glass-card: rgba(255, 255, 255, 0.10);
-  --glass-strong: rgba(255, 255, 255, 0.14);
-  --glass-hover: rgba(255, 255, 255, 0.07);
-  --glass-active: rgba(255, 255, 255, 0.12);
+  /* ── 玻璃材质透明度（0.03 ~ 0.20） ── */
+  --glass-base: rgba(255, 255, 255, 0.05);
+  --glass-subtle: rgba(255, 255, 255, 0.08);
+  --glass-panel: rgba(255, 255, 255, 0.12);
+  --glass-card: rgba(255, 255, 255, 0.15);
+  --glass-strong: rgba(255, 255, 255, 0.20);
+  --glass-hover: rgba(255, 255, 255, 0.10);
+  --glass-active: rgba(255, 255, 255, 0.16);
 
   /* ── 模态浮层专用不透明表面（防止可视化画布/底层文字穿透重叠） ── */
   --modal-surface: rgba(17, 16, 36, 0.97);
   --modal-scrim:   rgba(4, 4, 16, 0.68);
+
+  /* ── 迷你播放器专用高不透明表面（独立悬浮窗，必须遮挡背后桌面/壁纸） ── */
+  --mini-player-surface: rgba(20, 20, 40, 0.92);
 
   /* ── 模糊量 ── */
   --blur-xs: 6px;
@@ -152,6 +155,9 @@
   /* 亮色模态表面：高不透明度 + 深色文字，杜绝底层文字重贴穿透 */
   --modal-surface: rgba(250, 250, 255, 0.98);
   --modal-scrim:   rgba(24, 24, 52, 0.46);
+
+  /* 亮色迷你播放器表面 */
+  --mini-player-surface: rgba(245, 245, 255, 0.94);
 
   --border-subtle: rgba(255, 255, 255, 0.50);
   --border-glass:  rgba(255, 255, 255, 0.65);
@@ -691,6 +697,21 @@ table tbody tr:hover {
 .player-song-row:hover .player-song-row-action,
 .player-song-row-action:focus-visible {
   opacity: 1;
+}
+
+/* ── 设置页分区流式分列（按内容高度自动重排） ──
+   基本设置组各卡片高度差异大（通用很长 / 播放设置只有一行开关），等高行网格会在
+   矮卡下方留出大片空白，且卡片内容增减（扫描状态、快捷键告警、插件错误等）时空白
+   随之变大。改用 CSS 多列：column-width 420px（960 页宽时 2 列，窄窗自动回落单列），
+   由浏览器按实际内容高度自动平衡各列，内容变化即重排。 */
+.settings-cards {
+  column-width: 420px;
+  column-gap: 16px;
+}
+.settings-cards > section {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  margin-bottom: 16px;
 }
 
 /* ── 响应式布局（断点数值见 :root 的 --bp-md/--bp-lg；媒体查询不支持 var()，故字面量保持同步） ── */

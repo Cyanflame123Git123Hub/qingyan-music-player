@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { Song } from '@/types'
 import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
@@ -160,9 +161,9 @@ export function LyricsLibraryList({
     onPlayAfter?.()
   }
 
-  /** 查看歌词：就地弹出歌词小窗预览（与音乐库「更多」同口径） */
-  const handleViewLyric = (song: Song) => {
-    useUIStore.getState().setLyricPreview({ song, x: 0, y: 0 })
+  /** 查看歌词：就地弹出歌词小窗预览（与音乐库「更多」同口径，锚点取「更多」按钮） */
+  const handleViewLyric = (song: Song, anchorX: number, anchorY: number) => {
+    useUIStore.getState().setLyricPreview({ song, x: anchorX, y: anchorY })
   }
 
   /** 更多下拉：按行打开，展示专辑信息 + 查看歌词 + 原操作按钮 */
@@ -357,7 +358,7 @@ export function LyricsLibraryList({
           onAssociate={() => { void handleAssociate(moreMenu.song); setMoreMenu(null) }}
           onEdit={() => { setEditingSong({ song: moreMenu.song, foundPath: foundPathOf(moreMenu.song.id) }); setMoreMenu(null) }}
           onCard={() => { void handleOpenCard(moreMenu.song); setMoreMenu(null) }}
-          onViewLyric={() => { handleViewLyric(moreMenu.song); setMoreMenu(null) }}
+          onViewLyric={() => { handleViewLyric(moreMenu.song, moreMenu.x + 200, moreMenu.y); setMoreMenu(null) }}
           onViewAlbum={() => { handleViewAlbum(moreMenu.song); setMoreMenu(null) }}
           status={statusOf(moreMenu.song.id)}
         />
@@ -450,13 +451,16 @@ function MoreLyricsMenu({ song, x, y, status, onClose, onAssociate, onEdit, onCa
     fontSize: 'var(--fs-sm)', cursor: 'pointer', textAlign: 'left',
   }
 
-  return (
+  // portal 到 body：app-main 带 backdrop-filter，会为 fixed 后代创建包含块，
+  // 若留在视图树内则 left/top 相对 app-main 而非视口，导致右列「更多」菜单整体超出右边界
+  return createPortal(
     <div
       ref={menuRef}
       role="menu"
       aria-label={`更多 ${song.title?.trim() || '未命名歌曲'}`}
       style={{
         position: 'fixed', left: pos.x, top: pos.y, width: 200, zIndex: 1200,
+        maxHeight: 'calc(100vh - 16px)', overflowY: 'auto',
         padding: 6, borderRadius: 10,
         background: 'var(--glass-panel, var(--bg-secondary))',
         backdropFilter: 'blur(var(--blur-md, 12px))',
@@ -465,7 +469,7 @@ function MoreLyricsMenu({ song, x, y, status, onClose, onAssociate, onEdit, onCa
         boxShadow: '0 12px 32px var(--shadow-deep)',
       }}
     >
-      <div style={{ padding: '4px 8px 6px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+      <div style={{ padding: '4px 8px 6px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', overflow: 'hidden' }}>
         <button
           onClick={showAlbumViewable ? onViewAlbum : undefined}
           style={{
@@ -475,11 +479,14 @@ function MoreLyricsMenu({ song, x, y, status, onClose, onAssociate, onEdit, onCa
             color: showAlbumViewable ? 'var(--accent)' : 'var(--text-muted)',
             fontSize: 'var(--fs-xs)',
             opacity: showAlbumViewable ? 1 : 0.55,
+            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           }}
           title={showAlbumViewable ? `查看专辑：${albumLabel}` : '无专辑信息'}
         >
           <Icon name="Disc3" size="xs" style={{ flexShrink: 0, opacity: showAlbumViewable ? 0.8 : 0.4 }} />
-          {showAlbumViewable ? `查看专辑：${albumLabel}` : `专辑：${albumLabel}`}
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {showAlbumViewable ? `查看专辑：${albumLabel}` : `专辑：${albumLabel}`}
+          </span>
         </button>
       </div>
       <button role="menuitem" onClick={onViewLyric} style={moreItemStyle}>
@@ -494,7 +501,8 @@ function MoreLyricsMenu({ song, x, y, status, onClose, onAssociate, onEdit, onCa
       <button role="menuitem" onClick={onCard} disabled={status !== 'has'} style={{ ...moreItemStyle, opacity: status === 'has' ? 1 : 0.45, cursor: status === 'has' ? 'pointer' : 'not-allowed' }}>
         <Icon name="Share2" size="xs" style={{ flexShrink: 0 }} /> 金句卡片
       </button>
-    </div>
+    </div>,
+    document.body,
   )
 }
 const cellStyle: CSSProperties = {
