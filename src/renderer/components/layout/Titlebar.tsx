@@ -28,13 +28,15 @@ const SIMPLE_MENU_ITEMS: ReadonlyArray<{ view: ViewKey; label: string; icon: Ico
   { view: 'settings', label: '设置', icon: 'Settings' },
   { view: 'about', label: '关于', icon: 'Info' },
 ]
-/** 与浮层实际渲染高度对齐（6×34 + 分隔 9 + 退出 34 + 上下内边距 8 ≈ 255） */
-const SIMPLE_MENU_HEIGHT = 256
+/** 与浮层实际渲染高度对齐（6×34 + 上下内边距 8 = 212） */
+const SIMPLE_MENU_HEIGHT = 212
 const SIMPLE_MENU_WIDTH = 168
+/** 仅列表类视图在顶部显示筛选/排序入口；工具页无对应列表，避免改动不可见的全局筛选 */
+const SIMPLE_LIST_VIEWS: ReadonlySet<ViewKey> = new Set(['library', 'player', 'playlist'])
 
 interface TitlebarProps {
   activeView?: ViewKey
-  onNavigate?: (view: string) => void
+  onNavigate?: (view: ViewKey) => void
 }
 
 /** Electron 无边框窗口拖拽区域样式（React.CSSProperties 未声明 -webkit-app-region） */
@@ -49,9 +51,8 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
   const [appName, setAppName] = useState('青焰音乐日记')
   // R13：窗口最大化态（主进程 window:maximize 切换时广播，渲染层据此翻转按钮图标）
   const [isMaximized, setIsMaximized] = useState(false)
-  // 极简模式开关（持久化）：主界面默认只留歌曲列表与播放栏，顶部「更多」可直达工具页
+  // 极简模式由底部播放栏三态单按钮切换；标题栏只负责极简专属导航与筛选/排序
   const simpleMode = useSettingsStore((s) => s.simpleMode)
-  const updateSetting = useSettingsStore((s) => s.updateSetting)
   // FIX-P0-02：极简模式顶部「更多」下拉
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null)
@@ -160,8 +161,8 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
       >
         {simpleMode && (
           <>
-            {/* L10：极简模式筛选/排序入口，与常规模式共用同一筛选状态源 */}
-            <SimpleLibraryFilterSort />
+            {/* L10：极简模式筛选/排序入口，仅列表类视图显示，与常规模式共用同一筛选状态源 */}
+            {activeView && SIMPLE_LIST_VIEWS.has(activeView) && <SimpleLibraryFilterSort />}
             <button
               ref={menuBtnRef}
               onClick={() => (menuOpen ? setMenuOpen(false) : openMenu())}
@@ -215,7 +216,8 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
                   border: '1px solid var(--border-subtle)',
                   borderRadius: 8,
                   boxShadow: 'var(--shadow-glass-md)',
-                  zIndex: 9999,
+                  // 收敛到全局浮层层级体系（高于 1210 歌词预览 / 1800 授权弹窗，低于 2000 歌词卡）
+                  zIndex: 1900,
                   ..._webkitNoDrag,
                 }}
               >
@@ -235,56 +237,11 @@ export function Titlebar({ activeView, onNavigate }: TitlebarProps = {}) {
                     </button>
                   )
                 })}
-                <div role="separator" style={{ height: 1, background: 'var(--border-subtle)', margin: '4px 6px' }} />
-                <button
-                  role="menuitem"
-                  onClick={() => { setMenuOpen(false); updateSetting('simpleMode', false) }}
-                  style={menuItemStyle(false)}
-                  onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'var(--bg-hover)' }}
-                  onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'transparent' }}
-                >
-                  <Icon name="LayoutGrid" size="xs" />
-                  退出极简模式
-                </button>
               </div>,
               document.body,
             )}
           </>
         )}
-        <button
-          onClick={() => updateSetting('simpleMode', !simpleMode)}
-          title={simpleMode ? '退出极简模式' : '进入极简模式（只留歌曲列表）'}
-          aria-label={simpleMode ? '退出极简模式' : '进入极简模式'}
-          aria-pressed={simpleMode}
-          style={{
-            height: 26,
-            padding: '0 10px',
-            marginRight: 6,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 5,
-            border: '1px solid ' + (simpleMode ? 'var(--border-accent)' : 'var(--border-subtle)'),
-            borderRadius: 6,
-            background: simpleMode ? 'var(--accent-light)' : 'transparent',
-            color: simpleMode ? 'var(--accent)' : 'var(--text-muted)',
-            cursor: 'pointer',
-            fontSize: 'var(--fs-xs)',
-            transition: 'all var(--transition-fast)',
-          }}
-          onMouseEnter={(e) => {
-            const el = e.currentTarget as HTMLButtonElement
-            el.style.color = 'var(--accent)'
-            el.style.borderColor = 'var(--accent-glow)'
-          }}
-          onMouseLeave={(e) => {
-            const el = e.currentTarget as HTMLButtonElement
-            el.style.color = simpleMode ? 'var(--accent)' : 'var(--text-muted)'
-            el.style.borderColor = simpleMode ? 'var(--border-accent)' : 'var(--border-subtle)'
-          }}
-        >
-          <Icon name={simpleMode ? 'LayoutGrid' : 'ListMusic'} size="xs" />
-          {simpleMode ? '退出极简模式' : '极简模式'}
-        </button>
         <WindowBtn
           icon="Minus"
           onClick={() => window.electronAPI.minimizeWindow()}

@@ -15,7 +15,8 @@ import type { ScanAudioResult, ScanCancelSignal } from './scanAudio'
 import { checkMusicRootPath, type MusicRootCheck } from '../shared/scanPolicy'
 import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
 import { state } from './state'
-import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, hideMiniWindow, syncMiniWithPlayback, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow } from './windows'
+import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, hideMiniWindow, syncMiniWithPlayback, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow, setWindowLayoutMode } from './windows'
+import { isLayoutMode, type LayoutMode } from '../shared/layoutMode'
 import { getLaunchPrefs, setLaunchPrefs } from './launch-prefs'
 import { isExternalLaunch } from './open-files'
 import { rebuildTrayMenu } from './tray'
@@ -142,6 +143,16 @@ function isTrustedMainFrameSender(event: {
   if (!main || !main.webContents) return false
   if (typeof main.isDestroyed === 'function' && main.isDestroyed()) return false
   return sender === main.webContents
+}
+
+/** 受信任的应用内窗口（主窗口或迷你播放器），用于三态布局切换等双窗口共享命令 */
+function isTrustedAppFrameSender(event: {
+  sender?: { id?: unknown; mainFrame?: unknown }
+  senderFrame?: unknown
+}): boolean {
+  if (isTrustedMainFrameSender(event)) return true
+  const mini = state.miniWindow
+  return !!mini && !mini.isDestroyed() && event?.sender === mini.webContents
 }
 
 /** 授权路径比较用归一化（Windows 大小写不敏感） */
@@ -309,6 +320,12 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     void shell.openExternal(parsed.toString()).catch((e) => warn('[Main] shell.openExternal failed:', e))
     return true
   })
+  // ===== 设为默认音频播放器：仅 Windows 打开系统默认应用设置，不接受渲染层传参 =====
+  ipcMain.handle('shell:open-default-apps', () => {
+    if (process.platform !== 'win32') return false
+    void shell.openExternal('ms-settings:defaultapps').catch((e) => warn('[Main] shell.openExternal failed:', e))
+    return true
+  })
   // 在系统文件管理器中打开授权曲库文件夹（音乐库设置「打开目录」）：
   // 与 show-item-in-folder 同口径只放行授权目录内、确实存在的目录
   ipcMain.handle('shell:open-folder', async (_event, dirPath: unknown) => {
@@ -341,6 +358,12 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     const applied = setLaunchPrefs(patch)
     applyMiniAlwaysOnTop()
     return applied
+  })
+  // 三态布局统一切换（主窗与迷你窗共用）：主进程编排窗口显隐并广播 layout:state
+  ipcMain.handle('layout:set-mode', (event, mode: unknown): LayoutMode | null => {
+    if (!isTrustedAppFrameSender(event) || !isLayoutMode(mode)) return null
+    setWindowLayoutMode(mode)
+    return mode
   })
   // 迷你窗口控制
   ipcMain.on('mini-window:toggle', () => toggleMiniWindow())

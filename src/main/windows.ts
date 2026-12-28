@@ -30,6 +30,7 @@ import {
   writeMainWindowGeometry,
   type MainWindowGeometry,
 } from '../shared/window-geometry'
+import type { LayoutMode } from '../shared/layoutMode'
 
 /**
  * 迷你播放器让位规则（主界面优先）
@@ -234,6 +235,37 @@ export function broadcastMiniWindowState(): void {
   for (const win of BrowserWindow.getAllWindows()) {
     safeSend(win.webContents, 'mini-window:visible', visible)
   }
+}
+
+/** 向所有窗口广播当前三态布局：主窗据此同步 simpleMode，迷你窗据此显示当前态 */
+export function broadcastLayoutState(mode: LayoutMode): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    safeSend(win.webContents, 'layout:state', mode)
+  }
+}
+
+/**
+ * 三态布局统一编排（单按钮循环切换的窗口侧执行点）：
+ * - full / simple：先隐藏迷你窗并清让位标记，再显示 + 聚焦主窗
+ * - mini：隐藏主窗并显示迷你窗，清让位标记避免自动收起 / 复活规则干扰
+ * 两种方向都主动广播 layout:state，保证主窗 simpleMode 与迷你窗按钮状态不漂移。
+ */
+export function setWindowLayoutMode(mode: LayoutMode): void {
+  const main = state.mainWindow
+  if (mode === 'mini') {
+    miniAutoHidden = false
+    hideMiniWindow()
+    if (main && !main.isDestroyed() && main.isVisible()) main.hide()
+    ensureMiniWindowVisible()
+  } else {
+    hideMiniWindow()
+    if (main && !main.isDestroyed()) {
+      if (main.isMinimized()) main.restore()
+      if (!main.isVisible()) main.show()
+      main.focus()
+    }
+  }
+  broadcastLayoutState(mode)
 }
 
 export function createMiniWindow(): BrowserWindow {

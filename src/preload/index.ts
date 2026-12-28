@@ -5,6 +5,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ElectronAPI, AutoUpdateState, LaunchPrefs, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload, ReleaseMetadataSuggestion, SaveFetchedLyricResult, UpdateCheckResult } from '../renderer/types/api'
 import type { Song, PlayMode, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
+import type { LayoutMode } from '../shared/layoutMode'
 import type { RealtimeWatcherConfig } from '../renderer/types/governance'
 import type { DataBackup } from '../renderer/types/backup'
 
@@ -94,6 +95,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = (_event: Electron.IpcRendererEvent, visible: boolean) => callback(!!visible)
     ipcRenderer.on('mini-window:visible', handler)
     return () => ipcRenderer.removeListener('mini-window:visible', handler)
+  },
+  /** 三态布局切换（完整 / 极简 / 迷你）：主进程统一编排窗口显隐 */
+  setLayoutMode: (mode: LayoutMode) =>
+    ipcRenderer.invoke('layout:set-mode', mode) as Promise<LayoutMode | null>,
+  /** 订阅主进程广播的三态布局状态 */
+  onLayoutState: (callback: (mode: LayoutMode) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, mode: unknown) => {
+      if (mode === 'full' || mode === 'simple' || mode === 'mini') callback(mode)
+    }
+    ipcRenderer.on('layout:state', handler)
+    return () => ipcRenderer.removeListener('layout:state', handler)
   },
   /** 通知主进程按展开/收起切换迷你窗口高度 */
   setMiniWindowExpanded: (expanded: boolean) =>
@@ -432,8 +444,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url) as Promise<boolean>,
+  /** 打开系统默认应用设置（仅 Windows；用于设为默认音频播放器） */
+  openDefaultApps: () => ipcRenderer.invoke('shell:open-default-apps') as Promise<boolean>,
 
-  /** 手动获取发行信息建议值（仅用户点击「获取发行信息」时调用） */
+  /** 手动获取发行信息建议值（须经授权窗口确认后才调用） */
   fetchReleaseMetadata: (query: { url?: string; title: string; artist: string; album?: string; duration?: number }) =>
     ipcRenderer.invoke('song:fetch-release-metadata', query) as Promise<ReleaseMetadataSuggestion>,
   /** 从 Cover Art Archive 白名单下载封面到 covers 目录 */

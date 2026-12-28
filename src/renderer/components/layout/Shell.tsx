@@ -14,8 +14,6 @@
  */
 
 import { useEffect, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { Icon } from '@/components/Icon'
 import { Titlebar } from './Titlebar'
 import { Sidebar } from './Sidebar'
 import { DynamicBackground } from '@/components/DynamicBackground'
@@ -33,7 +31,7 @@ import type { ViewKey } from '@/stores/uiStore'
 interface ShellProps {
   children: ReactNode
   currentView: ViewKey
-  onNavigate: (view: string) => void
+  onNavigate: (view: ViewKey) => void
 }
 
 /**
@@ -90,7 +88,6 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
   const spectrumBg = useSettingsStore((s) => s.spectrumBackgroundEnabled)
   // 极简模式：覆盖歌曲列表 / 播放页 / 歌单页与主题/设置/关于，隐藏侧边栏与背景动效
   const simpleMode = useSettingsStore((s) => s.simpleMode)
-  const updateSetting = useSettingsStore((s) => s.updateSetting)
 
   const mainPaddingBottom = playerCollapsed ? 56 : 106
   // R22：仅透明窗（动态封面/频谱背景且非极简）开启灰度抗锯齿；
@@ -152,38 +149,6 @@ export function Shell({ children, currentView, onNavigate }: ShellProps) {
           </div>
         </main>
       </div>
-      {/* 顺序 3：极简模式任意视图均可一键退出（悬浮入口，状态持久化由 settingsStore 负责） */}
-      {simpleMode && typeof document !== 'undefined' && createPortal(
-        <button
-          type="button"
-          aria-label="退出极简模式"
-          title="退出极简模式，恢复完整布局"
-          onClick={() => updateSetting('simpleMode', false)}
-          style={{
-            position: 'fixed', right: 16, bottom: 'calc(var(--player-bar-height, 92px) + 12px)',
-            zIndex: 50, display: 'flex', alignItems: 'center', gap: 6,
-            padding: '6px 12px', borderRadius: 20,
-            border: '1px solid var(--border-subtle)',
-            background: 'var(--glass-strong)', backdropFilter: 'blur(var(--blur-sm))',
-            WebkitBackdropFilter: 'blur(var(--blur-sm))',
-            color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)', cursor: 'pointer',
-            boxShadow: 'var(--shadow-glass-sm)',
-            transition: 'color var(--transition-fast), border-color var(--transition-fast)',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.color = 'var(--accent)'
-            e.currentTarget.style.borderColor = 'var(--border-accent)'
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.color = 'var(--text-secondary)'
-            e.currentTarget.style.borderColor = 'var(--border-subtle)'
-          }}
-        >
-          <Icon name="LayoutGrid" size="xs" />
-          退出极简
-        </button>,
-        document.body,
-      )}
     </div>
   )
 }

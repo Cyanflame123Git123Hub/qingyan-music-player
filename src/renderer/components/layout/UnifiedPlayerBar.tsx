@@ -19,7 +19,10 @@ import { PLAY_MODES } from '@/types'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { Icon } from '@/components/Icon'
+import { LayoutModeSwitch } from './LayoutModeSwitch'
+import type { LayoutMode } from '../../../shared/layoutMode'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import {
   CollapsedSongInfo,
@@ -61,6 +64,9 @@ export function UnifiedPlayerBar() {
   // 与 Sidebar 的 width 口径一致；折叠宽 104＝完整显示「迷你播放器」的最小宽）
   const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed)
   const sidebarW = sidebarCollapsed ? 104 : 200
+  const miniWindowVisible = useUIStore((s) => s.miniWindowVisible)
+  const simpleMode = useSettingsStore((s) => s.simpleMode)
+  const layoutMode: LayoutMode = miniWindowVisible ? 'mini' : simpleMode ? 'simple' : 'full'
   const audioError = useUIStore((s) => s.audioError)
   const clearAudioError = useUIStore((s) => s.clearAudioError)
   const infoMessage = useUIStore((s) => s.infoMessage)
@@ -191,7 +197,7 @@ export function UnifiedPlayerBar() {
 
   return (
     // 外层定位区：全宽透明，仅用于在「侧边栏右侧的剩余空间」内水平居中播放栏卡片。
-    // 左侧留白 = 侧边栏宽 + 16px 间距，保证播放栏不再遮盖侧边栏底部的迷你播放器按钮；
+    // 左侧留白 = 侧边栏宽 + 16px 间距，保证播放栏位于侧边栏右侧、不遮盖导航内容；
     // pointerEvents 置 none 让留白区鼠标穿透，卡片本身恢复 auto 可交互。
     <div
       className="player-bar-zone"
@@ -280,8 +286,8 @@ export function UnifiedPlayerBar() {
           ) : null}
         </div>
 
-        {/* 右槽：音量 + 均衡器 + 展开/折叠（统一靠右，与左槽等宽保持中央对称） */}
-        <div style={{ flex: '0 1 200px', minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
+        {/* 右槽：音量 + 均衡器 + 展开/折叠 + 三态布局单按钮 */}
+        <div style={{ flex: '0 0 230px', minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
           {playerCollapsed ? (
             <CollapsedVolume volume={volume} isMuted={isMuted} onToggleMute={toggleMute} />
           ) : (
@@ -312,6 +318,9 @@ export function UnifiedPlayerBar() {
           >
             <Icon name={playerCollapsed ? 'ChevronUp' : 'ChevronDown'} size="sm" />
           </button>
+
+          {/* 完整 / 极简 / 迷你三态单按钮：左键循环，右键直达任意态 */}
+          <LayoutModeSwitch mode={layoutMode} variant="bar" />
         </div>
       </div>
 

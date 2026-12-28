@@ -51,22 +51,32 @@ describe('极简模式顶部「更多」下拉与路由白名单守护（FIX-P0-
     expect(app).toMatch(/if \(simpleMode && currentView === 'library'\) return <LibraryView simple \/>/)
   })
 
-  it('下拉含六页入口与退出极简模式，图标均有效；Shell 提供悬浮退出入口', () => {
+  it('下拉含六页入口，布局切换统一收归底部单按钮，图标均有效', () => {
     expect(titlebar).toMatch(/\{simpleMode && \(/)
     for (const view of ['library', 'player', 'playlist', 'theme', 'settings', 'about']) {
       expect(titlebar).toContain(`view: '${view}'`)
     }
-    expect(titlebar).toContain("updateSetting('simpleMode', false)")
+    // 三态入口已聚合到底部播放栏单按钮，标题栏与 Shell 不再有独立极简/退出按钮
+    expect(titlebar).not.toContain("updateSetting('simpleMode'")
+    expect(shell).not.toContain('aria-label="退出极简模式"')
+    expect(shell).not.toContain('退出极简')
     for (const icon of ['Palette', 'Settings', 'Info', 'ListMusic', 'Music', 'ListVideo', 'MoreHorizontal', 'LayoutGrid']) {
       expect(isLucideIcon(icon), `图标 ${icon} 不存在于 lucide-react`).toBe(true)
     }
-    expect(shell).toContain('aria-label="退出极简模式"')
-    expect(shell).toContain('onClick={() => updateSetting(\'simpleMode\', false)}')
   })
 
-  it('复用视口定位与 portal，支持 Esc 与点击外部关闭；Shell 注入视图与导航', () => {
+  it('筛选/排序仅在列表类视图显示，导航类型收紧为 ViewKey', () => {
+    expect(titlebar).toContain("const SIMPLE_LIST_VIEWS: ReadonlySet<ViewKey> = new Set(['library', 'player', 'playlist'])")
+    expect(titlebar).toContain('{activeView && SIMPLE_LIST_VIEWS.has(activeView) && <SimpleLibraryFilterSort />}')
+    expect(titlebar).toContain('onNavigate?: (view: ViewKey) => void')
+    expect(shell).toContain('onNavigate: (view: ViewKey) => void')
+  })
+
+  it('复用视口定位与 portal，层级收敛到全局浮层体系，支持 Esc 与点击外部关闭', () => {
     expect(titlebar).toContain('computeAnchoredPosition')
     expect(titlebar).toContain('createPortal')
+    expect(titlebar).toContain('zIndex: 1900')
+    expect(titlebar).not.toContain('zIndex: 9999')
     expect(titlebar).toContain('aria-haspopup="menu"')
     expect(titlebar).toContain("e.key === 'Escape'")
     expect(titlebar).toContain("document.addEventListener('mousedown'")

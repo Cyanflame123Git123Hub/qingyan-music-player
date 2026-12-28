@@ -13,6 +13,7 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { PLAY_MODES } from '@/types'
 import { useUIStore } from '@/stores/uiStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import type { ViewKey } from '@/stores/uiStore'
 import { requestChangeCleanup } from '@/services/governance/triggers'
 import { invalidateLyricText } from '@/services/LyricCache'
@@ -158,6 +159,13 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       useUIStore.getState().setMiniWindowVisible(visible)
     }).catch(() => { /* 查询失败保持当前镜像，后续广播会纠正 */ })
 
+    // 三态布局广播：主进程完成窗口显隐后，同步主窗内的 simpleMode（不覆盖其它设置）
+    const cleanupLayoutState = window.electronAPI.onLayoutState?.((mode) => {
+      if (mode !== 'full' && mode !== 'simple') return
+      const settings = useSettingsStore.getState()
+      if (settings.simpleMode !== (mode === 'simple')) settings.updateSetting('simpleMode', mode === 'simple')
+    })
+
     // 文件关联：外部打开音频文件（双击文件、命令行参数）→ 导入音乐库并立即播放
     const cleanupOpenFiles = window.electronAPI.onOpenFiles((paths) => {
       scheduleExternalFileTask(async () => {
@@ -299,6 +307,7 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
       cleanupMiniControl()
       cleanupAppNavigate()
       cleanupMiniVisible()
+      cleanupLayoutState?.()
       cleanupOpenFiles()
       cleanupOpenLyricFiles()
       cleanupFsChanged()

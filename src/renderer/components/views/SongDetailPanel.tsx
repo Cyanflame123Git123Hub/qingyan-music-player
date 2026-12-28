@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom'
 import type { Song, ReleasePlatform, CoverFileInfo, CopyrightRecord, LicensingContract, InfringementReport } from '@/types'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { Icon, type IconName } from '@/components/Icon'
+import { Modal } from '@/components/Modal'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { analyzeSongAudio, type SongAudioAnalysis } from '@/utils/audioAnalysis'
@@ -796,19 +797,22 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
     }
   }
 
+  // 联网授权窗口：未确认前绝不发起任何网络请求；Escape 优先关闭授权窗口而非编辑面板
+  const [releaseAuthOpen, setReleaseAuthOpen] = useState(false)
+
   // Escape 关闭（复用全局 useEscapeClose；handleSave 经 ref 始终取最新闭包）
-  useEscapeClose(onClose)
+  useEscapeClose(releaseAuthOpen ? null : onClose)
 
   // Ctrl/Cmd + Enter 保存（保留在独立监听，依赖表单各字段）
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) handleSave()
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !releaseAuthOpen) handleSave()
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
     // 显式订阅表单字段：字段变化时重挂监听以绑定最新 handleSave 闭包
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, artist, album, year, genre, cover, platforms, copyrightRecords, licensingContracts, releaseDate, releaseCompany, copyright])
+  }, [title, artist, album, year, genre, cover, platforms, copyrightRecords, licensingContracts, releaseDate, releaseCompany, copyright, releaseAuthOpen])
 
   const handleChangeCover = useCallback((path: string | null) => {
     setCover(path ?? undefined)
@@ -835,6 +839,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
   const [lyricApplied, setLyricApplied] = useState(false)
   const [releaseActionMsg, setReleaseActionMsg] = useState<string | null>(null)
 
+  /** 仅在用户于授权窗口点「确定授权」后调用；点击「获取发行信息」本身不联网 */
   const handleFetchReleaseMetadata = async () => {
     if (!window.electronAPI?.fetchReleaseMetadata) return
     const firstUrl = platforms.find((p) => p.url?.trim())?.url?.trim()
@@ -1235,10 +1240,10 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>发行信息</span>
                 <button
-                  onClick={() => void handleFetchReleaseMetadata()}
+                  onClick={() => setReleaseAuthOpen(true)}
                   disabled={releaseFetching}
                   style={{ ...btnS, border: 'none', background: 'var(--glass-subtle)', opacity: releaseFetching ? 0.6 : 1 }}
-                  title="链接仅本地识别平台；按需查询 MusicBrainz / iTunes / Cover Art Archive / LRCLIB 公开元数据，结果需确认后应用"
+                  title="需先确认联网授权才会发起请求；链接仅本地识别平台，结果需确认后应用"
                 >
                   {releaseFetching ? '获取中…' : '获取发行信息'}
                 </button>
@@ -1641,6 +1646,44 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
         {/* Toast */}
         {toast && <Toast type={toast.type} message={toast.message} onDismiss={() => setToast(null)} />}
       </div>
+
+      {/* 联网授权窗口：未获用户明确确认前不发起任何请求 */}
+      {releaseAuthOpen && (
+        <Modal
+          ariaLabel="联网获取发行信息授权"
+          zIndex={1800}
+          onClose={() => setReleaseAuthOpen(false)}
+          panelStyle={{ width: 480, padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}
+        >
+          <div style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--text-primary)' }}>
+            联网获取发行信息授权
+          </div>
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+            仅在你点击「确定授权并开始获取」后，主进程才会发起本次查询；未授权、取消或关闭本窗口均不会发起任何请求。应用的「不联网」指不外送你的本地目录数据：本次仅发送下方公开检索词，不读取或上传本地目录结构、文件路径、音频内容与账号、曲库、播放记录。
+          </div>
+          <div style={{
+            display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 8,
+            background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
+            fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.6,
+          }}>
+            <div><strong>查询服务：</strong>MusicBrainz / iTunes（发行日期与发行公司）、Cover Art Archive（封面建议）、LRCLIB（文本歌词建议）</div>
+            <div><strong>发送内容：</strong>仅歌名、艺术家、专辑、时长（及从你填写链接中提取的 MusicBrainz ID）等公开检索词；不外送本地目录、文件路径、音频文件、账号、曲库或播放记录</div>
+            <div><strong>结果处理：</strong>仅作为建议展示，需分项点击「应用发行信息」「应用封面」「保存歌词」并保存后才写入曲库</div>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+            <button onClick={() => setReleaseAuthOpen(false)} style={btnS}>取消</button>
+            <button
+              onClick={() => {
+                setReleaseAuthOpen(false)
+                void handleFetchReleaseMetadata()
+              }}
+              style={{ ...btnS, border: 'none', background: 'var(--accent)', color: 'var(--text-on-accent)' }}
+            >
+              确定授权并开始获取
+            </button>
+          </div>
+        </Modal>
+      )}
     </>
   )
 

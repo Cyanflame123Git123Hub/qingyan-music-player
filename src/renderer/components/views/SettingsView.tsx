@@ -25,6 +25,11 @@ import { clampNumber } from '@/utils/helpers'
 import { rescanLibraryFolders } from '@/utils/rescanLibraryFolders'
 import type { CleanupRuleId, CleanupTrigger } from '@/types'
 import type { LaunchPrefs } from '@/types/api'
+import { AUDIO_EXTS } from '../../../shared/audio-formats'
+
+const IS_WINDOWS = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
+const IS_MAC = typeof navigator !== 'undefined' && /Macintosh|Mac OS X/i.test(navigator.userAgent)
+const SUPPORTED_AUDIO_LABEL = AUDIO_EXTS.map((ext) => ext.slice(1).toUpperCase()).join(' / ')
 
 /** P6：浏览器模式（无 Electron 桥）下桌面专属功能守卫，点击给出就地提示而非报错 */
 function desktopOnly(setter: (msg: string) => void): boolean {
@@ -393,6 +398,40 @@ export function SettingsView() {
             />
             <span style={{ flex: 1 }}>文件关联时仅显示迷你播放器（不弹出主窗口）</span>
           </label>
+          {/* 设为默认音频播放器：安装时已注册文件关联，运行时引导用户在系统设置中确认默认程序 */}
+          <div style={{
+            display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', borderRadius: 8,
+            border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)' }}>
+                设为默认音频播放器
+              </span>
+              {IS_WINDOWS && (
+                <button
+                  onClick={() => void window.electronAPI?.openDefaultApps?.()}
+                  style={{
+                    border: '1px solid var(--border-subtle)', background: 'var(--glass-hover)',
+                    color: 'var(--text-primary)', borderRadius: 8, padding: '4px 10px',
+                    cursor: 'pointer', fontSize: 'var(--fs-xs)', flexShrink: 0,
+                  }}
+                >
+                  打开系统默认应用设置
+                </button>
+              )}
+            </div>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              支持播放格式：{SUPPORTED_AUDIO_LABEL}（另可关联 .lrc 歌词）。
+            </div>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              安装时已为上述格式注册文件关联，双击即可唤起应用。设为系统默认需由你在系统设置中确认，应用不会静默修改默认程序；
+              {IS_WINDOWS
+                ? '点击上方按钮打开「默认应用 → 音乐播放器」，选择本应用。'
+                : IS_MAC
+                  ? 'macOS：在访达中右键音频文件 → 显示简介 → 打开方式 → 全部更改。'
+                  : 'Linux：在桌面环境的「默认应用 → 音乐」中选择本应用。'}
+            </div>
+          </div>
           <label style={labelStyle}>
             <input
               type="checkbox"

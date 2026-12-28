@@ -5,6 +5,7 @@
 import type { Song, PlayMode, ValidationResult, LibrarySnapshotInput } from './base'
 import type { RealtimeWatcherConfig } from './governance'
 import type { DataBackup } from './backup'
+import type { LayoutMode } from '../../shared/layoutMode'
 
 /**
  * fs:stat-files 单条结果（A3 文件指纹 + 存在性）。
@@ -413,6 +414,10 @@ export interface ElectronAPI {
   queryMiniWindowVisible: () => Promise<boolean>
   /** 订阅迷你窗口可见状态广播（幂等纠正渲染层镜像漂移） */
   onMiniWindowVisible: (callback: (visible: boolean) => void) => () => void
+  /** 三态布局切换（完整 / 极简 / 迷你）：主进程统一编排窗口显隐并广播状态 */
+  setLayoutMode: (mode: LayoutMode) => Promise<LayoutMode | null>
+  /** 订阅主进程广播的三态布局状态 */
+  onLayoutState: (callback: (mode: LayoutMode) => void) => () => void
   /** 桌面背景窗口：启用/关闭（主进程真相源为窗口可见状态） */
   setDesktopBackgroundEnabled: (enabled: boolean) => void
   /** 权威查询：桌面背景窗口真实启用状态（主进程为真相源） */
@@ -587,8 +592,10 @@ export interface ElectronAPI {
   // ===== 外链跳转（发行平台链接等，经 shell.openExternal 用系统浏览器打开，仅 http/https）=====
   /** 打开外链（系统浏览器）。仅放行 http/https；非法 URL / 协议返回 false */
   openExternal: (url: string) => Promise<boolean>
+  /** 打开系统默认应用设置（仅 Windows，用于设为默认音频播放器） */
+  openDefaultApps?: () => Promise<boolean>
 
-  /** 手动获取发行信息建议值；仅用户点击时调用，不随扫描自动联网 */
+  /** 手动获取发行信息建议值；须经授权窗口确认后才调用，不随扫描自动联网 */
   fetchReleaseMetadata?: (query: ReleaseMetadataQuery) => Promise<ReleaseMetadataSuggestion>
   /** 从 Cover Art Archive 白名单下载封面到 covers 目录，返回绝对路径 */
   downloadCoverArt?: (url: string, songId: string) => Promise<string | null>

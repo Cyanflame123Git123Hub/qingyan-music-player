@@ -2,7 +2,7 @@
  * 歌曲编辑面板发行信息交互守护
  *
  * - 填写平台链接时本地自动识别平台名（不覆盖手填）
- * - 联网获取仅由手动按钮触发，结果需确认后分项应用（发行信息 / 封面 / 歌词）
+ * - 联网获取须经手动按钮 + 授权窗口双重确认，结果需确认后分项应用（发行信息 / 封面 / 歌词）
  */
 
 import { describe, it, expect } from 'vitest'
@@ -21,10 +21,19 @@ describe('歌曲编辑面板发行信息', () => {
     expect(panel).toContain('粘贴平台链接会自动识别平台名')
   })
 
-  it('联网获取仅由手动按钮触发，结果需确认后分项应用', () => {
+  it('联网获取须经手动按钮 + 授权窗口确认，结果需确认后分项应用', () => {
     expect(panel).toContain("'获取发行信息'")
     expect(panel).not.toContain("'从链接获取'")
-    expect(panel).toContain('onClick={() => void handleFetchReleaseMetadata()}')
+    // 点击按钮只打开授权窗口，不直接请求
+    expect(panel).toContain('onClick={() => setReleaseAuthOpen(true)}')
+    expect(panel).toContain('ariaLabel="联网获取发行信息授权"')
+    expect(panel).toContain('确定授权并开始获取')
+    expect(panel).toContain('void handleFetchReleaseMetadata()')
+    expect(panel).toContain('未授权、取消或关闭本窗口均不会发起任何请求')
+    expect(panel).toContain('不外送你的本地目录数据')
+    expect(panel).toContain('不外送本地目录、文件路径、音频文件')
+    // 授权窗口打开时 Escape 只关窗口，不连关编辑面板
+    expect(panel).toContain('useEscapeClose(releaseAuthOpen ? null : onClose)')
     expect(panel).toContain('应用发行信息')
     expect(panel).toContain('handleApplyReleaseSuggestion')
     expect(panel).toContain('role="status"')

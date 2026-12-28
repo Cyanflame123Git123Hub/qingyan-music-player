@@ -2,9 +2,8 @@
  * Sidebar - 侧边导航栏
  *
  * 功能：
- * - 8 个主导航项 + 3 个工具项（个性主题 / 设置 / 关于，与标题栏极简下拉同序）
+ * - 9 个主导航项 + 3 个工具项（个性主题 / 设置 / 关于，与标题栏极简下拉同序）
  * - 折叠/展开切换
- * - 迷你播放器开关
  * - 统一使用 Icon 组件（lucide-react）
  * - 键盘无障碍支持
  */
@@ -34,19 +33,11 @@ const TOOL_ITEMS = [
 interface SidebarProps {
   collapsed: boolean
   activeView: ViewKey
-  onNavigate: (view: string) => void
+  onNavigate: (view: ViewKey) => void
 }
 
 export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
   const toggleSidebar = useUIStore((s) => s.toggleSidebar)
-  const miniWindowVisible = useUIStore((s) => s.miniWindowVisible)
-  const setMiniWindowVisible = useUIStore((s) => s.setMiniWindowVisible)
-
-  const handleMiniToggle = () => {
-    const next = !miniWindowVisible
-    setMiniWindowVisible(next)
-    window.electronAPI.toggleMiniWindow()
-  }
 
   return (
     <aside
@@ -187,52 +178,6 @@ export function Sidebar({ collapsed, activeView, onNavigate }: SidebarProps) {
         })}
       </nav>
 
-      {/* 底部：迷你窗口按钮（T8：折叠态也显示文字）。容器水平 padding 取 0，
-          与上方导航容器（nav padding:'4px 0'）一致——使迷你按钮全宽对齐导航项，
-          文字可用宽度与导航项相同（否则多出的 6/8px 内缩会让 5 字「迷你播放器」被截断） */}
-      <div style={{ padding: '4px 0 8px' }}>
-        <div style={{ borderTop: '1px solid var(--border-subtle)', margin: collapsed ? '0 2px 8px' : '0 4px 8px' }} />
-        <button
-          onClick={handleMiniToggle}
-          title="迷你播放器"
-          aria-label="迷你播放器"
-          aria-pressed={miniWindowVisible}
-          style={{
-            width: '100%',
-            display: 'flex',
-            alignItems: 'center',
-            gap: collapsed ? '8px' : '12px',
-            padding: collapsed ? '10px 8px' : '10px 16px',
-            justifyContent: 'flex-start',
-            border: 'none',
-            background: miniWindowVisible ? 'var(--accent-light)' : 'transparent',
-            color: miniWindowVisible ? 'var(--accent)' : 'var(--text-secondary)',
-            cursor: 'pointer',
-            // 与导航项一致：展开 fs-lg / 折叠 fs-sm
-            fontSize: collapsed ? 'var(--fs-sm)' : 'var(--fs-lg)',
-            borderRadius: collapsed ? '6px' : '0 8px 8px 0',
-            transition: 'background var(--transition-fast), color var(--transition-fast)',
-            outline: 'none',
-          }}
-          onFocus={(e) => {
-            if (!miniWindowVisible) (e.currentTarget as HTMLButtonElement).style.background = 'var(--bg-hover)'
-          }}
-          onBlur={(e) => {
-            if (!miniWindowVisible) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'
-          }}
-          onMouseEnter={(e) => {
-            if (!miniWindowVisible) (e.currentTarget as HTMLButtonElement).style.background = 'var(--bg-hover)'
-          }}
-          onMouseLeave={(e) => {
-            if (!miniWindowVisible) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'
-          }}
-        >
-          <span style={{ flexShrink: 0 }}>
-            <Icon name="Monitor" size="sm" active={miniWindowVisible} />
-          </span>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>迷你播放器</span>
-        </button>
-      </div>
     </aside>
   )
 }

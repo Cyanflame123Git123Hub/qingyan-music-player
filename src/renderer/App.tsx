@@ -344,7 +344,7 @@ export function App() {
       <>
         <Shell
           currentView={currentView}
-          onNavigate={(view: string) => navigate(view as ViewKey)}
+          onNavigate={navigate}
         >
           <Suspense fallback={<ViewLoading />}>{renderView()}</Suspense>
         </Shell>

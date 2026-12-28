@@ -21,6 +21,7 @@ import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { PLAY_MODES } from '@/types'
 import { PLAY_MODE_META } from '@/components/layout/player-bar/modeMeta'
+import { LayoutModeSwitch } from '@/components/layout/LayoutModeSwitch'
 import { Icon } from '@/components/Icon'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { ProgressStrip, VolumeStrip } from '@/components/mini/MiniStrips'
@@ -428,6 +429,11 @@ export function MiniPlayerApp() {
           >
             <Icon name={isPlaying ? 'Pause' : 'Play'} size="xs" />
           </button>
+
+          {/* 三态布局单按钮（no-drag）：左键循环到完整版，右键直达完整/极简/迷你 */}
+          <div data-no-drag style={{ flexShrink: 0, ...webkitNoDrag }}>
+            <LayoutModeSwitch mode="mini" variant="mini" />
+          </div>
 
           {/* 窗口控制按钮（no-drag：否则点按 X 会被标题栏 drag 区吞掉） */}
           <div data-no-drag style={{ display: 'flex', gap: 2, flexShrink: 0, ...webkitNoDrag }}>
