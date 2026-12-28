@@ -1,7 +1,7 @@
 # ============================================================================
 # Release — 版本管理发布工作流
 #
-# 触发：推送 v* 标签（如 v2.0.0-alpha）。
+# 触发：推送 v* 标签（如 v2.0.0-alpha），或在 Actions 手动触发 workflow_dispatch（输入 tag）。
 # 流程：
 #   1. verify-version：tag 与 package.json 版本一致性 + 版本合法性 + 静态检查（lint/type/test）
 #   2. build：Windows / macOS / Linux 三平台矩阵构建（与本地 build:win|mac|linux 同口径）
@@ -20,13 +20,24 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布标签（vX.Y.Z，须与 package.json version 一致）'
+        required: true
+        default: 'v2.5.29'
+        type: string
 
 permissions:
   contents: write # 创建 GitHub Release
 
+# 统一发布标签：标签推送取 github.ref_name，手动触发取 inputs.tag
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
 # 同一 tag 串行发布，避免并发创建 / 更新草稿导致资产竞争
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -40,7 +51,7 @@ jobs:
       - name: 检出代码（到 tag 对应提交）
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@v4
@@ -58,9 +69,9 @@ jobs:
       - name: 校验 tag 与 package.json 版本一致
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
+          TAG="${RELEASE_TAG#v}"
           PKG="$(node -p 'require("./package.json").version')"
-          echo "tag=${GITHUB_REF_NAME}  ->  版本=${TAG}；package.json version=${PKG}"
+          echo "tag=${RELEASE_TAG}  ->  版本=${TAG}；package.json version=${PKG}"
           if [ "$TAG" != "$PKG" ]; then
             echo "::error::版本不一致：tag=${TAG} 但 package.json version=${PKG}（请用 pnpm release release <part> 同步）"
             exit 1
@@ -98,7 +109,7 @@ jobs:
       - name: 检出代码（到 tag 对应提交）
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@v4
@@ -206,13 +217,13 @@ jobs:
     needs: [verify-version, build]
     # CI 构建已包含随包运行时（mpv）；默认不自动发布，
     # 需要自动发布时在仓库 Variables 设置 ENABLE_CI_RELEASE=true
-    if: ${{ vars.ENABLE_CI_RELEASE == 'true' }}
+    if: ${{ vars.ENABLE_CI_RELEASE == 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
 
       - name: 下载所有构建产物
         uses: actions/download-artifact@v4
@@ -222,9 +233,9 @@ jobs:
       - name: 生成 Release 正文（CHANGELOG 对应版本节 + 版本元信息）
         shell: bash
         run: |
-          VER="${GITHUB_REF_NAME#v}"
+          VER="${RELEASE_TAG#v}"
           {
-            echo "## ${GITHUB_REF_NAME}"
+            echo "## ${RELEASE_TAG}"
             echo
             echo "构建时间：$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
             echo
@@ -248,23 +259,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq '.isDraft' 2>/dev/null)" = "false" ]; then
-            echo "::error::${GITHUB_REF_NAME} 已发布且为不可变 Release，禁止重跑；请 bump 新版本号"
+          if [ "$(gh release view "${RELEASE_TAG}" --json isDraft --jq '.isDraft' 2>/dev/null)" = "false" ]; then
+            echo "::error::${RELEASE_TAG} 已发布且为不可变 Release，禁止重跑；请 bump 新版本号"
             exit 1
           fi
 
       - name: 创建 GitHub Release（预发布先存草稿，资产传齐后再发布）
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: 青焰音乐日记 ${{ github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref_name }}
+          name: 青焰音乐日记 ${{ env.RELEASE_TAG }}
           body_path: release-notes.md
           generate_release_notes: false
           # 正式版：action 先建 draft → 上传资产 → 发布；
           # 预发布：先建 draft 并上传资产，由下一步发布（不可变 Release 禁止发布后上传资产）
-          draft: ${{ contains(github.ref_name, '-') }}
+          draft: ${{ contains(env.RELEASE_TAG, '-') }}
           # 含 -alpha/-beta/-rc 的标签按预发布；正式版（如 v2.5.1）为 Latest
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           fail_on_unmatched_files: true
           # 不可变 Release 下禁止覆盖已发布资产：发错包只能 bump 新版本号重发，不要重跑同 tag
           files: |
@@ -275,7 +287,7 @@ jobs:
             artifacts/**/*.yml
 
       - name: 发布预发布草稿
-        if: ${{ contains(github.ref_name, '-') }}
+        if: ${{ contains(env.RELEASE_TAG, '-') }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "${GITHUB_REF_NAME}" -R "${{ github.repository }}" --draft=false
+        run: gh release edit "${RELEASE_TAG}" -R "${{ github.repository }}" --draft=false
