@@ -25,7 +25,7 @@ hero:
       rel: noreferrer
 features:
   - title: 本地音乐库
-    details: 多目录扫描与实时同步，支持去重、失效清理、标签分析与回填；列表可按需自定义显示列。
+    details: 多目录扫描与实时同步，支持手动去重（预检确认）、失效清理、标签分析与回填；列表可按需自定义显示列。
     link: /guide/library
     linkText: 了解详情
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.2l1.8 2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12.2 15.5v-5l3-.7v4.6"/><circle cx="10.6" cy="15.6" r="1.6"/><circle cx="13.6" cy="14.8" r="1.6"/></svg>'
