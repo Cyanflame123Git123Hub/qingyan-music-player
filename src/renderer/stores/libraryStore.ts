@@ -467,7 +467,9 @@ const initialState = {
  *   并发 loadLibrary 替换 Map 后仅对仍存在的歌曲补时长——探测结果不丢失，
  *   修复「代际守卫误丢弃已完成探测、时长停留 0:00」的问题。
  *
- * 完成后执行双维度去重（名称 + 时长），自动清理重复条目。
+ * 不再在时长补全后自动去重：名称 + 时长判重不区分扩展名/路径，
+ * 同名不同格式（如 song.mp3 与 song.wav）会被静默删掉其中一首；
+ * 去重统一交给 T16 手动去重（带预检确认）执行。
  */
 async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<void> {
   // 只为「时长缺失」的歌曲探测：重扫 / 标签变更的歌曲通常已有 duration，
@@ -482,10 +484,8 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
   // 默认 8s 时，几十个坏文件就能让后台探测拖几分钟（扫描结束后仍持续占磁盘），
   // 批量场景收紧到 3s，小批量保留 5s 给网络盘等慢设备留余量。
   const probeTimeout = targets.length > 300 ? 3000 : 5000
-  // 本轮实际写入的时长数 + 连续空批计数。
-  // 整批都探测不出时长通常是格式不支持（WMA 等）或磁盘异常，继续逐批探测只会
-  // 长时间占用磁盘与并发槽（扫描结束后仍「卡」）；连续两批为空即停止本轮。
-  let wroteAny = 0
+  // 连续空批计数：整批都探测不出时长通常是格式不支持（WMA 等）或磁盘异常，
+  // 继续逐批探测只会长时间占用磁盘与并发槽（扫描结束后仍「卡」）；连续两批为空即停止本轮。
   let emptyChunks = 0
   try {
     for (let offset = 0; offset < targets.length; offset += DURATION_CHUNK) {
@@ -505,7 +505,6 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
           const d = durations.get(s.path)
           if (d !== undefined) updates.set(s.id, { duration: d, updatedAt: now })
         }
-        wroteAny += updates.size
         await library.updateDurations(updates)
         // 同步刷新内存 Map，UI 立即看到真实时长
         useLibraryStore.setState((prev) => {
@@ -527,24 +526,6 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
       await yieldToRender()
     }
 
-    // 双维度去重只在本次确有补全时执行：removeDuplicates 会全表读 + 逐条删除，
-    // 时长没有变化时跑一遍纯属无谓 I/O。
-    if (wroteAny === 0) return
-    // 双维度去重：duration 写回后，对全库执行名称+时长匹配，删除重复条目
-    const removed = await library.removeDuplicates()
-    if (removed.length > 0) {
-      const removedIds = new Set(removed.map((r) => r.id))
-      // 从内存 Map 中移除被去重的歌曲
-      useLibraryStore.setState((prev) => {
-        const newSongs = new Map(prev.songs)
-        for (const r of removed) newSongs.delete(r.id)
-        return { songs: newSongs }
-      })
-      // 清理队列中被删除的歌曲引用（避免播放时访问孤儿条目）
-      removeSongsFromPlayback(removedIds)
-      // F3 补齐：去重删歌后同步派生分类表，避免 artists/albums 的 songCount 偏高
-      void syncArtistsAlbumsInMemory(Array.from(useLibraryStore.getState().songs.values()), library)
-    }
   } catch {
     // 探测失败（如 local-media:// 协议尚未注册）静默跳过，不影响歌曲可用性
   }

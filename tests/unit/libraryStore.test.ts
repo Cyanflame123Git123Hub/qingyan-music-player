@@ -710,27 +710,26 @@ describe('useLibraryStore', () => {
       expect(s.songs.get(expectedSongId)?.duration).toBe(180)
     })
 
-    it('去重删歌后同步派生分类表（补齐 F3：artists/albums 的 songCount 不失真）', async () => {
-      const paths = ['/music/a.mp3', '/music/b.mp3']
+    it('补时长后不自动去重：同名不同格式（mp3/wav）同时长均保留', async () => {
+      const paths = ['/music/song.mp3', '/music/song.wav']
       scanMock.mockResolvedValue(paths)
       libMocks.probeDurations.mockResolvedValue(
         new Map([
-          ['/music/a.mp3', 180],
-          ['/music/b.mp3', 180],
+          ['/music/song.mp3', 180],
+          ['/music/song.wav', 180],
         ]),
       )
       const scanned = await MusicLibrary.songsFromPaths(paths)
-      const removedSong = scanned[1] as Song
-      libMocks.removeDuplicates.mockResolvedValue([removedSong])
 
       await useLibraryStore.getState().scanFolder('/music')
       await waitForEnrichment()
 
-      expect(libMocks.removeDuplicates).toHaveBeenCalled()
-      // 最后一次同步的入参应已剔除被去重的歌曲（scanFolder 的那次仍含全量）
-      const calls = libMocks.syncArtistsAndAlbums.mock.calls
-      const lastArg = calls[calls.length - 1]?.[0] as unknown as Song[]
-      expect(lastArg.some((s) => s.id === removedSong.id)).toBe(false)
+      // 自动去重会按「名称+时长」误删 wav，现已移除；仅保留 T16 手动去重（带预检确认）
+      expect(libMocks.removeDuplicates).not.toHaveBeenCalled()
+      const s = useLibraryStore.getState()
+      for (const song of scanned) {
+        expect(s.songs.get(song.id)?.duration).toBe(180)
+      }
     })
 
     it('probeDurations 返回空 Map 时不写回（保持原 duration=0）', async () => {
@@ -743,7 +742,7 @@ describe('useLibraryStore', () => {
       const songId = (await MusicLibrary.songsFromPaths(paths))[0].id
       // 不应调用 updateDurations
       expect(libMocks.updateDurations).not.toHaveBeenCalled()
-      // 时长没有变化时不做全表去重（removeDuplicates 会全表读 + 逐条删除）
+      // 补时长不再触发自动去重，避免误删同名不同格式副本
       expect(libMocks.removeDuplicates).not.toHaveBeenCalled()
       // duration 仍为初始 0
       expect(s.songs.get(songId)?.duration).toBe(0)
@@ -1166,6 +1165,19 @@ describe('useLibraryStore', () => {
         makeSong('b', { title: 'B', duration: 100 }),
       ])
       expect(await useLibraryStore.getState().previewDuplicates()).toEqual([])
+    })
+
+    it('手动去重 dedupeNow 仍按名称+时长删重（用户确认后执行）', async () => {
+      const a = makeSong('a', { title: '同一首歌', duration: 180, addedAt: 1 })
+      const b = makeSong('b', { title: '同一首歌', duration: 180, addedAt: 2 })
+      useLibraryStore.getState().setSongs([a, b])
+      libMocks.removeDuplicates.mockResolvedValue([b])
+
+      const res = await useLibraryStore.getState().dedupeNow()
+      expect(res).toEqual({ removed: 1 })
+      expect(libMocks.removeDuplicates).toHaveBeenCalledTimes(1)
+      expect(useLibraryStore.getState().songs.has(a.id)).toBe(true)
+      expect(useLibraryStore.getState().songs.has(b.id)).toBe(false)
     })
   })
 

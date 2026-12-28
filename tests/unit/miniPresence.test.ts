@@ -22,6 +22,7 @@ const runtimeSpies = vi.hoisted(() => ({
   warn: vi.fn(),
   err: vi.fn(),
   safeSend: vi.fn(),
+  startupLog: vi.fn(),
 }))
 
 vi.mock('electron', () => {
@@ -134,6 +135,7 @@ vi.mock('@main/runtime', () => ({
   warn: runtimeSpies.warn,
   err: runtimeSpies.err,
   safeSend: runtimeSpies.safeSend,
+  startupLog: runtimeSpies.startupLog,
 }))
 
 vi.mock('@main/branding', () => ({

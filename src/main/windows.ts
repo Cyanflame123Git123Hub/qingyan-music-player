@@ -83,6 +83,8 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
     },
   })
   state.mainWindow = win
+  // 空窗诊断：创建瞬间必须不可见，等待 ready-to-show 后再显示
+  startupLog(`[Main] main window created (visible=${win.isVisible()})`)
 
   // 主窗口 OS 层标题跟随自定义品牌名（页面内 Titlebar 同名；applyBranding 在
   // 品牌变更/清除时同步 setTitle，这里补启动即生效的第一帧）
@@ -102,6 +104,8 @@ export function createMainWindow(options: { show?: boolean } = {}): BrowserWindo
   const reveal = (): void => {
     if (revealed || win.isDestroyed()) return
     revealed = true
+    // 空窗诊断：显窗前仍应为 false，确保首绘完成后才 show()
+    startupLog(`[Main] main window reveal (visibleBeforeReveal=${win.isVisible()}, allowShow=${options.show !== false})`)
     if (options.show === false) return
     win.show()
     applyPendingMaximize()
