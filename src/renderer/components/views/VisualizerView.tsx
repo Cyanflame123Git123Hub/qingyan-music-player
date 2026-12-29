@@ -6,7 +6,7 @@
  * - 10 种效果卡片（7 FX 特效 + 3 经典频谱，点击切换，持久化到 uiStore.spectrumMode）
  * - 双击画布循环切换；单击画布触发光束爆炸（颜色随机）
  * - 显示设置：经典频谱列密度（背景总开关 / 全屏沉浸已收口到「个性主题 → 显示设置」）
- * - 头部操作：帮助弹窗 + 诊断按钮（重新打开画布渲染层诊断）
+ * - 头部操作：帮助弹窗 + 诊断弹窗（点击「诊断」按钮弹出画布渲染层诊断）
  * - 帮助弹窗：操作说明（效果切换/交互/密度/无信号行为）
  *
  * 可视化效果清单（visualizerFx 引擎的 10 种模式）就是本页的管理对象；
@@ -197,17 +197,90 @@ const headBtnS: React.CSSProperties = {
   transition: 'color var(--transition-fast), border var(--transition-fast)',
 }
 
+/** 画布渲染层诊断弹窗：点击页头「诊断」按钮打开，仅在打开期间轮询 <canvas> 真实状态 */
+function CanvasDiagnosticDialog({ spectrumBg, onClose }: { spectrumBg: boolean; onClose: () => void }) {
+  const canvasDiag = useCanvasLayerDiagnostic('[data-qy-visualizer-canvas-host]')
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  const normal = (canvasDiag?.found && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0)
+    || (spectrumBg && !!canvasDiag && !canvasDiag.inViewport)
+  const cardBg = normal ? 'var(--glass-base)' : 'var(--danger-bg, rgba(255,80,80,.10))'
+  const cardBorder = normal ? '1px solid var(--border-subtle)' : '1px solid var(--danger-border, var(--border-accent))'
+
+  return (
+    <div
+      role="dialog"
+      aria-label="画布渲染层诊断"
+      data-qy-visualizer-diag
+      style={{
+        position: 'fixed', inset: 0, zIndex: 1000,
+        background: 'var(--modal-scrim)',
+        backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
+      }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
+      <div style={{
+        width: 'min(560px, 92vw)', maxHeight: '82vh', overflowY: 'auto',
+        background: 'var(--modal-surface)', border: '1px solid var(--border-glass)',
+        borderRadius: 14, boxShadow: 'var(--shadow-glass-lg)',
+        backdropFilter: 'blur(var(--blur-lg))', WebkitBackdropFilter: 'blur(var(--blur-lg))',
+        padding: '18px 20px', position: 'relative',
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+          <Icon name={normal ? 'Info' : 'AlertTriangle'} size="md" style={{ color: 'var(--accent)' }} />
+          <strong style={{ flex: 1, fontSize: 'var(--fs-md)' }}>画布渲染层诊断</strong>
+          <button
+            onClick={onClose}
+            aria-label="关闭画布渲染层诊断"
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', padding: 4, borderRadius: 6 }}
+          >
+            <Icon name="X" size="sm" />
+          </button>
+        </div>
+        <div style={{
+          borderRadius: 10, background: cardBg, border: cardBorder,
+          padding: '12px 14px', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', lineHeight: 1.7,
+        }}>
+          {canvasDiag?.found ? (
+            <>
+              <div>画布已找到：CSS 尺寸 {Math.round(canvasDiag.cssWidth)}×{Math.round(canvasDiag.cssHeight)}px · 布局盒 {canvasDiag.layoutWidth}×{canvasDiag.layoutHeight}px</div>
+              <div>可见性 {canvasDiag.visibility} · 不透明度 {canvasDiag.opacity} · z-index {canvasDiag.zIndex} · 指针事件 {canvasDiag.pointerEvents}</div>
+              <div>视口内 {canvasDiag.inViewport ? '是' : '否'} · 减少动态效果（应用） {canvasDiag.reducedMotion ? '是' : '否'}</div>
+              {spectrumBg && !canvasDiag.inViewport && (
+                <div style={{ color: 'var(--text-secondary)' }}>
+                  已开启「作为任意页面背景」：本页大画布按设计隐藏（CSS 0×0），实时频谱改由全局背景层呈现，属正常状态，无需排查。
+                </div>
+              )}
+              {canvasDiag.reducedMotion && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0 && canvasDiag.inViewport && (
+                <div style={{ color: 'var(--warn, var(--accent))' }}>
+                  应用当前开启「减少动态效果」：画布已正常挂载，静默态可视化降为低频刷新；播放中仍保持实时频谱律动。
+                </div>
+              )}
+              {(!spectrumBg) && (!canvasDiag.inViewport || canvasDiag.cssWidth <= 0 || canvasDiag.cssHeight <= 0) && (
+                <div style={{ color: 'var(--danger, var(--accent))' }}>
+                  画布当前不可见或尺寸异常：若音频诊断显示“有信号”但画布空白，优先排查布局塌陷、z-index 遮挡或容器高度为 0。
+                </div>
+              )}
+            </>
+          ) : (
+            <div style={{ color: 'var(--danger, var(--accent))' }}>
+              未找到目标画布（canvas[aria-label="频谱可视化"]）：渲染层可能未挂载或选择器不匹配。
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function VisualizerView() {
   const mode = useUIStore((s) => s.spectrumMode)
   const setMode = useUIStore((s) => s.setSpectrumMode)
-  const canvasDiagDismissed = useUIStore((s) => s.canvasDiagDismissed)
-  const dismissCanvasDiag = useUIStore((s) => s.dismissCanvasDiag)
-  /** 画布渲染层诊断块的本地折叠状态（会话内，不持久化）：
-      默认按「背景开关」定初值——背景开启时大画布按设计 0×0，展开解释设计态；
-      背景关闭时属开发者排查面板，默认折叠保持页面清爽 */
-  const [canvasDiagCollapsed, setCanvasDiagCollapsed] = useState(
-    () => !useSettingsStore.getState().spectrumBackgroundEnabled,
-  )
   const isPlaying = useAudioStore((s) => s.isPlaying)
   const currentSong = useAudioStore((s) => s.currentSong)
   const accentColor = useSettingsStore((s) => s.accentColor)
@@ -220,18 +293,10 @@ export function VisualizerView() {
   const setSpectrumBarCount = useUIStore((s) => s.setSpectrumBarCount)
   /** T12：帮助弹窗开关 */
   const [helpOpen, setHelpOpen] = useState(false)
+  /** 画布渲染层诊断弹窗开关（页头「诊断」按钮触发） */
+  const [diagOpen, setDiagOpen] = useState(false)
   // 诊断探针：播放中轮询分析器真实信号，把“静默/空白”变成可读状态
   const diag = useVisualizerDiagnostic(isPlaying)
-  const canvasDiag = useCanvasLayerDiagnostic('[data-qy-visualizer-canvas-host]')
-
-  /** 头部「诊断」按钮：重新打开并展开画布渲染层诊断，滚动定位到诊断区 */
-  const openCanvasDiagnostic = () => {
-    useUIStore.setState({ canvasDiagDismissed: false })
-    setCanvasDiagCollapsed(false)
-    window.setTimeout(() => {
-      document.querySelector('[data-qy-visualizer-diag]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    }, 0)
-  }
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 'var(--player-bar-height)', overflowY: 'auto', overflowX: 'hidden' }}>
@@ -254,11 +319,11 @@ export function VisualizerView() {
         <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {currentSong ? `${currentSong.title} · ${currentSong.artist}` : '选择歌曲后此处显示实时效果'}
         </span>
-        {/* 头部操作：诊断（重新打开画布渲染层诊断）与帮助并列，不再埋在页尾 */}
+        {/* 头部操作：诊断（弹窗查看画布渲染层诊断）与帮助并列 */}
         <button
-          onClick={openCanvasDiagnostic}
-          aria-label="重新打开画布渲染层诊断"
-          title="重新打开画布渲染层诊断"
+          onClick={() => setDiagOpen(true)}
+          aria-label="打开画布渲染层诊断"
+          title="打开画布渲染层诊断"
           style={headBtnS}
           onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--border-accent)'; e.currentTarget.style.color = 'var(--accent)' }}
           onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; e.currentTarget.style.color = 'var(--text-secondary)' }}
@@ -467,92 +532,8 @@ export function VisualizerView() {
       </div>
       </div>
 
-      {/* 诊断区：画布渲染层诊断（头部「诊断」按钮可重新打开并展开） */}
-      {canvasDiag && (
-        <div data-qy-visualizer-diag style={{ display: 'flex', flexDirection: 'column', gap: 10, flexShrink: 0 }}>
-          <span style={sectionTitle}>诊断</span>
-          {!canvasDiagDismissed && (
-            <div style={{
-              borderRadius: 10, overflow: 'hidden',
-              background: (canvasDiag.found && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0) || (spectrumBg && !canvasDiag.inViewport)
-                ? 'var(--glass-base)'
-                : 'var(--danger-bg, rgba(255,80,80,.10))',
-              border: (canvasDiag.found && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0) || (spectrumBg && !canvasDiag.inViewport)
-                ? '1px solid var(--border-subtle)'
-                : '1px solid var(--danger-border, var(--border-accent))',
-              fontSize: 'var(--fs-xs)', flexShrink: 0,
-            }}>
-              {/* 可折叠标题行 */}
-              <div
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 8,
-                  padding: '9px 14px', cursor: 'pointer', userSelect: 'none',
-                }}
-                onClick={() => setCanvasDiagCollapsed((v) => !v)}
-                role="button"
-                aria-expanded={!canvasDiagCollapsed}
-              >
-                <Icon
-                  name={canvasDiagCollapsed ? 'ChevronRight' : 'ChevronDown'}
-                  size="xs"
-                  style={{ color: 'var(--text-muted)', flexShrink: 0 }}
-                />
-                <Icon
-                  name={canvasDiag.found && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0 ? 'Info' : (spectrumBg && !canvasDiag.inViewport ? 'Info' : 'AlertTriangle')}
-                  size="sm"
-                  style={{ flexShrink: 0 }}
-                />
-                <strong style={{ color: 'var(--text-primary)', fontSize: 'var(--fs-xs)', flex: 1 }}>
-                  画布渲染层诊断
-                </strong>
-                <button
-                  onClick={(e) => { e.stopPropagation(); dismissCanvasDiag() }}
-                  aria-label="关闭画布渲染层诊断"
-                  title="关闭（不再显示）"
-                  style={{
-                    background: 'none', border: 'none', cursor: 'pointer',
-                    color: 'var(--text-muted)', padding: 3, borderRadius: 6, display: 'flex',
-                  }}
-                  onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-primary)' }}
-                  onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-muted)' }}
-                >
-                  <Icon name="X" size="xs" />
-                </button>
-              </div>
-
-              {/* 折叠内容 */}
-              {!canvasDiagCollapsed && (
-                <div style={{ padding: '0 14px 12px', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-                  {canvasDiag.found ? (
-                    <>
-                      <div>画布已找到：CSS 尺寸 {Math.round(canvasDiag.cssWidth)}×{Math.round(canvasDiag.cssHeight)}px · 布局盒 {canvasDiag.layoutWidth}×{canvasDiag.layoutHeight}px</div>
-                      <div>可见性 {canvasDiag.visibility} · 不透明度 {canvasDiag.opacity} · z-index {canvasDiag.zIndex} · 指针事件 {canvasDiag.pointerEvents}</div>
-                      <div>视口内 {canvasDiag.inViewport ? '是' : '否'} · 减少动态效果（应用） {canvasDiag.reducedMotion ? '是' : '否'}</div>
-                      {spectrumBg && !canvasDiag.inViewport && (
-                        <div style={{ color: 'var(--text-secondary)' }}>
-                          已开启「作为任意页面背景」：本页大画布按设计隐藏（CSS 0×0），实时频谱改由全局背景层呈现，属正常状态，无需排查。
-                        </div>
-                      )}
-                      {canvasDiag.reducedMotion && canvasDiag.cssWidth > 0 && canvasDiag.cssHeight > 0 && canvasDiag.inViewport && (
-                        <div style={{ color: 'var(--warn, var(--accent))' }}>
-                          应用当前开启「减少动态效果」：画布已正常挂载，静默态可视化降为低频刷新；播放中仍保持实时频谱律动。
-                        </div>
-                      )}
-                      {(!spectrumBg) && (!canvasDiag.inViewport || canvasDiag.cssWidth <= 0 || canvasDiag.cssHeight <= 0) && (
-                        <div style={{ color: 'var(--danger, var(--accent))' }}>
-                          画布当前不可见或尺寸异常：若音频诊断显示“有信号”但画布空白，优先排查布局塌陷、z-index 遮挡或容器高度为 0。
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div style={{ color: 'var(--danger, var(--accent))' }}>未找到目标画布（canvas[aria-label="频谱可视化"]）：渲染层可能未挂载或选择器不匹配。</div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      {/* 画布渲染层诊断弹窗：收进页头「诊断」按钮，点击弹出查看 */}
+      {diagOpen && <CanvasDiagnosticDialog spectrumBg={spectrumBg} onClose={() => setDiagOpen(false)} />}
 
       {/* T12 帮助弹窗 */}
       {helpOpen && (
@@ -587,7 +568,7 @@ export function VisualizerView() {
               <p style={{ margin: '0 0 8px' }}><strong style={{ color: 'var(--text-primary)' }}>效果切换</strong>：点击效果卡片或直接双击大画布循环切换；当前效果会作为全局半透明背景作用于所有页面（可在「个性主题 → 显示设置」关闭）。</p>
               <p style={{ margin: '0 0 8px' }}><strong style={{ color: 'var(--text-primary)' }}>交互</strong>：单击画布任意位置触发随机颜色光束爆炸；全屏沉浸模式隐藏应用 UI，按 Esc 退出。</p>
               <p style={{ margin: '0 0 8px' }}><strong style={{ color: 'var(--text-primary)' }}>经典频谱密度</strong>：柱 / 波形 / 圆环三效果共用上方「频谱密度」滑条（16–128 列），数值越大柱体越密。</p>
-              <p style={{ margin: 0 }}><strong style={{ color: 'var(--text-primary)' }}>无信号时</strong>：各效果自动进入慢速待机律动，画布不会死白；若播放中仍空白，请参考本页上方「画布渲染层诊断」与「频谱信号」提示。</p>
+              <p style={{ margin: 0 }}><strong style={{ color: 'var(--text-primary)' }}>无信号时</strong>：各效果自动进入慢速待机律动，画布不会死白；若播放中仍空白，请点击页头「诊断」查看画布渲染层诊断，并参考下方「频谱信号」提示。</p>
             </div>
           </div>
         </div>

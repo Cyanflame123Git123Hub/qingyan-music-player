@@ -116,9 +116,13 @@ test.describe('可视化频谱（prod 构建可见性）', () => {
 
     await clickNav(mainPage, '可视化')
 
-    // 画布渲染层诊断面板应渲染（无论背景模式开/关、音频是否有信号）
-    const diagPanel = mainPage.getByText('画布渲染层诊断')
-    await expect(diagPanel).toBeVisible({ timeout: 15000 })
+    // 画布渲染层诊断收进页头「诊断」按钮，点击弹窗查看（无论背景模式开/关、音频是否有信号）
+    const diagBtn = mainPage.getByRole('button', { name: '打开画布渲染层诊断' })
+    await expect(diagBtn).toBeVisible({ timeout: 15000 })
+    await diagBtn.click()
+    const diagDialog = mainPage.getByRole('dialog', { name: '画布渲染层诊断' })
+    await expect(diagDialog).toBeVisible()
+    await expect(diagDialog.getByText('画布渲染层诊断')).toBeVisible()
 
     // 读取当前背景模式开关与画布 CSS 尺寸
     const probe = await mainPage.evaluate(() => {
@@ -137,19 +141,19 @@ test.describe('可视化频谱（prod 构建可见性）', () => {
 
     if (probe.bgModeOn) {
       // 背景模式开：0×0 是设计态，不应出现“画布当前不可见或尺寸异常”告警
-      const warning = mainPage.getByText('画布当前不可见或尺寸异常')
-      expect(await warning.count(), '背景模式下不应误报画布尺寸异常').toBe(0)
+      expect(await diagDialog.getByText('画布当前不可见或尺寸异常').count(), '背景模式下不应误报画布尺寸异常').toBe(0)
       // 且应出现“已开启背景”的中性说明
-      expect(await mainPage.getByText('按设计隐藏').count()).toBeGreaterThanOrEqual(1)
+      expect(await diagDialog.getByText('按设计隐藏').count()).toBeGreaterThanOrEqual(1)
     } else {
       // 背景模式关：画布应正常可见且非 0
       expect(probe.cssW, `页内画布 CSS 宽度为 0: ${JSON.stringify(probe)}`).toBeGreaterThan(0)
       expect(probe.cssH, `页内画布 CSS 高度为 0: ${JSON.stringify(probe)}`).toBeGreaterThan(0)
       expect(probe.inViewport, `页内画布不在视口: ${JSON.stringify(probe)}`).toBe(true)
-      const warning = mainPage.getByText('画布当前不可见或尺寸异常')
-      expect(await warning.count(), '页内画布正常时不应出现异常告警').toBe(0)
+      expect(await diagDialog.getByText('画布当前不可见或尺寸异常').count(), '页内画布正常时不应出现异常告警').toBe(0)
     }
 
+    await diagDialog.getByRole('button', { name: '关闭画布渲染层诊断' }).click()
+    await expect(diagDialog).toHaveCount(0)
     expectNoPageError(pageErrors)
   })
 

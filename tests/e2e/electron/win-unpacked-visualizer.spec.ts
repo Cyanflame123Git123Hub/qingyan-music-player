@@ -108,11 +108,10 @@ function readProductionVisualizerProbe(page: import('@playwright/test').Page): P
       && rect.bottom > 0
       && rect.top < viewportTop
 
-    const panelVisible = [...document.querySelectorAll('div')]
-      .some((el) => el.textContent?.trim() === '画布渲染层诊断')
+    const diagDialog = document.querySelector('[role="dialog"][aria-label="画布渲染层诊断"]')
+    const panelVisible = !!diagDialog
 
-    const panelShowsInvisibleWarning = [...document.querySelectorAll('div')]
-      .some((el) => el.textContent?.includes('画布当前不可见或尺寸异常'))
+    const panelShowsInvisibleWarning = !!diagDialog?.textContent?.includes('画布当前不可见或尺寸异常')
 
     return {
       protocol: window.location.protocol,
@@ -214,6 +213,12 @@ test.describe('win-unpacked 启动级可视化回归', () => {
         .getByRole('button', { name: '可视化', exact: true })
       if (await visualizerNavButton.isVisible().catch(() => false)) {
         await visualizerNavButton.click()
+      }
+
+      // 诊断内容已收进页头「诊断」按钮弹窗，打开后再读取渲染层探针
+      const diagBtn = mainPage.getByRole('button', { name: '打开画布渲染层诊断' })
+      if (await diagBtn.isVisible().catch(() => false)) {
+        await diagBtn.click()
       }
 
       // 核心诊断：读取生产诊断探针，并把“面板可读”升级为“链路逐项可见”

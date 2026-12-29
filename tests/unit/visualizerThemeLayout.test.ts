@@ -25,13 +25,17 @@ describe('可视化页布局与诊断入口', () => {
     expect(viz).toContain('flexShrink: 0')
   })
 
-  it('诊断按钮在页头与帮助并列，移除页尾重新打开入口', () => {
-    expect(viz).toContain('const openCanvasDiagnostic =')
-    expect(viz).toContain('aria-label="重新打开画布渲染层诊断"')
+  it('诊断收进页头按钮弹窗，与帮助并列，页面主体不再常驻诊断块', () => {
+    expect(viz).toContain('const [diagOpen, setDiagOpen] = useState(false)')
+    expect(viz).toContain('aria-label="打开画布渲染层诊断"')
     expect(viz).toContain('<Icon name="Activity" size="xs" /> 诊断')
     expect(viz).toContain('<Icon name="LifeBuoy" size="xs" /> 帮助')
-    expect(viz).toContain('data-qy-visualizer-diag')
-    expect(viz).not.toContain('{canvasDiagDismissed && (')
+    expect(viz).toContain('function CanvasDiagnosticDialog(')
+    expect(viz).toContain('role="dialog"')
+    expect(viz).toContain('aria-label="画布渲染层诊断"')
+    expect(viz).toContain('{diagOpen && <CanvasDiagnosticDialog')
+    expect(viz).not.toContain('canvasDiagDismissed')
+    expect(viz).not.toContain('scrollIntoView')
   })
 
   it('不再在可视化页承载背景与沉浸模式开关，仅保留引导文案', () => {
