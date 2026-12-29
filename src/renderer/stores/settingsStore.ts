@@ -53,6 +53,7 @@ const defaultSettings: AppSettings = {
   baseFontSize: 13,
   reduceMotion: getSystemReduceMotion(),
   showWelcome: true,
+  showUsageTips: true,
   audioEngine: 'mpv',
   mpvAudioOutput: {},
   mpvDirectMode: false,
@@ -107,6 +108,7 @@ export const useSettingsStore = create<SettingsStore>()(
         baseFontSize: s.baseFontSize,
         reduceMotion: s.reduceMotion,
         showWelcome: s.showWelcome,
+        showUsageTips: s.showUsageTips,
         audioEngine: s.audioEngine,
         mpvAudioOutput: s.mpvAudioOutput,
         mpvDirectMode: s.mpvDirectMode,
@@ -140,6 +142,8 @@ export const useSettingsStore = create<SettingsStore>()(
           reduceMotion: typeof saved.reduceMotion === 'boolean' ? saved.reduceMotion : current.reduceMotion,
           // 旧数据无 showWelcome 时保留默认 true（旧版本无此开关，行为不变）
           showWelcome: typeof saved.showWelcome === 'boolean' ? saved.showWelcome : current.showWelcome,
+          // 旧数据无 showUsageTips 时保留默认 true（首次升级后弹出一次独立提示小窗）
+          showUsageTips: typeof saved.showUsageTips === 'boolean' ? saved.showUsageTips : current.showUsageTips,
           // 字号钳位 10-20 并取整：手改 localStorage / 旧版本数据的非法值一律收敛到合法区间
           baseFontSize: clampFontSize(saved.baseFontSize),
           // E2：旧持久化数据缺音质字段时补默认值，非法值收敛（R14 白名单式：

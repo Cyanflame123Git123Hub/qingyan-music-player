@@ -11,6 +11,15 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 
+/** 关闭独立「使用提示」首层小窗（存在时点「知道了」） */
+async function dismissUsageTips(page: Page): Promise<void> {
+  const dialog = page.getByTestId('usage-tips-dialog')
+  if (await dialog.isVisible().catch(() => false)) {
+    await page.getByRole('button', { name: '知道了' }).click()
+    await expect(dialog).toBeHidden()
+  }
+}
+
 /** 进入应用外壳（欢迎页 → 开始使用） */
 async function enterApp(page: Page): Promise<void> {
   // 渲染入口为 src/renderer/index.html（根 index.html 仅是 vite-plugin-electron 占位页）
@@ -19,6 +28,7 @@ async function enterApp(page: Page): Promise<void> {
   await expect(start).toBeVisible({ timeout: 15000 })
   await start.click()
   await expect(page.locator('.app-shell')).toBeVisible()
+  await dismissUsageTips(page)
 }
 
 /** 断言页面无横向溢出（样式错乱 / 图表变形的直接观测面） */
@@ -85,6 +95,7 @@ test.describe('可视化组件渲染一致性（浏览器）', () => {
     await expect(start).toBeVisible({ timeout: 15000 })
     await start.click()
     await expect(page.locator('.app-shell')).toBeVisible()
+    await dismissUsageTips(page)
     await expect(page.locator('[data-theme="light"]')).toHaveCount(1)
 
     await clickNav(page, '可视化')

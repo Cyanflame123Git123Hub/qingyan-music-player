@@ -17,6 +17,7 @@
  * - 可正常启动 → 进入应用 → 切到可视化页 → 读取生产诊断探针并逐项断言
  */
 import { test, expect, _electron as electron } from '@playwright/test'
+import { dismissUsageTips } from './fixtures/appHelpers'
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'fs'
 import { join, resolve } from 'path'
 import { fileURLToPath } from 'url'
@@ -205,6 +206,7 @@ test.describe('win-unpacked 启动级可视化回归', () => {
         await startButton.click()
       }
       await appShell.waitFor({ state: 'visible', timeout: SHELL_BUDGET_MS })
+      await dismissUsageTips(mainPage)
 
       // 阶段2：进入可视化页（导航缺失则不阻断，保留核心断言）
       const visualizerNavButton = mainPage

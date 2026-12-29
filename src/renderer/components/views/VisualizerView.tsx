@@ -5,7 +5,8 @@
  * - 大画布实时预览当前可视化效果（播放中随音乐律动，未播放时进入慢速待机律动）
  * - 10 种效果卡片（7 FX 特效 + 3 经典频谱，点击切换，持久化到 uiStore.spectrumMode）
  * - 双击画布循环切换；单击画布触发光束爆炸（颜色随机）
- * - 显示设置：背景总开关 / 全屏沉浸 / 经典频谱列密度
+ * - 显示设置：经典频谱列密度（背景总开关 / 全屏沉浸已收口到「个性主题 → 显示设置」）
+ * - 头部操作：帮助弹窗 + 诊断按钮（重新打开画布渲染层诊断）
  * - 帮助弹窗：操作说明（效果切换/交互/密度/无信号行为）
  *
  * 可视化效果清单（visualizerFx 引擎的 10 种模式）就是本页的管理对象；
@@ -187,6 +188,15 @@ const sectionTitle: React.CSSProperties = {
   flexShrink: 0,
 }
 
+/** 头部操作按钮（帮助 / 诊断共用） */
+const headBtnS: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0,
+  padding: '5px 12px', borderRadius: 8, cursor: 'pointer',
+  border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)',
+  color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)',
+  transition: 'color var(--transition-fast), border var(--transition-fast)',
+}
+
 export function VisualizerView() {
   const mode = useUIStore((s) => s.spectrumMode)
   const setMode = useUIStore((s) => s.setSpectrumMode)
@@ -205,8 +215,6 @@ export function VisualizerView() {
   const mpvSpectrumEnabled = useSettingsStore((s) => s.mpvSpectrumEnabled)
   const audioEngine = useSettingsStore((s) => s.audioEngine)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
-  const immersiveEnabled = useUIStore((s) => s.spectrumImmersiveEnabled)
-  const setImmersiveEnabled = useUIStore((s) => s.setSpectrumImmersiveEnabled)
   // T12 设置聚合：经典频谱柱数/列密度（bars/wave/circle 共用，持久化）
   const spectrumBarCount = useUIStore((s) => s.spectrumBarCount)
   const setSpectrumBarCount = useUIStore((s) => s.setSpectrumBarCount)
@@ -215,6 +223,15 @@ export function VisualizerView() {
   // 诊断探针：播放中轮询分析器真实信号，把“静默/空白”变成可读状态
   const diag = useVisualizerDiagnostic(isPlaying)
   const canvasDiag = useCanvasLayerDiagnostic('[data-qy-visualizer-canvas-host]')
+
+  /** 头部「诊断」按钮：重新打开并展开画布渲染层诊断，滚动定位到诊断区 */
+  const openCanvasDiagnostic = () => {
+    useUIStore.setState({ canvasDiagDismissed: false })
+    setCanvasDiagCollapsed(false)
+    window.setTimeout(() => {
+      document.querySelector('[data-qy-visualizer-diag]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }, 0)
+  }
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 'var(--player-bar-height)', overflowY: 'auto', overflowX: 'hidden' }}>
@@ -237,18 +254,22 @@ export function VisualizerView() {
         <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {currentSong ? `${currentSong.title} · ${currentSong.artist}` : '选择歌曲后此处显示实时效果'}
         </span>
-        {/* 帮助入口提至头部：操作说明收敛到弹窗，不在页面主体堆叠说明文字 */}
+        {/* 头部操作：诊断（重新打开画布渲染层诊断）与帮助并列，不再埋在页尾 */}
+        <button
+          onClick={openCanvasDiagnostic}
+          aria-label="重新打开画布渲染层诊断"
+          title="重新打开画布渲染层诊断"
+          style={headBtnS}
+          onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--border-accent)'; e.currentTarget.style.color = 'var(--accent)' }}
+          onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; e.currentTarget.style.color = 'var(--text-secondary)' }}
+        >
+          <Icon name="Activity" size="xs" /> 诊断
+        </button>
         <button
           onClick={() => setHelpOpen(true)}
           aria-label="打开可视化帮助"
           title="可视化帮助"
-          style={{
-            display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0,
-            padding: '5px 12px', borderRadius: 8, cursor: 'pointer',
-            border: '1px solid var(--border-subtle)', background: 'var(--glass-subtle)',
-            color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)',
-            transition: 'color var(--transition-fast), border var(--transition-fast)',
-          }}
+          style={headBtnS}
           onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--border-accent)'; e.currentTarget.style.color = 'var(--accent)' }}
           onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; e.currentTarget.style.color = 'var(--text-secondary)' }}
         >
@@ -278,7 +299,7 @@ export function VisualizerView() {
         }}
       >
         <SpectrumVisualizer
-          height="clamp(180px, 32vh, 320px)"
+          height="clamp(260px, 48vh, 520px)"
           barCount={spectrumBarCount}
           color={accentColor}
           paused={!!currentSong && !isPlaying}
@@ -295,7 +316,7 @@ export function VisualizerView() {
           }}
         >
           <Icon name="EyeOff" size="sm" style={{ flexShrink: 0 }} />
-          已开启「作为任意页面背景」：本页大画布自动隐藏，实时频谱改由全局背景层呈现（所有页面通用，颜色随主题强调色）。关闭下方开关可恢复本页画布预览。
+          已开启「作为任意页面背景」：本页大画布自动隐藏，实时频谱改由全局背景层呈现（所有页面通用，颜色随主题强调色）。可在「个性主题 → 显示设置」关闭该开关恢复本页画布预览。
         </div>
       )}
 
@@ -411,54 +432,14 @@ export function VisualizerView() {
         </div>
       </div>
 
-      {/* 显示设置区：背景总开关 / 全屏沉浸 / 经典频谱列密度（归入一个分区，避免平铺） */}
+      {/* 显示设置区：经典频谱列密度（背景总开关与全屏沉浸已移至「个性主题 → 显示设置」） */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flexShrink: 0 }}>
         <span style={sectionTitle}>显示设置</span>
-        <label style={{
-        display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, cursor: 'pointer',
-        background: spectrumBg ? 'var(--accent-light)' : 'var(--glass-base)',
-        border: `1px solid ${spectrumBg ? 'var(--border-accent)' : 'var(--border-glass)'}`,
-        flexShrink: 0,
-      }}>
+        <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+          把可视化作为任意页面背景 / 全屏沉浸模式请在「个性主题 → 显示设置」中开启或关闭。
+        </div>
 
-        <input
-          type="checkbox"
-          checked={spectrumBg}
-          onChange={(e) => updateSetting('spectrumBackgroundEnabled', e.target.checked)}
-          style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-        />
-        <span style={{ flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--text-primary)' }}>
-          <strong>把可视化作为任意页面背景</strong>
-          <span style={{ display: 'block', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-            开启后，实时频谱以半透明背景层铺满整个应用（所有页面通用），颜色跟随主题强调色；关闭则回落主题默认背景。
-          </span>
-        </span>
-        <Icon name={spectrumBg ? 'Check' : 'X'} size="sm" />
-      </label>
-
-      {/* 全屏沉浸模式（运行时开关，不持久化，避免刷新后误入沉浸层） */}
-      <label style={{
-        display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, cursor: 'pointer',
-        background: immersiveEnabled ? 'var(--accent-light)' : 'var(--glass-base)',
-        border: `1px solid ${immersiveEnabled ? 'var(--border-accent)' : 'var(--border-glass)'}`,
-        flexShrink: 0,
-      }}>
-        <input
-          type="checkbox"
-          checked={immersiveEnabled}
-          onChange={(e) => setImmersiveEnabled(e.target.checked)}
-          style={{ width: 16, height: 16, accentColor: 'var(--accent)' }}
-        />
-        <span style={{ flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--text-primary)' }}>
-          <strong>全屏沉浸模式</strong>
-          <span style={{ display: 'block', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-            开启后隐藏所有应用 UI，仅保留全幅频谱画布与轻量控制层（Esc 退出）；关闭则恢复常规界面。
-          </span>
-        </span>
-        <Icon name={immersiveEnabled ? 'Check' : 'X'} size="sm" />
-      </label>
-
-      {/* T12 设置聚合：经典频谱密度（柱数）可调 + 帮助弹窗入口 */}
+      {/* T12 设置聚合：经典频谱密度（柱数）可调 */}
       <div style={{
         display: 'flex', flexDirection: 'column', gap: 10, padding: '12px 14px', borderRadius: 10,
         background: 'var(--glass-base)', border: '1px solid var(--border-glass)', flexShrink: 0,
@@ -486,9 +467,9 @@ export function VisualizerView() {
       </div>
       </div>
 
-      {/* 诊断区：画布渲染层诊断（开发者排查面板，置于页尾；默认折叠状态由背景开关决定） */}
+      {/* 诊断区：画布渲染层诊断（头部「诊断」按钮可重新打开并展开） */}
       {canvasDiag && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flexShrink: 0 }}>
+        <div data-qy-visualizer-diag style={{ display: 'flex', flexDirection: 'column', gap: 10, flexShrink: 0 }}>
           <span style={sectionTitle}>诊断</span>
           {!canvasDiagDismissed && (
             <div style={{
@@ -570,22 +551,6 @@ export function VisualizerView() {
               )}
             </div>
           )}
-          {/* 已关闭诊断块时，提供一个轻量入口重新打开 */}
-          {canvasDiagDismissed && (
-            <button
-              onClick={() => useUIStore.setState({ canvasDiagDismissed: false })}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 5, alignSelf: 'flex-start',
-                background: 'none', border: '1px solid var(--border-subtle)', borderRadius: 6,
-                padding: '3px 10px', cursor: 'pointer', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)',
-                transition: 'color var(--transition-fast), border var(--transition-fast)',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--text-primary)'; e.currentTarget.style.borderColor = 'var(--border-accent)' }}
-              onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.borderColor = 'var(--border-subtle)' }}
-            >
-              <Icon name="Info" size="xs" /> 重新打开画布渲染层诊断
-            </button>
-          )}
         </div>
       )}
 
@@ -619,7 +584,7 @@ export function VisualizerView() {
               </button>
             </div>
             <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', lineHeight: 1.8 }}>
-              <p style={{ margin: '0 0 8px' }}><strong style={{ color: 'var(--text-primary)' }}>效果切换</strong>：点击效果卡片或直接双击大画布循环切换；当前效果会作为全局半透明背景作用于所有页面（可由「背景」开关关闭）。</p>
+              <p style={{ margin: '0 0 8px' }}><strong style={{ color: 'var(--text-primary)' }}>效果切换</strong>：点击效果卡片或直接双击大画布循环切换；当前效果会作为全局半透明背景作用于所有页面（可在「个性主题 → 显示设置」关闭）。</p>
               <p style={{ margin: '0 0 8px' }}><strong style={{ color: 'var(--text-primary)' }}>交互</strong>：单击画布任意位置触发随机颜色光束爆炸；全屏沉浸模式隐藏应用 UI，按 Esc 退出。</p>
               <p style={{ margin: '0 0 8px' }}><strong style={{ color: 'var(--text-primary)' }}>经典频谱密度</strong>：柱 / 波形 / 圆环三效果共用上方「频谱密度」滑条（16–128 列），数值越大柱体越密。</p>
               <p style={{ margin: 0 }}><strong style={{ color: 'var(--text-primary)' }}>无信号时</strong>：各效果自动进入慢速待机律动，画布不会死白；若播放中仍空白，请参考本页上方「画布渲染层诊断」与「频谱信号」提示。</p>

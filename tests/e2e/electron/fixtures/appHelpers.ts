@@ -13,11 +13,21 @@ export type NavLabel = (typeof NAV_LABELS)[number]
 /** 导航标签（含 NAV_LABELS 之外的入口：个人中心 / 封面图库 / 可视化 / 个性主题 / 关于 等新视图） */
 export type AnyNavLabel = NavLabel | '艺术家' | '个人中心' | '封面图库' | '可视化' | '个性主题' | '关于'
 
-/** 点击「开始使用」从欢迎页进入应用外壳 */
+/** 关闭欢迎页后独立弹出的「使用提示」首层小窗（存在时点「知道了」） */
+export async function dismissUsageTips(page: Page): Promise<void> {
+  const dialog = page.getByTestId('usage-tips-dialog')
+  if (await dialog.isVisible().catch(() => false)) {
+    await page.getByRole('button', { name: '知道了' }).click()
+    await expect(dialog).toBeHidden()
+  }
+}
+
+/** 点击「开始使用」从欢迎页进入应用外壳，并关闭独立使用提示小窗 */
 export async function enterApp(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: '青焰音乐日记', level: 1 })).toBeVisible()
   await page.getByRole('button', { name: '开始使用' }).click()
   await expect(page.locator('.app-shell')).toBeVisible()
+  await dismissUsageTips(page)
 }
 
 /**

@@ -22,6 +22,7 @@ import type { CoverFileInfo, Song } from '@/types'
 import { useGalleryData, type GalleryItem, type GalleryLinkFilter, type SongGroup } from './useGalleryData'
 import { galleryApi, convergeOwnersAfterDelete, updateSongCover } from './galleryService'
 import type { ViewerImage } from './CoverViewer'
+import { CoverSlideshow } from './CoverSlideshow'
 
 const btnS: React.CSSProperties = {
   background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
@@ -36,9 +37,11 @@ const accentBtnS: React.CSSProperties = {
   fontSize: 'var(--fs-sm)', fontWeight: 600, transition: 'opacity var(--transition-fast)',
 }
 
-function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onRequestDetail, onRequestManage }: {
+function GalleryCard({ item, songs, songById, onRefresh, onDeleted, onOpenViewer, onRequestDetail, onRequestManage }: {
   item: GalleryItem
   songs: Song[]
+  /** 父级统一构建的歌曲索引，避免每张卡片各自 O(S) 建 Map */
+  songById: Map<string, Song>
   onRefresh: () => void
   /** 删除后的本地差量更新（由父级统一收敛关联歌曲封面） */
   onDeleted: (path: string) => void
@@ -64,8 +67,6 @@ function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onReques
   const manageBtnRef = useRef<HTMLButtonElement>(null)
   const updateSong = useLibraryStore((s) => s.updateSong)
 
-  /** 歌曲 id → 歌曲（展示已关联歌曲名、判断是否已关联） */
-  const songById = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs])
   /** 已引用该封面的歌曲名（含自动关联推断） */
   const ownerNames = item.refSongIds
     .map((id) => songById.get(id)?.title)
@@ -169,7 +170,7 @@ function GalleryCard({ item, songs, onRefresh, onDeleted, onOpenViewer, onReques
     }
   }
 
-  const url = resolveCoverUrl(item.path)
+  const url = resolveCoverUrl(item.path, 256)
 
   return (
     <div style={{
@@ -449,7 +450,7 @@ function SongCoverThumb({ item, isPrimary, active, isFirst, isLast, busy, onSele
   onRemove: () => void
 }) {
   const [hovered, setHovered] = useState(false)
-  const url = resolveCoverUrl(item.path)
+  const url = resolveCoverUrl(item.path, 256)
   return (
     <div
       onMouseEnter={() => setHovered(true)}
@@ -566,8 +567,8 @@ function SongTimelineGroup({ group, onOpenViewer, onManage, onOpenDetail }: {
           return (
             <div key={c.path} onClick={() => openViewer(i)} title={isPrimary ? `${c.name}（主封面）` : c.name}
               style={{ position: 'relative', width: 64, height: 64, flexShrink: 0, borderRadius: 8, overflow: 'hidden', background: 'var(--glass-subtle)', border: `2px solid ${isPrimary ? 'var(--border-accent)' : 'var(--border-subtle)'}`, cursor: 'zoom-in' }}>
-              {resolveCoverUrl(c.path) ? (
-                <img src={resolveCoverUrl(c.path) ?? undefined} alt={c.name} loading="lazy"
+              {resolveCoverUrl(c.path, 256) ? (
+                <img src={resolveCoverUrl(c.path, 256) ?? undefined} alt={c.name} loading="lazy"
                   style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0' }} />
               ) : (
@@ -594,7 +595,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   const [galleryQuery, setGalleryQuery] = useState('')
   const deferredGalleryQuery = useDeferredValue(galleryQuery)
   /** 视图模式：timeline（默认，按歌曲聚合多封面的时间轴列表）/ grid（全量封面网格） */
-  const [viewMode, setViewMode] = useState<'timeline' | 'grid'>('timeline')
+  const [viewMode, setViewMode] = useState<'slideshow' | 'timeline' | 'grid'>('timeline')
   /** 单歌曲管理模式：空串 = 图库总览；songId = 该歌曲的封面管理（设主封面 / 重排 / 移除） */
   const [songFilter, setSongFilter] = useState('')
   /** 单歌曲模式当前预览的封面文件名（基名） */
@@ -665,6 +666,8 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
   }
 
   const songs = useMemo(() => Array.from(songsMap.values()), [songsMap])
+  /** 全面板共享的歌曲 id 索引：网格卡片不再各自重复建 Map */
+  const songById = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs])
 
   /** 单歌曲模式默认预览：优先上次选择；无效或未选择时回落到第一张（进入管理即可直接查看与关联） */
   const effectivePreviewName = previewName && songCovers.some((c) => c.name === previewName)
@@ -944,6 +947,14 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
     )
   }
 
+  /** 动态画册数据源：当前搜索 + 关联筛选结果（「全部」态 = 全量封面） */
+  const slideImages = useMemo<ViewerImage[]>(
+    () => !songFilter && viewMode === 'slideshow'
+      ? items.map((it) => ({ path: it.path, name: it.name, mtime: it.mtime, size: it.size, ext: it.ext }))
+      : [],
+    [items, songFilter, viewMode],
+  )
+
   return (
     <>
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 'var(--player-bar-height)' }}>
@@ -1018,8 +1029,10 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
                 key={opt.key}
                 onClick={() => {
                   setLinkFilter(opt.key)
-                  // 时间轴仅含已关联歌曲；选中「未关联」时自动切到网格视图直接呈现结果
-                  if (opt.key === 'unlinked' && viewMode === 'timeline') setViewMode('grid')
+                  // 「全部」不铺开 100+ 卡片：进入动态画册大图轮播，仍可切回网格管理
+                  if (opt.key === 'all') setViewMode('slideshow')
+                  else if (opt.key === 'unlinked') setViewMode('grid')
+                  else if (viewMode === 'slideshow') setViewMode('timeline')
                 }}
                 aria-pressed={on}
                 title={opt.title}
@@ -1041,9 +1054,25 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
           })}
         </div>
         )}
-        {/* 视图切换：时间轴（默认，按歌曲聚合多封面）/ 网格（全量封面）；单歌曲管理时隐藏 */}
+        {/* 视图切换：动态画册（「全部」默认大图轮播）/ 时间轴 / 网格；单歌曲管理时隐藏 */}
         {!songFilter && (
           <div style={{ display: 'flex', gap: 4 }} role="group" aria-label="视图切换">
+            <button
+              onClick={() => { setLinkFilter('all'); setViewMode('slideshow') }}
+              aria-pressed={viewMode === 'slideshow'}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 4,
+                background: viewMode === 'slideshow' ? 'var(--accent-light)' : 'var(--glass-subtle)',
+                border: `1px solid ${viewMode === 'slideshow' ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+                color: viewMode === 'slideshow' ? 'var(--accent)' : 'var(--text-secondary)',
+                borderRadius: 8, padding: '6px 10px', cursor: 'pointer', fontSize: 'var(--fs-sm)',
+                transition: 'all var(--transition-fast)',
+              }}
+              title="全部封面大图轮播 + 特效动画，可切回网格管理"
+            >
+              <Icon name="Images" size="xs" />
+              动态画册
+            </button>
             <button
               onClick={() => setViewMode('timeline')}
               aria-pressed={viewMode === 'timeline'}
@@ -1327,6 +1356,20 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
               </div>
             </div>
           )
+        ) : viewMode === 'slideshow' ? (
+          /* ===== 动态画册：「全部」默认大图轮播 + 底部缩略图带，不铺开卡片 ===== */
+          loading && items.length === 0 ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载封面图库…</div>
+          ) : (
+            <div style={{ height: '100%', minHeight: 0 }}>
+              <CoverSlideshow
+                key={`${linkFilter}-${deferredGalleryQuery}`}
+                images={slideImages}
+                onSwitchToGrid={() => setViewMode('grid')}
+                onOpenViewer={(i) => onOpenViewer(slideImages, i)}
+              />
+            </div>
+          )
         ) : viewMode === 'grid' ? (
           /* ===== 图库网格模式 ===== */
           loading ? (
@@ -1359,6 +1402,7 @@ export function ManageGalleryPanel({ onOpenViewer }: { onOpenViewer: OpenCoverVi
                   key={item.path}
                   item={item}
                   songs={songs}
+                  songById={songById}
                   onRefresh={() => void refresh()}
                   onDeleted={(path) => void handleCardDeleted(path)}
                   onRequestDetail={handleRequestDetail}

@@ -58,7 +58,6 @@ export function SettingsView() {
   const musicFolders = useSettingsStore((s) => s.musicFolders)
   const setMusicFolders = useSettingsStore((s) => s.setMusicFolders)
   const rememberLastPosition = useSettingsStore((s) => s.rememberLastPosition)
-  const showWelcome = useSettingsStore((s) => s.showWelcome)
   const updateReminderEnabled = useSettingsStore((s) => s.updateReminderEnabled)
   const autoBackupEnabled = useSettingsStore((s) => s.autoBackupEnabled)
   const autoBackupIntervalDays = useSettingsStore((s) => s.autoBackupIntervalDays)
@@ -360,16 +359,6 @@ export function SettingsView() {
       title: '通用',
       content: (
         <>
-          {/* T9：欢迎页开关（与欢迎页「不再显示」勾选写同一持久化键） */}
-          <label style={labelStyle}>
-            <input
-              type="checkbox"
-              checked={showWelcome}
-              onChange={(e) => updateSetting('showWelcome', e.target.checked)}
-              style={checkboxStyle}
-            />
-            <span style={{ flex: 1 }}>启动时显示欢迎页（关闭后启动直接进入应用）</span>
-          </label>
           <label style={labelStyle}>
             <input
               type="checkbox"

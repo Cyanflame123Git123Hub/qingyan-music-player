@@ -10,6 +10,7 @@
  */
 import { expect, test } from './fixtures/electronApp'
 import { MAIN_PAGE_MARKER, closeDevTools, launchElectronApp, waitForWindow } from './fixtures/electronApp'
+import { dismissUsageTips } from './fixtures/appHelpers'
 import type { ElectronApplication, Page } from '@playwright/test'
 
 /** 采集主进程全部进程的常驻内存总量（MB） */
@@ -38,6 +39,7 @@ test.describe.serial('性能基准', () => {
     await page.getByRole('button', { name: '开始使用' }).click()
     await expect(page.locator('.app-shell')).toBeVisible()
     const tShell = performance.now()
+    await dismissUsageTips(page)
     startup = {
       toInteractive: Math.round(tInteractive - t0),
       toShell: Math.round(tShell - tInteractive),

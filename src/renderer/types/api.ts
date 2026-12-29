@@ -173,8 +173,10 @@ export interface AppSettings {
   baseFontSize: number
   /** 减少动态效果：关闭界面动画、律动与轮播（默认跟随系统 prefers-reduced-motion，可在设置中手动切换） */
   reduceMotion: boolean
-  /** 启动时显示欢迎页（欢迎页勾选「不再显示」或设置页关闭后为 false，启动直接进入应用） */
+  /** 启动时显示问候页/欢迎页（仅在「个人中心」开启或关闭，关闭后启动直接进入应用） */
   showWelcome: boolean
+  /** 启动后显示独立「使用提示」小窗（勾选「关闭此提示不再显示此页」后为 false，可在「帮助-使用教程」恢复） */
+  showUsageTips: boolean
   /** E2 · 播放引擎：mpv（默认，真旁路/独占上限）或 legacy（回退旧 Web Audio） */
   audioEngine: 'mpv' | 'legacy'
   /** E2 · mpv 音频输出配置（设备/独占/采样格式/采样率） */

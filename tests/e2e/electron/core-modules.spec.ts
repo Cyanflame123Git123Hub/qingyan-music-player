@@ -8,6 +8,7 @@
  * 本地/CI 无稳定声卡，本文件只断言 UI 与状态，不断言真实出声。
  */
 import { expect, test } from './fixtures/electronApp'
+import { dismissUsageTips } from './fixtures/appHelpers'
 import type { Page } from '@playwright/test'
 
 /** 侧边栏导航项（与 Sidebar.tsx 的 aria-label 一致；日记为默认首页） */
@@ -19,6 +20,7 @@ async function enterApp(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: '青焰音乐日记', level: 1 })).toBeVisible()
   await page.getByRole('button', { name: '开始使用' }).click()
   await expect(page.locator('.app-shell')).toBeVisible()
+  await dismissUsageTips(page)
 }
 
 /**

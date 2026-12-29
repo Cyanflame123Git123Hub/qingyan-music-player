@@ -21,9 +21,13 @@ import { SpectrumVisualizer } from '@/components/views/SpectrumVisualizer'
 import { FX_LABELS } from '@/components/views/visualizerFx'
 import { LyricParser, type LyricLine } from '@/parsers/LyricParser'
 import { loadLyricText } from '@/services/LyricCache'
+import { useMirrorStoreSync } from '@/utils/mirrorStoreSync'
 
 export function DesktopBackgroundApp() {
+  // 主窗口切换效果 / 强调色 / 频谱密度时实时同步到壁纸层（persist 不会跨窗自动水合）
+  useMirrorStoreSync()
   const spectrumMode: SpectrumMode = useUIStore((s) => s.spectrumMode)
+  const spectrumBarCount = useUIStore((s) => s.spectrumBarCount)
   const accentColor = useSettingsStore((s) => s.accentColor)
   const audioEngine = useSettingsStore((s) => s.audioEngine)
   const [currentTitle, setCurrentTitle] = useState<string | undefined>(undefined)
@@ -131,7 +135,7 @@ export function DesktopBackgroundApp() {
     >
       <SpectrumVisualizer
         height="100%"
-        barCount={64}
+        barCount={spectrumBarCount}
         color={accentColor}
         chrome={false}
         pointerEvents="none"

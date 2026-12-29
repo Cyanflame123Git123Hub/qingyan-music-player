@@ -2,7 +2,8 @@
  * ProfileView - 个人中心（用户档案 + 本地听歌画像）
  *
  * 展示与编辑：
- * - 用户昵称 / 生日 / 个人签名 / 自定义欢迎语（实时预览 + 欢迎页开关）
+ * - 用户档案默认展示已保存信息，点「档案设置」进入编辑（昵称 / 生日 / 个人签名 / 自定义欢迎语）
+ * - 启动时展示问候语（欢迎页）开关仅在本页管理，欢迎页与设置页不再显示该开关
  * - 曲库速览（歌曲 / 歌词 / 歌单 / 本地目录）、终身成长档案、今日与近 7 天活跃
  * - 近 7 天偏好 Top 3、本地数据与隐私摘要
  *
@@ -180,6 +181,7 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
 
   // 草稿为空时直接读 store：外部（首次引导 / 设置恢复）更新后表单自然跟随，无需 effect 同步
   const [draft, setDraft] = useState<ProfileDraft | null>(null)
+  const [editingProfile, setEditingProfile] = useState(false)
   const [saved, setSaved] = useState(false)
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const form: ProfileDraft = draft ?? {
@@ -224,9 +226,15 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
     })
     updateSetting('customGreeting', greeting.trim())
     setDraft(null)
+    setEditingProfile(false)
     setSaved(true)
     if (savedTimerRef.current !== null) clearTimeout(savedTimerRef.current)
     savedTimerRef.current = setTimeout(() => setSaved(false), 2000)
+  }
+
+  const handleCancelEdit = () => {
+    setDraft(null)
+    setEditingProfile(false)
   }
 
   return (
@@ -240,89 +248,156 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
         </p>
       </div>
 
-      {/* 用户档案与欢迎语 */}
+      {/* 用户档案：默认展示已保存信息，点「档案设置」进入编辑 */}
       <div style={{ ...cardStyle, marginBottom: '1.5rem' }}>
-        <h3 style={sectionTitleStyle}><Icon name="Contact" size="sm" style={{ color: 'var(--accent)' }} /> 用户档案</h3>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-          <div>
-            <label htmlFor="profile-nickname" style={labelStyle}>用户昵称</label>
-            <input
-              id="profile-nickname"
-              style={inputStyle}
-              value={nickname}
-              onChange={(e) => edit({ nickname: e.target.value })}
-              placeholder="留空则不称呼"
-              maxLength={20}
-            />
-          </div>
-          <div>
-            <label htmlFor="profile-birthday" style={labelStyle}>用户生日</label>
-            <input
-              id="profile-birthday"
-              type="date"
-              max={today}
-              style={inputStyle}
-              value={birthday}
-              onChange={(e) => edit({ birthday: e.target.value })}
-            />
-          </div>
-          <div style={{ gridColumn: '1 / -1' }}>
-            <label htmlFor="profile-bio" style={labelStyle}>个人签名（纯本地展示）</label>
-            <input
-              id="profile-bio"
-              style={inputStyle}
-              value={bio}
-              onChange={(e) => edit({ bio: e.target.value })}
-              placeholder="写一句座右铭，仅自己可见"
-              maxLength={60}
-            />
-          </div>
-          <div style={{ gridColumn: '1 / -1' }}>
-            <label htmlFor="profile-greeting" style={labelStyle}>自定义欢迎语</label>
-            <input
-              id="profile-greeting"
-              style={inputStyle}
-              value={greeting}
-              onChange={(e) => edit({ greeting: e.target.value })}
-              placeholder="留空则按日期 / 节气 / 日夜自动生成"
-              maxLength={30}
-            />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <h3 style={{ ...sectionTitleStyle, marginBottom: editingProfile ? '1rem' : '0.75rem' }}>
+            <Icon name="Contact" size="sm" style={{ color: 'var(--accent)' }} />
+            {editingProfile ? '档案设置' : '用户档案'}
+          </h3>
+          {!editingProfile && (
+            <button type="button" style={linkBtnStyle} onClick={() => setEditingProfile(true)}>
+              <Icon name="Settings" size="xs" /> 档案设置
+            </button>
+          )}
+        </div>
+
+        {editingProfile ? (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+              <div>
+                <label htmlFor="profile-nickname" style={labelStyle}>用户昵称</label>
+                <input
+                  id="profile-nickname"
+                  style={inputStyle}
+                  value={nickname}
+                  onChange={(e) => edit({ nickname: e.target.value })}
+                  placeholder="留空则不称呼"
+                  maxLength={20}
+                />
+              </div>
+              <div>
+                <label htmlFor="profile-birthday" style={labelStyle}>用户生日</label>
+                <input
+                  id="profile-birthday"
+                  type="date"
+                  max={today}
+                  style={inputStyle}
+                  value={birthday}
+                  onChange={(e) => edit({ birthday: e.target.value })}
+                />
+              </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label htmlFor="profile-bio" style={labelStyle}>个人签名（纯本地展示）</label>
+                <input
+                  id="profile-bio"
+                  style={inputStyle}
+                  value={bio}
+                  onChange={(e) => edit({ bio: e.target.value })}
+                  placeholder="写一句座右铭，仅自己可见"
+                  maxLength={60}
+                />
+              </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label htmlFor="profile-greeting" style={labelStyle}>自定义欢迎语</label>
+                <input
+                  id="profile-greeting"
+                  style={inputStyle}
+                  value={greeting}
+                  onChange={(e) => edit({ greeting: e.target.value })}
+                  placeholder="留空则按日期 / 节气 / 日夜自动生成"
+                  maxLength={30}
+                />
+              </div>
+            </div>
             <div style={{
-              marginTop: '0.5rem', padding: '0.5rem 0.75rem', borderRadius: 8,
+              marginTop: '0.75rem', padding: '0.5rem 0.75rem', borderRadius: 8,
               background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
               fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
             }}>
               当前问候语预览：{previewGreeting}
             </div>
-          </div>
-        </div>
-        <div style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          flexWrap: 'wrap', gap: 12, marginTop: '1rem',
-        }}>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={showWelcome}
-              onChange={(e) => updateSetting('showWelcome', e.target.checked)}
-            />
-            启动时显示欢迎页（问候语展示入口）
-          </label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {saved && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>已保存</span>}
-            <button
-              type="button"
-              onClick={handleSave}
-              style={{
-                padding: '0.5rem 1.5rem', fontSize: 'var(--fs-sm)', fontWeight: 600,
-                color: 'var(--text-on-accent)', background: 'var(--hero-gradient)',
-                border: 'none', borderRadius: 8, cursor: 'pointer',
-              }}
-            >
-              保存档案
-            </button>
-          </div>
-        </div>
+            <div style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
+              gap: 10, marginTop: '1rem',
+            }}>
+              <button
+                type="button"
+                onClick={handleCancelEdit}
+                style={{
+                  padding: '0.5rem 1.25rem', fontSize: 'var(--fs-sm)',
+                  color: 'var(--text-secondary)', background: 'var(--glass-hover)',
+                  border: '1px solid var(--border-subtle)', borderRadius: 8, cursor: 'pointer',
+                }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                style={{
+                  padding: '0.5rem 1.5rem', fontSize: 'var(--fs-sm)', fontWeight: 600,
+                  color: 'var(--text-on-accent)', background: 'var(--hero-gradient)',
+                  border: 'none', borderRadius: 8, cursor: 'pointer',
+                }}
+              >
+                保存档案
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={{
+              display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: '0.75rem 1.5rem',
+            }}>
+              {[
+                { label: '用户昵称', value: userProfile?.nickname?.trim(), empty: '未设置（问候语不称呼昵称）' },
+                { label: '用户生日', value: userProfile?.birthday, empty: '未设置' },
+                { label: '个人签名', value: userProfile?.bio?.trim(), empty: '未设置（纯本地展示）' },
+                { label: '自定义欢迎语', value: customGreeting?.trim(), empty: '未设置（按日期 / 节气 / 日夜自动生成）' },
+              ].map((item) => (
+                <div key={item.label}>
+                  <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 }}>{item.label}</div>
+                  <div style={{
+                    fontSize: 'var(--fs-sm)', color: item.value ? 'var(--text-primary)' : 'var(--text-muted)',
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }} title={item.value || item.empty}>{item.value || item.empty}</div>
+                </div>
+              ))}
+            </div>
+            <div style={{
+              marginTop: '0.75rem', padding: '0.5rem 0.75rem', borderRadius: 8,
+              background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)',
+              fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)',
+            }}>
+              当前问候语预览：{previewGreeting}
+            </div>
+            <div style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              flexWrap: 'wrap', gap: 12, marginTop: '1rem',
+              paddingTop: '0.875rem', borderTop: '1px solid var(--border-subtle)',
+            }}>
+              <div>
+                <label style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                  fontSize: 'var(--fs-sm)', color: 'var(--text-primary)', cursor: 'pointer',
+                }}>
+                  <input
+                    type="checkbox"
+                    checked={showWelcome}
+                    onChange={(e) => updateSetting('showWelcome', e.target.checked)}
+                  />
+                  启动时展示问候语（欢迎页）
+                </label>
+                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
+                  关闭后启动直接进入应用；此开关仅在个人中心可设置
+                </div>
+              </div>
+              {saved && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>已保存</span>}
+            </div>
+          </>
+        )}
       </div>
 
       {/* 我的曲库速览 */}

@@ -3,13 +3,15 @@
  *
  * 页面结构（按使用频率与语义分区，避免单一长卡片堆叠）：
  * - 页头：标题 + 主题配置导入 / 导出（首屏直达，不再埋在设置项中间）
- * - 主题外观：主题模式 / 主题预设 / 强调色
- * - 字体与显示 / 背景与动效：双栏自适应布局
+ * - 主题外观：主题模式 / 主题预设 / 强调色 / 字体大小
+ * - 显示设置 / 背景与动效：双栏自适应布局（可视化背景与沉浸模式收口于显示设置）
  * - 应用品牌：应用名称 / 推荐图标 / 上传图标 / 一键恢复默认
  */
 
 import { useEffect, useState } from 'react'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
+import { FX_LABELS, FX_MODES } from '@/components/views/visualizerFx'
 import { THEME_PRESETS, ACCENT_SWATCHES } from '@/theme/presets'
 import { FONT_BASE, FONT_MIN, FONT_MAX, FONT_STEP, clampFontSize } from '@/theme/fontScale'
 import { sanitizeImportedTheme } from '@/theme/themeImport'
@@ -51,6 +53,12 @@ export function ThemeView() {
   const simpleMode = useSettingsStore((s) => s.simpleMode)
   const baseFontSize = useSettingsStore((s) => s.baseFontSize)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
+  /** 全屏沉浸模式为运行时开关，不持久化（避免刷新后误入沉浸层） */
+  const spectrumImmersiveEnabled = useUIStore((s) => s.spectrumImmersiveEnabled)
+  const setSpectrumImmersiveEnabled = useUIStore((s) => s.setSpectrumImmersiveEnabled)
+  /** 桌面背景效果：与「可视化」页共用同一持久化设置，切换后壁纸层实时同步 */
+  const spectrumMode = useUIStore((s) => s.spectrumMode)
+  const setSpectrumMode = useUIStore((s) => s.setSpectrumMode)
 
   // ===== 品牌自定义（安装后）：应用名 / 图标 / 快捷方式 =====
   const [branding, setBrandingState] = useState<{ appName?: string; iconPath?: string; presetId?: string } | null>(null)
@@ -371,61 +379,61 @@ export function ThemeView() {
             自定义
           </label>
         </div>
+
+        {/* 字体大小（与颜色/预设同属主题外观设定） */}
+        <div style={{ marginTop: 16 }}>
+          <div style={subLabelStyle}>字体大小（{FONT_MIN}–{FONT_MAX}px，基准 {FONT_BASE}px）</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              type="range" min={FONT_MIN} max={FONT_MAX} step={1}
+              value={baseFontSize}
+              aria-label="字体大小"
+              onChange={(e) => updateSetting('baseFontSize', Number(e.target.value))}
+              style={{ flex: '1 1 120px', minWidth: 100, accentColor: 'var(--accent)' }}
+            />
+            <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', minWidth: 40, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+              {baseFontSize}px
+            </span>
+            <button
+              onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize - FONT_STEP))}
+              disabled={baseFontSize <= FONT_MIN}
+              className="glass-btn glass-btn--sm"
+              title={`减小 ${FONT_STEP}px`}
+              aria-label="减小字体"
+            >−{FONT_STEP}</button>
+            <button
+              onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize + FONT_STEP))}
+              disabled={baseFontSize >= FONT_MAX}
+              className="glass-btn glass-btn--sm"
+              title={`增大 ${FONT_STEP}px`}
+              aria-label="增大字体"
+            >+{FONT_STEP}</button>
+            <button
+              onClick={() => updateSetting('baseFontSize', FONT_BASE)}
+              disabled={baseFontSize === FONT_BASE}
+              className="glass-btn glass-btn--sm"
+              title={`恢复默认 ${FONT_BASE}px`}
+            >重置</button>
+          </div>
+          {/* 实时预览样张：正文 / 辅助 / 标题三档随调节即时缩放 */}
+          <div style={{
+            marginTop: 8, padding: '8px 12px', borderRadius: 6,
+            background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
+            display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8,
+          }}>
+            <span style={{ fontSize: 'var(--fs-md)', color: 'var(--text-primary)' }}>正文预览 青焰音乐日记</span>
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>辅助文本 11px 基准</span>
+            <span style={{ fontSize: 'var(--fs-xl)', color: 'var(--accent)', fontWeight: 600 }}>标题 18px 基准</span>
+          </div>
+        </div>
       </section>
 
-      {/* 字体与显示 / 背景与动效：双栏自适应布局，窄屏自动回落单栏 */}
+      {/* 显示设置 / 背景与动效：双栏自适应布局，窄屏自动回落单栏 */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, alignItems: 'start' }}>
         <section style={cardStyle}>
           <h3 style={h3Style}>
-            <Icon name="Type" size="sm" style={{ color: 'var(--accent)' }} /> 字体与显示
+            <Icon name="Monitor" size="sm" style={{ color: 'var(--accent)' }} /> 显示设置
           </h3>
-
-          {/* 字体大小 */}
-          <div style={{ marginBottom: 12 }}>
-            <div style={subLabelStyle}>字体大小（{FONT_MIN}–{FONT_MAX}px，基准 {FONT_BASE}px）</div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <input
-                type="range" min={FONT_MIN} max={FONT_MAX} step={1}
-                value={baseFontSize}
-                aria-label="字体大小"
-                onChange={(e) => updateSetting('baseFontSize', Number(e.target.value))}
-                style={{ flex: '1 1 120px', minWidth: 100, accentColor: 'var(--accent)' }}
-              />
-              <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)', minWidth: 40, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                {baseFontSize}px
-              </span>
-              <button
-                onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize - FONT_STEP))}
-                disabled={baseFontSize <= FONT_MIN}
-                className="glass-btn glass-btn--sm"
-                title={`减小 ${FONT_STEP}px`}
-                aria-label="减小字体"
-              >−{FONT_STEP}</button>
-              <button
-                onClick={() => updateSetting('baseFontSize', clampFontSize(baseFontSize + FONT_STEP))}
-                disabled={baseFontSize >= FONT_MAX}
-                className="glass-btn glass-btn--sm"
-                title={`增大 ${FONT_STEP}px`}
-                aria-label="增大字体"
-              >+{FONT_STEP}</button>
-              <button
-                onClick={() => updateSetting('baseFontSize', FONT_BASE)}
-                disabled={baseFontSize === FONT_BASE}
-                className="glass-btn glass-btn--sm"
-                title={`恢复默认 ${FONT_BASE}px`}
-              >重置</button>
-            </div>
-            {/* 实时预览样张：正文 / 辅助 / 标题三档随调节即时缩放 */}
-            <div style={{
-              marginTop: 8, padding: '8px 12px', borderRadius: 6,
-              background: 'var(--glass-base)', border: '1px solid var(--border-subtle)',
-              display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8,
-            }}>
-              <span style={{ fontSize: 'var(--fs-md)', color: 'var(--text-primary)' }}>正文预览 青焰音乐日记</span>
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>辅助文本 11px 基准</span>
-              <span style={{ fontSize: 'var(--fs-xl)', color: 'var(--accent)', fontWeight: 600 }}>标题 18px 基准</span>
-            </div>
-          </div>
 
           <label style={{ ...rowStyle, marginBottom: 0 }}>
             <input
@@ -448,6 +456,48 @@ export function ThemeView() {
               极简模式（主界面只保留歌曲列表与底部播放栏，隐藏侧边栏 / 筛选条 / 背景动效；也可在标题栏一键切换）
             </span>
           </label>
+
+          {/* 从可视化页移入的两项显示设置（与可视化效果/密度分离，统一在此管理） */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14 }}>
+            <label style={{
+              display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
+              background: spectrumBackgroundEnabled ? 'var(--accent-light)' : 'var(--glass-base)',
+              border: `1px solid ${spectrumBackgroundEnabled ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+            }}>
+              <input
+                type="checkbox" checked={spectrumBackgroundEnabled}
+                onChange={(e) => updateSetting('spectrumBackgroundEnabled', e.target.checked)}
+                style={checkboxStyle}
+              />
+              <span style={{ flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--text-primary)' }}>
+                <strong>把可视化作为任意页面背景</strong>
+                <span style={{ display: 'block', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  开启后，实时频谱以半透明背景层铺满整个应用（所有页面通用），颜色跟随主题强调色；可视化页大画布自动隐藏，避免重复渲染。
+                </span>
+              </span>
+              <Icon name={spectrumBackgroundEnabled ? 'Check' : 'X'} size="sm" />
+            </label>
+
+            {/* 全屏沉浸模式（运行时开关，不持久化，避免刷新后误入沉浸层） */}
+            <label style={{
+              display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
+              background: spectrumImmersiveEnabled ? 'var(--accent-light)' : 'var(--glass-base)',
+              border: `1px solid ${spectrumImmersiveEnabled ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
+            }}>
+              <input
+                type="checkbox" checked={spectrumImmersiveEnabled}
+                onChange={(e) => setSpectrumImmersiveEnabled(e.target.checked)}
+                style={checkboxStyle}
+              />
+              <span style={{ flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--text-primary)' }}>
+                <strong>全屏沉浸模式</strong>
+                <span style={{ display: 'block', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  开启后隐藏所有应用 UI，仅保留全幅频谱画布与轻量控制层（Esc 退出）；关闭则恢复常规界面。
+                </span>
+              </span>
+              <Icon name={spectrumImmersiveEnabled ? 'Check' : 'X'} size="sm" />
+            </label>
+          </div>
         </section>
 
         <section style={cardStyle}>
@@ -521,16 +571,6 @@ export function ThemeView() {
             </div>
           )}
 
-          <label style={rowStyle}>
-            <input
-              type="checkbox" checked={spectrumBackgroundEnabled}
-              onChange={(e) => updateSetting('spectrumBackgroundEnabled', e.target.checked)}
-              style={checkboxStyle}
-            />
-            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
-              频谱背景（将实时频谱作为任意页面半透明背景，效果在「可视化」页管理）
-            </span>
-          </label>
           <label style={{ ...rowStyle, marginBottom: 0, opacity: window.electronAPI ? 1 : 0.55 }}>
             <input
               type="checkbox" checked={desktopBackgroundEnabled} disabled={!window.electronAPI}
@@ -544,6 +584,36 @@ export function ThemeView() {
               桌面背景插件（系统级桌面层：频谱 + 歌词铺在壁纸层，鼠标完全穿透、不抢焦点，不遮挡其他软件；需在「音质与输出」开启实时频谱分析）
             </span>
           </label>
+
+          {/* 桌面层不接收鼠标事件，无法双击画布切换效果：在此提供就地切换，与「可视化」页实时同步 */}
+          {desktopBackgroundEnabled && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingLeft: 24 }}>
+              <label htmlFor="desktop-bg-effect" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                桌面背景效果
+              </label>
+              <select
+                id="desktop-bg-effect"
+                aria-label="桌面背景效果"
+                value={spectrumMode}
+                onChange={(e) => setSpectrumMode(e.target.value as SpectrumMode)}
+                style={{ flex: '0 1 220px', minWidth: 0, maxWidth: '100%' }}
+              >
+                <optgroup label="FX 特效">
+                  {FX_MODES.filter((m) => FX_LABELS[m].group === 'fx').map((m) => (
+                    <option key={m} value={m}>{FX_LABELS[m].label}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="经典频谱">
+                  {FX_MODES.filter((m) => FX_LABELS[m].group === 'classic').map((m) => (
+                    <option key={m} value={m}>{FX_LABELS[m].label}</option>
+                  ))}
+                </optgroup>
+              </select>
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                壁纸层鼠标穿透，无法直接点击画布切换；也可在「可视化」页切换，效果实时同步
+              </span>
+            </div>
+          )}
         </section>
       </div>
 

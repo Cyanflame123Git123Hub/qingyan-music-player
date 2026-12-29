@@ -6,6 +6,7 @@
  */
 import { expect, test } from './fixtures/electronApp'
 import { MAIN_PAGE_MARKER, readWindowInfo } from './fixtures/electronApp'
+import { dismissUsageTips } from './fixtures/appHelpers'
 import type { CDPSession, ElectronApplication, Page } from '@playwright/test'
 
 /** 点击「开始使用」从欢迎页进入应用外壳 */
@@ -13,6 +14,7 @@ async function enterApp(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: '青焰音乐日记', level: 1 })).toBeVisible()
   await page.getByRole('button', { name: '开始使用' }).click()
   await expect(page.locator('.app-shell')).toBeVisible()
+  await dismissUsageTips(page)
 }
 
 /** 挂载渲染层错误收集器（仅 pageerror 视为失败） */

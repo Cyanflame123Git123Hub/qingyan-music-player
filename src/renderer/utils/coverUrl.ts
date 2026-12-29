@@ -17,10 +17,16 @@ const READY_URL_RE = /^(https?|blob|data|local-media):/i
 
 /**
  * 解析封面为可加载 URL；空值返回 null。
+ * thumbSize 仅对 local-media:// 本地封面追加 ?thumb=N（主进程 nativeImage 缩略图缓存），
+ * 远程 URL 不追加参数，避免破坏签名链接。
  */
-export function resolveCoverUrl(cover: string | undefined | null): string | null {
+export function resolveCoverUrl(cover: string | undefined | null, thumbSize?: number): string | null {
   if (!cover) return null
-  return READY_URL_RE.test(cover) ? cover : toMediaUrl(cover)
+  const url = READY_URL_RE.test(cover) ? cover : toMediaUrl(cover)
+  if (thumbSize && /^local-media:/i.test(url) && !/[?&]thumb=/.test(url)) {
+    return `${url}?thumb=${thumbSize}`
+  }
+  return url
 }
 
 /**

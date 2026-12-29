@@ -6,6 +6,7 @@
 
 import { Icon } from '@/components/Icon'
 import { pageContainerStyle } from '@/components/layout/pageLayout'
+import { useSettingsStore } from '@/stores/settingsStore'
 
 const SECTIONS: ReadonlyArray<{
   title: string
@@ -66,11 +67,58 @@ const SECTIONS: ReadonlyArray<{
 ]
 
 export function HelpView() {
+  const updateSetting = useSettingsStore((s) => s.updateSetting)
+
+  const restoreUsageTips = () => {
+    updateSetting('showUsageTips', true)
+    window.dispatchEvent(new CustomEvent('qy:show-usage-tips'))
+  }
+
   return (
     <div style={pageContainerStyle}>
       <h2 style={{ margin: '0 0 1.5rem', fontSize: 'var(--fs-xl)', color: 'var(--text-primary)' }}>
         使用教程
       </h2>
+      <section
+        style={{
+          marginBottom: '2rem',
+          padding: '1.25rem',
+          background: 'var(--glass-base)',
+          border: '1px solid var(--border-subtle)',
+          borderRadius: 12,
+        }}
+      >
+        <h3 style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          margin: '0 0 0.5rem',
+          fontSize: 'var(--fs-lg)',
+          color: 'var(--text-primary)',
+        }}>
+          <Icon name="Info" size="sm" style={{ color: 'var(--accent)' }} />
+          使用提示小窗
+        </h3>
+        <p style={{ margin: '0 0 1rem', color: 'var(--text-secondary)', fontSize: 'var(--fs-xs)', lineHeight: 1.6 }}>
+          启动后独立展示的操作提示；若已勾选「关闭此提示不再显示此页」，可在下方重新开启并立即查看。
+        </p>
+        <button
+          type="button"
+          onClick={restoreUsageTips}
+          style={{
+            padding: '0.5rem 1.25rem',
+            borderRadius: '50px',
+            border: '1px solid var(--border-glass)',
+            background: 'var(--glass-base)',
+            color: 'var(--text-primary)',
+            fontSize: 'var(--fs-sm)',
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          重新显示使用提示
+        </button>
+      </section>
       {SECTIONS.map((section) => (
         <section
           key={section.title}

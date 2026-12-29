@@ -1,13 +1,13 @@
 /**
- * HomePage - 启动欢迎页
+ * HomePage - 启动问候页（欢迎页）
  *
- * T9：新增「不再显示」勾选（写入 settingsStore.showWelcome，下次启动直接进入应用）；
- * 设置页「通用」区亦可开关（showWelcome=false 时 main.tsx 跳过本页）。
- * 统一使用 SVG 图标替代 Unicode emoji。
+ * 本页仅负责问候语与首次引导，不再显示开关（showWelcome 由「个人中心」统一管理；
+ * 关闭后启动直接进入应用）。3 条使用帮助提示已独立为 UsageTipsDialog 首层小窗，
+ * 进入应用后展示，与本页分离。统一使用 SVG 图标替代 Unicode emoji。
  */
 
 import { useState } from 'react'
-import { Icon, type IconName } from '@/components/Icon'
+import { Icon } from '@/components/Icon'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useAudioStore } from '@/stores/audioStore'
@@ -22,13 +22,11 @@ interface HomePageProps {
 }
 
 export function HomePage({ onStart, loading = false, bootTimedOut = false }: HomePageProps) {
-  const setShowWelcome = useSettingsStore((s) => s.updateSetting)
   const userProfile = useSettingsStore((s) => s.userProfile)
   const customGreeting = useSettingsStore((s) => s.customGreeting)
   const songCount = useLibraryStore((s) => s.songs.size)
   const lastSongTitle = useAudioStore((s) => s.currentSong?.title)
 
-  const [skipNextTime, setSkipNextTime] = useState(false)
   const [step, setStep] = useState(userProfile ? 'done' : 'guide') // 'guide' | 'done'
   const [guideNickname, setGuideNickname] = useState('')
   const [guideBirthday, setGuideBirthday] = useState('')
@@ -43,11 +41,7 @@ export function HomePage({ onStart, loading = false, bootTimedOut = false }: Hom
     lastSongTitle,
   })
 
-  const handleStart = () => {
-    // 勾选「不再显示」时持久化关闭欢迎页（后续启动 main.tsx 直接进应用）
-    if (skipNextTime) setShowWelcome('showWelcome', false)
-    onStart?.()
-  }
+  const handleStart = () => onStart?.()
 
   const handleGuideSave = () => {
     useSettingsStore.getState().updateSetting('userProfile', {
@@ -93,39 +87,6 @@ export function HomePage({ onStart, loading = false, bootTimedOut = false }: Hom
             {greeting}
           </p>
         )}
-      </div>
-
-      {/* 特性卡片 */}
-      <div style={{
-        background: 'var(--glass-base)',
-        border: '1px solid var(--border-subtle)',
-        borderRadius: '16px',
-        padding: '2.5rem',
-        maxWidth: '480px',
-        width: '100%',
-        backdropFilter: 'blur(10px)',
-        boxShadow: '0 8px 32px var(--scrim)',
-      }}>
-        <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-          {[
-            { icon: 'Play', label: '点击歌曲即可播放' },
-            { icon: 'LayoutGrid', label: '左键切换布局 / 右键循环' },
-            { icon: 'Settings', label: '设置页可设为默认播放器' },
-          ].map((item, index) => (
-            <li key={index} style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '1rem',
-              padding: '0.75rem 0',
-              borderBottom: index < 2 ? '1px solid var(--border-subtle)' : 'none',
-              color: 'var(--text-primary)',
-              fontSize: 'var(--fs-lg)',
-            }}>
-              <Icon name={item.icon as IconName} size="lg" style={{ color: 'var(--accent-soft)', flexShrink: 0 }} />
-              <span>{item.label}</span>
-            </li>
-          ))}
-        </ul>
       </div>
 
       {/* 首次引导表单 */}
@@ -221,7 +182,7 @@ export function HomePage({ onStart, loading = false, bootTimedOut = false }: Hom
           </div>
           <p style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-sm)', textAlign: 'center', lineHeight: 1.6 }}>
             应用初始化耗时超过预期，部分功能可能未完全加载。<br />
-            你可以跳过欢迎页直接进入，或稍后从设置页反馈问题。
+            你可以直接进入应用，部分功能将在初始化完成后自动就绪。
           </p>
           <button
             onClick={handleStart}
@@ -274,26 +235,6 @@ export function HomePage({ onStart, loading = false, bootTimedOut = false }: Hom
             <Icon name="Play" size="sm" />
             开始使用
           </button>
-
-          {/* T9：勾选后下次启动跳过欢迎页 */}
-          <label style={{
-            marginTop: '1rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            color: 'var(--text-muted)',
-            fontSize: 'var(--fs-sm)',
-            cursor: 'pointer',
-            userSelect: 'none',
-          }}>
-            <input
-              type="checkbox"
-              checked={skipNextTime}
-              onChange={(e) => setSkipNextTime(e.target.checked)}
-              style={{ width: 14, height: 14, accentColor: 'var(--accent)' }}
-            />
-            不再显示此页（可在「设置 → 通用」中恢复）
-          </label>
         </>
       )}
     </div>

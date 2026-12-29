@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { expect, test } from './fixtures/electronApp'
 import { MAIN_PAGE_MARKER, readWindowInfo } from './fixtures/electronApp'
+import { dismissUsageTips } from './fixtures/appHelpers'
 
 test.describe('应用启动与主窗口', () => {
   test('主窗口可见、标题与页面入口正确', async ({ electronApp, mainPage }) => {
@@ -48,8 +49,40 @@ test.describe('应用启动与主窗口', () => {
     const rootText = await mainPage.locator('#root').innerText()
     expect(rootText).not.toContain('正在加载…')
 
+    // 使用帮助提示与欢迎页开关均已与欢迎页分离
+    expect(rootText).not.toContain('点击歌曲即可播放')
+    expect(rootText).not.toContain('不再显示此页')
+
     // 点击 CTA 切到 App（Shell 根节点为 .app-shell）
     await mainPage.getByRole('button', { name: '开始使用' }).click()
     await expect(mainPage.locator('.app-shell')).toBeVisible()
+    await dismissUsageTips(mainPage)
+  })
+
+  test('使用提示独立首层小窗：关闭后不再显示，可在「帮助-使用教程」恢复', async ({ mainPage }) => {
+    await mainPage.getByRole('button', { name: '开始使用' }).click()
+    await expect(mainPage.locator('.app-shell')).toBeVisible()
+
+    const dialog = mainPage.getByTestId('usage-tips-dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText('点击歌曲即可播放')
+    await expect(dialog).toContainText('左键切换布局 / 右键循环')
+    await expect(dialog).toContainText('设置页可设为默认播放器')
+    await expect(dialog).toContainText('关闭此提示不再显示此页（可在「帮助-使用教程」中恢复）')
+
+    await dialog.getByRole('checkbox').check()
+    await mainPage.getByRole('button', { name: '知道了' }).click()
+    await expect(dialog).toBeHidden()
+
+    // 重启（reload）后不再弹出
+    await mainPage.reload()
+    await mainPage.getByRole('button', { name: '开始使用' }).click()
+    await expect(mainPage.locator('.app-shell')).toBeVisible()
+    await expect(dialog).toBeHidden()
+
+    // 「帮助 → 使用教程」恢复并立即弹出
+    await mainPage.getByRole('navigation').getByRole('button', { name: '帮助', exact: true }).click()
+    await mainPage.getByRole('button', { name: '重新显示使用提示' }).click()
+    await expect(dialog).toBeVisible()
   })
 })

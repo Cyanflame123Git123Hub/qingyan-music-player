@@ -14,17 +14,54 @@
  * 渲染侧构造见 src/renderer/utils/helpers.ts 的 toMediaUrl()，两处格式必须保持一致。
  */
 
-import { protocol } from 'electron'
+import { nativeImage, protocol } from 'electron'
 import { promises as fsPromises, createReadStream } from 'fs'
 import { Readable } from 'stream'
 import { extname } from 'path'
 import { isPathInAllowedRootAsync } from './path-auth'
 import { AUDIO_MIME } from '../shared/audio-formats'
+import { thumbSizeFromUrl } from '../shared/thumbnail'
 import { warn } from './runtime'
+
+export { thumbSizeFromUrl }
 
 export const LOCAL_MEDIA_SCHEME = 'local-media'
 /** standard 协议要求 URL 具备 host 段，这里固定使用 media */
 const LOCAL_MEDIA_HOST = 'media'
+/** 缩略图内存 LRU 上限：100+ 张封面全量驻留仍只占数 MB */
+const THUMB_CACHE_MAX = 256
+const thumbCache = new Map<string, Buffer>()
+
+/**
+ * 缩略图 LRU 读取/生成：key 含 mtime，封面被覆盖后自动失效重建。
+ * 使用 Electron 内置 nativeImage（零新增运行时依赖），等比缩放不超过目标边长。
+ */
+function getThumbnail(filePath: string, size: number, mtimeMs: number): Buffer | null {
+  const key = `${filePath}|${size}|${mtimeMs}`
+  const cached = thumbCache.get(key)
+  if (cached) {
+    // 命中即刷新 LRU 位置（Map 删除后重插）
+    thumbCache.delete(key)
+    thumbCache.set(key, cached)
+    return cached
+  }
+  try {
+    const image = nativeImage.createFromPath(filePath)
+    if (image.isEmpty()) return null
+    // Electron resize 同时给定宽/高时保持纵横比等比缩放至框内
+    const png = image.resize({ width: size, height: size }).toPNG()
+    if (!png.length) return null
+    thumbCache.set(key, png)
+    if (thumbCache.size > THUMB_CACHE_MAX) {
+      const oldest = thumbCache.keys().next().value
+      if (oldest !== undefined) thumbCache.delete(oldest)
+    }
+    return png
+  } catch (e) {
+    warn(`[Main] local-media thumbnail failed: ${filePath} (${e})`)
+    return null
+  }
+}
 
 /**
  * 图片 MIME 表：歌曲封面（userData/covers/）也走 local-media:// 加载，
@@ -127,7 +164,23 @@ export function registerMediaProtocolHandler(): void {
     }
 
     try {
-      const { size } = await fsPromises.stat(filePath)
+      const { size, mtimeMs } = await fsPromises.stat(filePath)
+      // 缩略图请求：白名单校验已完成，命中内存 LRU 直接返回；失败回退原图流
+      const thumbSize = thumbSizeFromUrl(request.url)
+      if (thumbSize !== null) {
+        const png = getThumbnail(filePath, thumbSize, mtimeMs)
+        if (png) {
+          return new Response(new Uint8Array(png), {
+            status: 200,
+            headers: {
+              'Content-Type': 'image/png',
+              'Content-Length': String(png.length),
+              'Cache-Control': 'no-store',
+              ...corsHeaders(),
+            },
+          })
+        }
+      }
       const rangeHeader = request.headers.get('range')
       const range = resolveRange(rangeHeader, size)
       if (!range) {

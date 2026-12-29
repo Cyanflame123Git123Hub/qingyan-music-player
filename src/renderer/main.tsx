@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import { HomePage } from './pages/HomePage'
+import { UsageTipsDialog } from './components/UsageTipsDialog'
 import { App } from './App'
 import { useSettingsStore } from './stores/settingsStore'
 import './index.css'
@@ -33,12 +34,16 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 )
 
 function AppBoot() {
-  // T9：showWelcome=false（欢迎页勾选「不再显示」或设置页关闭）时跳过欢迎页
+  // showWelcome=false（仅在「个人中心」关闭）时跳过启动问候页，直接进入应用
   const showWelcome = useSettingsStore((s) => s.showWelcome)
+  // 独立「使用提示」首层小窗开关（与欢迎页分离，可在「帮助-使用教程」恢复）
+  const showUsageTips = useSettingsStore((s) => s.showUsageTips)
 
   // 欢迎页遮罩模式：App 后台挂载，就绪前不可见；欢迎页作为遮罩覆盖
   const [appReady, setAppReady] = useState(false)
   const [welcomeDismissed, setWelcomeDismissed] = useState(false)
+  const [tipsDismissed, setTipsDismissed] = useState(false)
+  const [externalLaunch, setExternalLaunch] = useState(false)
   // 启动超时兜底：App 5s 未就绪时显示错误提示，避免用户被永久挡在欢迎页
   const [bootTimedOut, setBootTimedOut] = useState(false)
 
@@ -48,21 +53,36 @@ function AppBoot() {
   const handleAppReady = useCallback(() => setAppReady(true), [])
 
   // 遮罩可见性：仅由「设置开启」与「用户主动进入 / 外部文件唤起」决定。
-  // 不把 appReady 放进条件：否则 App 一就绪欢迎页立即卸载，3 条提示 / 首次引导 /
-  // 「不再显示」checkbox 全部来不及展示（HomePage 自身按 loading 从转圈切到「开始使用」CTA）
+  // 不把 appReady 放进条件：否则 App 一就绪欢迎页立即卸载，问候语 / 首次引导 /
+  // 「开始使用」CTA 全部来不及展示（HomePage 自身按 loading 从转圈切到「开始使用」CTA）
   const welcomeVisible = showWelcome && !welcomeDismissed
   const dismissWelcome = useCallback(() => setWelcomeDismissed(true), [])
+  const dismissTips = useCallback(() => setTipsDismissed(true), [])
 
-  // 外部文件（文件关联 / 命令行）唤起时立即隐藏欢迎页：
-  // App 已在后台挂载并监听文件关联，无需阻塞等待
+  // 使用提示小窗：欢迎页结束且 App 就绪后展示一次（外部文件唤起时不打扰）
+  const tipsVisible = appReady && showUsageTips && !tipsDismissed && !welcomeVisible && !externalLaunch
+
+  // 「帮助-使用教程」恢复提示时立即弹出
   useEffect(() => {
-    if (!welcomeVisible) return
+    const onRestore = () => setTipsDismissed(false)
+    window.addEventListener('qy:show-usage-tips', onRestore)
+    return () => window.removeEventListener('qy:show-usage-tips', onRestore)
+  }, [])
+
+  // 外部文件（文件关联 / 命令行）唤起时立即隐藏欢迎页，且不弹出使用提示小窗：
+  // App 已在后台挂载并监听文件关联，无需阻塞等待；即使已关闭问候页也需检测
+  useEffect(() => {
     let cancelled = false
     void window.electronAPI?.getLaunchContext?.()
-      .then((ctx) => { if (!cancelled && ctx?.externalFiles) dismissWelcome() })
-      .catch(() => { /* 查询失败维持欢迎页默认行为 */ })
+      .then((ctx) => {
+        if (!cancelled && ctx?.externalFiles) {
+          setExternalLaunch(true)
+          dismissWelcome()
+        }
+      })
+      .catch(() => { /* 查询失败维持默认行为 */ })
     return () => { cancelled = true }
-  }, [welcomeVisible, dismissWelcome])
+  }, [dismissWelcome])
 
   // 启动超时兜底：欢迎页仍在加载（App 未就绪）时，5s 后标记超时；就绪或遮罩收起即清除计时
   useEffect(() => {
@@ -91,6 +111,9 @@ function AppBoot() {
           />
         </div>
       )}
+
+      {/* 独立首层使用提示小窗（zIndex 2100，高于欢迎页与应用内所有浮层） */}
+      {tipsVisible && <UsageTipsDialog onClose={dismissTips} />}
     </>
   )
 }

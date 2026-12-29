@@ -40,6 +40,18 @@ describe('个人中心页面模块与口径守护', () => {
     expect(src).toContain("onNavigate?.('settings')")
   })
 
+  it('个人中心提供档案展示与「档案设置」入口，欢迎页开关仅此一处可操作', () => {
+    const settingsSrc = readSource('src/renderer/components/views/SettingsView.tsx')
+    const homeSrc = readSource('src/renderer/pages/HomePage.tsx')
+    expect(src).toContain('档案设置')
+    expect(src).toContain('setEditingProfile(true)')
+    expect(src).toContain('启动时展示问候语（欢迎页）')
+    expect(src).toContain('此开关仅在个人中心可设置')
+    expect(settingsSrc).not.toContain('showWelcome')
+    expect(homeSrc).not.toContain('不再显示此页')
+    expect(homeSrc).not.toContain('skipNextTime')
+  })
+
   it('表单无障碍、生日上限与定时器清理到位，且明确本地不外送口径', () => {
     for (const id of ['profile-nickname', 'profile-birthday', 'profile-bio', 'profile-greeting']) {
       expect(src).toContain(`htmlFor="${id}"`)

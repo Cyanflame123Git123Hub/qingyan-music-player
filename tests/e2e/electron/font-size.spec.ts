@@ -8,7 +8,7 @@
  * 4. 持久化记忆：reload 后自动恢复上次字号（--font-scale 不变）
  */
 import { expect, test } from './fixtures/electronApp'
-import { attachErrorCollectors, clickNav, enterApp, expectNoPageError } from './fixtures/appHelpers'
+import { attachErrorCollectors, clickNav, dismissUsageTips, enterApp, expectNoPageError } from './fixtures/appHelpers'
 
 /** 读取 html 根元素当前的 --font-scale（App effect 写入的 inline style） */
 function readFontScale(page: import('@playwright/test').Page): Promise<string> {
@@ -69,6 +69,7 @@ test.describe('字体大小自定义', () => {
     await expect(start).toBeVisible({ timeout: 15000 })
     await start.click()
     await expect(mainPage.locator('.app-shell')).toBeVisible({ timeout: 15000 })
+    await dismissUsageTips(mainPage)
     await expect.poll(() => readFontScale(mainPage), { timeout: 5000 })
       .toBe((18 / 13).toFixed(4))
 

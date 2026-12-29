@@ -58,8 +58,11 @@ test.describe('封面图库拆分（管理 + 阅览）', () => {
 
     // ── 模块边界：卡片点击 → 阅览模块接管（embedded 覆盖层） ──
     // 默认视图为时间轴；本 spec 上传的 2 张图未关联任何歌曲 → 时间轴无分组（空状态）。
-    // 先切「全部」+ 网格视图（管理模块全量封面网格入口）再点卡片进阅览模块。
+    // 切「全部」默认进入动态画册（不铺开卡片），可经「返回管理」切回网格管理再点卡片进阅览模块。
     await mainPage.getByRole('button', { name: /^全部/ }).click()
+    await expect(mainPage.getByRole('button', { name: '动态画册' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(mainPage.getByTestId('slideshow-thumb-strip')).toBeVisible()
+    await mainPage.getByRole('button', { name: '返回管理' }).click()
     await mainPage.getByRole('button', { name: /网格/ }).click()
     await expect(mainPage.getByText('2 张')).toBeVisible()
     await mainPage.getByTitle('点击放大阅览').first().click()
