@@ -16,6 +16,9 @@ export type AnyNavLabel = NavLabel | '艺术家' | '个人中心' | '封面图�
 /** 关闭欢迎页后独立弹出的「使用提示」首层小窗（存在时点「知道了」） */
 export async function dismissUsageTips(page: Page): Promise<void> {
   const dialog = page.getByTestId('usage-tips-dialog')
+  // 首次引导点击「开始使用」时 appReady 可能尚未完成，提示窗由 appReady 驱动延迟弹出；
+  // 等待其出现再关闭，避免晚到的首层模态窗拦截后续点击
+  await dialog.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {})
   if (await dialog.isVisible().catch(() => false)) {
     await page.getByRole('button', { name: '知道了' }).click()
     await expect(dialog).toBeHidden()
@@ -57,6 +60,12 @@ export function expectNoPageError(pageErrors: string[]): void {
  * 全局定位会触发 strict mode violation。
  */
 export async function clickNav(page: Page, label: AnyNavLabel): Promise<void> {
+  // 首层使用提示窗 zIndex 2100 覆盖导航；若晚于 enterApp 挂载，就地关闭避免误判为导航失效
+  const tips = page.getByTestId('usage-tips-dialog')
+  if (await tips.isVisible().catch(() => false)) {
+    await page.getByRole('button', { name: '知道了' }).click()
+    await expect(tips).toBeHidden()
+  }
   await page.getByRole('navigation').getByRole('button', { name: label, exact: true }).click()
 }
 
