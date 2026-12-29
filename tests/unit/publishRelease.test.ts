@@ -99,13 +99,14 @@ describe('Release 正文生成', () => {
 
   it('版本节缺失时回退 Unreleased', () => {
     // 仓库 CHANGELOG 存在 [Unreleased] 段时回退到该段，且绝不复用已发布版本的内容
-    const fallback = extractChangelogSection(CHANGELOG_TEXT, '2.5.31')
+    const missingVersion = '9.9.9'
+    const fallback = extractChangelogSection(CHANGELOG_TEXT, missingVersion)
     expect(fallback.startsWith('## [Unreleased]')).toBe(true)
-    expect(fallback).not.toContain('## [2.5.30]')
+    expect(fallback).not.toContain('## [2.5.31]')
     expect(
       extractChangelogSection(
         '## [Unreleased]\n\n### Added\n- 新功能\n\n---\n\n## [2.5.28]\n- 旧',
-        '2.5.31',
+        missingVersion,
       ),
     ).toContain('- 新功能')
   })

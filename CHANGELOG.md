@@ -5,14 +5,19 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号遵循 [宽松语义化版本](https://semver.org/lang/zh-CN/)
 （`X.Y.Z` 核心 + 可选 `-prerelease` 后缀，如 `2.0.0-alpha`）。
 
-> 版本单一真源：`package.json` 的 `version` 字段。发布辅助：`pnpm release ...`（见 `scripts/release.cjs`）；
+> 版本号单一真源：`package.json` 的 `version` 字段。发布辅助：`pnpm release ...`（见 `scripts/release.cjs`）；
 > 一致性校验：`pnpm verify:version`。
 >
-> 提交反查：每个版本条目下标注对应的发布提交短哈希（链接指向完整哈希），未发版改动记在 `[Unreleased]`。
+> 版本记录同步：本文件为仓库完整更新日志；应用内「关于 → 版本记录」渲染 `src/shared/changelog.ts`，发版时须逐条同步。
+> 提交反查：标签发布后在对应版本条目下补注发布提交短哈希（链接指向完整哈希）；未发版改动记在 `[Unreleased]`。
 
 ---
 
 ## [Unreleased]
+
+---
+
+## [2.5.31] - 2026-12-30
 
 ### Added
 - 听歌日记「记录—回顾」闭环：日记页新增回顾筛选栏，点击心情标签只看同心情日记（再次点击或点日记卡上的心情标签可切换 / 取消），「按曲目」下拉可同时查看嵌入该曲的日记与听过该曲的日期，并展示日记篇数与听过天数；无匹配时给出清除筛选入口
