@@ -1,7 +1,7 @@
 # ============================================================================
 # Release Platform Build — 单平台发布构建（可复用工作流）
 #
-# 由 release.yml 按 Windows → Linux → macOS 顺序串行调用；每个平台前一个成功后才开始。
+# 由 release.yml 为三个平台各调用一次（独立 Runner 并行构建，可单独重跑）。
 # 与本地 build:win|mac|linux 同口径，产物作为 installer-<target> artifact 上传。
 # ============================================================================
 
@@ -22,11 +22,16 @@ on:
         description: '目标架构（x64 / arm64）'
         required: true
         type: string
+      timeoutMinutes:
+        description: '作业执行超时时间（分钟；从拿到 Runner 后开始计时，不含排队时长）'
+        required: true
+        type: number
 
 jobs:
   build:
     name: 构建安装包 (${{ inputs.target }})
     runs-on: ${{ inputs.os }}
+    timeout-minutes: ${{ inputs.timeoutMinutes }}
     steps:
       - name: 检出代码（到 tag 对应提交）
         uses: actions/checkout@v4

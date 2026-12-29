@@ -4,8 +4,8 @@
 # 触发：推送 v* 标签（如 v2.0.0-alpha），或在 Actions 手动触发 workflow_dispatch（输入 tag）。
 # 流程：
 #   1. verify-version：tag 与 package.json 版本一致性 + 版本合法性 + 静态检查（lint/type/test）
-#   2. build：按 Windows → Linux → macOS 顺序串行构建（与本地 build:win|mac|linux 同口径）
-#      + 构建后 embedded 版本校验；前一个平台成功后才开始下一个
+#   2. build：Windows / Linux / macOS 三平台独立 job 并行构建（与本地 build:win|mac|linux 同口径）
+#      + 构建后 embedded 版本校验；各平台独立 Runner 与超时，可单独重跑失败平台
 #   3. publish：把三平台产物（.exe / .dmg / .AppImage 及更新元数据）作为附件发布到 GitHub Release
 #      （附 CHANGELOG 摘要）。所有版本一律先建草稿、传齐资产后再发布，兼容仓库的不可变 Release 设置。
 #
@@ -98,9 +98,9 @@ jobs:
         run: pnpm verify:library-integrity
 
   # ------------------------------------------------------------------
-  # 2. 三平台构建：严格按 Windows → Linux → macOS 顺序串行执行
+  # 2. 三平台构建：独立 job 并行执行（各平台独立 Runner / 超时 / 重跑）
   #    Windows → NSIS .exe；Linux(x64) → .AppImage；macOS(arm64) → .dmg
-  #    每个平台复用 release-build-platform.yml，前一个成功后才触发下一个
+  #    每个平台复用 release-build-platform.yml，互不等待；publish 等三端全部成功
   # ------------------------------------------------------------------
   build-win:
     name: 构建安装包 (win)
@@ -110,24 +110,27 @@ jobs:
       os: windows-latest
       target: win
       arch: x64
+      timeoutMinutes: 45
 
   build-linux:
     name: 构建安装包 (linux)
-    needs: [verify-version, build-win]
+    needs: verify-version
     uses: ./.github/workflows/release-build-platform.yml
     with:
       os: ubuntu-latest
       target: linux
       arch: x64
+      timeoutMinutes: 45
 
   build-mac:
     name: 构建安装包 (mac)
-    needs: [verify-version, build-linux]
+    needs: verify-version
     uses: ./.github/workflows/release-build-platform.yml
     with:
       os: macos-15
       target: mac
       arch: arm64
+      timeoutMinutes: 60
 
   # ------------------------------------------------------------------
   # 3. 发布到 GitHub Release（附产物 + CHANGELOG）

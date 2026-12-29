@@ -16,7 +16,7 @@
 ## [Unreleased]
 
 ### Changed
-- 发布工作流三平台构建改为按 Windows → Linux → macOS 顺序串行执行：抽出可复用的单平台构建工作流 `release-build-platform.yml`，前一个平台成功后才启动下一个，全部完成后才进入发布作业
+- 发布工作流三平台构建改为独立 job 并行执行：抽出可复用的单平台构建工作流 `release-build-platform.yml`，Windows / Linux / macOS 各自独立 Runner 并行构建并配置独立超时（win/linux 45 分钟、macOS 60 分钟），可单独重跑失败平台；三端全部完成后才进入发布作业
 
 ---
 

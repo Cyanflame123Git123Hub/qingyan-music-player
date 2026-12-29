@@ -103,7 +103,7 @@ pnpm test:e2e
 
 ## 发布流程
 
-- 推送 `vX.Y.Z` 标签自动触发 `.github/workflows/release.yml`：版本一致性 gate → 按 Windows → Linux → macOS 顺序串行构建 → 创建草稿 Release → 资产传齐并复核后自动发布，无需手动触发或配置仓库变量；已发布版本拒绝重跑（不可变 Release）。
+- 推送 `vX.Y.Z` 标签自动触发 `.github/workflows/release.yml`：版本一致性 gate → Windows / Linux / macOS 三平台独立 job 并行构建（各平台独立 Runner 与超时，可单独重跑失败平台） → 创建草稿 Release → 资产传齐并复核后自动发布，无需手动触发或配置仓库变量；已发布版本拒绝重跑（不可变 Release）。
 - 标签版本必须与 `package.json` 的 `version` 一致；发布前运行 `pnpm verify:version` 与 `pnpm verify:public-docs`。
 - 标签须显式推送（`git push origin vX.Y.Z`）：`git push --follow-tags` 只推 annotated tag，不推 lightweight tag。
 - 自动更新默认关闭：需在运行时配置 `MUSIC_PLAYER_ENABLE_AUTO_UPDATE=1` 与 https 的 `MUSIC_PLAYER_UPDATE_FEED_URL`；发布 workflow 当前不注入这两个变量。
