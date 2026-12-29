@@ -272,9 +272,8 @@ jobs:
           name: 青焰音乐日记 ${{ env.RELEASE_TAG }}
           body_path: release-notes.md
           generate_release_notes: false
-          # 正式版：action 先建 draft → 上传资产 → 发布；
-          # 预发布：先建 draft 并上传资产，由下一步发布（不可变 Release 禁止发布后上传资产）
-          draft: ${{ contains(env.RELEASE_TAG, '-') }}
+          # 仓库启用不可变 Release：所有版本一律先建草稿 → 上传资产 → 下一步发布
+          draft: true
           # 含 -alpha/-beta/-rc 的标签按预发布；正式版（如 v2.5.1）为 Latest
           prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           fail_on_unmatched_files: true
@@ -286,8 +285,7 @@ jobs:
             artifacts/**/*.AppImage
             artifacts/**/*.yml
 
-      - name: 发布预发布草稿
-        if: ${{ contains(env.RELEASE_TAG, '-') }}
+      - name: 上传资产完成后发布草稿
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "${RELEASE_TAG}" -R "${{ github.repository }}" --draft=false
