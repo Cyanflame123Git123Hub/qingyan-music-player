@@ -4,8 +4,8 @@
 # 触发：推送 v* 标签（如 v2.0.0-alpha），或在 Actions 手动触发 workflow_dispatch（输入 tag）。
 # 流程：
 #   1. verify-version：tag 与 package.json 版本一致性 + 版本合法性 + 静态检查（lint/type/test）
-#   2. build：Windows / macOS / Linux 三平台矩阵构建（与本地 build:win|mac|linux 同口径）
-#      + 构建后 embedded 版本校验
+#   2. build：按 Windows → Linux → macOS 顺序串行构建（与本地 build:win|mac|linux 同口径）
+#      + 构建后 embedded 版本校验；前一个平台成功后才开始下一个
 #   3. publish：把三平台产物（.exe / .dmg / .AppImage 及更新元数据）作为附件发布到 GitHub Release
 #      （附 CHANGELOG 摘要）。所有版本一律先建草稿、传齐资产后再发布，兼容仓库的不可变 Release 设置。
 #
@@ -98,136 +98,43 @@ jobs:
         run: pnpm verify:library-integrity
 
   # ------------------------------------------------------------------
-  # 2. 三平台构建（与 ci.yml 跨平台构建矩阵同口径）
-  #    Windows → NSIS .exe；macOS(arm64) → .dmg；Linux(x64) → .AppImage
+  # 2. 三平台构建：严格按 Windows → Linux → macOS 顺序串行执行
+  #    Windows → NSIS .exe；Linux(x64) → .AppImage；macOS(arm64) → .dmg
+  #    每个平台复用 release-build-platform.yml，前一个成功后才触发下一个
   # ------------------------------------------------------------------
-  build:
-    name: 构建安装包 (${{ matrix.target }})
+  build-win:
+    name: 构建安装包 (win)
     needs: verify-version
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux
-            arch: x64
-          - os: macos-15
-            target: mac
-            arch: arm64
-          - os: windows-latest
-            target: win
-            arch: x64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: 检出代码（到 tag 对应提交）
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+    uses: ./.github/workflows/release-build-platform.yml
+    with:
+      os: windows-latest
+      target: win
+      arch: x64
 
-      - name: 安装 pnpm
-        uses: pnpm/action-setup@v4
-        # 版本取自 package.json packageManager（避免与 action 的 version 冲突）
+  build-linux:
+    name: 构建安装包 (linux)
+    needs: [verify-version, build-win]
+    uses: ./.github/workflows/release-build-platform.yml
+    with:
+      os: ubuntu-latest
+      target: linux
+      arch: x64
 
-      - name: 安装 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: 安装依赖
-        run: pnpm install --frozen-lockfile
-
-      # 运行时依赖：mpv 二进制不入库（.gitignore 的 /tools/mpv/），
-      # 按平台拉取固定版本 mpv 放入 tools/mpv/，供 stageRuntimeBinaries 暂存随包运行时
-      - name: 准备 mpv 运行时（Windows）
-        if: matrix.target == 'win'
-        shell: pwsh
-        run: |
-          $url = 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z'
-          $archive = Join-Path $env:RUNNER_TEMP 'mpv.7z'
-          New-Item -ItemType Directory -Force 'tools/mpv' | Out-Null
-          Invoke-WebRequest -Uri $url -OutFile $archive
-          $sevenZip = @('C:\Program Files\7-Zip\7z.exe', 'C:\Program Files (x86)\7-Zip\7z.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $sevenZip) {
-            $cmd = Get-Command 7z -ErrorAction SilentlyContinue
-            if ($cmd) { $sevenZip = $cmd.Source }
-          }
-          if (-not $sevenZip) { throw '未找到 7-Zip，无法解压 mpv 归档' }
-          & $sevenZip x $archive '-otools\mpv' -y | Out-Null
-          if (-not (Test-Path 'tools/mpv/mpv.exe')) { throw 'mpv.exe 未解压到 tools/mpv' }
-          Get-Item 'tools/mpv/mpv.exe' | Select-Object Name, Length
-
-      - name: 准备 mpv 运行时（macOS）
-        if: matrix.target == 'mac'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p tools/mpv /tmp/mpv-download /tmp/mpv-extract
-          curl -fsSL --retry 3 -o /tmp/mpv-download/mpv.zip \
-            'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-macos-15-arm.zip'
-          unzip -q /tmp/mpv-download/mpv.zip -d /tmp/mpv-download/unzip
-          # 官方包：zip 内为 mpv.tar.gz，解压后是 mpv.app（主程序仅 ~5MB，动态库在 Frameworks）
-          TARBALL=$(find /tmp/mpv-download/unzip -maxdepth 3 -type f -name '*.tar.gz' | head -1)
-          tar -xzf "$TARBALL" -C /tmp/mpv-extract
-          APP=$(find /tmp/mpv-extract -maxdepth 4 -type d -name 'mpv.app' | head -1)
-          if [ -z "$APP" ]; then
-            echo 'ERROR: 未在官方 macOS mpv 归档中找到 mpv.app'
-            find /tmp/mpv-extract -maxdepth 5 -ls
-            exit 1
-          fi
-          rm -rf tools/mpv/mpv.app
-          ditto "$APP" tools/mpv/mpv.app
-          chmod +x tools/mpv/mpv.app/Contents/MacOS/mpv
-          ls -lh tools/mpv/mpv.app/Contents/MacOS/mpv
-          du -sh tools/mpv/mpv.app
-          file tools/mpv/mpv.app/Contents/MacOS/mpv || true
-
-      - name: 准备 mpv 运行时（Linux）
-        if: matrix.target == 'linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p tools/mpv
-          # pkgforge anylinux AppImage 自带全部动态库，作为自包含 mpv 可执行文件随包
-          curl -fsSL --retry 3 -o tools/mpv/mpv \
-            'https://github.com/pkgforge-dev/mpv-AppImage/releases/download/v0.42.0%402026-12-11_1797008334/mpv-v0.42.0-anylinux-x86_64.AppImage'
-          chmod +x tools/mpv/mpv
-          ls -lh tools/mpv/mpv
-          file tools/mpv/mpv || true
-          sha256sum tools/mpv/mpv
-          timeout 20 ./tools/mpv/mpv --version | head -n 2 || true
-
-      - name: 构建正式安装包（${{ matrix.target }} · 随包运行时 + embedded 版本校验）
-        shell: bash
-        run: pnpm build:${{ matrix.target }} -- --arch=${{ matrix.arch }}
-        env:
-          # mac 关闭身份自动发现，避免把「存在但为空」的 CSC_* 当成证书路径报 not a file
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-
-      # 构建产物带版本号：dist 已构建，embedded 版本校验此时生效（与 package.json 一致）
-      - name: 构建后版本一致性校验（embedded）
-        run: pnpm verify:version
-
-      - name: 上传构建产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: installer-${{ matrix.target }}
-          path: |
-            release/*.exe
-            release/*.exe.blockmap
-            release/*.dmg
-            release/*.dmg.blockmap
-            release/*.AppImage
-            release/*.yml
-          retention-days: 14
-          if-no-files-found: error
+  build-mac:
+    name: 构建安装包 (mac)
+    needs: [verify-version, build-linux]
+    uses: ./.github/workflows/release-build-platform.yml
+    with:
+      os: macos-15
+      target: mac
+      arch: arm64
 
   # ------------------------------------------------------------------
   # 3. 发布到 GitHub Release（附产物 + CHANGELOG）
   # ------------------------------------------------------------------
   publish:
     name: 发布
-    needs: [verify-version, build]
+    needs: [verify-version, build-win, build-linux, build-mac]
     # 推送 v* 标签即自动发布；workflow_dispatch 仅作补发入口。
     # 已发布版本由 publish-release.cjs 拒绝重跑，避免破坏不可变 Release。
     runs-on: ubuntu-latest

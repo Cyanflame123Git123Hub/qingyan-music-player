@@ -15,6 +15,9 @@
 
 ## [Unreleased]
 
+### Changed
+- 发布工作流三平台构建改为按 Windows → Linux → macOS 顺序串行执行：抽出可复用的单平台构建工作流 `release-build-platform.yml`，前一个平台成功后才启动下一个，全部完成后才进入发布作业
+
 ---
 
 ## [2.5.31] - 2026-12-30
