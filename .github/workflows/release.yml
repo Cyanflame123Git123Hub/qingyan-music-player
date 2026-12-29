@@ -287,7 +287,7 @@ jobs:
             exit 1
           fi
 
-      - name: 创建草稿 Release（先建草稿，资产传齐后再发布）
+      - name: 创建草稿 Release（预发布与正式版统一先存草稿，资产传齐后再发布）
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -295,11 +295,12 @@ jobs:
           set -euo pipefail
           PRERELEASE_FLAG=""
           case "${RELEASE_TAG}" in *-*) PRERELEASE_FLAG="--prerelease" ;; esac
-          # 若上次失败已留下草稿，复用并刷新正文；否则新建草稿
+          # 若上次失败已留下草稿，复用并刷新正文与预发布标记；否则新建草稿
           if gh release view "${RELEASE_TAG}" -R "${{ github.repository }}" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx 'true'; then
             echo "复用已存在的草稿 Release：${RELEASE_TAG}"
             gh release edit "${RELEASE_TAG}" -R "${{ github.repository }}" \
-              --title "青焰音乐日记 ${RELEASE_TAG}" --notes-file release-notes.md
+              --title "青焰音乐日记 ${RELEASE_TAG}" --notes-file release-notes.md \
+              $PRERELEASE_FLAG
             exit 0
           fi
           gh release create "${RELEASE_TAG}" -R "${{ github.repository }}" \
