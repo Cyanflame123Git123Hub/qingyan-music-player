@@ -7,6 +7,7 @@
  *
  * 用法：
  *   GITHUB_TOKEN=... node scripts/cleanup-failed-runs.cjs [--dry-run] [--workflow Release]
+ *   GITHUB_TOKEN=... node scripts/cleanup-failed-runs.cjs --all          # 清理所有工作流
  *   GITHUB_TOKEN=... node scripts/cleanup-failed-runs.cjs --repo owner/repo --pages 5
  */
 
@@ -18,7 +19,8 @@ const root = path.resolve(__dirname, '..')
 
 const USAGE = `用法：node scripts/cleanup-failed-runs.cjs [选项]
   --repo <owner/repo>   目标仓库（默认取 GITHUB_REPOSITORY 或 origin remote）
-  --workflow <name>     仅删除工作流名称包含该关键词的失败记录（如 Release / CI）
+  --workflow <name>     仅删除工作流名称包含该关键词的失败记录（默认 Release）
+  --all                 清理所有工作流的失败记录（等价于 --workflow ''）
   --pages <n>           最多拉取的失败记录页数，每页 100 条（默认 3）
   --dry-run             只列出待删除记录，不执行删除
   --help                显示帮助
@@ -32,7 +34,7 @@ function fail(msg) {
 function parseArgs(argv) {
   const opts = {
     repo: process.env.GITHUB_REPOSITORY || '',
-    workflow: '',
+    workflow: 'Release',
     pages: 3,
     dryRun: false,
   }
@@ -44,6 +46,10 @@ function parseArgs(argv) {
     }
     if (arg === '--dry-run') {
       opts.dryRun = true
+      continue
+    }
+    if (arg === '--all') {
+      opts.workflow = ''
       continue
     }
     const value = argv[++i]
