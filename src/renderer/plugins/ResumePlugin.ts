@@ -3,7 +3,6 @@
  */
 
 import { BasePlugin } from './PluginBase'
-import { useSettingsStore } from '@/stores/settingsStore'
 
 interface ResumeData {
   songPath: string | null
@@ -29,10 +28,8 @@ export class ResumePlugin extends BasePlugin {
       author: 'Music Player Team',
       icon: '⏯️',
       permissions: ['read:audio', 'control:audio'],
-      capabilities: ['settings.panel'],
       configSchema: {
         enabled: { type: 'boolean', default: true, label: '启用续播' },
-        thresholdSeconds: { type: 'number', default: 5, label: '恢复阈值（秒）' },
         autoResume: { type: 'boolean', default: true, label: '自动恢复' },
       },
     })
@@ -61,20 +58,9 @@ export class ResumePlugin extends BasePlugin {
   async onUninstall(): Promise<void> {
     await this.onDisable()
     this.sandbox.storage.clear()
-  }
-
-  /** 检查是否可以恢复 */
-  checkResume(currentSongPath: string): { canResume: boolean; position: number } {
-    if (!this.getConfig<boolean>('enabled', true)) return { canResume: false, position: 0 }
-    const threshold = this.getConfig<number>('thresholdSeconds', 5)
-    const canResume = this.data.songPath === currentSongPath && this.data.position > threshold
-    return { canResume, position: canResume ? this.data.position : 0 }
-  }
-
-  clearPosition(): void {
+    // 清理内存态：即使外部仍持有旧实例引用，也不会再以旧位置触发续播
     this.data = { songPath: null, position: 0, savedAt: 0 }
     this.lastSavedPosition = 0
-    this._save()
   }
 
   private _savePosition(): void {
@@ -97,12 +83,12 @@ export class ResumePlugin extends BasePlugin {
   /**
    * 自动恢复到上次播放位置。
    * 仅在启用 autoResume 时直接 seek；否则返回 false，由 UI 层自行决定是否提示用户。
-   * 注意：之前因注释与代码逻辑矛盾被误判为失效；实际 bug 是该方法从未被调用。
-   * 现在由 audioStore 的 songLoadedHook 在每次 load 完成后触发本方法。
+   * 「记住最后播放位置」用户开关与 control:audio 权限校验由宿主注入的 resumeFromPosition 统一把关
+   * （插件不再直接依赖 settingsStore，保持与核心模块的边界隔离）。
+   * 由 audioStore 的 songLoadedHook 在每次 load 完成后触发本方法。
    */
   async resumePlayback(): Promise<boolean> {
-    // P0-B: 尊重用户的"记住最后播放位置"开关 —— 关闭时不自动续播
-    if (!useSettingsStore.getState().rememberLastPosition) return false
+    if (!this.getConfig<boolean>('enabled', true)) return false
     if (!this.data.songPath) return false
     const autoResume = this.getConfig<boolean>('autoResume', true)
     if (!autoResume) {

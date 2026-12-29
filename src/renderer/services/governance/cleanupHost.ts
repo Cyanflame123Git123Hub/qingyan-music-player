@@ -15,9 +15,14 @@ import { usePlaylistStore } from '@/stores/playlistStore'
 import { getPlaylistService } from '@/services/PlaylistService'
 import { entityVersion, VersionConflictError } from './versioning'
 import { statFilesChunked } from '@/utils/statFilesChunked'
+import { forgetPluginStorageKey, syncPluginStorageKey } from '@/utils/pluginStorageIndex'
+import { PLAY_STATS_STORAGE_KEY, reloadPlayStatsFromStorage } from '@/services/playStats'
 
-/** 播放统计插件的 localStorage 键（PluginStorage 前缀 + key） */
-export const PLAY_STATS_STORAGE_KEY = 'plugin:stats.stats'
+/**
+ * 播放统计的 localStorage 键（由核心统计服务持有；保留导出以兼容既有治理测试 / 调用方）。
+ * 统计已从插件收回核心，键名沿用旧值以保证既有数据与治理规则继续生效。
+ */
+export { PLAY_STATS_STORAGE_KEY }
 /** 断点续播插件的 localStorage 键 */
 export const RESUME_STORAGE_KEY = 'plugin:resume.resume'
 
@@ -33,6 +38,8 @@ function readJson(key: string): unknown {
 function writeJson(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value))
+    // 直接写入 plugin:* 键会绕过 PluginStorage 索引：登记后再由 keys() 可见
+    if (key.startsWith('plugin:')) syncPluginStorageKey(key)
   } catch {
     // 配额不足 / 隐私模式：清理失败不影响主流程
   }
@@ -137,6 +144,8 @@ export function createGovernanceHost(): CleanupHost {
       const next: Record<string, unknown> = { ...value, songs: filtered }
       if (clearLastPlayed) next.lastPlayed = null
       writeJson(PLAY_STATS_STORAGE_KEY, next)
+      // 核心统计服务持有内存态：外部改写后必须重新载入，否则下一次落盘会把清理结果覆盖回来
+      reloadPlayStatsFromStorage()
     },
 
     readResume: () => {
@@ -147,6 +156,7 @@ export function createGovernanceHost(): CleanupHost {
     clearResume: async () => {
       try {
         localStorage.removeItem(RESUME_STORAGE_KEY)
+        forgetPluginStorageKey(RESUME_STORAGE_KEY)
       } catch {
         // ignore
       }
@@ -216,6 +226,8 @@ export async function restoreFromCleanupLog(entry: CleanupLogEntry): Promise<voi
     const next: Record<string, unknown> = { ...base, songs }
     if (snapshot.playStatsLastPlayed !== null) next.lastPlayed = snapshot.playStatsLastPlayed
     writeJson(PLAY_STATS_STORAGE_KEY, next)
+    // 回滚写回后同步核心统计服务内存态
+    reloadPlayStatsFromStorage()
   }
 
   if (snapshot.resume !== null && snapshot.resume !== undefined) {

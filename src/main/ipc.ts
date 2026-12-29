@@ -1370,6 +1370,35 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       return null
     }
   })
+  // ===== 插件配置 / 数据导出 =====
+  // 渲染层 buildPluginDataPackage 产出 JSON 包（仅配置与沙盒存储，无可执行代码），
+  // 主进程弹保存对话框落盘；校验魔数与 plugins 数组，避免误写其它 JSON。
+  ipcMain.handle('plugin:export-data', async (_event, data: unknown) => {
+    const payload = data as { format?: unknown; plugins?: unknown } | null
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      payload.format !== 'qy-plugin-data' ||
+      !Array.isArray(payload.plugins)
+    ) {
+      return null
+    }
+    const today = new Date().toISOString().slice(0, 10)
+    const result = await dialog.showSaveDialog(state.mainWindow!, {
+      title: '导出插件数据',
+      defaultPath: `qingyan-plugin-data-${today}.json`,
+      filters: [{ name: 'JSON 插件数据', extensions: ['json'] }],
+    })
+    if (result.canceled || !result.filePath) return null
+    try {
+      await fsPromises.writeFile(result.filePath, JSON.stringify(data, null, 2), 'utf-8')
+      return result.filePath
+    } catch (e) {
+      err(`[Main] plugin:export-data 写入失败: ${String(e)}`)
+      return null
+    }
+  })
+
   // ===== 主进程广播处理器 =====
   // S-02: 通道白名单 + P1-3 发送端来源校验（双防线）
   // 白名单：通道名仅允许已知广播频道，防止渲染进程借此向任意通道发数据

@@ -16,8 +16,7 @@ import { CLEANUP_RULE_META, SYNC_HARD_BUDGET_MS } from '@/services/governance/co
 import { Icon, type IconName } from '@/components/Icon'
 import { pageContainerStyle } from '@/components/layout/pageLayout'
 import { AudioQualitySection } from './AudioQualitySection'
-import { PluginManager } from '@/plugins/PluginManager'
-import { PluginStatus } from '@/plugins/interfaces'
+import { PluginSettingsPanel } from './PluginSettingsPanel'
 import { usePlaylistStore } from '@/stores/playlistStore'
 import { buildBackup, importBackup, runAutoBackup } from '@/services/DataBackup'
 import { clearLyricCache } from '@/services/LyricCache'
@@ -190,29 +189,6 @@ export function SettingsView() {
   const [pendingDir, setPendingDir] = React.useState<string | null>(null)
   /** P3：音乐文件夹分区提示（重复添加 / 授权失败） */
   const [folderMsg, setFolderMsg] = React.useState<string | null>(null)
-
-  // 插件列表刷新计数器：切换开关后 +1 触发重渲染，重新读取状态
-  const [pluginRefresh, setPluginRefresh] = React.useState(0)
-  const pm = PluginManager.getInstance()
-  // 每次 refresh 后重新读取插件列表
-  const pluginList = pm.getAllPlugins()
-  void pluginRefresh
-
-  // 插件注册 / 启用 / 失败状态变化实时驱动重渲染（注册、restoreEnabled 异步生效、
-  // 启用失败转 ERROR 均走 onStateChange），替代原 800ms 一次性延时刷新——
-  // 异步恢复超过 800ms 时列表勾选状态会停在旧值
-  React.useEffect(() => pm.onStateChange(() => setPluginRefresh((n) => n + 1)), [pm])
-
-  const handleTogglePlugin = async (id: string, enabled: boolean) => {
-    await pm.setEnabled(id, enabled)
-    setPluginRefresh((n) => n + 1)
-  }
-
-  // P1-#2: 插件启用失败后重试（重新走 onLoad + onEnable，并刷新列表）
-  const handleRetryPlugin = async (id: string) => {
-    await pm.setEnabled(id, true)
-    setPluginRefresh((n) => n + 1)
-  }
 
   const handleAddFolder = async () => {
     if (!desktopOnly(setFolderMsg)) return
@@ -641,69 +617,7 @@ export function SettingsView() {
     },
     {
       title: '插件',
-      content: (
-        <>
-          {pluginList.length === 0 && <div style={emptyHintStyle}>暂无已安装插件</div>}
-          {pluginList.map((p) => {
-            const isError = p.status === PluginStatus.ERROR
-            return (
-              <div key={p.id} style={{ padding: '6px 0' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <input
-                    type="checkbox"
-                    id={`plugin-toggle-${p.id}`}
-                    checked={p.status === PluginStatus.ENABLED}
-                    onChange={(e) => handleTogglePlugin(p.id, e.target.checked)}
-                    style={checkboxStyle}
-                  />
-                  <label
-                    htmlFor={`plugin-toggle-${p.id}`}
-                    style={{ fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, cursor: 'pointer', color: 'var(--text-primary)' }}
-                  >
-                    {p.name}（{p.version}）
-                  </label>
-                  {/* P1-#2: 启用失败 → 红色徽标 + 重试按钮，失败原因换行展示 */}
-                  {isError && (
-                    <>
-                      <span style={{
-                        fontSize: 'var(--fs-xs)', padding: '1px 6px', borderRadius: 4,
-                        background: 'var(--danger-bg-strong)', color: 'var(--danger)',
-                        border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)',
-                        flexShrink: 0,
-                      }}>
-                        启用失败
-                      </span>
-                      <button
-                        onClick={() => handleRetryPlugin(p.id)}
-                        title="重新启用该插件"
-                        style={{
-                          background: 'transparent', border: '1px solid var(--border-accent)',
-                          borderRadius: 4, color: 'var(--accent)', fontSize: 'var(--fs-xs)',
-                          padding: '2px 8px', cursor: 'pointer', flexShrink: 0,
-                        }}
-                      >
-                        重试
-                      </button>
-                    </>
-                  )}
-                </div>
-                {isError && p.error && (
-                  <div style={{
-                    marginTop: 6, marginLeft: 24,
-                    fontSize: 'var(--fs-xs)', color: 'var(--danger)', background: 'var(--danger-bg)',
-                    borderRadius: 4, padding: '4px 8px',
-                    border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)', wordBreak: 'break-all',
-                  }}
-                  title={p.error}
-                  >
-                    {p.error}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </>
-      ),
+      content: <PluginSettingsPanel />,
     },
     {
       title: '数据治理',
@@ -1003,7 +917,7 @@ export function SettingsView() {
           <div style={subCardStyle}>
             <div style={blockTitleStyle}>数据备份</div>
             <div style={hintStyle}>
-              备份包含曲库（含版权记录与签约合同）、侵权取证记录、歌单、设置、播放偏好与日记，可跨设备迁移。导入采用安全合并，不删除本地独有数据。
+              备份包含曲库（含版权记录与签约合同）、侵权取证记录、歌单、设置、播放偏好与日记，可跨设备迁移。导入采用安全合并，不删除本地独有数据。插件配置、插件数据（播放统计 / 续播位置等）与插件启停状态不包含在备份中，请到「设置 → 插件」使用「导出插件数据 / 导入插件数据」单独迁移。
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button onClick={handleExportBackup} className="glass-btn glass-btn--accent">

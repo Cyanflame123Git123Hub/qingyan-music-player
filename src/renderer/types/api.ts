@@ -5,6 +5,7 @@
 import type { Song, PlayMode, ValidationResult, LibrarySnapshotInput } from './base'
 import type { RealtimeWatcherConfig } from './governance'
 import type { DataBackup } from './backup'
+import type { PluginDataPackage } from './pluginData'
 import type { LayoutMode } from '../../shared/layoutMode'
 
 /**
@@ -635,6 +636,8 @@ export interface ElectronAPI {
   writeAutoBackup: (data: DataBackup) => Promise<{ ok: boolean; filePath?: string; error?: string }>
   /** 列举自动备份文件（按 mtime 降序），供查最近备份时间 */
   listAutoBackups: () => Promise<Array<{ filePath: string; mtimeMs: number }>>
+  /** 导出插件配置与沙盒存储为 JSON（保存对话框），返回写入路径，取消返回 null */
+  exportPluginData: (data: PluginDataPackage) => Promise<string | null>
 
   // ===== 清除旧缓存（设置 → 数据维护）=====
   /**

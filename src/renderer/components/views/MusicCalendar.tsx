@@ -1,19 +1,34 @@
 /**
- * MusicCalendar - 日记页右侧音乐日历
+ * MusicCalendar - 日记页右侧音乐日历（听歌热力图 + 当日回顾）
  *
- * 月视图日历，自动聚合 diaryStore.calendarEvents（听歌 / 日记发布 / 设置修改）
- * 每日 cell 显示事件圆点；点击某日弹出**居中模态弹窗**展示当日记录，
- * 无记录时显示友好提示「播放音乐或发布一条灵感」。
+ * 月视图日历：
+ * - 每日格子按当日收听时长呈现 4 档热力底色（见 diaryReview.getListenHeatLevel）；
+ * - 事件圆点保留：听歌已由热力底色表达，热力格上仅叠加日记发布 / 设置修改等其他事件标记；
+ * - 点击某日弹出**居中模态弹窗**展示当日回顾：收听时长与曲目（可播放）、当日日记（可打开详情）、
+ *   完整事件动态；无记录时显示友好提示「播放音乐或发布一条灵感」。
  *
- * 设计：纯数据驱动，独立组件订阅 diaryStore.calendarEvents，
- * 不引入额外 effect，避免重渲染传播到瀑布流。
+ * 设计：纯数据驱动，独立组件订阅 diaryStore，不引入额外 effect，避免重渲染传播到瀑布流。
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDiaryStore, todayKey } from '@/stores/diaryStore'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { Icon } from '@/components/Icon'
-import type { CalendarEvent, CalendarEventKind } from '@/types'
+import { formatDuration } from '@/utils/helpers'
+import { resolveCoverUrl } from '@/utils/coverUrl'
+import { playDiarySong } from '@/utils/diaryPlay'
+import {
+  LISTEN_HEAT_BG,
+  getListenHeatLevel,
+  selectPostsByDate,
+  sortDiarySongs,
+} from '@/utils/diaryReview'
+import type {
+  CalendarEvent,
+  CalendarEventKind,
+  DailyDiaryEntry,
+  DiaryPost,
+} from '@/types'
 
 // ── 事件类型 → 颜色 ───────────────────────────────────────────────
 const KIND_COLORS: Record<CalendarEventKind, { bg: string; text: string; label: string }> = {
@@ -22,6 +37,9 @@ const KIND_COLORS: Record<CalendarEventKind, { bg: string; text: string; label: 
   settings_change: { bg: 'rgba(255, 183, 74, 0.15)',  text: '#ffb74a',              label: '⚙' },
   other:           { bg: 'rgba(148, 163, 184, 0.15)', text: 'var(--text-secondary)', label: '•' },
 }
+
+/** 热力图例等级（1–4 递增；0 级无收听不参与图例，与格子透明底色一致） */
+const HEAT_LEVELS = [1, 2, 3, 4] as const
 
 /** 生成本月格子：42 格（6 行 × 7 列），对齐周一起始 */
 function buildMonthGrid(year: number, month: number): (string | null)[] {
@@ -71,32 +89,74 @@ function EventItem({ event }: { event: CalendarEvent }) {
   )
 }
 
-// ── 当日详情弹窗 ───────────────────────────────────────────────────
+// ── 当日详情弹窗（回顾入口） ───────────────────────────────────────
 /**
  * DayDetailModal - 点击日历某日时弹出的居中模态
- * - 有记录：倒序事件列表
+ * - 当日收听：时长 / 次数 / 曲目列表（可播放）
+ * - 当日日记：标题与心情，点击打开日记详情
+ * - 当日动态：倒序事件列表
  * - 无记录：友好提示「播放音乐或发布一条灵感」
  * - ESC / 点击遮罩关闭
  */
-function DayDetailModal({ dateKey, events, onClose }: {
+function DayDetailModal({ dateKey, events, dailyEntry, dayPosts, onClose, onOpenPost }: {
   dateKey: string
   events: CalendarEvent[]
+  dailyEntry?: DailyDiaryEntry
+  dayPosts: DiaryPost[]
   onClose: () => void
+  onOpenPost?: (post: DiaryPost) => void
 }) {
   const [closing, setClosing] = useState(false)
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const closingRef = useRef(false)
 
-  const requestClose = () => {
-    if (closing) return
+  // 卸载时清理关闭动画定时器，避免晚到回调操作已卸载组件或误开日记详情
+  useEffect(() => () => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }, [])
+
+  /** 播放 160ms 关闭动画后执行收尾；用 ref 防重入并记录定时器以便卸载清理 */
+  const scheduleAfterClose = (after?: () => void) => {
+    if (closingRef.current) return
+    closingRef.current = true
     setClosing(true)
-    setTimeout(onClose, 160)
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null
+      onClose()
+      after?.()
+    }, 160)
   }
+
+  const requestClose = () => scheduleAfterClose()
 
   useEscapeClose(requestClose)
 
-  const isToday = dateKey === todayKey()
-  const dateDisplay = new Date(dateKey).toLocaleDateString('zh-CN', {
+  const today = todayKey()
+  const isToday = dateKey === today
+  // 按本地时区构造日期：'2026-12-20' 走 new Date(string) 会按 UTC 解析，
+  // 在 UTC 以西的时区会显示成前一天，故拆成数字再构造。
+  const [yearNum, monthNum, dayNum] = dateKey.split('-').map(Number)
+  const dateDisplay = new Date(yearNum, monthNum - 1, dayNum).toLocaleDateString('zh-CN', {
     year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
   })
+
+  const daySongs = useMemo(() => sortDiarySongs(dailyEntry?.songs ?? []), [dailyEntry])
+  const listenSeconds = dailyEntry?.totalListenSeconds ?? 0
+  const playCount = dailyEntry?.playCount ?? 0
+  const hasListen = listenSeconds > 0 || playCount > 0 || daySongs.length > 0
+  const hasAny = events.length > 0 || dayPosts.length > 0 || hasListen
+
+  /**
+   * 打开日记详情：先让日历弹窗关闭动画播完再打开日记详情，
+   * 避免两个模态在 160ms 内同时监听 Esc（一次按键关掉两个弹窗）。
+   */
+  const openPost = (post: DiaryPost) => {
+    if (!onOpenPost) return
+    scheduleAfterClose(() => onOpenPost(post))
+  }
 
   return (
     <>
@@ -124,7 +184,7 @@ function DayDetailModal({ dateKey, events, onClose }: {
         aria-label={`${dateDisplay} 的音乐记录`}
         style={{
           position: 'fixed', top: '50%', left: '50%', zIndex: 1501,
-          width: 'min(440px, 92vw)', maxHeight: '70vh',
+          width: 'min(480px, 92vw)', maxHeight: '76vh',
           transform: 'translate(-50%, -50%)',
           background: 'var(--modal-surface)',
           backdropFilter: 'blur(var(--blur-lg))', WebkitBackdropFilter: 'blur(var(--blur-lg))',
@@ -169,15 +229,103 @@ function DayDetailModal({ dateKey, events, onClose }: {
         </div>
 
         {/* 记录内容 */}
-        {events.length > 0 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 }}>
-              共 {events.length} 条记录
-            </div>
-            {/* 倒序：最新在最上 */}
-            {[...events].reverse().map((ev, i) => (
-              <EventItem key={`${ev.at}-${i}`} event={ev} />
-            ))}
+        {hasAny ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* 当日收听 */}
+            {hasListen && (
+              <section className="mc-day-section" aria-label="当日收听">
+                <div className="mc-day-section-title">
+                  <Icon name="Headphones" size="xs" /> 当日收听
+                </div>
+                <div className="mc-day-listen-stats">
+                  <span>{formatDuration(listenSeconds)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{playCount} 次</span>
+                  {daySongs.length > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{daySongs.length} 首</span>
+                    </>
+                  )}
+                </div>
+                {daySongs.length > 0 && (
+                  <div className="mc-day-songs">
+                    {daySongs.slice(0, 8).map((song) => {
+                      const cover = resolveCoverUrl(song.cover)
+                      return (
+                        <div key={song.path} className="mc-day-song">
+                          {cover ? (
+                            <img src={cover} alt="" className="mc-day-song-cover" />
+                          ) : (
+                            <span className="mc-day-song-cover mc-day-song-cover--empty">
+                              <Icon name="Music" size="xs" />
+                            </span>
+                          )}
+                          <span className="mc-day-song-text" title={`${song.title} · ${song.artist}`}>
+                            {song.title} · {song.artist}
+                          </span>
+                          <button
+                            type="button"
+                            className="mc-day-song-play"
+                            onClick={() => playDiarySong(song)}
+                            aria-label={`播放 ${song.title}`}
+                            title="播放"
+                          >
+                            <Icon name="Play" size="xs" />
+                          </button>
+                        </div>
+                      )
+                    })}
+                    {daySongs.length > 8 && (
+                      <div className="mc-day-more">… 另有 {daySongs.length - 8} 首</div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 当日日记 */}
+            {dayPosts.length > 0 && (
+              <section className="mc-day-section" aria-label="当日日记">
+                <div className="mc-day-section-title">
+                  <Icon name="NotebookPen" size="xs" /> 当日日记（{dayPosts.length}）
+                </div>
+                <div className="mc-day-posts">
+                  {dayPosts.map((post) => (
+                    <button
+                      key={post.id}
+                      type="button"
+                      className="mc-day-post"
+                      onClick={() => openPost(post)}
+                      disabled={!onOpenPost}
+                      title={onOpenPost ? '查看日记详情' : undefined}
+                      aria-label={`查看日记：${post.title || '灵感'}`}
+                    >
+                      <span className="mc-day-post-title">{post.title || '灵感'}</span>
+                      {post.mood && <span className="mc-day-post-mood">{post.mood}</span>}
+                      {onOpenPost && (
+                        <Icon name="ChevronRight" size="xs" style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* 当日动态 */}
+            {events.length > 0 && (
+              <section className="mc-day-section" aria-label="当日动态">
+                <div className="mc-day-section-title">
+                  <Icon name="Activity" size="xs" /> 当日动态（{events.length}）
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {/* 倒序：最新在最上 */}
+                  {[...events].reverse().map((ev, i) => (
+                    <EventItem key={`${ev.at}-${i}`} event={ev} />
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         ) : (
           /* 无记录：友好提示 */
@@ -205,8 +353,10 @@ function DayDetailModal({ dateKey, events, onClose }: {
 }
 
 // ── 日历主组件 ─────────────────────────────────────────────────────
-export function MusicCalendar() {
+export function MusicCalendar({ onOpenPost }: { onOpenPost?: (post: DiaryPost) => void }) {
   const calendarEvents = useDiaryStore((s) => s.calendarEvents)
+  const dailyRecords = useDiaryStore((s) => s.dailyRecords)
+  const posts = useDiaryStore((s) => s.posts)
   const today = todayKey()
 
   const [viewYear, setViewYear] = useState(() => new Date().getFullYear())
@@ -216,18 +366,33 @@ export function MusicCalendar() {
 
   const grid = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth])
 
+  const monthPrefix = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
+
   const monthEvents = useMemo(() => {
-    const prefix = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
     const map: Record<string, CalendarEvent[]> = {}
     for (const [key, events] of Object.entries(calendarEvents)) {
-      if (key.startsWith(prefix)) map[key] = events
+      if (key.startsWith(monthPrefix)) map[key] = events
     }
     return map
-  }, [calendarEvents, viewYear, viewMonth])
+  }, [calendarEvents, monthPrefix])
+
+  /** 本月有收听记录的天数（热力 > 0） */
+  const monthListenDays = useMemo(() => {
+    let days = 0
+    for (const [key, entry] of Object.entries(dailyRecords)) {
+      if (key.startsWith(monthPrefix) && getListenHeatLevel(entry) > 0) days++
+    }
+    return days
+  }, [dailyRecords, monthPrefix])
 
   const popupEvents = useMemo(
     () => (popupDate ? (calendarEvents[popupDate] ?? []) : []),
     [calendarEvents, popupDate],
+  )
+  const popupEntry = popupDate ? dailyRecords[popupDate] : undefined
+  const popupPosts = useMemo(
+    () => (popupDate ? selectPostsByDate(posts, popupDate) : []),
+    [posts, popupDate],
   )
 
   const monthCount = useMemo(
@@ -279,9 +444,10 @@ export function MusicCalendar() {
             <div style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--text-primary)' }}>
               {monthLabel}
             </div>
-            {monthCount > 0 && (
+            {(monthCount > 0 || monthListenDays > 0) && (
               <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
                 {monthCount} 条记录
+                {monthListenDays > 0 ? ` · ${monthListenDays} 天收听` : ''}
               </div>
             )}
           </div>
@@ -316,24 +482,43 @@ export function MusicCalendar() {
           ))}
         </div>
 
-        {/* 日期格子 */}
+        {/* 日期格子（热力底色 = 当日收听强度） */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, flexShrink: 0 }}>
           {grid.map((key, i) => {
             if (!key) return <div key={i} style={{ height: 36 }} />
             const events = monthEvents[key] ?? []
+            const entry = dailyRecords[key]
+            const heatLevel = getListenHeatLevel(entry)
             const isToday = key === today
-            const dotCount = Math.min(events.length, 3)
             const hasEvents = events.length > 0
+            const baseBg = heatLevel > 0
+              ? LISTEN_HEAT_BG[heatLevel]
+              : hasEvents ? 'var(--glass-base)' : 'transparent'
+            // 听歌已由热力底色表达，热力格上只叠加日记发布 / 设置修改等其他事件标记
+            const markerEvents = heatLevel > 0
+              ? events.filter((e) => e.kind !== 'song_play')
+              : events
+            const tooltipParts = [key]
+            if (entry && heatLevel > 0) {
+              tooltipParts.push(`收听 ${formatDuration(entry.totalListenSeconds)} · ${entry.playCount} 次`)
+            }
+            if (hasEvents) tooltipParts.push(`${events.length} 条记录`)
+            // 文字统一用 --text-primary：热力底色是半透明 accent 混合，白字在浅色主题下对比不足
+            const dayTextColor = isToday || heatLevel > 0 ? 'var(--text-primary)' : 'var(--text-secondary)'
             return (
               <button
                 key={i}
+                type="button"
+                className="mc-day"
+                data-heat={heatLevel}
                 onClick={() => setPopupDate(key)}
                 aria-label={`查看 ${key} 的记录`}
+                title={tooltipParts.join(' · ')}
                 style={{
                   height: 36,
                   borderRadius: 6,
                   border: isToday ? '1px dashed var(--accent)' : '1px solid transparent',
-                  background: hasEvents ? 'var(--glass-base)' : 'transparent',
+                  background: baseBg,
                   cursor: 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
@@ -341,38 +526,35 @@ export function MusicCalendar() {
                   justifyContent: 'center',
                   gap: 2,
                   padding: 0,
-                  transition: 'background var(--transition-fast)',
-                }}
-                onMouseEnter={(e) => {
-                  ;(e.currentTarget as HTMLButtonElement).style.background = 'var(--accent-light)'
-                }}
-                onMouseLeave={(e) => {
-                  ;(e.currentTarget as HTMLButtonElement).style.background = hasEvents ? 'var(--glass-base)' : 'transparent'
                 }}
               >
                 <span
                   style={{
                     fontSize: 'var(--fs-xs)',
-                    color: isToday ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    color: dayTextColor,
                     fontWeight: isToday ? 600 : 400,
                     lineHeight: 1,
                   }}
                 >
-                  {parseInt(key.slice(8))}
+                  {parseInt(key.slice(8), 10)}
                 </span>
-                {hasEvents ? (
-                  dotCount < events.length ? (
-                    <span style={{ fontSize: 'calc(var(--fs-xs) * 0.8)', color: 'var(--accent)', lineHeight: 1 }}>
-                      {events.length}
+                {markerEvents.length > 0 ? (
+                  markerEvents.length > 3 ? (
+                    <span style={{
+                      fontSize: 'calc(var(--fs-xs) * 0.8)',
+                      color: heatLevel >= 3 ? 'var(--text-primary)' : 'var(--accent)',
+                      lineHeight: 1,
+                    }}>
+                      {markerEvents.length}
                     </span>
                   ) : (
                     <div style={{ display: 'flex', gap: 2, flexWrap: 'wrap', justifyContent: 'center' }}>
-                      {Array.from({ length: dotCount }).map((_, idx) => (
+                      {markerEvents.slice(0, 3).map((ev, idx) => (
                         <span
                           key={idx}
                           style={{
                             width: 4, height: 4, borderRadius: '50%',
-                            background: KIND_COLORS[events[idx]?.kind ?? 'other'].text,
+                            background: (KIND_COLORS[ev.kind] ?? KIND_COLORS.other).text,
                             display: 'block',
                           }}
                         />
@@ -385,22 +567,35 @@ export function MusicCalendar() {
           })}
         </div>
 
-        {/* 图例 */}
-        <div style={{
-          display: 'flex', gap: 10, flexWrap: 'wrap',
-          paddingTop: 6, borderTop: '1px solid var(--border-subtle)',
-        }}>
-          {(Object.entries(KIND_COLORS) as [CalendarEventKind, typeof KIND_COLORS[CalendarEventKind]][])
-            .filter(([kind]) => kind !== 'other')
-            .map(([kind, c]) => (
+        {/* 图例：收听热力 + 事件类型 */}
+        <div className="mc-legend">
+          <div className="mc-heat-legend" aria-label="收听热力等级图例">
+            <span>收听热力</span>
+            <span>少</span>
+            {HEAT_LEVELS.map((level) => (
               <span
-                key={kind}
-                style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}
-              >
-                <span style={{ width: 5, height: 5, borderRadius: '50%', background: c.text, display: 'block' }} />
-                {kind === 'song_play' ? '听歌' : kind === 'diary_publish' ? '发布' : '设置'}
-              </span>
+                key={level}
+                className="mc-heat-swatch"
+                style={{ background: LISTEN_HEAT_BG[level] }}
+              />
             ))}
+            <span>多</span>
+          </div>
+          <div className="mc-kind-legend">
+            {(Object.entries(KIND_COLORS) as [CalendarEventKind, typeof KIND_COLORS[CalendarEventKind]][])
+              // 听歌已由热力底色表达（热力格不绘制 song_play 圆点），图例只列出会叠加的标记；
+              // 包含 other 与格子实际绘制保持一致
+              .filter(([kind]) => kind !== 'song_play')
+              .map(([kind, c]) => (
+                <span
+                  key={kind}
+                  style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}
+                >
+                  <span style={{ width: 5, height: 5, borderRadius: '50%', background: c.text, display: 'block' }} />
+                  {kind === 'diary_publish' ? '发布' : kind === 'settings_change' ? '设置' : '其他'}
+                </span>
+              ))}
+          </div>
         </div>
       </div>
 
@@ -409,7 +604,10 @@ export function MusicCalendar() {
         <DayDetailModal
           dateKey={popupDate}
           events={popupEvents}
+          dailyEntry={popupEntry}
+          dayPosts={popupPosts}
           onClose={() => setPopupDate(null)}
+          onOpenPost={onOpenPost}
         />
       )}
     </>

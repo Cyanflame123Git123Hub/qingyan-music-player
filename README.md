@@ -51,7 +51,7 @@ electron-v2/
 │       │   ├── manifest.ts       # 清单验证
 │       │   ├── StatsPlugin.ts    # 播放统计插件
 │       │   ├── ResumePlugin.ts   # 断点续播插件
-│       │   └── registry.ts       # 内置插件注册表
+│       │   └── registry.ts       # 随包插件自动发现与安装
 │       ├── parsers/              # 解析器
 │       └── utils/                # 工具函数
 ├── config/                       # 多环境配置
@@ -111,10 +111,10 @@ pnpm test:e2e
 
 ## 插件开发
 
-创建新插件只需三步：
+完整契约与示例见 [docs/developer/plugins.md](./docs/developer/plugins.md)。最小流程：
 
 ```typescript
-// 1. 继承 BasePlugin
+// 1. 继承 BasePlugin（不直接 import stores / services，只通过插件上下文交互）
 import { BasePlugin } from '@/plugins/PluginBase'
 
 class MyPlugin extends BasePlugin {
@@ -125,24 +125,30 @@ class MyPlugin extends BasePlugin {
       version: '1.0.0',
       description: '功能描述',
       author: '作者',
-      permissions: ['read:audio'],
+      permissions: ['read:audio'], // 未声明 read:audio 时音频桥为拒绝型
+      configSchema: {
+        enabled: { type: 'boolean', default: true, label: '启用' },
+      },
     })
   }
 
-  async onLoad()    { /* 初始化 */ }
-  async onEnable()  { /* 绑定事件 */ }
-  async onDisable() { /* 清理 */ }
+  async onLoad()    { /* 读取配置 / 恢复状态 */ }
+  async onEnable()  { /* 通过 this._app.audio / this.on(...) 绑定事件 */ }
+  async onDisable() { /* 退订、清理 */ }
 }
 
-// 2. 在 registry.ts 中注册
-import { PluginManager } from '@/plugins/PluginManager'
-pm.register(new MyPlugin())
+// 2. 把文件放在 src/renderer/plugins/MyPlugin.ts 并导出 BasePlugin 子类即可：
+//    registry.ts 通过 import.meta.glob('./*Plugin.ts') 自动发现并注册，
+//    无需修改注册表；宿主已先 setContextFactory，注册时自动按权限注入上下文。
 ```
+
+插件机制要点：生命周期状态同步回插件实例并带 3 秒超时隔离；依赖与版本兼容性门禁（缺失依赖 / 版本不符 / 循环依赖拒绝加载）；事件总线来源按 `manifest.emits` 校验且按插件身份绑定；宿主事件经 `hostEvents` 注入；`configSchema` 提供默认值与设置页参数表单；设置页展示插件描述、权限、健康汇总，支持非核心插件移除与内置插件重新安装，并支持插件配置 / 沙盒数据的 JSON 导出与安全合并导入（不加载外部代码）。运行期外部 JS 插件包因 CSP 与信任模型暂不支持，详见开发者指南。
 
 ## 文档
 
 - 用户文档（使用指南 / 常见问题 / 隐私声明 / 版本记录）：[打开文档站](https://cyanflame123git123hub.github.io/qingyan-music-player/)
 - 架构设计：[docs/architecture.md](./docs/architecture.md)
+- 插件开发指南：[docs/developer/plugins.md](./docs/developer/plugins.md)
 
 ## 许可证
 

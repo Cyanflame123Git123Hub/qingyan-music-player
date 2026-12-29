@@ -15,8 +15,7 @@ import { useEffect } from 'react'
 import { useAudioStore } from '@/stores/audioStore'
 import { useDiaryStore } from '@/stores/diaryStore'
 import { useGrowthStore } from '@/stores/growthStore'
-import { PluginManager } from '@/plugins/PluginManager'
-import type { StatsPlugin } from '@/plugins/StatsPlugin'
+import { getPlayStats } from '@/services/playStats'
 import type { DiarySongRef, Song } from '@/types'
 
 /** 有效播放阈值：单曲累计收听 ≥30 秒或 ≥ 时长 50% */
@@ -183,14 +182,11 @@ export function useDiaryAutoLog(): void {
       }
       lastPostCount = state.posts.length
     })
-    // 老用户一次性迁移 StatsPlugin 累计数据（migrateFromStats 内部幂等）
+    // 老用户一次性迁移累计播放数据到成长计数（migrateFromStats 内部幂等）
     try {
-      const pm = PluginManager.getInstance()
-      if (pm.isEnabled('stats')) {
-        const data = pm.getPlugin<StatsPlugin>('stats')?.getStats()
-        if (data) useGrowthStore.getState().migrateFromStats(data.totalPlays, data.totalTime)
-      }
-    } catch { /* 插件未就绪：跳过迁移，后续启动再试 */ }
+      const data = getPlayStats()
+      useGrowthStore.getState().migrateFromStats(data.totalPlays, data.totalTime)
+    } catch { /* 统计未就绪：跳过迁移，后续启动再试 */ }
     return () => {
       unsub()
       unsubPosts()

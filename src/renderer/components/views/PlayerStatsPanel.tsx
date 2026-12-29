@@ -16,8 +16,7 @@ import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { Icon } from '@/components/Icon'
 import type { DiarySongRef, Song } from '@/types'
-import { PluginManager } from '@/plugins/PluginManager'
-import { StatsPlugin } from '@/plugins/StatsPlugin'
+import { getPlayStats } from '@/services/playStats'
 
 const DISPLAY_COUNT = 10
 
@@ -47,19 +46,11 @@ export function readPlayerOverviewStats(): PlayerOverviewStats {
     (s) => lyricExistence.get(s.id)?.status === 'has',
   ).length
 
-  // 累计播放统计（StatsPlugin；未启用时降级为 0）
-  let totalPlays = 0
-  let totalTime = 0
-  let mostPlayed: string | null = null
-  try {
-    const pm = PluginManager.getInstance()
-    if (pm.isEnabled('stats')) {
-      const data = pm.getPlugin<StatsPlugin>('stats')?.getStats()
-      totalPlays = data?.totalPlays ?? 0
-      totalTime = data?.totalTime ?? 0
-      mostPlayed = data?.mostPlayed ? `${data.mostPlayed.song} · ${data.mostPlayed.artist}` : null
-    }
-  } catch { /* 插件未就绪：降级为 0 */ }
+  // 累计播放统计（核心服务，与插件开关解耦）
+  const totals = getPlayStats()
+  const totalPlays = totals.totalPlays
+  const totalTime = totals.totalTime
+  const mostPlayed = totals.mostPlayed ? `${totals.mostPlayed.song} · ${totals.mostPlayed.artist}` : null
 
   return {
     songCount: songsMap.size,

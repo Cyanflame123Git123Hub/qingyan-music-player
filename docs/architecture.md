@@ -79,6 +79,9 @@ Zustand store，每个 store 负责一个业务域的状态
 纯业务逻辑，无 UI 依赖
 - `AudioService`：Web Audio API 封装
 - `MusicLibrary`：IndexedDB (Dexie) 封装
+- `playStats`：播放统计核心服务（累计次数 / 时长 / 每曲 / 艺人，持久化 `plugin:stats.stats`）。
+  艺人中心、歌曲详情、播放统计面板、智能歌单「最近播放」、日记成长迁移共 5 处核心模块依赖它，
+  因此统计不随插件开关启停；`StatsPlugin` 退化为展示 / 扩展薄壳并标记 `core: true`（不可停用）
 
 #### components/ — UI 层
 React 组件，按功能分组
@@ -88,15 +91,25 @@ React 组件，按功能分组
 
 #### hooks/ — 复用逻辑层
 可复用的 React Hooks（如迷你播放器拖拽、音频状态同步）
+- `usePluginEvent`：UI 以 `ui` 身份订阅插件事件总线（如 `plugin:configChanged`）
+- `usePlayStatsVersion`：订阅核心播放统计版本（`useSyncExternalStore`），驱动统计面板实时刷新
 
 #### plugins/ — 插件层
-沙盒化功能模块
-- `interfaces.ts`：契约定义
-- `sandbox.ts`：隔离环境
-- `PluginBase.ts`：生命周期基类
-- `PluginManager.ts`：管理器（单例）
-- `manifest.ts`：清单验证
-- 各插件实现
+插件机制（沙箱提供误用防护，不是进程 / 上下文级安全隔离边界，详见开发者文档信任模型）
+- `interfaces.ts`：契约定义（API 版本、状态、系统事件、权限、清单）
+- `sandbox.ts`：误用防护（命名空间存储与键索引、定时器追踪与回收、受限 DOM 创建与 URL 守卫）
+- `PluginBase.ts`：生命周期基类（钩子、配置 Schema 校验、事件便捷方法、`hasPermission`）
+- `PluginManager.ts`：管理器（单例；注册 / 依赖拓扑与兼容性门禁 / 生命周期 / 事件总线 / 状态订阅 / 上下文自动注入 / 运行期资源回收）
+- `manifest.ts`：清单验证、依赖解析、版本范围兼容性检查
+- `PluginContext.ts`：宿主上下文工厂（按权限裁剪只读 `AudioBridge` 与续播控制，按插件追踪音频桥订阅）
+- `AudioBridge.ts`：播放核心只读桥（冻结快照 + 订阅，无控制方法）
+- `hostEvents.ts`：宿主事件桥（播放 / 队列 / 曲库 / 设置 / 日记 → 插件事件总线）
+- `registry.ts`：随包插件自动发现（`import.meta.glob('./*Plugin.ts')`）与安装 / 重装入口
+- `pluginDataTransfer.ts`：插件配置 / 沙盒数据 JSON 导出与安全合并导入
+- `../utils/pluginStorageIndex.ts`：插件存储键前缀索引（外部直接写入需 `syncPluginStorageKey` 登记）
+- 各插件实现（`StatsPlugin` / `ResumePlugin` / `SpectrumBackgroundPlugin`）
+
+完整开发指南见 [developer/plugins.md](./developer/plugins.md)。
 
 #### parsers/ — 解析器
 文件格式解析（LRC歌词等）
@@ -118,17 +131,20 @@ React 组件，按功能分组
 |------|------|
 | 组件 ↔ 状态 | Zustand store（响应式订阅） |
 | 组件 ↔ 服务 | 直接调用 Service 实例方法 |
-| 插件 ↔ 插件 | 事件总线（PluginManager.broadcast） |
+| 插件 ↔ 插件 | 事件总线（`PluginManager.broadcast`，广播到该事件的全部订阅者） |
+| 宿主 → 插件 | 事件桥（`hostEvents.connectPluginHostEvents`，`sourceId = 'host'`） |
 | 渲染 ↔ 主进程 | window.electronAPI（IPC） |
-| 插件 ↔ 主进程 | 通过 `_app` 引用（由 PluginManager.injectApp） |
+| 插件 ↔ 播放核心 | `PluginAppContext`（`setContextFactory` 按权限裁剪后自动注入） |
 
 ## 插件开发规范
 
 ```
 新建插件流程：
 1. src/renderer/plugins/ 下创建 XxxPlugin.ts
-2. 继承 BasePlugin，实现 4 个生命周期钩子
-3. 声明 permissions 和 capabilities
-4. 在 registry.ts 中注册
-5. 编写 tests/unit/xxxPlugin.test.ts
+2. 继承 BasePlugin，实现生命周期钩子（onLoad / onEnable / onDisable / onUninstall）
+3. 声明 permissions、configSchema（以及按需的 emits / dependencies）
+4. 以 *Plugin.ts 命名并导出 BasePlugin 子类即可：registry.ts 自动发现注册，宿主自动注入按权限裁剪的上下文
+5. 编写 tests/unit/xxxPlugin.test.ts（参考 tests/unit/pluginMechanism.test.ts）
 ```
+
+关键边界：插件实现不得直接 import `stores/` / `services/`；只读音频能力走 `AudioBridge`，宿主变化走 `SystemEvent`；未声明 `read:audio` / `control:audio` 时对应能力被上下文工厂拒绝。详见 [developer/plugins.md](./developer/plugins.md)。

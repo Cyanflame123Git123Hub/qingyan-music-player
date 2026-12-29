@@ -6,7 +6,7 @@
  * 使用不透明 --modal-surface 与加深 --modal-scrim，杜绝底层可视化文字穿透重贴。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CoverFileInfo, Song, InfringementReport } from '@/types'
 import type { ContractStatus } from '@/types/base'
@@ -25,8 +25,8 @@ import {
   type SongAudioAnalysis,
 } from '@/utils/audioAnalysis'
 import { AUDIO_FIELD_LABELS } from '@/parsers/Id3Parser'
-import { PluginManager } from '@/plugins/PluginManager'
-import { StatsPlugin } from '@/plugins/StatsPlugin'
+import { getPlayStats } from '@/services/playStats'
+import { usePlayStatsVersion } from '@/hooks/usePlayStatsVersion'
 
 interface SongDetailViewProps {
   song: Song
@@ -116,23 +116,14 @@ const primaryBtnS: React.CSSProperties = {
   transition: 'background var(--transition-fast)',
 }
 
-/** 本机播放统计（StatsPlugin 启用时才读取） */
+/** 本机播放统计（核心统计服务，订阅版本实时刷新） */
 function useSongStats(songPath: string): { count: number; lastPlayed: number } | null {
-  const [stats, setStats] = useState<{ count: number; lastPlayed: number } | null>(null)
-  useEffect(() => {
-    const pm = PluginManager.getInstance()
-    const plugin = pm.getPlugin<StatsPlugin>('stats')
-    if (!plugin || !pm.isEnabled('stats')) return
-    try {
-      const hit = plugin.getStats().songs.find((s) => s.path === songPath)
-      const id = setTimeout(() => {
-        if (hit) setStats({ count: hit.count, lastPlayed: hit.lastPlayed })
-      }, 0)
-      return () => clearTimeout(id)
-    } catch { /* 插件未加载时忽略 */ }
-    return () => setStats(null)
-  }, [songPath])
-  return stats
+  const version = usePlayStatsVersion()
+  return useMemo(() => {
+    void version // 订阅版本号：变化时触发重算
+    const hit = getPlayStats().songs.find((s) => s.path === songPath)
+    return hit ? { count: hit.count, lastPlayed: hit.lastPlayed } : null
+  }, [songPath, version])
 }
 
 export function SongDetailView({ song: songProp, onClose, onEdit, onPlay }: SongDetailViewProps) {

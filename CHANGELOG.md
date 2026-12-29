@@ -12,6 +12,49 @@
 
 ---
 
+## [Unreleased]
+
+### Added
+- 听歌日记「记录—回顾」闭环：日记页新增回顾筛选栏，点击心情标签只看同心情日记（再次点击或点日记卡上的心情标签可切换 / 取消），「按曲目」下拉可同时查看嵌入该曲的日记与听过该曲的日期，并展示日记篇数与听过天数；无匹配时给出清除筛选入口
+- 音乐日历升级为收听热力图：按当日累计收听时长分 4 档热力底色（不足 15 分钟 / 15–45 分钟 / 45–90 分钟 / 90 分钟以上）并附「收听热力」图例；点击任意日期弹出当日回顾，含收听时长与次数、可播放的当日曲目、当日日记入口（直接打开日记详情）与完整动态列表
+- 插件机制补齐：插件实例状态与管理器状态实时同步（`status` / `error`），生命周期钩子 3 秒超时隔离；加载前校验依赖缺失与版本范围、循环依赖拒绝加载并记 ERROR；跨插件事件总线可互通（广播送达该事件的全部订阅者，单个回调异常隔离）；新增 `PluginContext` 按 `manifest.permissions` 裁剪上下文（未声明 `read:audio` 拒绝音频桥、未声明 `control:audio` 拒绝续播定位）；`configSchema` 提供默认值回落与类型校验；新增宿主事件桥广播播放 / 队列 / 曲库 / 设置 / 听歌日记变化
+- 新增插件开发者文档 `docs/developer/plugins.md`：清单规范、权限、生命周期、上下文与只读音频桥、事件总线、配置管理、沙盒、测试与排查清单
+- 设置 → 插件新增 `configSchema` 驱动的参数表单（数值项支持 min/max/step，失焦或回车提交并 clamp）、健康汇总（已启用 / 未启用 / 异常计数）、非核心插件「移除（二次确认）」与已移除内置插件「重新安装」入口
+- 随包插件自动发现：`registry.ts` 改用 `import.meta.glob('./*Plugin.ts')` 发现 `plugins/` 下所有 `BasePlugin` 子类，不再硬编码插件清单；新增插件文件自动出现在设置页并可启停 / 移除 / 重装（受 CSP 与信任模型约束，运行期仍不加载外部 JS 插件包）
+- 新增插件设置面板真实 DOM 交互测试 `tests/unit/pluginSettingsPanel.test.ts`（数值配置失焦 clamp / 回车提交、启停中间态、移除二次确认与取消、重新安装并自动启用、核心插件不可移除）与 UI hooks 真实 DOM 测试 `tests/unit/pluginUiHooks.test.ts`（`usePluginEvent` 订阅 / 卸载退订、`usePlayStatsVersion` 统计变化触发重渲染）
+- UI 实时响应插件与统计变化：新增 `usePluginEvent`（`ui` 身份订阅插件事件，`VisualizerBackground` 消费 `plugin:configChanged` 实时应用频谱参数）与 `usePlayStatsVersion`（播放页统计卡 / 个人中心 / 艺人中心 / 歌曲详情在播放结束、重置、治理清理后自动刷新）
+- 插件配置 / 数据导出导入：设置 → 插件新增「导出插件数据 / 导入插件数据」入口，把各已注册插件的配置与沙盒存储打包为 JSON（`qy-plugin-data`，不包含可执行代码）；导入前整包校验（格式 / 版本 / 插件 id / 重复 id / 保留键 / 嵌套深度），合并写入时同名键以导入值为准、本地独有键保留，配置按 `configSchema` 校验并 clamp、广播 `plugin:configChanged`，未安装插件跳过并提示，核心统计存储导入后同步内存态；主进程新增 `plugin:export-data` 保存对话框通道；补充 `pluginDataTransfer.test.ts`、面板 DOM 与 IPC 测试
+
+### Improved
+- 设置 → 插件列表展示每个插件的功能描述与已声明权限（中文说明）
+- `ResumePlugin` / `SpectrumBackgroundPlugin` 不再直接依赖 `settingsStore` / `uiStore`，统一经插件上下文读取宿主能力
+- 插件权限表只保留已落地执行点的 `read:audio` / `control:audio`，移除未实现的预留权限声明；`ResumePlugin` 移除无调用方的 `checkResume` / `clearPosition` 死 API 与失效配置项，`resumePlayback` 补齐「启用续播」开关校验
+- 播放统计收回核心：新增 `services/playStats` 负责计数与持久化（沿用 `plugin:stats.stats` 数据与治理规则），艺人中心 / 歌曲详情 / 播放统计面板 / 智能歌单「最近播放」/ 日记成长迁移改读核心服务，不再受插件开关影响；`StatsPlugin` 退化为展示薄壳并标记 `core: true`
+- 设置 → 插件：核心插件显示「核心」徽标且复选框不可停用，切换失败时回显原因；插件清单移除无宿主消费方的 `capabilities` 声明与 `isBackgroundActive` 死 API
+- 频谱背景实时响应插件启停与配置变化：停用 `spectrum-background` 后背景层立即移除，此前开关形同虚设
+- 数据治理清理 / 快照回滚播放统计后自动重载核心统计服务内存态，避免清理结果被旧内存写回
+- 插件开发者文档补充信任模型：插件与宿主同进程同上下文，沙盒仅提供误用防护而非安全边界；插件边界守护扩展为自动扫描 `plugins/` 下全部非宿主胶水文件，禁止运行期直接依赖 `stores/` / `services/` / `hooks/`（核心统计服务白名单除外）
+- 事件总线增加来源与事件类型校验：仅宿主或 `manifest.emits` 已声明的插件可广播，未知事件 / 未注册来源 / 未声明事件直接丢弃并记录警告；`PluginAppContext.$pluginManager` 按插件身份绑定（忽略传入的 sourceId / pluginId），杜绝经上下文伪造宿主或其他插件来源；`SpectrumBackgroundPlugin` 不再重复订阅音频与广播（权限收敛为空），相关状态由宿主事件桥统一提供
+- 沙盒 `createElement` 对 `a` 强制 `rel="noopener noreferrer"` + `target="_blank"`，对 `img` 设置 `no-referrer` + 懒加载，并通过协议白名单拒绝 `javascript:` / `data:` / `file:` / `blob:` 等地址
+- 插件恢复与销毁加入生命周期代际令牌：`restoreEnabled()` / `destroy()` 递增代际，进行中的 `load` / `enable` 在 `await` 后检查并中止；取消时即使注册表已清空也会对晚到的成功 `onEnable` 调用 `onDisable` 回收副作用，避免 StrictMode 双挂载时恢复流程在销毁后继续启用已销毁实例或泄漏外部订阅
+- 核心插件（`core: true`）在启动恢复时始终启用，不依赖历史启用白名单，修复首次安装 / 升级后播放统计停在「未启用」且不可勾选的问题；`install()` 返回 `{ ok, installed, enabled, error? }`，设置页将“已安装但启用失败”与“安装失败”区分提示
+- 插件存储 `PluginStorage` 增加按前缀的惰性键索引，`keys()` / `clear()` 不再每次遍历整个 localStorage，并在 `keys()` 时自动裁剪被外部删除的失效条目；绕过 API 直接写入的 `plugin:*` 键可通过 `syncPluginStorageKey` 登记、直接删除后通过 `forgetPluginStorageKey` 取消登记（数据治理回滚与清理已接入），`clear()` 在卸载时做一次全前缀兜底扫描
+- 频谱背景合并 `onStateChange` 与 `plugin:configChanged` 双通道更新：配置同值时按全字段浅比较复用旧对象引用，React 跳过第二次真实重渲染（未来 configSchema 新增字段无需改比较逻辑）
+
+### Fixed
+- 音乐日历当日回顾弹窗的关闭 / 打开日记延迟定时器在卸载时清理并防重入，热力图例改为与实际一致（仅展示 1–4 级热力色块，去掉热力格不会绘制的「听歌」圆点并补齐「其他」事件）
+- 插件评估审核修复：保留事件总线来源标识 `host` / `ui` 不可作为插件 id（`validateManifest` / 数据导入校验拒绝，修复 id 为 `host` 时绕过 `manifest.emits` 校验及 id 为 `ui` 时清理订阅误删界面监听）；`services/playStats` 直写 `plugin:stats.stats` 后补登记存储索引，修复先导出插件数据再写入统计时导出漏掉统计的问题；超时钩子晚到执行回收：停用 / 失败 / 取消关闭定时器追踪、卸载 / 销毁关闭沙盒（`sandbox.close()`），阻止迟到的异步钩子重新注册定时器或写回孤立数据，再次启用时重新打开；`onDisable` 钩子失败时 `disable()` 返回失败原因、设置页异常徽标改为「异常」；`setContextFactory` 热替换上下文时回收旧上下文的音频桥订阅；全量备份面板与迁移文档明确提示插件配置 / 数据需通过「设置 → 插件」单独导出导入
+- 沙箱审核修复：停用 / 启用失败 / 加载失败 / 生命周期取消路径统一回收插件运行期资源（沙盒定时器、事件总线订阅与经上下文建立的音频桥订阅），此前仅 uninstall / destroy 清理定时器，已停用插件在 `onDisable` 漏清或抛错时仍会在后台持续运行并响应事件；卸载由管理器无条件兜底 `storage.clear()`，即使 `onUninstall` 漏清 / 抛错 / 超时也不残留 `plugin:{id}.*` 数据
+- `isSafeElementUrl` 相对路径守卫加固：拒绝控制字符与反斜杠，修复 `/\evil.com`、`/\t/evil.com` 等看似相对路径的地址被浏览器解析为协议相对外链的绕过
+- 定时器回调返回 Promise 时的 rejection 现在显式捕获并记录（不再产生 unhandled rejection）；`PluginStorage.set` 对 `undefined` / 函数 / `Symbol` 等不可 JSON 序列化的值跳过写入并清理旧键（不再写入 `"undefined"` 损坏条目），`remove / keys / clear` 统一捕获 localStorage 异常
+- 插件事件总线此前只回调「来源插件」自身的订阅者，其他插件订阅同一事件收不到广播
+- 插件生命周期钩子超时后原 Promise 永久挂起，且超时定时器未清除会产生未处理的 Promise 拒绝
+- 音乐日历热力格在浅色主题下高等级日期文字对比不足（白字压在半透明强调色上），悬停改为外描边以保持热力色与文字可读
+- 插件系统销毁时会把「已启用插件」白名单写成空数组，且 `restoreEnabled()` 只读内存白名单：开发期 StrictMode 双挂载 / 刷新后插件（断点续播、统计等）全部不再启用。现销毁不再改写白名单，恢复前重新读取持久化数据
+- 自动续播 hook 改为每次歌曲加载完成时动态查找当前启用的 `resume` 插件实例：修复设置页移除「断点续播」后旧实例仍触发自动续播、以及启动时已移除 / 运行期重装 resume 无法接入 hook（自动续播失效直到重启）的问题；`ResumePlugin.onUninstall` 同步清空内存中的续播位置作为双保险
+
+---
+
 ## [2.5.30] - 2026-12-29
 
 ### Added

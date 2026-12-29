@@ -21,6 +21,7 @@ import { PlayerStatsPanel, readPlayerOverviewStats } from './PlayerStatsPanel'
 import { Icon, type IconName } from '@/components/Icon'
 import { EmptyState } from '@/components/EmptyState'
 import { SongContextMenu } from '@/components/SongContextMenu'
+import { usePlayStatsVersion } from '@/hooks/usePlayStatsVersion'
 import type { Song } from '@/types'
 
 // 封面图懒加载组件（IntersectionObserver）
@@ -93,11 +94,13 @@ export function PlayerView() {
 
   // 歌曲相关数据速览（迁移自日记页）：曲库总数 / 歌词数 / 累计播放 / 累计收听 / 今日收听
   const [overview, setOverview] = useState(() => readPlayerOverviewStats())
+  // 订阅核心统计版本：播放结束 / 重置 / 治理清理后实时刷新统计卡
+  const playStatsVersion = usePlayStatsVersion()
   // 真实态歌词缓存就绪后重算统计卡（lyricCount 由恒真推断改为 lyricExistence status==='has'）
   useEffect(() => {
     const id = setTimeout(() => setOverview(readPlayerOverviewStats()), 0)
     return () => clearTimeout(id)
-  }, [songsMap, lyricExistence])
+  }, [songsMap, lyricExistence, playStatsVersion])
 
   // 曲库就绪后补一次歌词真实态刷新（服务层按候选路径缓存，无重复 IPC）：
   // 旧实现在挂载时即刷新，若 loadLibrary 尚未完成（空库）会漏刷，统计卡歌词数显示 0
@@ -368,7 +371,7 @@ export function PlayerView() {
             <div style={{ fontSize: 'var(--fs-lg)', fontWeight: 600, color: 'var(--text-primary)' }}>{overview.todayPlays} 次 · {formatDuration(overview.todaySeconds)}</div>
           </div>
         </div>
-        {/* 热门歌曲（原「设置 → 播放统计」迁出项；StatsPlugin 未启用时占位提示） */}
+        {/* 热门歌曲（原「设置 → 播放统计」迁出项；数据来自核心统计服务，无记录时占位提示） */}
         <div style={{ flex: 1, minWidth: 0, padding: '8px 12px', background: 'var(--glass-base)', border: '1px solid var(--border-glass)', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
           <Icon name="Flame" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>

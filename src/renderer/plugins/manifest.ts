@@ -3,7 +3,29 @@
  */
 
 import type { PluginManifest, PluginPermission } from './interfaces'
-import { PluginPermission as PP } from './interfaces'
+import { PluginPermission as PP, RESERVED_PLUGIN_IDS, SystemEvent } from './interfaces'
+
+/** 检查单个插件声明的依赖是否齐全且版本满足（供 load 门禁与全量兼容性检查复用） */
+export function checkPluginCompatibility(
+  pluginId: string,
+  pluginMap: Map<string, PluginManifest>,
+): { ok: boolean; issues: string[] } {
+  const issues: string[] = []
+  const manifest = pluginMap.get(pluginId)
+  if (!manifest?.dependencies) return { ok: true, issues }
+
+  for (const [depId, range] of Object.entries(manifest.dependencies)) {
+    const dep = pluginMap.get(depId)
+    if (!dep) {
+      issues.push(`Missing dependency: ${depId}`)
+      continue
+    }
+    if (!satisfiesVersion(dep.version, range)) {
+      issues.push(`${depId}@${dep.version} does not satisfy "${range}"`)
+    }
+  }
+  return { ok: issues.length === 0, issues }
+}
 
 const REQUIRED_FIELDS: (keyof PluginManifest)[] = ['id', 'name', 'version', 'description', 'author']
 const VALID_PERMISSIONS = Object.values(PP)
@@ -26,8 +48,10 @@ export function validateManifest(manifest: PluginManifest): ValidationResult {
     }
   }
 
-  if (!ID_REGEX.test(manifest.id)) {
-    errors.push(`Invalid plugin ID: "${manifest.id}". Must be lowercase alphanumeric with hyphens, 1-63 chars.`)
+  if (RESERVED_PLUGIN_IDS.has(manifest.id)) {
+    errors.push(`Plugin ID "${manifest.id}" is reserved (host / ui)`)
+  } else if (!ID_REGEX.test(manifest.id)) {
+    errors.push(`Invalid plugin ID: "${manifest.id}". Must be lowercase alphanumeric with hyphens, 2-63 chars.`)
   }
 
   // 版本号格式
@@ -36,19 +60,41 @@ export function validateManifest(manifest: PluginManifest): ValidationResult {
   }
 
   // 权限校验
-  if (manifest.permissions) {
-    for (const perm of manifest.permissions) {
-      if (!VALID_PERMISSIONS.includes(perm as PluginPermission)) {
-        warnings.push(`Unknown permission: ${perm}`)
+  if (manifest.permissions !== undefined) {
+    if (!Array.isArray(manifest.permissions)) {
+      errors.push('Field "permissions" must be an array')
+    } else {
+      for (const perm of manifest.permissions) {
+        if (!VALID_PERMISSIONS.includes(perm as PluginPermission)) {
+          warnings.push(`Unknown permission: ${perm}`)
+        }
       }
     }
   }
 
   // 依赖格式
-  if (manifest.dependencies) {
-    for (const [depId, range] of Object.entries(manifest.dependencies)) {
-      if (typeof depId !== 'string' || typeof range !== 'string') {
-        errors.push(`Invalid dependency: ${JSON.stringify({ depId, range })}`)
+  if (manifest.dependencies !== undefined) {
+    if (typeof manifest.dependencies !== 'object' || manifest.dependencies === null || Array.isArray(manifest.dependencies)) {
+      errors.push('Field "dependencies" must be an object')
+    } else {
+      for (const [depId, range] of Object.entries(manifest.dependencies)) {
+        if (typeof depId !== 'string' || typeof range !== 'string') {
+          errors.push(`Invalid dependency: ${JSON.stringify({ depId, range })}`)
+        }
+      }
+    }
+  }
+
+  // 允许广播的事件白名单
+  if (manifest.emits !== undefined) {
+    if (!Array.isArray(manifest.emits)) {
+      errors.push('Field "emits" must be an array')
+    } else {
+      const knownEvents = new Set<string>(Object.values(SystemEvent))
+      for (const ev of manifest.emits) {
+        if (typeof ev !== 'string' || !knownEvents.has(ev)) {
+          warnings.push(`Unknown emitted event: ${String(ev)}`)
+        }
       }
     }
   }
@@ -97,20 +143,10 @@ export function checkCompatibility(pluginMap: Map<string, PluginManifest>): {
 } {
   const issues: Array<{ pluginId: string; issue: string }> = []
 
-  for (const [pluginId, manifest] of pluginMap) {
-    if (!manifest.dependencies) continue
-    for (const [depId, range] of Object.entries(manifest.dependencies)) {
-      const dep = pluginMap.get(depId)
-      if (!dep) {
-        issues.push({ pluginId, issue: `Missing dependency: ${depId}` })
-        continue
-      }
-      if (!satisfiesVersion(dep.version, range)) {
-        issues.push({
-          pluginId,
-          issue: `${depId}@${dep.version} does not satisfy "${range}"`,
-        })
-      }
+  for (const pluginId of pluginMap.keys()) {
+    const res = checkPluginCompatibility(pluginId, pluginMap)
+    for (const issue of res.issues) {
+      issues.push({ pluginId, issue })
     }
   }
 

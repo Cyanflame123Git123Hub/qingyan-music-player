@@ -4,7 +4,7 @@
  *
  * 背景：公开仓库中一旦跟踪内部审计报告/改进计划/签名说明，即通过 GitHub、
  * 克隆与 fork 永久暴露（删除当前文件不能撤回历史）。本脚本做两件事：
- *   1. 白名单校验：docs/ 下仅允许 README.md、architecture.md 与 user/**.md；
+ *   1. 白名单校验：docs/ 下仅允许 README.md、architecture.md、developer/**.md 与 user/**.md；
  *   2. 内容扫描：对公开文档与 README / CHANGELOG 扫描本机路径与常见凭据特征。
  *
  * 用法：node scripts/verify-public-docs.cjs（CI 中通过 pnpm verify:public-docs 调用）
@@ -19,6 +19,7 @@ const projectRoot = path.resolve(__dirname, '..')
 const ALLOWED_DOC_PATTERNS = [
   /^docs\/README\.md$/,
   /^docs\/architecture\.md$/,
+  /^docs\/developer\/.+\.md$/,
   /^docs\/user\/.+\.md$/,
   /^docs\/\.vitepress\/config\.[cm]?[jt]s$/,
   /^docs\/\.vitepress\/theme\/.+$/,
@@ -85,7 +86,7 @@ function main() {
   if (disallowed.length > 0) {
     console.error('\nERROR: 以下内部文档不应被公开仓库跟踪（请移至 .workbuddy/private-docs/ 或私有仓库）：')
     for (const f of disallowed) console.error(`  - ${f}`)
-    console.error('允许范围：docs/README.md、docs/architecture.md、docs/user/**.md、docs/user/public/**、docs/.vitepress/config.*、docs/.vitepress/theme/**')
+    console.error('允许范围：docs/README.md、docs/architecture.md、docs/developer/**.md、docs/user/**.md、docs/user/public/**、docs/.vitepress/config.*、docs/.vitepress/theme/**')
     process.exit(1)
   }
 

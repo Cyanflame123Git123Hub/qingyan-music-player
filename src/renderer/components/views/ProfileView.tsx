@@ -18,6 +18,7 @@ import { useDiaryStore, todayKey } from '@/stores/diaryStore'
 import { useGrowthStore } from '@/stores/growthStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { readPlayerOverviewStats } from './PlayerStatsPanel'
+import { usePlayStatsVersion } from '@/hooks/usePlayStatsVersion'
 import { generateGreeting } from '@/utils/greeting'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
@@ -204,8 +205,9 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
     lastSongTitle,
   })
 
-  // 订阅 songs / lyricExistence 触发重渲染，保持与播放页统计卡同口径
+  // 订阅 songs / lyricExistence / 核心播放统计触发重渲染，保持与播放页统计卡同口径
   void lyricExistence
+  void usePlayStatsVersion()
   const overview = readPlayerOverviewStats()
   const todayRecord = dailyRecords[today]
   const activeDays7 = useMemo(() => last7DayKeys().filter((k) => dailyRecords[k]).length, [dailyRecords])

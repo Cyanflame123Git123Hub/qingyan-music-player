@@ -7,8 +7,8 @@
  * 设计：
  * - 派生 = filterSongs（AND 筛选）→ 排序 → 可选 limit 截断，全纯函数、无副作用
  * - 排序维度 'recent' 需"最近播放"信号：由调用方传 recentOrder（songId → 时间戳，
- *   可来自 StatsPlugin per-song 计数 / 日记 dailyRecords）；缺省退化为
- *   updatedAt → addedAt → 标题，保证统计未启用时仍有确定排序
+ *   可来自核心播放统计服务 per-song 计数 / 日记 dailyRecords）；缺省退化为
+ *   updatedAt → addedAt → 标题，保证没有播放记录时仍有确定排序
  * - 旧数据无 rule 的手动歌单不经过本模块，行为不变
  */
 
@@ -16,8 +16,7 @@ import type { Song } from '@/types'
 import { filterSongs, isFilterActive, type LyricStatusResolver } from '@/utils/libraryFilter'
 import { isSmartPlaylist, type SmartRule, type SmartSortKey } from '@/types/playlist'
 import type { LyricExistenceEntry } from '@/services/LyricExistenceService'
-import { PluginManager } from '@/plugins/PluginManager'
-import { StatsPlugin } from '@/plugins/StatsPlugin'
+import { getPlayStats } from '@/services/playStats'
 
 /** 最近播放序：songId → 时间戳（越大越新）；缺省时 recent 排序退化 */
 export type RecentOrder = Map<string, number> | Record<string, number>
@@ -101,15 +100,11 @@ function sortSongs(songs: Song[], key: SmartSortKey, recent?: Map<string, number
  */
 export function buildRecentOrder(): RecentOrder | undefined {
   try {
-    const pm = PluginManager.getInstance()
-    if (!pm.isEnabled('stats')) return undefined
-    const plugin = pm.getPlugin<StatsPlugin>('stats')
-    if (!plugin) return undefined
-    const stats = plugin.getStats()
+    const stats = getPlayStats()
     const map = new Map<string, number>()
     for (const s of stats.songs) {
       if (s.path && s.lastPlayed > 0) {
-        // 同一 path 取最新 lastPlayed（StatsPlugin 每 path 唯一，但防御性归并）
+        // 同一 path 取最新 lastPlayed（统计服务每 path 唯一，但防御性归并）
         map.set(s.path, Math.max(map.get(s.path) ?? 0, s.lastPlayed))
       }
     }

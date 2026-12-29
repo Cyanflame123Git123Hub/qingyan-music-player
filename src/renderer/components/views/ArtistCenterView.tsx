@@ -18,24 +18,19 @@ import {
 } from '@/stores/artistCenterStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
-import { PluginManager } from '@/plugins/PluginManager'
-import { StatsPlugin } from '@/plugins/StatsPlugin'
 import { Icon } from '@/components/Icon'
 import type { Song } from '@/types'
+import { getPlayStats } from '@/services/playStats'
+import { usePlayStatsVersion } from '@/hooks/usePlayStatsVersion'
 
 /** 行内结果提示 */
 type ResultMsg = { kind: 'ok' | 'info' | 'warn'; text: string } | null
 
-/** 读取播放统计（插件未启用时返回空表，页面降级为 0） */
+/** 读取播放统计（核心服务，插件停用也持续累计） */
 function readPlayStats(): Map<string, { count: number; lastPlayed: number }> {
   const map = new Map<string, { count: number; lastPlayed: number }>()
-  try {
-    const pm = PluginManager.getInstance()
-    if (!pm.isEnabled('stats')) return map
-    const data = pm.getPlugin<StatsPlugin>('stats')?.getStats()
-    for (const s of data?.songs ?? []) map.set(s.path, { count: s.count, lastPlayed: s.lastPlayed })
-  } catch {
-    // 插件未就绪：返回空表
+  for (const s of getPlayStats().songs) {
+    map.set(s.path, { count: s.count, lastPlayed: s.lastPlayed })
   }
   return map
 }
@@ -172,11 +167,15 @@ export function ArtistCenterView() {
   const [msg, setMsg] = useState<ResultMsg>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
 
+  // 订阅核心播放统计变化：播放结束 / 重置后重新汇总当前艺术家的播放次数与最近播放
+  const playStatsVersion = usePlayStatsVersion()
+
   // activeArtistId 可能指向已被删除的艺术家：回落列表首项（不改写 store）
   const active = artists.find((a) => a.id === activeArtistId) ?? artists[0] ?? null
 
   // 汇总：只统计「锁定目录」内的歌曲（其它目录 / 其它艺术家一律不计入）
   const summary = useMemo(() => {
+    void playStatsVersion // 订阅核心播放统计版本：变化时重新汇总
     if (!active) return null
     const lockedDirs = dirs.filter((d) => d.locked && d.artistId === active.id)
     const list = Array.from(songs.values())
@@ -206,7 +205,7 @@ export function ArtistCenterView() {
       topSongs: rows.filter((r) => r.count > 0).sort((a, b) => b.count - a.count).slice(0, 5),
       recentSongs: rows.filter((r) => r.lastPlayed > 0).sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, 5),
     }
-  }, [active, dirs, songs])
+  }, [active, dirs, songs, playStatsVersion])
 
   const activeDirs = active ? dirs.filter((d) => d.artistId === active.id) : []
 

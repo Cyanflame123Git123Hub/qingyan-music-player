@@ -13,6 +13,7 @@ import { useDiaryStore, todayKey } from '@/stores/diaryStore'
 import { MusicCalendar } from './MusicCalendar'
 import { formatDuration } from '@/utils/helpers'
 import { Icon } from '@/components/Icon'
+import type { DiaryPost } from '@/types'
 
 /** 统计卡（数值 + 标签 + 图标） */
 function StatCard({
@@ -44,7 +45,7 @@ function StatCard({
   )
 }
 
-export function DiaryStatsPanel() {
+export function DiaryStatsPanel({ onOpenPost }: { onOpenPost?: (post: DiaryPost) => void }) {
   const today = useDiaryStore((s) => s.dailyRecords[todayKey()])
 
   // 今日速览
@@ -69,7 +70,7 @@ export function DiaryStatsPanel() {
       {/* 音乐日历 */}
       <div>
         <div style={{ fontSize: 'var(--fs-xs)', letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 8 }}>音乐日历</div>
-        <MusicCalendar />
+        <MusicCalendar onOpenPost={onOpenPost} />
       </div>
     </div>
   )

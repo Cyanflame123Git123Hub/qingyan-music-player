@@ -13,13 +13,27 @@ import { useAudioStore, getAudioService, setSongLoadedHook, applyPersistedAudioS
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useGovernanceStore } from '@/stores/governanceStore'
+import { useUIStore } from '@/stores/uiStore'
 import { PluginManager } from '@/plugins/PluginManager'
 import { registerBuiltinPlugins } from '@/plugins/registry'
-import type { BasePlugin, PluginAppContext } from '@/plugins/PluginBase'
-import { createAudioBridge } from '@/plugins/AudioBridge'
+import { createPluginContextFactory } from '@/plugins/PluginContext'
+import { connectPluginHostEvents } from '@/plugins/hostEvents'
+import { SystemEvent } from '@/plugins/interfaces'
 import type { ResumePlugin } from '@/plugins/ResumePlugin'
 import { shouldRunAutoBackup, runAutoBackup } from '@/services/DataBackup'
+import { initPlayStats } from '@/services/playStats'
 import { err, log } from '@/utils/helpers'
+
+/**
+ * 每首歌 load 完成后触发当前 resume 插件自动续播。
+ * 动态查找当前实例（而非 bootstrap 时一次性捕获），保证：
+ * - 移除 resume 后不再调用旧实例（旧实例可能仍持有内存中的续播位置）；
+ * - 启动时已移除或运行期重新安装的 resume 新实例都能立即接入，无需重启。
+ */
+export async function resumeOnSongLoaded(pm: PluginManager): Promise<void> {
+  const current = pm.getPlugin<ResumePlugin>('resume')
+  if (current && pm.isEnabled('resume')) await current.resumePlayback()
+}
 
 export function useAppBootstrap(onReady?: () => void): void {
   const loadLibrary = useLibraryStore((s) => s.loadLibrary)
@@ -34,16 +48,17 @@ export function useAppBootstrap(onReady?: () => void): void {
 
   useEffect(() => {
     const pm = PluginManager.getInstance()
-    registerBuiltinPlugins(pm)
 
-    // B1：注入只读能力桥（而非完整 AudioService 单例）——插件拿到冻结快照 + 订阅，
-    // 无法驱动播放核心；createAudioBridge 现已被真正消费（此前是孤儿文件）。
-    const svc = getAudioService()
     // 把持久化的音量 / 静音 / EQ / 跨淡出下发到引擎（否则重启后 UI 与响度不一致）
     applyPersistedAudioSettings()
-    const pluginContext: PluginAppContext = {
-      audio: createAudioBridge(svc),
-      resumeFromPosition: (songPath: string, position: number) => {
+
+    // 上下文工厂：按 manifest.permissions 裁剪只读能力桥（注入由 PluginManager 注册/设置工厂时自动完成）
+    const svc = getAudioService()
+    pm.setContextFactory(createPluginContextFactory({
+      audio: svc,
+      seekTo: (songPath, position) => {
+        // 「记住最后播放位置」关闭时不自动续播
+        if (!useSettingsStore.getState().rememberLastPosition) return false
         const store = useAudioStore.getState()
         const song = store.currentSong
         if (song?.path === songPath) {
@@ -52,28 +67,25 @@ export function useAppBootstrap(onReady?: () => void): void {
         }
         return false
       },
-      // 注入插件管理器事件总线，使 BasePlugin.on/emit/off 生效
-      $pluginManager: pm,
-    }
+      pluginManager: pm,
+      getSpectrumMode: () => useUIStore.getState().spectrumMode,
+    }))
 
-    // 向所有已注册插件注入应用上下文
-    pm.getAllPlugins().forEach((p) => {
-      const plugin = pm.getPlugin<BasePlugin>(p.id)
-      if (plugin) {
-        plugin.injectApp(pluginContext)
-      }
+    registerBuiltinPlugins(pm)
+    // 播放统计核心服务：先于插件与 UI 挂载，保证艺人中心 / 智能歌单 / 详情页读到的是同一份数据
+    const detachPlayStats = initPlayStats(svc)
+    // 宿主事件 → 插件事件总线（播放 / 队列 / 曲库 / 设置 / 日记）
+    const disconnectHostEvents = connectPluginHostEvents(pm)
+
+    // F-02: 注入 songLoaded hook，让 ResumePlugin 在每首歌曲 load 完成后尝试自动恢复。
+    // 无条件注册、回调内动态查找当前实例：支持运行期移除 / 重新安装 resume 插件。
+    setSongLoadedHook(() => resumeOnSongLoaded(pm))
+
+    // 只恢复用户上次启用的插件，而不是无条件启用所有已注册插件；
+    // 恢复完成后再广播 APP_READY，保证此时启用的插件都能收到
+    void pm.restoreEnabled().then(() => {
+      pm.emit(SystemEvent.APP_READY, { timestamp: Date.now() })
     })
-
-    // F-02: 注入 songLoaded hook，让 ResumePlugin 在每首歌曲 load 完成后尝试自动恢复
-    const resumePlugin = pm.getPlugin<ResumePlugin>('resume')
-    if (resumePlugin) {
-      setSongLoadedHook(() => {
-        void resumePlugin.resumePlayback()
-      })
-    }
-
-    // 只恢复用户上次启用的插件，而不是无条件启用所有已注册插件
-    void pm.restoreEnabled()
     // 数据治理：加载配置、注册变更触发处理器、启动周期检测
     void useGovernanceStore.getState().init()
     loadLibrary()
@@ -113,6 +125,8 @@ export function useAppBootstrap(onReady?: () => void): void {
 
     return () => {
       setSongLoadedHook(null)
+      disconnectHostEvents()
+      detachPlayStats()
       pm.destroy()
     }
   }, [loadLibrary])

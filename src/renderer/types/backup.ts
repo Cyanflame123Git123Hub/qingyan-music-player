@@ -7,6 +7,9 @@
  *
  * 兼容：主进程 D7 曲库快照（library:export-snapshot 产物，无 format 字段、
  * 仅 songs/artists/albums）可被识别并导入（playlists/storage 视为空）。
+ *
+ * 不包含插件数据（plugin:* 与 plugin_manager_state）：插件配置 / 沙盒数据请使用
+ * 设置 → 插件「导出插件数据 / 导入插件数据」单独迁移。
  */
 
 import type { Song, Artist, Album, InfringementReport } from './base'

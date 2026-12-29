@@ -12,28 +12,65 @@
  * 任意页面可直接 <VisualizerBackground /> 挂载；Shell 挂一次即覆盖全部视图。
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { SpectrumVisualizer } from './views/SpectrumVisualizer'
 import { PluginManager } from '@/plugins/PluginManager'
 import { SpectrumBackgroundPlugin, type BackgroundVisualizerConfig } from '@/plugins/SpectrumBackgroundPlugin'
+import { SystemEvent } from '@/plugins/interfaces'
+import { usePluginEvent } from '@/hooks/usePluginEvent'
 
 /** 兜底默认值（插件未注册 / 未加载时回落，与插件 DEFAULT_CONFIG 对齐） */
 const FALLBACK_CONFIG: BackgroundVisualizerConfig = { opacity: 0.35, barCount: 72 }
+const PLUGIN_ID = 'spectrum-background'
 
 /** 读取当前背景配置（插件可用时取插件持久化值，否则回落默认） */
 function readBackgroundConfig(): BackgroundVisualizerConfig {
-  const plugin = PluginManager.getInstance().getPlugin<SpectrumBackgroundPlugin>('spectrum-background')
+  const plugin = PluginManager.getInstance().getPlugin<SpectrumBackgroundPlugin>(PLUGIN_ID)
   return plugin ? plugin.getBackgroundConfig() : FALLBACK_CONFIG
+}
+
+/** 值相等时复用旧对象：onStateChange 与 plugin:configChanged 同时到达时只触发一次真实重渲染 */
+function mergeBackgroundConfig(
+  prev: BackgroundVisualizerConfig,
+  next: BackgroundVisualizerConfig,
+): BackgroundVisualizerConfig {
+  // 浅比较全部字段（而非写死 opacity/barCount），未来 configSchema 新增字段也能正确去重
+  const prevKeys = Object.keys(prev) as Array<keyof BackgroundVisualizerConfig>
+  const nextKeys = Object.keys(next) as Array<keyof BackgroundVisualizerConfig>
+  if (prevKeys.length !== nextKeys.length) return next
+  for (const key of nextKeys) {
+    if (prev[key] !== next[key]) return next
+  }
+  return prev
 }
 
 export function VisualizerBackground() {
   const enabled = useSettingsStore((s) => s.spectrumBackgroundEnabled)
   const accentColor = useSettingsStore((s) => s.accentColor)
-  // 挂载时读取一次插件配置；调用方后续经插件 setBackgroundConfig 的变更在下次挂载时生效（配置默认与 FALLBACK 一致，无 UI 直改时永远取默认）
-  const [config] = useState<BackgroundVisualizerConfig>(readBackgroundConfig)
+  const pm = PluginManager.getInstance()
+  // 插件启用状态与配置都需随「设置 → 插件」变化实时生效：
+  // 只读一次挂载时快照会让停用开关看起来无效（背景照常渲染）。
+  const [pluginEnabled, setPluginEnabled] = useState(() => pm.isEnabled(PLUGIN_ID))
+  const [config, setConfig] = useState<BackgroundVisualizerConfig>(readBackgroundConfig)
+  useEffect(() => {
+    const sync = () => {
+      setPluginEnabled(PluginManager.getInstance().isEnabled(PLUGIN_ID))
+      // 配置保存也会触发 onStateChange；与配置事件同值时引用相等，React 直接跳过重渲染
+      setConfig((prev) => mergeBackgroundConfig(prev, readBackgroundConfig()))
+    }
+    sync()
+    return PluginManager.getInstance().onStateChange(sync)
+  }, [])
+  // 事件总线消费：设置页修改插件配置后实时更新背景参数（真实消费 PLUGIN_CONFIG_CHANGED）
+  usePluginEvent(SystemEvent.PLUGIN_CONFIG_CHANGED, (data) => {
+    const payload = data as { pluginId?: string } | null
+    if (payload?.pluginId === PLUGIN_ID) {
+      setConfig((prev) => mergeBackgroundConfig(prev, readBackgroundConfig()))
+    }
+  })
 
-  if (!enabled) return null
+  if (!enabled || !pluginEnabled) return null
 
   return (
     <div

@@ -800,6 +800,54 @@ describe('曲库快照导出（D7）', () => {
   })
 })
 
+describe('插件配置 / 数据导出（plugin:export-data）', () => {
+  const validPayload = { format: 'qy-plugin-data', version: 1, plugins: [] }
+
+  it('非法载荷（非对象 / 魔数不符 / plugins 非数组）返回 null', async () => {
+    expect(await invoke('plugin:export-data', null as never)).toBeNull()
+    expect(await invoke('plugin:export-data', 'nope' as never)).toBeNull()
+    expect(await invoke('plugin:export-data', { format: 'qy-backup', plugins: [] })).toBeNull()
+    expect(await invoke('plugin:export-data', { format: 'qy-plugin-data', plugins: 'bad' })).toBeNull()
+  })
+
+  it('用户取消保存对话框返回 null', async () => {
+    state.mainWindow = makeWindow() as never
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never)
+    expect(await invoke('plugin:export-data', validPayload)).toBeNull()
+  })
+
+  it('成功写盘：返回路径且文件内容为导出包 JSON', async () => {
+    state.mainWindow = makeWindow() as never
+    const outFile = join(tmpdir(), `plugin-data-${Date.now()}-${Math.random().toString(36).slice(2)}.json`)
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: outFile } as never)
+
+    const payload = {
+      format: 'qy-plugin-data',
+      version: 1,
+      exportedAt: '2026-12-29T00:00:00.000Z',
+      plugins: [{
+        id: 'resume',
+        config: { enabled: true },
+        storage: { resume: { songPath: '/a.mp3', position: 12, savedAt: 1 } },
+      }],
+    }
+    const result = await invoke('plugin:export-data', payload)
+
+    expect(result).toBe(outFile)
+    expect(JSON.parse(readFileSync(outFile, 'utf-8'))).toEqual(payload)
+    rmSync(outFile, { force: true })
+  })
+
+  it('写盘失败（目标目录不存在）返回 null', async () => {
+    state.mainWindow = makeWindow() as never
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({
+      canceled: false,
+      filePath: join(tmpdir(), 'no-such-dir-plugin-xyz', 'out.json'),
+    } as never)
+    expect(await invoke('plugin:export-data', validPayload)).toBeNull()
+  })
+})
+
 describe('歌词读取', () => {
   it('lyric:read 空路径返回 null', async () => {
     const result = await invoke('lyric:read', '')

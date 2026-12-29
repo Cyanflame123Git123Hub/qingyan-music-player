@@ -12,7 +12,7 @@
  * - 键盘快捷键（Ctrl+Enter 保存，Escape 取消）
  */
 
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import type { Song, ReleasePlatform, CoverFileInfo, CopyrightRecord, LicensingContract, InfringementReport } from '@/types'
 import { useLibraryStore } from '@/stores/libraryStore'
@@ -22,8 +22,8 @@ import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { analyzeSongAudio, type SongAudioAnalysis } from '@/utils/audioAnalysis'
 import { invalidateLyricText } from '@/services/LyricCache'
-import { PluginManager } from '@/plugins/PluginManager'
-import { StatsPlugin } from '@/plugins/StatsPlugin'
+import { getPlayStats } from '@/services/playStats'
+import { usePlayStatsVersion } from '@/hooks/usePlayStatsVersion'
 import { applyPlatformUrl, parseReleaseDateTag } from '../../../shared/releasePlatform'
 import type { ReleaseMetadataSuggestion } from '@/types/api'
 
@@ -623,27 +623,16 @@ const btnS: React.CSSProperties = {
 }
 
 /**
- * 本机播放数据钩子：从 StatsPlugin（已启用时）按 path 读取该歌曲的播放次数 / 最近播放时间。
- * 插件未启用或无记录时返回 null，调用方据此隐藏区块。
+ * 本机播放数据钩子：从核心播放统计服务按 path 读取该歌曲的播放次数 / 最近播放时间。
+ * 订阅统计版本实时刷新；无记录时返回 null，调用方据此隐藏区块。
  */
 function useSongStats(songPath: string): { count: number; lastPlayed: number } | null {
-  const [stats, setStats] = useState<{ count: number; lastPlayed: number } | null>(null)
-  useEffect(() => {
-    const pm = PluginManager.getInstance()
-    const plugin = pm.getPlugin<StatsPlugin>('stats')
-    if (!plugin || !pm.isEnabled('stats')) return
-    try {
-      const all = plugin.getStats()
-      const hit = all.songs.find((s) => s.path === songPath)
-      // 宏任务延迟避免 effect 体内同步 setState（react-hooks/set-state-in-effect）
-      const id = setTimeout(() => {
-        if (hit) setStats({ count: hit.count, lastPlayed: hit.lastPlayed })
-      }, 0)
-      return () => clearTimeout(id)
-    } catch { /* 插件未加载时忽略 */ }
-    return () => setStats(null)
-  }, [songPath])
-  return stats
+  const version = usePlayStatsVersion()
+  return useMemo(() => {
+    void version // 订阅版本号：变化时触发重算（数据本身从核心统计服务读取）
+    const hit = getPlayStats().songs.find((s) => s.path === songPath)
+    return hit ? { count: hit.count, lastPlayed: hit.lastPlayed } : null
+  }, [songPath, version])
 }
 
 interface SongDetailPanelProps {
@@ -1075,7 +1064,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
     setInfringementSourcePath(paths[0])
   }
 
-  // ===== 本机播放数据（StatsPlugin 已启用时取该歌曲统计；未启用不显示） =====
+  // ===== 本机播放数据（取该歌曲统计；无记录时不显示） =====
   const stats = useSongStats(song.path)
 
   // portal 到 body 并置于详情弹窗（1500）之上，避免嵌套入口被详情遮罩盖住
@@ -1561,7 +1550,7 @@ export function SongDetailPanel({ song, onClose }: SongDetailPanelProps) {
               </div>
             </div>
 
-            {/* 本机播放数据（StatsPlugin 启用且该歌曲有记录时显示） */}
+            {/* 本机播放数据（该歌曲有记录时显示） */}
             {stats && (
               <div style={{ display: 'flex', gap: 12, padding: '8px 10px', background: 'var(--glass-subtle)', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
                 <Icon name="BarChart3" size="sm" style={{ color: 'var(--accent)', flexShrink: 0 }} />

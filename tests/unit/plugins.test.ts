@@ -2,7 +2,7 @@
  * plugins 合并单测（由 5 个同域测试文件机械合并，用例与断言保持不变）
  * 来源：pluginManager, pluginManifest, resumePlugin, statsPlugin, audioBridge
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { PluginManager } from '@/plugins/PluginManager'
 import { BasePlugin } from '@/plugins/PluginBase'
 import { validateManifest, resolveDependencies, checkCompatibility } from '@/plugins/manifest'
@@ -11,6 +11,7 @@ import { ResumePlugin } from '@/plugins/ResumePlugin'
 import { StatsPlugin } from '@/plugins/StatsPlugin'
 import { createAudioBridge, AUDIO_BRIDGE_VERSION } from '@/plugins/AudioBridge'
 import { AudioService } from '@/services/AudioService'
+import { PLAY_STATS_STORAGE_KEY, reloadPlayStatsFromStorage, __resetPlayStatsForTest } from '@/services/playStats'
 import type { Song } from '@/types'
 
 describe('pluginManager.test.ts', () => {
@@ -288,49 +289,61 @@ describe('resumePlugin.test.ts', () => {
 
     beforeEach(() => {
       plugin = new ResumePlugin()
+      // 插件配置与存档落在 localStorage（按 plugin:resume. 前缀隔离），用例间需清空
+      plugin.sandbox.storage.clear()
     })
 
-    it('should not resume when disabled', () => {
+    it('should not resume when disabled', async () => {
       plugin.setConfig('enabled', false)
-      const result = plugin.checkResume('/path/to/song.mp3')
-      expect(result.canResume).toBe(false)
-    })
-
-    it('should not resume when position is below threshold', () => {
-      plugin['data'] = { songPath: '/path/to/song.mp3', position: 3, savedAt: Date.now() }
-      const result = plugin.checkResume('/path/to/song.mp3')
-      expect(result.canResume).toBe(false)
-    })
-
-    it('should resume when position is above threshold', () => {
-      plugin.setConfig('enabled', true)
-      plugin.setConfig('thresholdSeconds', 5)
       plugin['data'] = { songPath: '/path/to/song.mp3', position: 10, savedAt: Date.now() }
-      const result = plugin.checkResume('/path/to/song.mp3')
-      expect(result.canResume).toBe(true)
-      expect(result.position).toBe(10)
+      const resumeFromPosition = vi.fn(() => true)
+      plugin.injectApp({ audio: {} as never, resumeFromPosition })
+      await expect(plugin.resumePlayback()).resolves.toBe(false)
+      expect(resumeFromPosition).not.toHaveBeenCalled()
     })
 
-    it('should not resume different song', () => {
-      plugin['data'] = { songPath: '/path/to/song-a.mp3', position: 10, savedAt: Date.now() }
-      const result = plugin.checkResume('/path/to/song-b.mp3')
-      expect(result.canResume).toBe(false)
-    })
-
-    it('should clear position', () => {
+    it('should not resume when autoResume is off', async () => {
+      plugin.setConfig('autoResume', false)
       plugin['data'] = { songPath: '/path/to/song.mp3', position: 10, savedAt: Date.now() }
-      plugin.clearPosition()
-      expect(plugin['data'].songPath).toBeNull()
-      expect(plugin['data'].position).toBe(0)
+      const resumeFromPosition = vi.fn(() => true)
+      plugin.injectApp({ audio: {} as never, resumeFromPosition })
+      await expect(plugin.resumePlayback()).resolves.toBe(false)
+      expect(resumeFromPosition).not.toHaveBeenCalled()
+    })
+
+    it('should not resume without a saved song', async () => {
+      const resumeFromPosition = vi.fn(() => true)
+      plugin.injectApp({ audio: {} as never, resumeFromPosition })
+      await expect(plugin.resumePlayback()).resolves.toBe(false)
+      expect(resumeFromPosition).not.toHaveBeenCalled()
+    })
+
+    it('should resume saved position through injected context', async () => {
+      plugin['data'] = { songPath: '/path/to/song.mp3', position: 10, savedAt: Date.now() }
+      const resumeFromPosition = vi.fn(() => true)
+      plugin.injectApp({ audio: {} as never, resumeFromPosition })
+      await expect(plugin.resumePlayback()).resolves.toBe(true)
+      expect(resumeFromPosition).toHaveBeenCalledWith('/path/to/song.mp3', 10)
+    })
+
+    it('should restore persisted position on load before resuming', async () => {
+      plugin.sandbox.storage.set('resume', { songPath: '/path/to/saved.mp3', position: 42, savedAt: 1 })
+      await plugin.onLoad()
+      const resumeFromPosition = vi.fn(() => true)
+      plugin.injectApp({ audio: {} as never, resumeFromPosition })
+      await expect(plugin.resumePlayback()).resolves.toBe(true)
+      expect(resumeFromPosition).toHaveBeenCalledWith('/path/to/saved.mp3', 42)
     })
   })
 })
 
 describe('statsPlugin.test.ts', () => {
-  describe('StatsPlugin', () => {
+  describe('StatsPlugin（薄壳委托核心统计服务）', () => {
     let plugin: StatsPlugin
 
     beforeEach(() => {
+      localStorage.removeItem(PLAY_STATS_STORAGE_KEY)
+      __resetPlayStatsForTest()
       plugin = new StatsPlugin()
     })
 
@@ -341,15 +354,28 @@ describe('statsPlugin.test.ts', () => {
       expect(stats.mostPlayed).toBeNull()
     })
 
-    it('should format total time', () => {
-      plugin['stats'].totalTime = 3661 // 1小时1分
+    it('should format total time from core stats', () => {
+      localStorage.setItem(PLAY_STATS_STORAGE_KEY, JSON.stringify({
+        totalPlays: 1, totalTime: 3661, songs: [], artists: [], mostPlayed: null, lastPlayed: null,
+      }))
+      reloadPlayStatsFromStorage()
       expect(plugin.getFormattedTotalTime()).toBe('1小时1分钟')
     })
 
-    it('should reset stats', () => {
-      plugin['stats'].totalPlays = 100
+    it('should reset stats through core service', () => {
+      localStorage.setItem(PLAY_STATS_STORAGE_KEY, JSON.stringify({
+        totalPlays: 100, totalTime: 3600, songs: [], artists: [], mostPlayed: null, lastPlayed: null,
+      }))
+      reloadPlayStatsFromStorage()
+      expect(plugin.getStats().totalPlays).toBe(100)
       plugin.resetStats()
       expect(plugin.getStats().totalPlays).toBe(0)
+    })
+
+    it('核心插件标记：统计不再依赖插件开关', () => {
+      expect(plugin.manifest.core).toBe(true)
+      // 计数已收回核心，插件自身不需要音频权限
+      expect(plugin.manifest.permissions ?? []).toEqual([])
     })
   })
 })

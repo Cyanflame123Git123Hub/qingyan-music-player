@@ -28,6 +28,15 @@ import { DiaryDetailModal } from './DiaryDetailModal'
 import { resolveCoverUrl } from '@/utils/coverUrl'
 import { playDiarySong } from '@/utils/diaryPlay'
 import { DIARY_MOODS } from '@/utils/diaryEntry'
+import {
+  ALL_REVIEW_FILTER,
+  collectMoodStats,
+  collectTrackStats,
+  filterDailyEntries,
+  filterDiaryPosts,
+  sortDiarySongs,
+  type DiaryReviewFilter,
+} from '@/utils/diaryReview'
 import type { DiaryPost, DailyDiaryEntry } from '@/types'
 
 /** 心情预设（可选标签，非必填） */
@@ -67,8 +76,7 @@ function DailyCard({ entry }: { entry: DailyDiaryEntry }) {
   const playingPath = useAudioStore((s) => s.currentSong?.path ?? null)
   // 实时查询曲库：歌曲编辑艺术家名/锁定目录后，日记里的旧 artist 会被新值覆盖
   const songsMap = useLibraryStore((s) => s.songs)
-  const topSongs = [...entry.songs]
-    .sort((a, b) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0) || (b.playCount ?? 1) - (a.playCount ?? 1))
+  const topSongs = sortDiarySongs(entry.songs)
     .slice(0, 3)
     .map((s) => {
       // 从曲库 Map 实时查询 artist，避免日记历史记录里的旧值/空值
@@ -118,11 +126,13 @@ function DailyCard({ entry }: { entry: DailyDiaryEntry }) {
 }
 
 /** 手动听歌日记卡（含旧版纯文字灵感） */
-function PostCard({ post, onDelete, onOpen, onEdit }: {
+function PostCard({ post, onDelete, onOpen, onEdit, onMoodClick }: {
   post: DiaryPost
   onDelete: (id: string) => void
   onOpen: (post: DiaryPost) => void
   onEdit: (post: DiaryPost) => void
+  /** 点击心情标签 → 按该心情回顾 */
+  onMoodClick?: (mood: string) => void
 }) {
   const [confirming, setConfirming] = useState(false)
   const images = post.images ?? []
@@ -149,9 +159,25 @@ function PostCard({ post, onDelete, onOpen, onEdit }: {
         </button>
         <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', flexShrink: 0 }}>{post.date}</span>
         {post.mood && (
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 4, padding: '0 6px', flexShrink: 0 }}>
-            {post.mood}
-          </span>
+          onMoodClick ? (
+            <button
+              type="button"
+              onClick={() => onMoodClick(post.mood!)}
+              title={`按心情「${post.mood}」回看日记`}
+              aria-label={`按心情「${post.mood}」回看日记`}
+              style={{
+                fontSize: 'var(--fs-xs)', color: 'var(--accent)', background: 'transparent',
+                border: '1px solid var(--accent)', borderRadius: 4, padding: '0 6px',
+                flexShrink: 0, cursor: 'pointer', lineHeight: 1.6,
+              }}
+            >
+              {post.mood}
+            </button>
+          ) : (
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', border: '1px solid var(--accent)', borderRadius: 4, padding: '0 6px', flexShrink: 0 }}>
+              {post.mood}
+            </span>
+          )
         )}
       </div>
       <p style={{
@@ -579,6 +605,8 @@ export function DiaryView() {
   const [detailPost, setDetailPost] = useState<DiaryPost | null>(null)
   /** 保存成功提示 */
   const [savedNotice, setSavedNotice] = useState<string | null>(null)
+  /** 回顾筛选：全部 / 按心情 / 按曲目 */
+  const [reviewFilter, setReviewFilter] = useState<DiaryReviewFilter>(ALL_REVIEW_FILTER)
 
   useEffect(() => {
     if (!savedNotice) return
@@ -592,14 +620,37 @@ export function DiaryView() {
     setEditorInitial(post)
   }, [])
 
+  const moodStats = useMemo(() => collectMoodStats(posts), [posts])
+  const trackStats = useMemo(() => collectTrackStats(posts, dailyRecords), [posts, dailyRecords])
+
+  const reviewPosts = useMemo(() => filterDiaryPosts(posts, reviewFilter), [posts, reviewFilter])
+  const reviewDays = useMemo(() => filterDailyEntries(dailyRecords, reviewFilter), [dailyRecords, reviewFilter])
+
+  const startMoodReview = useCallback((mood: string) => {
+    setReviewFilter((prev) => (
+      prev.kind === 'mood' && prev.mood === mood ? ALL_REVIEW_FILTER : { kind: 'mood', mood }
+    ))
+  }, [])
+
+  const handleTrackSelect = useCallback((path: string) => {
+    if (!path) {
+      setReviewFilter(ALL_REVIEW_FILTER)
+      return
+    }
+    const hit = trackStats.find((t) => t.path === path)
+    if (hit) setReviewFilter({ kind: 'track', path: hit.path, title: hit.title, artist: hit.artist })
+  }, [trackStats])
+
+  const clearReview = useCallback(() => setReviewFilter(ALL_REVIEW_FILTER), [])
+
   // 瀑布流数据源：每日记录 + 手动日记，统一按日期/时间倒序混排
   const cards = useMemo(() => {
-    const dailyCards = Object.values(dailyRecords).map((entry) => ({
+    const dailyCards = reviewDays.map((entry) => ({
       key: `day-${entry.date}`,
       sortKey: entry.date,
       node: <DailyCard entry={entry} />,
     }))
-    const postCards = posts.map((post) => ({
+    const postCards = reviewPosts.map((post) => ({
       key: `post-${post.id}`,
       sortKey: post.date,
       sortTs: post.updatedAt ?? post.createdAt,
@@ -609,6 +660,7 @@ export function DiaryView() {
           onDelete={deletePost}
           onOpen={setDetailPost}
           onEdit={(p) => openEditor(p)}
+          onMoodClick={startMoodReview}
         />
       ),
     }))
@@ -621,7 +673,9 @@ export function DiaryView() {
       return bt - at
     })
     return all
-  }, [dailyRecords, posts, deletePost, openEditor])
+  }, [reviewDays, reviewPosts, deletePost, openEditor, startMoodReview])
+
+  const reviewActive = reviewFilter.kind !== 'all'
 
   return (
     <div
@@ -665,20 +719,93 @@ export function DiaryView() {
 
         <PostComposer onAdvanced={(draft) => openEditor(null, draft)} />
 
+        {/* 回顾筛选：按心情 / 曲目回看日记与听歌记录 */}
+        {(moodStats.length > 0 || trackStats.length > 0 || reviewActive) && (
+          <section className="diary-review" aria-label="回顾筛选">
+            <div className="diary-review-row">
+              <span className="diary-review-label">
+                <Icon name="History" size="xs" /> 回顾
+              </span>
+              {moodStats.length > 0 && (
+                <div className="diary-review-chips" role="group" aria-label="按心情回看">
+                  {moodStats.map(({ mood, count }) => {
+                    const active = reviewFilter.kind === 'mood' && reviewFilter.mood === mood
+                    return (
+                      <button
+                        key={mood}
+                        type="button"
+                        className={`diary-review-chip${active ? ' is-active' : ''}`}
+                        aria-pressed={active}
+                        onClick={() => startMoodReview(mood)}
+                        title={`按心情「${mood}」回看日记`}
+                      >
+                        {mood}
+                        <span className="diary-review-chip-count">{count}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {trackStats.length > 0 && (
+                <label className="diary-review-track">
+                  <span className="diary-review-label">按曲目</span>
+                  <select
+                    aria-label="按曲目回看日记"
+                    value={reviewFilter.kind === 'track' ? reviewFilter.path : ''}
+                    onChange={(e) => handleTrackSelect(e.target.value)}
+                  >
+                    <option value="">全部曲目</option>
+                    {trackStats.map((t) => (
+                      <option key={t.path} value={t.path}>
+                        {t.title} · {t.artist}（日记 {t.diaryCount} · 听过 {t.listenDays} 天）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {reviewActive && (
+              <div className="diary-review-summary" role="status">
+                <span className="diary-review-summary-text">
+                  {reviewFilter.kind === 'mood'
+                    ? `正在回顾心情「${reviewFilter.mood}」 · ${reviewPosts.length} 篇日记`
+                    : reviewFilter.kind === 'track'
+                      ? `正在回顾曲目「${reviewFilter.title} · ${reviewFilter.artist}」 · 日记 ${reviewPosts.length} 篇 · 听过 ${reviewDays.length} 天`
+                      : ''}
+                </span>
+                <button type="button" className="diary-review-clear" onClick={clearReview}>
+                  <Icon name="X" size="xs" /> 清除筛选
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* 瀑布流：CSS 多列 masonry */}
         {cards.length === 0 ? (
-          <div style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--text-muted)' }}>
-            <Icon name="Music" size="xl" style={{ opacity: 0.4 }} />
-            <p style={{ marginTop: 12 }}>今天还没有听歌记录</p>
-            <p style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>播放音乐后会自动记录，也可以写下一条灵感</p>
-            <button
-              onClick={() => openEditor(null)}
-              className="glass-btn glass-btn--sm"
-              style={{ marginTop: 14 }}
-            >
-              <Icon name="Plus" size="xs" /> 写第一篇听歌日记
-            </button>
-          </div>
+          reviewActive ? (
+            <div style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--text-muted)' }}>
+              <Icon name="Music" size="xl" style={{ opacity: 0.4 }} />
+              <p style={{ marginTop: 12 }}>没有符合条件的日记</p>
+              <p style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>换个心情或曲目看看，或清除当前筛选</p>
+              <button onClick={clearReview} className="glass-btn glass-btn--sm" style={{ marginTop: 14 }}>
+                清除筛选
+              </button>
+            </div>
+          ) : (
+            <div style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--text-muted)' }}>
+              <Icon name="Music" size="xl" style={{ opacity: 0.4 }} />
+              <p style={{ marginTop: 12 }}>今天还没有听歌记录</p>
+              <p style={{ fontSize: 'var(--fs-sm)', marginTop: 4 }}>播放音乐后会自动记录，也可以写下一条灵感</p>
+              <button
+                onClick={() => openEditor(null)}
+                className="glass-btn glass-btn--sm"
+                style={{ marginTop: 14 }}
+              >
+                <Icon name="Plus" size="xs" /> 写第一篇听歌日记
+              </button>
+            </div>
+          )
         ) : (
           <div className="diary-masonry" style={{ columnCount: 2, columnGap: 14 }}>
             {cards.map((c) => (
@@ -690,7 +817,7 @@ export function DiaryView() {
 
       {/* 右侧：统计面板 */}
       <div style={{ overflow: 'auto', minHeight: 0, borderLeft: '1px solid var(--border-subtle)', paddingLeft: 14 }}>
-        <DiaryStatsPanel />
+        <DiaryStatsPanel onOpenPost={(post) => setDetailPost(post)} />
       </div>
 
       {/* 新建 / 编辑模态 */}

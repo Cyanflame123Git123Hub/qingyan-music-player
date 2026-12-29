@@ -8,6 +8,7 @@ import type { Song, PlayMode, ValidationResult, LibrarySnapshotInput } from '../
 import type { LayoutMode } from '../shared/layoutMode'
 import type { RealtimeWatcherConfig } from '../renderer/types/governance'
 import type { DataBackup } from '../renderer/types/backup'
+import type { PluginDataPackage } from '../renderer/types/pluginData'
 
 // ============================================================================
 // 暴露给渲染进程的 API
@@ -482,6 +483,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** 列举自动备份文件（按 mtime 降序），供查最近备份时间 */
   listAutoBackups: () =>
     ipcRenderer.invoke('backup:list-auto'),
+  // ===== 插件配置 / 数据导出 =====
+  /** 导出插件配置与沙盒数据到用户选定位置（保存对话框由主进程弹出），返回写入路径或 null */
+  exportPluginData: (data: PluginDataPackage) =>
+    ipcRenderer.invoke('plugin:export-data', data),
 
   // ===== 清除旧缓存（设置 → 数据维护）=====
   /** 清除可再生的旧缓存（Chromium 磁盘缓存 / 崩溃转储 / 轮转旧日志），返回被清除项与释放字节数 */
