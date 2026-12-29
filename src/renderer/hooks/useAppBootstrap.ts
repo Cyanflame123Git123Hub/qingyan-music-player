@@ -72,6 +72,9 @@ export function useAppBootstrap(onReady?: () => void): void {
     }))
 
     registerBuiltinPlugins(pm)
+    // 首次安装默认启用频谱背景插件，与 settings.spectrumBackgroundEnabled 默认 true 对齐；
+    // 已有 plugin_manager_state（含用户主动停用）时完全尊重用户选择
+    pm.seedFirstRunEnabled(['spectrum-background'])
     // 播放统计核心服务：先于插件与 UI 挂载，保证艺人中心 / 智能歌单 / 详情页读到的是同一份数据
     const detachPlayStats = initPlayStats(svc)
     // 宿主事件 → 插件事件总线（播放 / 队列 / 曲库 / 设置 / 日记）

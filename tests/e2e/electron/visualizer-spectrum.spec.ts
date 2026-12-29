@@ -125,21 +125,22 @@ test.describe('可视化频谱（prod 构建可见性）', () => {
     await expect(diagDialog.getByText('画布渲染层诊断')).toBeVisible()
 
     // 读取当前背景模式开关与画布 CSS 尺寸
+    // 背景模式由诊断弹窗显式暴露 data-spectrum-bg-mode，避免用 innerHTML 猜文案导致
+    // 「背景模式开但页内画布异常未隐藏」被误判为背景关而放过故障
     const probe = await mainPage.evaluate(() => {
       const canvas = document.querySelector('canvas[aria-label="频谱可视化"]') as HTMLCanvasElement | null
       const rect = canvas?.getBoundingClientRect() ?? null
       const viewportTop = window.scrollY + window.innerHeight
       const inViewport = !!rect && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < viewportTop
-      // 通过 React 挂载的宿主属性间接读不到 settings store，改由 DOM 文案判断背景模式是否开启
-      const bgHint = document.body.innerHTML.includes('作为任意页面背景') &&
-        document.body.innerHTML.includes('已开启')
-      return { found: !!canvas, cssW: rect?.width ?? 0, cssH: rect?.height ?? 0, inViewport, bgModeOn: bgHint }
+      const bgModeAttr = document.querySelector('[data-qy-visualizer-diag]')?.getAttribute('data-spectrum-bg-mode') ?? null
+      return { found: !!canvas, cssW: rect?.width ?? 0, cssH: rect?.height ?? 0, inViewport, bgModeAttr }
     })
 
     // 画布 DOM 始终挂载（display:none 不销毁节点）
     expect(probe.found, '可视化页画布未挂载（canvas[aria-label=频谱可视化] 缺失）').toBe(true)
+    expect(probe.bgModeAttr, '诊断弹窗应显式声明 data-spectrum-bg-mode').toMatch(/^(on|off)$/)
 
-    if (probe.bgModeOn) {
+    if (probe.bgModeAttr === 'on') {
       // 背景模式开：0×0 是设计态，不应出现“画布当前不可见或尺寸异常”告警
       expect(await diagDialog.getByText('画布当前不可见或尺寸异常').count(), '背景模式下不应误报画布尺寸异常').toBe(0)
       // 且应出现“已开启背景”的中性说明

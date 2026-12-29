@@ -235,6 +235,59 @@ describe('PluginManager 兼容性与依赖门禁', () => {
     expect(plugin.calls).toContain('enable')
   })
 
+  describe('首次安装默认启用 spectrum-background（与 settings 默认口径对齐）', () => {
+    it('无 plugin_manager_state 时默认启用，restoreEnabled 后进入 ENABLED', async () => {
+      expect(useSettingsStore.getState().spectrumBackgroundEnabled).toBe(true)
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+      registerBuiltinPlugins(pm)
+      pm.seedFirstRunEnabled(['spectrum-background'])
+      // 同步写入白名单：渲染层首帧即可读到启用态，避免背景层延迟闪烁
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).enabledPlugins).toContain('spectrum-background')
+      expect(pm.isEnabled('spectrum-background')).toBe(true)
+      await pm.restoreEnabled()
+      expect(pm['getRecord']('spectrum-background')?.status).toBe(PluginStatus.ENABLED)
+    })
+
+    it('已有状态且空白名单（用户主动停用）时不复活', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ enabledPlugins: [], uninstalledPlugins: [], timestamp: 1 }))
+      registerBuiltinPlugins(pm)
+      pm.seedFirstRunEnabled(['spectrum-background'])
+      expect(pm.isEnabled('spectrum-background')).toBe(false)
+      await pm.restoreEnabled()
+      expect(pm.isEnabled('spectrum-background')).toBe(false)
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).enabledPlugins).not.toContain('spectrum-background')
+    })
+
+    it('已卸载的内置插件不复活', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        enabledPlugins: [], uninstalledPlugins: ['spectrum-background'], timestamp: 1,
+      }))
+      PluginManager['reset']()
+      pm = PluginManager.getInstance()
+      registerBuiltinPlugins(pm)
+      pm.seedFirstRunEnabled(['spectrum-background'])
+      expect(pm.isUninstalled('spectrum-background')).toBe(true)
+      expect(pm['getRecord']('spectrum-background')).toBeUndefined()
+      expect(pm.isEnabled('spectrum-background')).toBe(false)
+    })
+
+    it('未注册的插件 id 不写入白名单', () => {
+      pm.seedFirstRunEnabled(['spectrum-background'])
+      expect(pm.isEnabled('spectrum-background')).toBe(false)
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+    })
+
+    it('应用启动引导在注册内置插件后调用 seedFirstRunEnabled，且早于 restoreEnabled', () => {
+      const bootstrap = readFileSync(resolve(process.cwd(), 'src/renderer/hooks/useAppBootstrap.ts'), 'utf-8')
+      const registerAt = bootstrap.indexOf('registerBuiltinPlugins(pm)')
+      const seedAt = bootstrap.indexOf("pm.seedFirstRunEnabled(['spectrum-background'])")
+      const restoreAt = bootstrap.indexOf('pm.restoreEnabled()')
+      expect(registerAt).toBeGreaterThan(-1)
+      expect(seedAt).toBeGreaterThan(registerAt)
+      expect(restoreAt).toBeGreaterThan(seedAt)
+    })
+  })
+
   it('A3：恢复过程中 destroy 会取消进行中的 enable，不再启用已销毁实例', async () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ enabledPlugins: ['slow-plugin'], timestamp: 1 }))
     let release: () => void = () => {}

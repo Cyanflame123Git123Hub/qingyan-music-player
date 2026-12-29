@@ -216,6 +216,7 @@ function CanvasDiagnosticDialog({ spectrumBg, onClose }: { spectrumBg: boolean; 
       role="dialog"
       aria-label="画布渲染层诊断"
       data-qy-visualizer-diag
+      data-spectrum-bg-mode={spectrumBg ? 'on' : 'off'}
       style={{
         position: 'fixed', inset: 0, zIndex: 1000,
         background: 'var(--modal-scrim)',

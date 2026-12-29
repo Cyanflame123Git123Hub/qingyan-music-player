@@ -468,6 +468,26 @@ export class PluginManager {
   }
 
   /**
+   * 首次安装默认启用指定内置插件（仅当 localStorage 尚无 plugin_manager_state 时生效）。
+   *
+   * 用于让内置能力与宿主设置默认值保持一致（如 settings.spectrumBackgroundEnabled 默认 true，
+   * 对应的 spectrum-background 插件也须在全新安装时默认启用，否则开关勾选但背景层不渲染）。
+   * 同步写入白名单，使紧随其后的 restoreEnabled() 能立即激活并由渲染层首帧读到启用态；
+   * 一旦状态落盘（含用户停用后的空名单），后续完全尊重用户选择，不再复活。
+   */
+  seedFirstRunEnabled(pluginIds: string[]): void {
+    if (localStorage.getItem(this._storageKey) !== null) return
+    let seeded = false
+    for (const id of pluginIds) {
+      if (this.plugins.has(id) && !this.uninstalledIds.has(id)) {
+        this.enabledIds.add(id)
+        seeded = true
+      }
+    }
+    if (seeded) this._saveState()
+  }
+
+  /**
    * 启动时恢复上次「已启用」的插件，而不是无条件启用所有插件。
    * 白名单中已卸载/未注册的 id 会被清理，避免残留无效条目。
    */
