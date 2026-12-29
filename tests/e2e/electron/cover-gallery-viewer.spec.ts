@@ -38,10 +38,10 @@ test.describe('封面图库拆分（管理 + 阅览）', () => {
     const { pageErrors } = attachErrorCollectors(mainPage)
 
     await enterApp(mainPage)
-    // cover:upload 受 isPathInAllowedRoot 白名单约束：必须先经 injectMusic 授权 .e2e-music
+    // cover:upload 受 isPathInAllowedRoot 白名单约束：必须先经 injectMusic 授权 e2e-music
     await injectMusic(electronApp, mainPage)
 
-    // 夹具图片（.e2e-music 可丢弃目录）
+    // 夹具图片（e2e-music 可丢弃目录）
     const pngA = join(MUSIC_DIR, 'gallery-viewer-a.png')
     const pngB = join(MUSIC_DIR, 'gallery-viewer-b.png')
     writeFileSync(pngA, PNG_BYTES)

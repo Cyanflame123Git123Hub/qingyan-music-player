@@ -15,10 +15,10 @@ import { clickNav } from './appHelpers'
 import type { ElectronApplication, Page } from '@playwright/test'
 
 /** 测试音乐目录（项目根下可丢弃目录，与 .e2e-userdata 同级） */
-export const MUSIC_DIR = join(process.cwd(), '.e2e-music')
+export const MUSIC_DIR = join(process.cwd(), 'e2e-music')
 
 /** 短曲目目录（0.5 秒 × 2 首，专测「播完自动下一首/循环」而不拖慢用例） */
-export const SHORT_MUSIC_DIR = join(process.cwd(), '.e2e-music-short')
+export const SHORT_MUSIC_DIR = join(process.cwd(), 'e2e-music-short')
 
 /** 三首主测试曲：不同频率正弦波，WAV 无 ID3 时按文件名回退标题 */
 export const SONG_TITLES = ['e2e-song-a', 'e2e-song-b', 'e2e-song-c'] as const
@@ -63,7 +63,7 @@ let prepared = false
 /**
  * 清掉上次运行遗留的临时文件。
  *
- * 背景：data-realtime 会往 .e2e-music 里写 dflt-* / rt-*.wav，正常在用例末尾清理；
+ * 背景：data-realtime 会往 e2e-music 里写 dflt-* / rt-*.wav，正常在用例末尾清理；
  * 一旦该用例失败/中断，文件会残留。它们按标题排在 e2e-song-* 之前，会把固定夹具
  * 挤出虚拟列表的渲染窗口，导致其他用例的 `tr` 定位器永远匹配不到。
  */

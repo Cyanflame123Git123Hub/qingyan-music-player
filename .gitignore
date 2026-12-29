@@ -68,8 +68,8 @@ blob-report/
 # E2E ä¸“ç”¨ Electron ç”¨æˆ·æ•°æ®ç›®å½•ï¼ˆä¸ŽçœŸå®žç”¨æˆ·é…ç½®éš”ç¦»ï¼Œè§ tests/e2e/electron/fixturesï¼‰
 .e2e-userdata/
 # E2E ç¨‹åºåŒ–ç”Ÿæˆçš„éŸ³é¢‘å¤¹å…·ï¼ˆprepareMusicFiles æ¯æ¬¡é‡å»ºï¼‰
-.e2e-music/
-.e2e-music-short/
+e2e-music/
+e2e-music-short/
 
 # Temporary files
 tmp/

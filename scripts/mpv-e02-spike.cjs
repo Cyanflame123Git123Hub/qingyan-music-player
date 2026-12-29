@@ -19,9 +19,9 @@ const ROOT = path.join(__dirname, '..')
 const MPV = path.join(ROOT, 'tools', 'mpv', 'mpv.exe')
 const TMP = path.join(ROOT, 'tmp', 'mpv-e02')
 const FIXTURES = [
-  path.join(ROOT, '.e2e-music', 'e2e-song-a.wav'),
-  path.join(ROOT, '.e2e-music', 'e2e-song-b.wav'),
-  path.join(ROOT, '.e2e-music', 'e2e-song-c.wav'),
+  path.join(ROOT, 'e2e-music', 'e2e-song-a.wav'),
+  path.join(ROOT, 'e2e-music', 'e2e-song-b.wav'),
+  path.join(ROOT, 'e2e-music', 'e2e-song-c.wav'),
 ]
 
 /** 生成标准 PCM WAV，用于验证 44.1k/16bit 与 96k/24bit 无重采样 */

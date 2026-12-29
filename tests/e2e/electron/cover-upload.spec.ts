@@ -7,7 +7,7 @@
  * 2. 已有封面的歌曲再次上传 BMP（跨格式更换）→ 新格式落盘、旧格式副本被清理
  * 3. 保存后重开面板：封面持久化（song.cover 已入库并回显）
  *
- * 环境事实：E2E 用独立 userData；图片写入可丢弃的 .e2e-music 夹具目录。
+ * 环境事实：E2E 用独立 userData；图片写入可丢弃的 e2e-music 夹具目录。
  * covers 目录内容经 electronApp.evaluate 直接读主进程文件系统断言。
  */
 import { expect, test } from './fixtures/electronApp'
@@ -66,7 +66,7 @@ test.describe('歌曲封面上传（多格式）', () => {
     await injectMusic(electronApp, mainPage)
     await clickNav(mainPage, '音乐库')
 
-    // 夹具图片（.e2e-music 可丢弃目录）
+    // 夹具图片（e2e-music 可丢弃目录）
     const pngPath = join(MUSIC_DIR, 'cover-upload-a.png')
     const bmpPath = join(MUSIC_DIR, 'cover-upload-b.bmp')
     writeFileSync(pngPath, PNG_BYTES)

@@ -10,7 +10,7 @@
  * - 编辑保存：打开编辑器修改歌词 → 保存走 lyric:write 落盘（断言文件内容被改写）
  *
  * 环境事实：E2E 用独立 userData；歌曲经 injectMusic 走真实「添加文件夹」生产链路入库。
- * 手动关联 / 编辑保存会向 .e2e-music 写 .lrc 文件（可丢弃目录），用例结束后随目录清理。
+ * 手动关联 / 编辑保存会向 e2e-music 写 .lrc 文件（可丢弃目录），用例结束后随目录清理。
  */
 import { expect, test } from './fixtures/electronApp'
 import {
