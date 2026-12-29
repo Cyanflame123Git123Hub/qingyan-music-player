@@ -10,8 +10,23 @@
  * - 深浅两套主题均无 NaN / alpha 越界
  */
 
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createFxState, renderFx, type FxOptions, type FxState } from '@/components/views/visualizerFx'
+
+// 固定粒子初相与尺寸随机源：createFxState 的 Math.random 会使 reduceMotion 收敛比例
+// 断言随随机分布抖动（CI 偶发 0.48x > 0.35x），此处用确定性 LCG 保证可复现
+let randomSpy: ReturnType<typeof vi.spyOn> | undefined
+beforeEach(() => {
+  let seed = 20261230
+  randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 0x100000000
+  })
+})
+afterEach(() => {
+  randomSpy?.mockRestore()
+  randomSpy = undefined
+})
 
 interface ArcCall { x: number; y: number; r: number; alpha: number; fill: boolean }
 
