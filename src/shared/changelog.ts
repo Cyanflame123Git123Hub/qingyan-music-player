@@ -18,7 +18,7 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    version: '2.5.29',
+    version: '2.5.30',
     date: '2026-12',
     added: [
       '专辑列表页：侧栏新增「专辑」入口，按歌曲专辑字段聚合专辑封面墙（专辑名 / 首数 / 封面），点卡片进入专辑详情，内嵌该专辑歌曲列表并复用虚拟滚动与「更多」菜单；无专辑信息的歌曲归「未知专辑」桶',
