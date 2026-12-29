@@ -132,26 +132,40 @@ function makeGitHubClient(repo, token) {
       const dup = (existing || []).find((a) => a.name === asset.name)
       if (dup) await request(`${apiBase}/releases/assets/${dup.id}`, { method: 'DELETE' })
       const url = `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(asset.name)}`
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          ...headers,
-          'Content-Type': 'application/octet-stream',
-          'Content-Length': String(asset.size),
-        },
-        body: fs.readFileSync(asset.filePath),
-      })
-      const text = await res.text()
-      if (!res.ok) {
-        let message = text
+      // 大文件上传偶发 502/504 或连接中断，最多重试 3 次
+      const buffer = fs.readFileSync(asset.filePath)
+      const maxAttempts = 3
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        let err = null
         try {
-          message = JSON.parse(text).message || text
-        } catch {
-          // 保留原始响应文本
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: {
+              ...headers,
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': String(asset.size),
+            },
+            body: buffer,
+          })
+          const text = await res.text()
+          if (res.ok) return JSON.parse(text)
+          let message = text
+          try {
+            message = JSON.parse(text).message || text
+          } catch {
+            // 保留原始响应文本
+          }
+          err = new Error(`HTTP ${res.status} 上传 ${asset.name} 失败: ${message}`)
+          // 4xx 属请求/权限错误，重试不会成功
+          if (res.status < 500) throw err
+        } catch (e) {
+          err = e
+          if (/HTTP 4\d\d /.test(e.message)) throw e
         }
-        throw new Error(`HTTP ${res.status} 上传 ${asset.name} 失败: ${message}`)
+        if (attempt === maxAttempts) throw err
+        console.warn(`  ↻ ${asset.name} 上传失败（${err.message}），第 ${attempt}/${maxAttempts} 次重试`)
+        await new Promise((r) => setTimeout(r, 1500 * attempt))
       }
-      return JSON.parse(text)
     },
     getRelease: (id) => request(`${apiBase}/releases/${id}`),
   }
