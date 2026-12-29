@@ -137,7 +137,6 @@ export function DesktopBackgroundApp() {
         height="100%"
         barCount={spectrumBarCount}
         color={accentColor}
-        chrome={false}
         pointerEvents="none"
         suspend={mainActive}
         ariaLabel="桌面背景频谱"

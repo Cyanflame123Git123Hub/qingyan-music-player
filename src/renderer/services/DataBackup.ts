@@ -482,7 +482,6 @@ function applyMergedStorageToStores(key: BackupStorageKey, state: Record<string,
       const restoredMode = state.spectrumMode
       useUIStore.setState({
         spectrumMode: restoredMode === undefined ? undefined : normalizeSpectrumMode(restoredMode),
-        spectrumHintDismissed: (state.spectrumHintDismissed as UP['spectrumHintDismissed']) ?? undefined,
         playerCollapsed: (state.playerCollapsed as UP['playerCollapsed']) ?? undefined,
       })
       break

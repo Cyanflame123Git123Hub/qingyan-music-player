@@ -51,14 +51,14 @@ describe('SpectrumVisualizer 运行时契约', () => {
   describe('30fps 节流', () => {
     it('相邻帧间隔 <33ms 时跳过绘制', () => {
       // 复刻 draw 中的节流判定
-      let lastDrawTime = 1000
+      const lastDrawTime = 1000
       const now = 1020 // 距上次 20ms < 33ms
       const shouldSkip = now - lastDrawTime < 33
       expect(shouldSkip).toBe(true)
     })
 
     it('相邻帧间隔 ≥33ms 时执行绘制', () => {
-      let lastDrawTime = 1000
+      const lastDrawTime = 1000
       const now = 1033
       const shouldSkip = now - lastDrawTime < 33
       expect(shouldSkip).toBe(false)
@@ -87,10 +87,11 @@ describe('SpectrumVisualizer 运行时契约', () => {
     })
 
     it('有信号帧后签名被清空（避免下次静音误判已绘制）', () => {
-      let baselineSignature = '800x200:#7c6cf0'
-      // 有信号：基线签名失效
-      baselineSignature = ''
       const sig = '800x200:#7c6cf0'
+      const before = sig
+      expect(before === sig).toBe(true) // 静音期同签名会跳过重绘
+      // 有信号：基线签名失效并清空
+      const baselineSignature: string = ''
       expect(baselineSignature !== sig).toBe(true) // 触发重绘
     })
   })
@@ -98,7 +99,7 @@ describe('SpectrumVisualizer 运行时契约', () => {
   describe('渐变缓存失效', () => {
     it('画布高度或颜色变化时缓存整体清空', () => {
       // 复刻 drawBars 中 cache 失效逻辑
-      const cache = { height: 0, color: '', map: new Map<number, any>() }
+      const cache = { height: 0, color: '', map: new Map<number, string>() }
       cache.height = 200
       cache.color = '#7c6cf0'
       cache.map.set(50, 'gradient-50')
@@ -142,23 +143,14 @@ describe('SpectrumVisualizer 组件级行为', () => {
 
   it('cycleSpectrumMode 按 10 效果循环（particles → waterfall → … → particles）', async () => {
     const { useUIStore } = await import('@/stores/uiStore')
-    useUIStore.setState({ spectrumMode: 'particles', spectrumHintDismissed: false })
+    useUIStore.setState({ spectrumMode: 'particles' })
 
     useUIStore.getState().cycleSpectrumMode()
     expect(useUIStore.getState().spectrumMode).toBe('waterfall')
-    expect(useUIStore.getState().spectrumHintDismissed).toBe(true)
 
     // 绕一整圈（10 种）后回到默认
     for (let i = 0; i < 9; i++) useUIStore.getState().cycleSpectrumMode()
     expect(useUIStore.getState().spectrumMode).toBe('particles')
-  })
-
-  it('dismissSpectrumHint 后提示不再显示', async () => {
-    const { useUIStore } = await import('@/stores/uiStore')
-    useUIStore.setState({ spectrumHintDismissed: false })
-    expect(useUIStore.getState().spectrumHintDismissed).toBe(false)
-    useUIStore.getState().dismissSpectrumHint()
-    expect(useUIStore.getState().spectrumHintDismissed).toBe(true)
   })
 
   it('spectrumMode 持久化（partialize 序列化）', async () => {

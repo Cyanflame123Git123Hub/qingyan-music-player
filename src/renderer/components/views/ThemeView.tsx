@@ -435,68 +435,57 @@ export function ThemeView() {
             <Icon name="Monitor" size="sm" style={{ color: 'var(--accent)' }} /> 显示设置
           </h3>
 
-          <label style={{ ...rowStyle, marginBottom: 0 }}>
-            <input
-              type="checkbox" checked={reduceMotion}
-              onChange={(e) => updateSetting('reduceMotion', e.target.checked)}
-              style={checkboxStyle}
-            />
-            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
-              减少动态效果（关闭界面动画与律动；默认跟随系统「动画效果」设置）
-            </span>
-          </label>
-
-          <label style={{ ...rowStyle, marginBottom: 0, marginTop: 10 }}>
-            <input
-              type="checkbox" checked={simpleMode}
-              onChange={(e) => updateSetting('simpleMode', e.target.checked)}
-              style={checkboxStyle}
-            />
-            <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
-              极简模式（主界面只保留歌曲列表与底部播放栏，隐藏侧边栏 / 筛选条 / 背景动效；也可在标题栏一键切换）
-            </span>
-          </label>
-
-          {/* 从可视化页移入的两项显示设置（与可视化效果/密度分离，统一在此管理） */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14 }}>
-            <label style={{
-              display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
-              background: spectrumBackgroundEnabled ? 'var(--accent-light)' : 'var(--glass-base)',
-              border: `1px solid ${spectrumBackgroundEnabled ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
-            }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <label style={{ ...rowStyle, marginBottom: 0 }}>
               <input
-                type="checkbox" checked={spectrumBackgroundEnabled}
-                onChange={(e) => updateSetting('spectrumBackgroundEnabled', e.target.checked)}
+                type="checkbox" checked={reduceMotion}
+                onChange={(e) => updateSetting('reduceMotion', e.target.checked)}
                 style={checkboxStyle}
               />
-              <span style={{ flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--text-primary)' }}>
-                <strong>把可视化作为任意页面背景</strong>
-                <span style={{ display: 'block', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                  开启后，实时频谱以半透明背景层铺满整个应用（所有页面通用），颜色跟随主题强调色；可视化页大画布自动隐藏，避免重复渲染。
-                </span>
+              <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
+                减少动态效果（关闭界面动画与律动；默认跟随系统「动画效果」设置）
               </span>
-              <Icon name={spectrumBackgroundEnabled ? 'Check' : 'X'} size="sm" />
             </label>
 
-            {/* 全屏沉浸模式（运行时开关，不持久化，避免刷新后误入沉浸层） */}
-            <label style={{
-              display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
-              background: spectrumImmersiveEnabled ? 'var(--accent-light)' : 'var(--glass-base)',
-              border: `1px solid ${spectrumImmersiveEnabled ? 'var(--border-accent)' : 'var(--border-subtle)'}`,
-            }}>
+            <label style={{ ...rowStyle, marginBottom: 0 }}>
               <input
-                type="checkbox" checked={spectrumImmersiveEnabled}
-                onChange={(e) => setSpectrumImmersiveEnabled(e.target.checked)}
+                type="checkbox" checked={simpleMode}
+                onChange={(e) => updateSetting('simpleMode', e.target.checked)}
                 style={checkboxStyle}
               />
-              <span style={{ flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--text-primary)' }}>
-                <strong>全屏沉浸模式</strong>
-                <span style={{ display: 'block', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                  开启后隐藏所有应用 UI，仅保留全幅频谱画布与轻量控制层（Esc 退出）；关闭则恢复常规界面。
-                </span>
+              <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
+                极简模式（主界面只保留歌曲列表与底部播放栏，隐藏侧边栏 / 筛选条 / 背景动效；也可在标题栏一键切换）
               </span>
-              <Icon name={spectrumImmersiveEnabled ? 'Check' : 'X'} size="sm" />
             </label>
+
+            {/* 从可视化页移入的两项显示设置：沿用统一开关行样式，与上方显示项保持一致 */}
+            <div style={{
+              display: 'flex', flexDirection: 'column', gap: 10, marginTop: 2, paddingTop: 10,
+              borderTop: '1px solid var(--border-subtle)',
+            }}>
+              <label style={{ ...rowStyle, marginBottom: 0 }}>
+                <input
+                  type="checkbox" checked={spectrumBackgroundEnabled}
+                  onChange={(e) => updateSetting('spectrumBackgroundEnabled', e.target.checked)}
+                  style={checkboxStyle}
+                />
+                <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
+                  把可视化作为任意页面背景（实时频谱以半透明背景层铺满所有页面，颜色随主题强调色；可视化页大画布自动隐藏）
+                </span>
+              </label>
+
+              {/* 全屏沉浸模式（运行时开关，不持久化，避免刷新后误入沉浸层） */}
+              <label style={{ ...rowStyle, marginBottom: 0 }}>
+                <input
+                  type="checkbox" checked={spectrumImmersiveEnabled}
+                  onChange={(e) => setSpectrumImmersiveEnabled(e.target.checked)}
+                  style={checkboxStyle}
+                />
+                <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-md)', flex: 1, minWidth: 0, lineHeight: 1.5 }}>
+                  全屏沉浸模式（隐藏所有应用 UI，仅保留全幅频谱画布与轻量控制层，Esc 退出）
+                </span>
+              </label>
+            </div>
           </div>
         </section>
 

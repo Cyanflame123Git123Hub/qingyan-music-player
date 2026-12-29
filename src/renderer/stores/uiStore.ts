@@ -68,11 +68,8 @@ interface UIStore {
   /** 迷你窗口最后保存的屏幕坐标 */
   miniWindowPos: { x: number; y: number }
   spectrumMode: SpectrumMode
-  spectrumHintDismissed: boolean
   /** 可视化全屏沉浸模式：隐藏应用 UI，仅保留背景化频谱画布 */
   spectrumImmersiveEnabled: boolean
-  /** 画布渲染层诊断块是否已被用户关闭（持久化）；关闭后不再显示该诊断卡 */
-  canvasDiagDismissed: boolean
   /** T12：经典频谱柱数/列密度（bars/wave/circle 共用，设置聚合持久化） */
   spectrumBarCount: number
 
@@ -149,9 +146,6 @@ interface UIStore {
   cycleSpectrumMode: () => void
   setSpectrumBarCount: (n: number) => void
   setSpectrumImmersiveEnabled: (enabled: boolean) => void
-  dismissSpectrumHint: () => void
-  /** 关闭画布渲染层诊断块（持久化） */
-  dismissCanvasDiag: () => void
   pushAudioError: (message: string) => void
   clearAudioError: () => void
   pushInfoMessage: (message: string) => void
@@ -210,9 +204,7 @@ export const useUIStore = create<UIStore>()(
       miniWindowVisible: false,
       miniWindowPos: { x: 0, y: 0 },
       spectrumMode: 'particles',
-      spectrumHintDismissed: false,
       spectrumImmersiveEnabled: false,
-      canvasDiagDismissed: false,
       spectrumBarCount: 64,
       sidebarWidth: 200,
       audioError: null,
@@ -264,16 +256,12 @@ export const useUIStore = create<UIStore>()(
         set((s) => {
           const idx = SPECTRUM_MODES.indexOf(s.spectrumMode)
           const next = SPECTRUM_MODES[(idx + 1) % SPECTRUM_MODES.length]
-          return { spectrumMode: next, spectrumHintDismissed: true }
+          return { spectrumMode: next }
         }),
 
       setSpectrumImmersiveEnabled: (spectrumImmersiveEnabled) => set({ spectrumImmersiveEnabled }),
 
       setSpectrumBarCount: (n) => set({ spectrumBarCount: Math.max(16, Math.min(128, Math.round(n) || 64)) }),
-
-      dismissSpectrumHint: () => set({ spectrumHintDismissed: true }),
-
-      dismissCanvasDiag: () => set({ canvasDiagDismissed: true }),
 
       pushAudioError: (message) => set({ audioError: message, infoMessage: null }),
 
@@ -363,10 +351,8 @@ export const useUIStore = create<UIStore>()(
       storage: createStoreStorage(),
       partialize: (s) => ({
         spectrumMode: s.spectrumMode,
-        spectrumHintDismissed: s.spectrumHintDismissed,
         miniWindowPos: s.miniWindowPos,
         playerCollapsed: s.playerCollapsed,
-        canvasDiagDismissed: s.canvasDiagDismissed,
         spectrumBarCount: s.spectrumBarCount,
       }),
       // miniWindowVisible 已改为纯运行时镜像（主进程为真相源，启动问询 + 广播纠正）：

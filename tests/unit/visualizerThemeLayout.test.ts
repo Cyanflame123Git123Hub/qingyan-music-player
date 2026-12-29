@@ -18,6 +18,14 @@ const theme = readFileSync(
   resolve(process.cwd(), 'src/renderer/components/views/ThemeView.tsx'),
   'utf-8',
 )
+const canvas = readFileSync(
+  resolve(process.cwd(), 'src/renderer/components/views/SpectrumVisualizer.tsx'),
+  'utf-8',
+)
+const uiStoreSrc = readFileSync(
+  resolve(process.cwd(), 'src/renderer/stores/uiStore.ts'),
+  'utf-8',
+)
 
 describe('可视化页布局与诊断入口', () => {
   it('加高预览画布，且不因下方内容被压缩', () => {
@@ -43,6 +51,21 @@ describe('可视化页布局与诊断入口', () => {
     expect(viz).not.toContain('spectrumImmersiveEnabled')
     expect(viz).toContain('个性主题 → 显示设置')
   })
+
+  it('画布内不再叠加暂停 / 效果名称 / 首次提示等重复角标与名称', () => {
+    // 画布组件只保留纯 canvas，不再渲染文字角标与标题提示
+    expect(canvas).not.toContain('已暂停')
+    expect(canvas).not.toContain('单击光束爆炸 · 双击切换效果')
+    expect(canvas).not.toContain('modeMeta')
+    expect(canvas).not.toContain('spectrumHintDismissed')
+    expect(canvas).not.toContain('chrome')
+    expect(canvas).not.toContain('title=')
+    // 可视化页不再向画布传 paused，状态由页头「已暂停」与效果卡「使用中」承载
+    expect(viz).not.toContain('paused={!!currentSong && !isPlaying}')
+    // hint 退场后不再保留无用持久化字段
+    expect(uiStoreSrc).not.toContain('spectrumHintDismissed')
+    expect(uiStoreSrc).not.toContain('dismissSpectrumHint')
+  })
 })
 
 describe('个性主题分区（主题外观 / 显示设置 / 背景与动效）', () => {
@@ -60,5 +83,13 @@ describe('个性主题分区（主题外观 / 显示设置 / 背景与动效）'
     expect(theme).toContain('setSpectrumImmersiveEnabled')
     expect(theme.match(/checked=\{spectrumBackgroundEnabled\}/g)?.length).toBe(1)
     expect(theme).not.toContain('频谱背景（将实时频谱作为任意页面半透明背景')
+  })
+
+  it('移入的两项显示设置沿用统一开关行样式，不再使用独立强调卡片与勾叉图标', () => {
+    expect(theme).not.toContain("name={spectrumBackgroundEnabled ? 'Check' : 'X'}")
+    expect(theme).not.toContain("name={spectrumImmersiveEnabled ? 'Check' : 'X'}")
+    expect(theme).not.toContain('开启后，实时频谱以半透明背景层铺满整个应用')
+    expect(theme).toContain('把可视化作为任意页面背景（实时频谱以半透明背景层铺满所有页面')
+    expect(theme).toContain('全屏沉浸模式（隐藏所有应用 UI，仅保留全幅频谱画布与轻量控制层，Esc 退出）')
   })
 })

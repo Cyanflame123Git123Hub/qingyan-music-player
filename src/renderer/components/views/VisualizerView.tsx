@@ -367,7 +367,6 @@ export function VisualizerView() {
           height="clamp(260px, 48vh, 520px)"
           barCount={spectrumBarCount}
           color={accentColor}
-          paused={!!currentSong && !isPlaying}
         />
       </div>
 

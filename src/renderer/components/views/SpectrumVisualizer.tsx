@@ -3,7 +3,9 @@
  *
  * 渲染引擎在 ./visualizerFx（7 种音乐反应式 Canvas 动画 + 点击光束爆炸）：
  * 本组件只负责 React 生命周期 —— rAF 循环（~30fps 节流）、离屏暂停、
- * DPR 适配、交互（双击切换效果 / 单击触发光束爆炸）、状态徽章。
+ * DPR 适配、交互（双击切换效果 / 单击触发光束爆炸）。
+ * 画布内不绘制任何角标 / 名称 / 提示文案：当前状态与效果名称由页头与效果卡片承载，
+ * 避免与页面 UI 重复。
  *
  * 模式（双击循环切换，持久化到 uiStore.spectrumMode）：
  * particles 粒子律动 / waterfall 瀑布流光 / planet 3D 星球 / fire 火焰标题 /
@@ -19,13 +21,11 @@ import { getAudioService, useAudioStore } from '@/stores/audioStore'
 import { useUIStore, type SpectrumMode } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { themeInk, resolveTheme } from '@/theme/themeInk'
-import { Icon } from '@/components/Icon'
 import {
   createFxState,
   renderFx,
   triggerBurst,
   hasAudioSignal,
-  FX_LABELS,
   type FxState,
   type FxOptions,
 } from './visualizerFx'
@@ -37,16 +37,12 @@ interface SpectrumVisualizerProps {
   color?: string
   backgroundColor?: string
   style?: React.CSSProperties
-  /** 歌曲已加载但处于暂停态：显示「已暂停」状态徽章（交互反馈） */
-  paused?: boolean
   /**
    * 挂起绘制（桌面背景专用）：主界面在前台时壁纸层暂停渲染，
    * 避免同一时刻两个窗口同时绘制频谱抢占 GPU（表现为主界面卡顿）。
    */
   suspend?: boolean
-  /** 是否渲染 chrome（效果徽章 / 暂停徽章 / 双击提示）。作背景层时传 false 隐藏全部装饰 UI */
-  chrome?: boolean
-  /** 画布指针事件：背景层传 'none'，避免拦截下层交互 */
+  /** 画布指针事件：背景层传 'none'，避免拦截下层交互（同时禁用点击 / 双击交互） */
   pointerEvents?: 'auto' | 'none'
   /** 画布 aria-label（默认「频谱可视化」；全局背景层传「频谱背景」以区分两个同型画布） */
   ariaLabel?: string
@@ -81,9 +77,7 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   color = '#7c6cf0',
   backgroundColor = 'transparent',
   style,
-  paused = false,
   suspend = false,
-  chrome = true,
   pointerEvents = 'auto',
   ariaLabel = '频谱可视化',
 }: SpectrumVisualizerProps) {
@@ -101,7 +95,6 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
   const optsRef = useRef<FxOptions>({})
 
   const mode: SpectrumMode = useUIStore((s) => s.spectrumMode)
-  const hintDismissed = useUIStore((s) => s.spectrumHintDismissed)
   const cycleMode = useUIStore((s) => s.cycleSpectrumMode)
   const currentSong = useAudioStore((s) => s.currentSong)
   const isPlaying = useAudioStore((s) => s.isPlaying)
@@ -221,19 +214,17 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
     }
   }, [draw])
 
-  // 单击 → 光束爆炸（颜色随机切换；仅 chrome 模式且画布可交互时生效）
+  // 单击 → 光束爆炸（颜色随机切换；仅可交互画布生效，背景层 pointerEvents='none' 时不响应）
   const handleClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!chrome || pointerEvents === 'none') return
+    if (pointerEvents === 'none') return
     if (!fxStateRef.current) fxStateRef.current = createFxState()
     triggerBurst(fxStateRef.current, e.nativeEvent.offsetX, e.nativeEvent.offsetY)
-  }, [chrome, pointerEvents])
+  }, [pointerEvents])
 
   const handleDoubleClick = useCallback(() => {
-    if (!chrome || pointerEvents === 'none') return
+    if (pointerEvents === 'none') return
     cycleMode()
-  }, [chrome, pointerEvents, cycleMode])
-
-  const modeMeta = FX_LABELS[mode]
+  }, [pointerEvents, cycleMode])
 
   return (
     <div style={{ position: 'relative', width: '100%', borderRadius: 12, overflow: 'hidden', ...style }}>
@@ -243,87 +234,16 @@ export const SpectrumVisualizer = React.memo(function SpectrumVisualizer({
           width: '100%',
           height,
           display: 'block',
-          cursor: chrome && pointerEvents === 'auto' ? 'pointer' : 'default',
+          cursor: pointerEvents === 'auto' ? 'pointer' : 'default',
           borderRadius: 12,
           background: backgroundColor,
           pointerEvents,
         }}
-        onClick={chrome && pointerEvents === 'auto' ? handleClick : undefined}
-        onDoubleClick={chrome && pointerEvents === 'auto' ? handleDoubleClick : undefined}
-        title={chrome ? `${modeMeta.label}：单击触发光束爆炸，双击切换效果` : undefined}
+        onClick={pointerEvents === 'auto' ? handleClick : undefined}
+        onDoubleClick={pointerEvents === 'auto' ? handleDoubleClick : undefined}
         aria-label={ariaLabel}
         role="img"
       />
-      {/* 悬浮提示（首次使用，2.5s 后消失） */}
-      {chrome && !hintDismissed && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 8,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            background: 'var(--glass-strong)',
-            backdropFilter: 'blur(var(--blur-sm))',
-            color: 'var(--text-secondary)',
-            fontSize: 'var(--fs-xs)',
-            padding: '4px 10px',
-            borderRadius: 12,
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-            animation: 'fadeIn 0.3s ease',
-          }}
-        >
-          单击光束爆炸 · 双击切换效果
-        </div>
-      )}
-      {/* 当前效果标签（右上角半透明徽章） */}
-      {chrome && (
-      <div
-        style={{
-          position: 'absolute',
-          top: 8,
-          right: 10,
-          background: 'var(--glass-panel)',
-          backdropFilter: 'blur(var(--blur-sm))',
-          color,
-          fontSize: 'var(--fs-xs)',
-          fontWeight: 600,
-          padding: '2px 8px',
-          borderRadius: 10,
-          pointerEvents: 'none',
-          letterSpacing: '0.04em',
-          opacity: 0.85,
-        }}
-      >
-        {modeMeta.label}
-      </div>
-      )}
-      {/* 暂停态徽章（歌曲已加载但未播放时的状态反馈） */}
-      {chrome && paused && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 8,
-            left: 10,
-            background: 'var(--glass-panel)',
-            backdropFilter: 'blur(var(--blur-sm))',
-            color: 'var(--text-secondary)',
-            fontSize: 'var(--fs-xs)',
-            fontWeight: 600,
-            padding: '2px 8px',
-            borderRadius: 10,
-            pointerEvents: 'none',
-            letterSpacing: '0.04em',
-            opacity: 0.85,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-          }}
-        >
-          <Icon name="Pause" size="xs" />
-          已暂停
-        </div>
-      )}
     </div>
   )
 })

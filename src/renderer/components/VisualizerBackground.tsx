@@ -5,7 +5,7 @@
  * - 总开关：settings.spectrumBackgroundEnabled（默认开启；关闭时不渲染，回落主题默认背景）；
  * - 效果参数：委托 SpectrumBackgroundPlugin.getBackgroundConfig()（opacity / barCount，
  *   插件独立持久化，任意调用方经插件系统统一读写）；
- * - 渲染：裸 SpectrumVisualizer（chrome=false 隐藏全部角标、pointerEvents=none 不拦截交互），
+ * - 渲染：裸 SpectrumVisualizer（pointerEvents=none 不拦截交互），
  *   铺满容器作为背景层，z-index 介于封面背景与主内容之间；
  * - 单一真源：显示模式读 uiStore.spectrumMode（与可视化页共享），accentColor 跟随主题。
  *
@@ -92,7 +92,6 @@ export function VisualizerBackground() {
         style={{ height: '100%', display: 'flex', alignItems: 'stretch' }}
         barCount={config.barCount}
         color={accentColor}
-        chrome={false}
         pointerEvents="none"
         ariaLabel="频谱背景"
       />

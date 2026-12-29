@@ -40,15 +40,11 @@ export function applyUIStateFromStorage(raw: string | null): void {
   const patch: {
     spectrumMode?: ReturnType<typeof normalizeSpectrumMode>
     spectrumBarCount?: number
-    spectrumHintDismissed?: boolean
-    canvasDiagDismissed?: boolean
   } = {}
   if ('spectrumMode' in state) patch.spectrumMode = normalizeSpectrumMode(state.spectrumMode)
   if (typeof state.spectrumBarCount === 'number' && Number.isFinite(state.spectrumBarCount)) {
     patch.spectrumBarCount = Math.max(16, Math.min(128, Math.round(state.spectrumBarCount)))
   }
-  if (typeof state.spectrumHintDismissed === 'boolean') patch.spectrumHintDismissed = state.spectrumHintDismissed
-  if (typeof state.canvasDiagDismissed === 'boolean') patch.canvasDiagDismissed = state.canvasDiagDismissed
   if (Object.keys(patch).length > 0) useUIStore.setState(patch)
 }
 

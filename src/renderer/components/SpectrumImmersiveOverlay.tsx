@@ -4,7 +4,7 @@
  * 机制：
  * - 订阅 uiStore.spectrumImmersiveEnabled（运行时状态，默认关闭，不持久化，避免刷新误入沉浸层）
  * - 开启时以 position: fixed 覆盖 Shell 与 UnifiedPlayerBar，隐藏所有常规 UI；
- *   仅保留全幅频谱画布（chrome=false 隐藏全部角标、pointerEvents=none 不拦截交互）
+ *   仅保留全幅频谱画布（纯画布无角标、pointerEvents=none 不拦截交互）
  *   与一个轻量控制层（返回按钮 + 当前效果名 + 播放/暂停 + 进度）
  * - 关闭时渲染 null，零副作用；音频服务、store 状态均保持原样
  *
@@ -61,13 +61,12 @@ export function SpectrumImmersiveOverlay() {
         pointerEvents: 'auto',
       }}
     >
-      {/* 全屏频谱画布（铺满视口；chrome=false 隐藏角标；pointerEvents=none 让控制层可点击） */}
+      {/* 全屏频谱画布（铺满视口；纯画布无角标；pointerEvents=none 让控制层可点击） */}
       <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
         <SpectrumVisualizer
           height="100%"
           barCount={96}
           color={accentColor}
-          chrome={false}
           pointerEvents="none"
           ariaLabel="全屏频谱沉浸"
         />
