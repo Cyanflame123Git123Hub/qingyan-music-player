@@ -107,7 +107,7 @@ pnpm test:e2e
 - 标签版本必须与 `package.json` 的 `version` 一致；发布前运行 `pnpm verify:version` 与 `pnpm verify:public-docs`。
 - 标签须显式推送（`git push origin vX.Y.Z`）：`git push --follow-tags` 只推 annotated tag，不推 lightweight tag。
 - 自动更新默认关闭：需在运行时配置 `MUSIC_PLAYER_ENABLE_AUTO_UPDATE=1` 与 https 的 `MUSIC_PLAYER_UPDATE_FEED_URL`；发布 workflow 当前不注入这两个变量。
-- `.github/workflows/cleanup-failed-runs.yml` 每周一 04:00 UTC 自动清理 `Release` 工作流的失败运行记录（仅删除运行记录与日志，不影响代码、标签与已发布 Release）；也可手动触发，或本地带 `GITHUB_TOKEN` 运行 `scripts/cleanup-failed-runs.cjs`。
+- `.github/workflows/cleanup-failed-runs.yml` 每周一 04:00 UTC 自动清理所有工作流的失败运行记录（仅删除运行记录、日志与临时构建产物副本，不影响代码、标签与已发布 Release）；也可手动触发，或本地带 `GITHUB_TOKEN` 运行 `scripts/cleanup-failed-runs.cjs`（默认仅 `Release`，加 `--all` 清理全部）。
 
 ## 插件开发
 

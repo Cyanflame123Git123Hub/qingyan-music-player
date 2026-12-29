@@ -1,5 +1,5 @@
 # ============================================================================
-# Cleanup Failed Runs — 每周定时清理 Release 工作流的失败运行记录
+# Cleanup Failed Runs — 每周定时清理所有工作流的失败运行记录
 #
 # 仅删除 GitHub Actions 运行记录与日志/产物，不影响代码、tag 与已发布 Release。
 # 使用内置 GITHUB_TOKEN，需 workflow 级 actions: write 权限。
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   cleanup:
-    name: 清理 Release 失败流程
+    name: 清理失败流程
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: 删除 Release 工作流失败记录
+      - name: 删除所有工作流失败记录
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/cleanup-failed-runs.cjs --workflow Release
+        run: node scripts/cleanup-failed-runs.cjs --all
