@@ -277,65 +277,10 @@ jobs:
           echo '--- release-notes.md ---'
           cat release-notes.md
 
-      - name: 拒绝重跑已发布版本（不可变 Release 禁止改资产）
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [ "$(gh release view "${RELEASE_TAG}" -R "${{ github.repository }}" --json isDraft --jq '.isDraft' 2>/dev/null)" = "false" ]; then
-            echo "::error::${RELEASE_TAG} 已发布且为不可变 Release，禁止重跑；请 bump 新版本号"
-            exit 1
-          fi
-
-      - name: 创建草稿 Release（预发布与正式版统一先存草稿，资产传齐后再发布）
+      # 资产传齐自动触发发布：校验 → 建/复用草稿 → 上传 → 远端复核 → 解除草稿
+      - name: 资产传齐后自动发布 GitHub Release
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          PRERELEASE_FLAG=""
-          case "${RELEASE_TAG}" in *-*) PRERELEASE_FLAG="--prerelease" ;; esac
-          # 若上次失败已留下草稿，复用并刷新正文与预发布标记；否则新建草稿
-          if gh release view "${RELEASE_TAG}" -R "${{ github.repository }}" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx 'true'; then
-            echo "复用已存在的草稿 Release：${RELEASE_TAG}"
-            gh release edit "${RELEASE_TAG}" -R "${{ github.repository }}" \
-              --title "青焰音乐日记 ${RELEASE_TAG}" --notes-file release-notes.md \
-              $PRERELEASE_FLAG
-            exit 0
-          fi
-          gh release create "${RELEASE_TAG}" -R "${{ github.repository }}" \
-            --draft \
-            --title "青焰音乐日记 ${RELEASE_TAG}" \
-            --notes-file release-notes.md \
-            --target "${{ github.sha }}" \
-            $PRERELEASE_FLAG
-
-      - name: 上传三平台构建产物
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # 必备产物缺失时立即失败，避免发布不完整的 Release
-          for pattern in 'installer-win/*.exe' 'installer-mac/*.dmg' 'installer-linux/*.AppImage'; do
-            if ! compgen -G "artifacts/${pattern}" >/dev/null; then
-              echo "::error::缺少必备构建产物：artifacts/${pattern}"
-              exit 1
-            fi
-          done
-          mapfile -d '' ASSETS < <(find artifacts -type f \( \
-            -name '*.exe' -o -name '*.exe.blockmap' \
-            -o -name '*.dmg' -o -name '*.dmg.blockmap' \
-            -o -name '*.AppImage' -o -name '*.yml' \) -print0 | sort -z)
-          if [ "${#ASSETS[@]}" -eq 0 ]; then
-            echo "::error::未找到任何可上传的构建产物"
-            exit 1
-          fi
-          echo "上传 ${#ASSETS[@]} 个资产："
-          printf '  %s\n' "${ASSETS[@]}"
-          gh release upload "${RELEASE_TAG}" -R "${{ github.repository }}" --clobber "${ASSETS[@]}"
-
-      - name: 上传资产完成后发布草稿
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release edit "${RELEASE_TAG}" -R "${{ github.repository }}" --draft=false
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ env.RELEASE_TAG }}
+        run: node scripts/publish-release.cjs --assets-dir artifacts --notes-file release-notes.md
