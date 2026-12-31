@@ -17,7 +17,13 @@
  * - 可正常启动 → 进入应用 → 切到可视化页 → 读取生产诊断探针并逐项断言
  */
 import { test, expect, _electron as electron } from '@playwright/test'
-import { dismissUsageTips } from './fixtures/appHelpers'
+import {
+  attachErrorCollectors,
+  clickNav,
+  enterApp,
+  playSong,
+} from './fixtures/appHelpers'
+import { injectMusic } from './fixtures/testMusic'
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'fs'
 import { join, resolve } from 'path'
 import { fileURLToPath } from 'url'
@@ -26,8 +32,6 @@ const PROJECT_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../.
 
 /** 启动预算（ms）：打包 exe 在受限宿主中可能拉不起窗口；超时即视为“本环境无法运行”并跳过 */
 const LAUNCH_BUDGET_MS = 40_000
-/** 进入应用外壳预算（ms） */
-const SHELL_BUDGET_MS = 15_000
 interface ProductionVisualizerProbe {
   protocol: string
   href: string
@@ -63,7 +67,9 @@ function findUnpackedDir(): string | null {
   } catch {
     return null
   }
-  const exeName = process.platform === 'win32' ? '青焰音乐日记.exe' : 'qingyan-music-player'
+  // 打包系统层恒为 MusicPlayer（scripts/build-electron.cjs：品牌与系统层分离，
+  // productName / executableName 不随 --app-name 变化），win32 取 MusicPlayer.exe
+  const exeName = process.platform === 'win32' ? 'MusicPlayer.exe' : 'qingyan-music-player'
   const candidates = entries
     .filter((name) => name === 'release' || name === 'build-latest' || name === 'build' || name.startsWith('build-'))
     .map((name) => join(PROJECT_ROOT, name, 'win-unpacked'))
@@ -138,6 +144,23 @@ function readProductionVisualizerProbe(page: import('@playwright/test').Page): P
   })
 }
 
+/** 读取指定 aria-label 画布的非透明像素占比（与 visualizer-spectrum.spec 的 readCanvasStats 同口径） */
+async function readCanvasRatio(page: import('@playwright/test').Page, label: string): Promise<number> {
+  return page.evaluate((lbl: string) => {
+    const canvas = document.querySelector(`canvas[aria-label="${lbl}"]`) as HTMLCanvasElement | null
+    if (!canvas) return 0
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx || canvas.width === 0 || canvas.height === 0) return 0
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    let nonEmpty = 0
+    const total = (data.length / 4) | 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] > 8) nonEmpty++
+    }
+    return total > 0 ? nonEmpty / total : 0
+  }, label)
+}
+
 test.describe('win-unpacked 启动级可视化回归', () => {
   test('启动 win-unpacked 后可视化诊断面板可读', async () => {
     const unpackedDir = findUnpackedDir()
@@ -147,8 +170,9 @@ test.describe('win-unpacked 启动级可视化回归', () => {
     }
     test.info().annotations.push({ type: 'unpacked-dir', description: unpackedDir })
 
+    // 打包系统层恒为 MusicPlayer（见 scripts/build-electron.cjs 品牌与系统层分离约定）
     const exePath = process.platform === 'win32'
-      ? join(unpackedDir, '青焰音乐日记.exe')
+      ? join(unpackedDir, 'MusicPlayer.exe')
       : join(unpackedDir, 'qingyan-music-player')
     if (!existsSync(exePath)) {
       test.skip(true, `win-unpacked 可执行文件不存在：${exePath}`)
@@ -163,15 +187,30 @@ test.describe('win-unpacked 启动级可视化回归', () => {
       // 启动 + 取首窗口统一套 LAUNCH_BUDGET_MS 预算：
       // 受限宿主中打包 exe 可能拉不起 CDP/窗口，超预算即视为“本环境无法运行”并 skip，
       // 避免拖到 test 级 60s 超时而不可定位。
-      const mainPage = await withTimeout(
+      const launched = await withTimeout(
         (async () => {
-          // 打包应用 exe 必须走 executablePath：放进 args[0] 会被当作 bundled Electron 的 app 参数，导致启动失败
+          // 打包应用 exe 必须走 executablePath：放进 args[0] 会被当作 bundled Electron 的 app 参数，导致启动失败。
+          // userData 通过 E2E 门控环境变量隔离（与 fixtures/electronApp.ts 同一口径），
+          // 避免读到已安装版 %APPDATA% 的设置/窗口几何；Playwright 的 env 是整体替换，
+          // 必须复制 process.env 保留 PATH 等系统变量。
+          const env: Record<string, string> = {}
+          for (const [key, value] of Object.entries(process.env)) {
+            if (value !== undefined) env[key] = value
+          }
+          env.QYMP_E2E_USER_DATA_DIR = userDataDir
           const appHandle = await electron.launch({
             executablePath: exePath,
-            args: [`--user-data-dir=${userDataDir}`, '--no-sandbox', '--disable-gpu'],
+            args: ['--no-sandbox', '--disable-gpu'],
             cwd: unpackedDir,
+            env,
           })
-          const win = await appHandle.waitForEvent('window', { timeout: LAUNCH_BUDGET_MS })
+          // 打包 exe 冷启动极快：窗口可能在 launch resolve 之前就已创建，
+          // waitForEvent('window') 此时挂上监听必然错过事件导致假超时；
+          // 因此先取已存在的窗口，仅在尚无窗口时才等待事件
+          const existing = appHandle.windows()
+          const win = existing.length > 0
+            ? existing[0]
+            : await appHandle.waitForEvent('window', { timeout: LAUNCH_BUDGET_MS })
           app = appHandle
           return win
         })(),
@@ -184,66 +223,57 @@ test.describe('win-unpacked 启动级可视化回归', () => {
         }
         throw err
       })
-      if (!mainPage) return
+      if (!launched) return
+      const mainPage = launched
 
-      // 阶段1：进入应用外壳（开始使用 / 已在外壳内）
-      const startButton = mainPage.getByRole('button', { name: '开始使用' })
-      const appShell = mainPage.locator('.app-shell')
-      const reachedShell = await startButton
-        .or(appShell)
-        .first()
-        .waitFor({ state: 'visible', timeout: SHELL_BUDGET_MS })
-        .then(() => true)
-        .catch(() => false)
-      if (!reachedShell) {
-        const windows = app!.windows().map((win) => ({ url: win.url(), title: win.title() }))
-        throw new Error(
-          `[阶段1失败] ${SHELL_BUDGET_MS / 1000}s 内未等到「开始使用」或「.app-shell」\n当前窗口：${JSON.stringify(windows, null, 2)}`,
-        )
-      }
-      if (await startButton.isVisible().catch(() => false)) {
-        await startButton.click()
-      }
-      await appShell.waitFor({ state: 'visible', timeout: SHELL_BUDGET_MS })
-      await dismissUsageTips(mainPage)
+      // 阶段1：进入应用外壳（开始使用 → 关闭使用提示）
+      await enterApp(mainPage)
 
-      // 阶段2：进入可视化页（导航缺失则不阻断，保留核心断言）
-      const visualizerNavButton = mainPage
-        .getByRole('navigation')
-        .getByRole('button', { name: '可视化', exact: true })
-      if (await visualizerNavButton.isVisible().catch(() => false)) {
-        await visualizerNavButton.click()
-      }
+      // 阶段2：注入曲库并真实播放 —— 频谱链路需要音频信号（与 dist 版 visualizer-spectrum 同口径）
+      await injectMusic(app!, mainPage)
+      await playSong(mainPage, 'e2e-song-a')
 
-      // 诊断内容已收进页头「诊断」按钮弹窗，打开后再读取渲染层探针
-      const diagBtn = mainPage.getByRole('button', { name: '打开画布渲染层诊断' })
-      if (await diagBtn.isVisible().catch(() => false)) {
-        await diagBtn.click()
-      }
-
-      // 核心诊断：读取生产诊断探针，并把“面板可读”升级为“链路逐项可见”
-      const probe = await readProductionVisualizerProbe(mainPage)
+      // 阶段3：进入可视化页，读取生产诊断探针
+      await clickNav(mainPage, '可视化')
 
       // ① 协议与 URL：至少应是 file://，且不是 dev http(s) 源
+      const probe = await readProductionVisualizerProbe(mainPage)
       expect(probe.isFileProtocol, `[诊断] 页面协议应为 file://，实际 ${probe.protocol}`).toBe(true)
       expect(probe.urlLooksPackaged, `[诊断] 主窗口 URL 不符合生产/打包加载特征：${probe.href}`).toBe(true)
 
       // ② preload 暴露面：生产构建里音频入口必须可用
       expect(probe.readAudioFileExposed, '[诊断] window.electronAPI.readAudioFile 未暴露，音频同源链路入口缺失').toBe(true)
 
-      // ③ 画布渲染层：必须真实存在且非 0 尺寸
-      expect(probe.canvasFound, '[诊断] 可视化页未找到 canvas[aria-label="频谱可视化"]，渲染层未挂载').toBe(true)
-      expect(probe.cssWidth, `[诊断] 画布 CSS 宽度为 0：${JSON.stringify({ cssWidth: probe.cssWidth, cssHeight: probe.cssHeight, layoutWidth: probe.layoutWidth, layoutHeight: probe.layoutHeight })}`).toBeGreaterThan(0)
-      expect(probe.cssHeight, `[诊断] 画布 CSS 高度为 0：${JSON.stringify({ cssWidth: probe.cssWidth, cssHeight: probe.cssHeight, layoutWidth: probe.layoutWidth, layoutHeight: probe.layoutHeight })}`).toBeGreaterThan(0)
-      expect(probe.inViewport, `[诊断] 画布不在视口内：${JSON.stringify({ cssWidth: probe.cssWidth, cssHeight: probe.cssHeight, inViewport: probe.inViewport, visibility: probe.visibility, opacity: probe.opacity, zIndex: probe.zIndex, pointerEvents: probe.pointerEvents })}`).toBe(true)
+      // ③ 频谱渲染：背景模式（默认开启）下频谱由全局背景层呈现，
+      // 页内大画布按设计 0×0 隐藏（与 visualizer-spectrum.spec 的 P0-1 断言一致）。
+      // 播放中背景层应渲染出非基线频谱，锁定“打包构建可出频谱”这一回归面。
+      await expect
+        .poll(async () => await readCanvasRatio(mainPage, '频谱背景'), { timeout: 15_000 })
+        .toBeGreaterThan(0.01)
 
-      // ④ 诊断面板可读，且正常渲染下不应出现“不可见/尺寸异常”告警
-      expect(probe.diagnosticPanelVisible, '[诊断] 未找到「画布渲染层诊断」面板').toBe(true)
-      expect(probe.panelShowsInvisibleWarning, '[诊断] 「画布渲染层诊断」仍在报“画布当前不可见或尺寸异常”').toBe(false)
+      // ④ 页内大画布：背景模式下应为 0×0 设计态或不存在，不应出现非 0 尺寸导致双画布重复渲染
+      const pageCanvasCount = await mainPage.locator('canvas[aria-label="频谱可视化"]').count()
+      if (pageCanvasCount > 0) {
+        const box = await mainPage.locator('canvas[aria-label="频谱可视化"]').first().boundingBox()
+        expect(
+          !box || box.width === 0 || box.height === 0,
+          '背景模式下页内画布应为 0×0 设计态或不存在',
+        ).toBe(true)
+      }
 
-      // ⑤ 未捕获页面错误只收集，不单独作为失败条件（避免环境噪音拖垮整条生产回归）
-      const pageErrors: string[] = []
-      mainPage.on('pageerror', (error) => pageErrors.push(error.message))
+      // ⑤ 诊断面板可读，且背景模式设计态下不应出现“不可见/尺寸异常”告警
+      const diagBtn = mainPage.getByRole('button', { name: '打开画布渲染层诊断' })
+      await expect(diagBtn).toBeVisible({ timeout: 15_000 })
+      await diagBtn.click()
+      const diagDialog = mainPage.getByRole('dialog', { name: '画布渲染层诊断' })
+      await expect(diagDialog).toBeVisible()
+      expect(
+        await diagDialog.getByText('画布当前不可见或尺寸异常').count(),
+        '背景模式下不应误报画布尺寸异常',
+      ).toBe(0)
+
+      // ⑥ 未捕获页面错误只收集告警，不作为失败条件（避免环境噪音拖垮整条生产回归）
+      const { pageErrors } = attachErrorCollectors(mainPage)
       await mainPage.waitForTimeout(800)
       if (pageErrors.length > 0) {
         console.warn('[诊断] 渲染层未捕获错误（仅告警）：\n' + pageErrors.join('\n'))
