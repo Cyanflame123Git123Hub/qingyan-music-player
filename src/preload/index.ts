@@ -29,6 +29,8 @@ const mpvApi: MpvApi = {
   seek: (time) => ipcRenderer.invoke('mpv:seek', time) as Promise<number | null>,
   setVolume: (volume) => ipcRenderer.invoke('mpv:set-volume', volume) as Promise<number | null>,
   toggleMute: () => ipcRenderer.invoke('mpv:toggle-mute') as Promise<boolean | null>,
+  /** 跨淡出音量包络（0~1，缩放期望音量写 mpv；不回写影子状态音量） */
+  setFadeVolume: (factor: number) => ipcRenderer.invoke('mpv:set-fade-volume', factor) as Promise<void>,
   setEq: (graph) => ipcRenderer.invoke('mpv:set-eq', graph) as Promise<void>,
   getAudioParams: () => ipcRenderer.invoke('mpv:get-audio-params') as Promise<Record<string, unknown> | null>,
   listAudioDevices: () => ipcRenderer.invoke('mpv:get-audio-devices') as Promise<MpvAudioDevice[]>,
@@ -217,6 +219,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** 歌曲详情全量标签分析：读取头部 2MB + 尾部 128KB + 文件 stat */
   readAudioTagRegions: (filePath: string) =>
     ipcRenderer.invoke('fs:read-audio-tag-regions', filePath),
+  /** 用随包 mpv 批量探测时长（WMA / APE / DSF / DFF / MKA 等 Chromium 无法解码的格式兜底） */
+  probeMpvDurations: (paths: string[]) =>
+    ipcRenderer.invoke('audio:probe-mpv-durations', paths),
+  /**
+   * 展开 CUE 分轨索引：返回每张 CUE 的虚拟曲目（音频绝对路径 + 起止秒 + 元数据）。
+   * 单张解析失败返回 ok=false 条目；越权路径被过滤。
+   */
+  expandCues: (cuePaths: string[]) =>
+    ipcRenderer.invoke('cue:expand-cues', cuePaths),
+  /**
+   * 用随包 mpv 导出音频片段（48kHz 立体声 16bit PCM WAV 的 ArrayBuffer，从 startSec 起 durationSec 秒）。
+   * 歌词短视频原声用；越权 / mpv 缺失 / 解码失败返回 null。
+   */
+  extractAudioTrack: (filePath: string, startSec: number, durationSec: number) =>
+    ipcRenderer.invoke('audio:extract-segment', filePath, startSec, durationSec),
   /** 读取音频文件全部字节（ArrayBuffer，供渲染侧构造 Blob objectURL 同源播放，修复 Web Audio tainted） */
   readAudioFile: (filePath: string) =>
     ipcRenderer.invoke('fs:read-audio-file', filePath),
@@ -365,6 +382,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ===== 歌曲封面保存 =====
   saveSongCover: (songId: string, filePath: string) =>
     ipcRenderer.invoke('song:save-cover', { songId, filePath }),
+  /** 提取内嵌封面并落盘缓存（covers/embedded/{songId}.{ext}），返回绝对路径；无封面 / 越权返回 null */
+  extractEmbeddedCover: (songId: string, filePath: string) =>
+    ipcRenderer.invoke('cover:extract-embedded', { songId, filePath }) as Promise<string | null>,
   /** 重命名封面（covers 副本）：封面图库「修改文件名」用；越权 / 非法扩展名返回 null */
   renameCover: (songId: string, currentCover: string, newBaseName: string) =>
     ipcRenderer.invoke('cover:rename', { songId, currentCover, newBaseName }),

@@ -228,6 +228,8 @@ export class MpvController {
    * 先记录意图，file-loaded 之后补发 pause=true，并抑制乐观的 isPlaying=true。
    */
   private desiredPaused = false
+  /** 跨淡出包络进行中：抑制 mpv volume 属性广播，避免 UI 音量条跟随淡入淡出抖动 */
+  private fadeVolumeActive = false
   /** 当前等待 file-loaded / end-file 的加载请求（新 load 会顶替旧请求） */
   private loadWaiter: LoadWaiter | null = null
 
@@ -392,7 +394,10 @@ export class MpvController {
     const wasPlaying = this.state.isPlaying
     const resumePath = this.lastPath
     const resumeTime = this.state.currentTime
-    this.emitError('WASAPI 独占模式不受当前音频设备支持，已自动回退共享模式')
+    this.emitError(
+      'WASAPI 独占模式初始化失败（当前设备不支持源采样率/位深，DSD 解码后的 352.8kHz 等超高采样率最常见），'
+      + '已自动回退共享模式并保留播放进度。如需保持独占，可在 设置 → 音质与输出 的「输出采样率」固定为设备支持的值（如 48000 Hz）后重试',
+    )
     void (async () => {
       try {
         await this.stop()
@@ -443,6 +448,10 @@ export class MpvController {
         '--idle=yes',
         '--force-window=no',
         '--no-video',
+        // 播放连续性：weak 为 mpv 默认值，显式声明以防非默认构建/配置差异；
+        // 当前切歌由渲染层 loadfile replace 驱动（跨淡出包络补足听感连续），
+        // 此参数为未来播放列表自动续播（真 gapless）预留语义
+        '--gapless-audio=weak',
         `--input-ipc-server=${this.endpoint}`,
         '--msg-level=all=warn',
         ...this.buildAudioOutputArgs(),
@@ -631,6 +640,9 @@ export class MpvController {
           break
         }
         case 'volume':
+          // 跨淡出包络期间 mpv volume 属性随淡入淡出变化：不回写影子状态，
+          // UI 音量条保持用户期望值不抖动；包络结束（factor=1）后恢复回写
+          if (this.fadeVolumeActive) break
           this.patchState({ [field]: (Number(event.data) || 0) / 100 })
           break
         case 'mute':
@@ -824,6 +836,26 @@ export class MpvController {
       }
     }
     return muted
+  }
+
+  /**
+   * 跨淡出音量包络（渲染层 MpvAudioService 驱动）：按系数缩放期望音量直接写
+   * mpv volume 属性，实现曲尾淡出 / 曲头淡入。
+   *
+   * 与 setVolume 的关键差异：不修改 desiredVolume / 影子状态 volume——
+   * 包络只是临时收放软音量，崩溃重启重放的仍是用户期望音量；
+   * 包络进行中（factor < 1）抑制 volume 属性广播，UI 音量条不跟随抖动。
+   * factor = 1 表示包络结束，恢复满音量并解除抑制。
+   */
+  async setFadeVolume(factor: number): Promise<void> {
+    const f = Math.max(0, Math.min(1, factor))
+    if (!this.state.connected) return
+    this.fadeVolumeActive = f < 1
+    try {
+      await this.ipc.command(['set_property', 'volume', Math.round(this.desiredVolume * 100 * f)])
+    } catch {
+      // 包络写入失败不影响播放：下一次时间轴广播会继续驱动
+    }
   }
 
   /**

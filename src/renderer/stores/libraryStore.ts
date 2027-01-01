@@ -22,7 +22,7 @@ import {
   isLyricFilePath,
   type LyricExistenceEntry,
 } from '@/services/LyricExistenceService'
-import { isAudioFile } from '../../shared/audio-formats'
+import { isAudioFile, isCueFile } from '../../shared/audio-formats'
 
 /** L3：歌词存在性刷新代际令牌（并发刷新只采纳最后一次发起的结果） */
 let lyricExistenceSeq = 0
@@ -491,7 +491,8 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
     for (let offset = 0; offset < targets.length; offset += DURATION_CHUNK) {
       const chunk = targets.slice(offset, offset + DURATION_CHUNK)
       const durations = await MusicLibrary.probeDurations(chunk.map((s) => s.path), probeTimeout)
-      // T17：对 <audio> 探测未成功（durations 无此 key）的歌曲，用容器头解析兜底补时长
+      // T17：对 <audio> 探测未成功（durations 无此 key）的歌曲补时长：
+      // 先做容器头估算，仍推不出的交给随包 mpv 兜底（estimateHeaderDurations 内部完成两级）
       const missingPaths = chunk.filter((s) => !durations.has(s.path)).map((s) => s.path)
       if (missingPaths.length > 0) {
         const headerDurations = await MusicLibrary.estimateHeaderDurations(missingPaths)
@@ -499,21 +500,29 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
       }
       if (durations.size > 0) {
         const now = Date.now()
-        // M4：用 MusicLibrary.updateDurations 单事务批量写回 IndexedDB（避免 N 次独立事务）
+        // CUE 虚拟曲目：探测到的是整轨文件总时长；结束未知（末轨）时换算成
+        // 分轨时长 = 整轨时长 - 起点，而不是把整轨时长写成本曲时长
+        const cueDurationOf = (s: Song, raw: number): number =>
+          s.cuePath && !((s.cueEndSec ?? 0) > (s.cueStartSec ?? 0))
+            ? Math.max(0, raw - (s.cueStartSec ?? 0))
+            : raw
         const updates = new Map<string, { duration: number; updatedAt: number }>()
         for (const s of chunk) {
-          const d = durations.get(s.path)
-          if (d !== undefined) updates.set(s.id, { duration: d, updatedAt: now })
+          const raw = durations.get(s.path)
+          if (raw === undefined) continue
+          const d = cueDurationOf(s, raw)
+          if (d > 0) updates.set(s.id, { duration: d, updatedAt: now })
         }
-        await library.updateDurations(updates)
+        if (updates.size > 0) await library.updateDurations(updates)
         // 同步刷新内存 Map，UI 立即看到真实时长
         useLibraryStore.setState((prev) => {
           const newSongs = new Map(prev.songs)
           for (const s of chunk) {
-            const d = durations.get(s.path)
-            if (d !== undefined) {
+            const raw = durations.get(s.path)
+            if (raw !== undefined) {
+              const d = cueDurationOf(s, raw)
               const cur = newSongs.get(s.id)
-              if (cur) newSongs.set(s.id, { ...cur, duration: d, updatedAt: now })
+              if (cur && d > 0) newSongs.set(s.id, { ...cur, duration: d, updatedAt: now })
             }
           }
           return { songs: newSongs }
@@ -535,6 +544,68 @@ async function enrichDurations(songs: Song[], library: MusicLibrary): Promise<vo
 export function _resetRefreshGuard(): void {
   _refreshPromise = null
   _taskTail = Promise.resolve()
+}
+
+/**
+ * 自动封面回填（后台旁路，不阻塞启动）：
+ * 已入库但尚无封面的存量歌曲（旧库 / 此前自动识别未命中的新增歌曲）按
+ * 「同名图片 → 目录封面 → 内嵌封面」补全，并写回 IndexedDB 与内存 Map。
+ * 内嵌封面由主进程落盘缓存（无封面也写空结果标记），重复启动不会重复读音频。
+ * 仅在主进程暴露 extractEmbeddedCover 时执行（测试 / 旧预加载脚本环境直接跳过）。
+ */
+async function backfillAutoCovers(songs: Song[], library: MusicLibrary): Promise<void> {
+  const api = window.electronAPI
+  if (typeof api?.extractEmbeddedCover !== 'function') return
+  const targets = songs.filter((s) => !s.cover)
+  if (targets.length === 0) return
+  const BATCH = 50
+  let anyApplied = false
+  try {
+    for (let offset = 0; offset < targets.length; offset += BATCH) {
+      const working = targets.slice(offset, offset + BATCH).map((s) => ({ ...s }))
+      await MusicLibrary.enrichAutoCovers(working)
+      const applied: Array<{ id: string; cover: string }> = []
+      for (const song of working) {
+        if (!song.cover) continue
+        const cur = useLibraryStore.getState().songs.get(song.id)
+        if (!cur || cur.cover) continue
+        try {
+          await library.updateSong(song.id, { cover: song.cover }, entityVersion(cur))
+          applied.push({ id: song.id, cover: song.cover })
+        } catch {
+          // 版本冲突 / 已被编辑：跳过，下次启动再补
+        }
+      }
+      if (applied.length > 0) {
+        anyApplied = true
+        const now = Date.now()
+        useLibraryStore.setState((state) => {
+          const newSongs = new Map(state.songs)
+          for (const { id, cover } of applied) {
+            const cur = newSongs.get(id)
+            if (cur && !cur.cover) {
+              newSongs.set(id, { ...cur, cover, updatedAt: now, version: entityVersion(cur) + 1 })
+            }
+          }
+          return { songs: newSongs }
+        })
+        // 当前播放歌曲尚无封面时同步（动态背景即刻生效）
+        const audio = useAudioStore.getState()
+        const cur = audio.currentSong
+        if (cur && !cur.cover) {
+          const hit = applied.find((a) => a.id === cur.id)
+          if (hit) useAudioStore.setState({ currentSong: { ...cur, cover: hit.cover } })
+        }
+      }
+      await yieldToRender()
+    }
+    // 专辑封面取自歌曲 cover，回填后同步一次分类表
+    if (anyApplied) {
+      void syncArtistsAlbumsInMemory(Array.from(useLibraryStore.getState().songs.values()), library)
+    }
+  } catch {
+    // 回填失败不影响启动 / 扫描
+  }
 }
 
 /** 删除歌曲后同步收敛原队列与插队队列，并停止仍在播放的被删歌曲 */
@@ -945,6 +1016,10 @@ export const useLibraryStore = create<LibraryStore>()(
             if (staleSongs.length > 0) {
               void enrichDurations(staleSongs, library)
             }
+            // 自动封面回填：存量歌曲无封面时按同名图片 / 目录封面 / 内嵌封面补全（后台）
+            if (songs.some((s) => !s.cover)) {
+              void backfillAutoCovers(songs, library)
+            }
           } catch (error) {
             set({
               error: error instanceof Error ? error.message : '加载音乐库失败',
@@ -1145,7 +1220,30 @@ export const useLibraryStore = create<LibraryStore>()(
           try {
           // 通过 IPC 扫描文件夹中的音频文件（返回遍历统计：跳过目录 / 忽略非音频 / 是否取消）
           const scan = await window.electronAPI.scanAudioFiles(folderPath)
-          const audioFiles = scan.files
+          // CUE 分轨：主进程解析 .cue 生成虚拟曲目，引用的整轨镜像不再作为单曲重复入库
+          const cueFiles = Array.isArray(scan.cues) ? scan.cues : []
+          let cueSongs: Song[] = []
+          /** 本次解析失败 / 被跳过的 CUE：保留其已入库曲目，不当作失效清理 */
+          const failedCuePaths = new Set<string>()
+          if (cueFiles.length > 0 && typeof window.electronAPI.expandCues === 'function') {
+            try {
+              const expansions = await window.electronAPI.expandCues(cueFiles)
+              cueSongs = MusicLibrary.cueExpansionsToSongs(expansions ?? [])
+              for (const exp of expansions ?? []) {
+                if (!exp.ok) failedCuePaths.add(normalizePath(exp.cuePath))
+              }
+            } catch {
+              cueSongs = []
+              for (const p of cueFiles) failedCuePaths.add(normalizePath(p))
+            }
+          } else if (cueFiles.length > 0) {
+            for (const p of cueFiles) failedCuePaths.add(normalizePath(p))
+          }
+          const cuedAudioPaths = new Set(cueSongs.map((s) => normalizePath(s.path)))
+          const rawAudioFileCount = scan.files.length
+          const audioFiles = cuedAudioPaths.size > 0
+            ? scan.files.filter((p) => !cuedAudioPaths.has(normalizePath(p)))
+            : scan.files
           /** 遍历统计：结束态与空结果都带上，UI 能解释「为什么只扫到这些」 */
           const traversal = {
             skippedDirs: scan.skippedDirs,
@@ -1187,7 +1285,7 @@ export const useLibraryStore = create<LibraryStore>()(
             finishCancelled(countExistingInFolder())
             return
           }
-          if (audioFiles.length === 0) {
+          if (audioFiles.length === 0 && cueSongs.length === 0) {
             set({
               scanning: false,
               scanProgress: null,
@@ -1245,7 +1343,7 @@ export const useLibraryStore = create<LibraryStore>()(
           const changedPathSet = new Set(changedSongs.map((s) => s.path))
           const toParsePaths = [...newPaths, ...changedPathSet]
 
-          if (toParsePaths.length === 0 && backfillSongs.length === 0) {
+          if (toParsePaths.length === 0 && backfillSongs.length === 0 && cueSongs.length === 0) {
             // 无新增 / 变更 / 回填：直接结束并反馈结果，不做 ID3 解析
             set({
               scanResult: {
@@ -1311,6 +1409,8 @@ export const useLibraryStore = create<LibraryStore>()(
                     copyright: song.copyright,
                     albumId: song.albumId,
                     searchKey: song.searchKey ?? cur.searchKey,
+                    // 用户已设置 / 已清空（''）的封面保留；仅历史无封面（undefined）时采纳自动识别的封面
+                    cover: cur.cover === undefined ? song.cover : cur.cover,
                     fileMtime: song.fileMtime,
                     fileSize: song.fileSize,
                     updatedAt: song.updatedAt,
@@ -1371,10 +1471,107 @@ export const useLibraryStore = create<LibraryStore>()(
             await yieldToRender()
           }
 
+          // CUE 分轨虚拟曲目入库：元数据来自 CUE；封面仍按音频路径自动推断（同名/目录/内嵌）
+          const existingCueIds = new Set(
+            Array.from(get().songs.values()).filter((s) => s.cuePath).map((s) => s.id),
+          )
+          if (cueSongs.length > 0) {
+            // 整轨镜像已由 CUE 分轨接管：移除此前以单曲形式入库的同路径条目（旧库升级场景）
+            const plainDuplicates = Array.from(get().songs.values()).filter(
+              (s) => !s.cuePath && cuedAudioPaths.has(normalizePath(s.path)),
+            )
+            for (const dup of plainDuplicates) {
+              try {
+                await library.removeSong(dup.id)
+              } catch { /* 单项清理失败不阻塞扫描 */ }
+            }
+            // CUE 已被修改 / 删除：清理该目录下不再存在的旧虚拟曲目（解析失败的 CUE 保留）
+            const currentCueIds = new Set(cueSongs.map((s) => s.id))
+            const pathPrefix = normalizePath(folderPath).replace(/\/+$/, '') + '/'
+            const staleCueSongs = Array.from(get().songs.values()).filter((s) =>
+              s.cuePath &&
+              normalizePath(s.cuePath).startsWith(pathPrefix) &&
+              !failedCuePaths.has(normalizePath(s.cuePath)) &&
+              !currentCueIds.has(s.id),
+            )
+            for (const stale of staleCueSongs) {
+              try {
+                await library.removeSong(stale.id)
+              } catch { /* 单项清理失败不阻塞扫描 */ }
+            }
+            const removedIds = new Set([...plainDuplicates, ...staleCueSongs].map((s) => s.id))
+            if (removedIds.size > 0) {
+              set((state) => {
+                const newSongs = new Map(state.songs)
+                for (const id of removedIds) newSongs.delete(id)
+                return { songs: newSongs }
+              })
+            }
+            const cuePaths = [...new Set(cueSongs.map((s) => s.cuePath!).filter(Boolean))]
+            let cueStats: Map<string, FileStatEntry> = new Map()
+            if (typeof window.electronAPI.statFiles === 'function') {
+              try {
+                cueStats = await statFilesChunked(cuePaths)
+              } catch {
+                cueStats = new Map()
+              }
+            }
+            for (const s of cueSongs) {
+              const st = s.cuePath ? cueStats.get(s.cuePath) : undefined
+              if (st?.exists) {
+                s.fileMtime = st.mtimeMs
+                s.fileSize = st.size
+              }
+              applyLockedArtistToSong(s)
+              s.searchKey = generateSearchKey(s.title, s.artist, s.album)
+            }
+            await MusicLibrary.enrichAutoCovers(cueSongs)
+            for (const s of cueSongs) {
+              s.searchKey = generateSearchKey(s.title, s.artist, s.album)
+            }
+            await library.upsertSongs(cueSongs, true)
+            set((state) => {
+              const newSongs = new Map(state.songs)
+              for (const song of cueSongs) {
+                const cur = newSongs.get(song.id)
+                if (cur) {
+                  newSongs.set(song.id, {
+                    ...cur,
+                    title: song.title,
+                    artist: song.artist,
+                    album: song.album,
+                    year: song.year,
+                    genre: song.genre,
+                    duration: song.duration > 0 ? song.duration : cur.duration,
+                    searchKey: song.searchKey ?? cur.searchKey,
+                    cuePath: song.cuePath,
+                    cueStartSec: song.cueStartSec,
+                    cueEndSec: song.cueEndSec,
+                    cueTrackNo: song.cueTrackNo,
+                    cover: cur.cover === undefined ? song.cover : cur.cover,
+                    fileMtime: song.fileMtime,
+                    fileSize: song.fileSize,
+                    updatedAt: song.updatedAt,
+                  })
+                } else {
+                  newSongs.set(song.id, song)
+                }
+              }
+              return { songs: newSongs }
+            })
+            parsedSongs.push(...cueSongs)
+            await yieldToRender()
+          }
+
           set((s) => {
             // 记录扫描的文件夹
             const newFolders = new Map(s.folders)
             if (!newFolders.has(folderPath)) newFolders.set(folderPath, [])
+            const addedCount = parsedSongs.filter((song) =>
+              song.cuePath
+                ? !existingCueIds.has(song.id)
+                : !existingByPath.has(normalizePath(song.path)),
+            ).length
             return {
               folders: newFolders,
               lastScanTime: Date.now(),
@@ -1384,9 +1581,9 @@ export const useLibraryStore = create<LibraryStore>()(
               scanTraversal: null,
               // P2-#6: 反馈本次扫描结果（已扫过 / 本次新增 / 跳过与忽略统计 / 是否取消）
               scanResult: {
-                scanned: audioFiles.length,
+                scanned: rawAudioFileCount + cueSongs.length,
                 // 只统计真正新增的（取消时会存在部分解析结果，不能按计划数上报）
-                added: parsedSongs.filter((s) => !existingByPath.has(normalizePath(s.path))).length,
+                added: addedCount,
                 existing: existingInFolder,
                 ...traversal,
                 // 解析阶段用户点了取消：本次结果同样不完整
@@ -1455,30 +1652,52 @@ export const useLibraryStore = create<LibraryStore>()(
         return enqueueLibraryTask(async () => {
         // 与 scanFolder 同一条路径：生成 Song（含 ID3 补全）-> 落库 IndexedDB（upsert，不覆盖已编辑数据）-> 合并进内存 state
         // P2-#4: 同 scanFolder，统计降级数供 UI 展示
-        const songs = await MusicLibrary.songsFromPaths(
-          unique,
-          undefined,
-          (fallbackCount) => {
-            set({ id3Fallback: fallbackCount })
-          },
-        )
+        const cuePaths = unique.filter((p) => isCueFile(p))
+        const plainPaths = unique.filter((p) => !isCueFile(p))
+        let cueSongs: Song[] = []
+        const cuedAudioPaths = new Set<string>()
+        if (cuePaths.length > 0 && typeof window.electronAPI.expandCues === 'function') {
+          try {
+            const expansions = await window.electronAPI.expandCues(cuePaths)
+            cueSongs = MusicLibrary.cueExpansionsToSongs(expansions ?? [])
+            for (const s of cueSongs) cuedAudioPaths.add(normalizePath(s.path))
+            await MusicLibrary.enrichAutoCovers(cueSongs)
+            for (const s of cueSongs) {
+              applyLockedArtistToSong(s)
+              s.searchKey = generateSearchKey(s.title, s.artist, s.album)
+            }
+          } catch {
+            cueSongs = []
+          }
+        }
+        const effectivePlain = plainPaths.filter((p) => !cuedAudioPaths.has(normalizePath(p)))
+        const songs = effectivePlain.length > 0
+          ? await MusicLibrary.songsFromPaths(
+              effectivePlain,
+              undefined,
+              (fallbackCount) => {
+                set({ id3Fallback: fallbackCount })
+              },
+            )
+          : []
         const library = getLibrary()
         await library.init()
         // A3：导入的文件也写入指纹，后续扫描可据此判定是否被修改
         await attachFingerprints(songs)
         // 个人中心：锁定专属目录内的歌曲艺术家名统一修正为锁定名称
         for (const song of songs) applyLockedArtistToSong(song)
+        if (cueSongs.length > 0) await library.upsertSongs(cueSongs, true)
         await library.upsertSongs(songs)
-        get().addSongs(songs)
+        get().addSongs([...songs, ...cueSongs])
         // 库外音频（文件关联 / 导入的其他文件夹）必须授权其所在目录：
         // mpv 加载与 local-media 协议都做白名单校验，未授权时播放会被拒绝
         // （重启后从播放队列恢复这些歌时表现为「点了没反应 / 卡住不播」）。
-        void authorizeExternalDirs(songs)
+        void authorizeExternalDirs([...songs, ...cueSongs])
         // 异步补全 duration
-        void enrichDurations(songs, library)
+        void enrichDurations([...songs, ...cueSongs], library)
         // F3：导入完成后同步 artists/albums 表
         void syncArtistsAlbumsInMemory(Array.from(get().songs.values()), library)
-        return songs
+        return [...songs, ...cueSongs]
         })
       },
 
@@ -1683,6 +1902,8 @@ export const useLibraryStore = create<LibraryStore>()(
                           year: fresh.year,
                           genre: fresh.genre,
                           copyright: fresh.copyright,
+                          // 仅历史无封面（undefined）时采纳本次自动识别的封面；用户封面 / 显式清空保留
+                          cover: cur.cover === undefined ? fresh.cover : cur.cover,
                           fileMtime: fresh.fileMtime,
                           fileSize: fresh.fileSize,
                           updatedAt: Date.now(),

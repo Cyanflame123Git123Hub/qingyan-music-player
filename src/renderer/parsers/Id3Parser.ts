@@ -6,6 +6,11 @@
  * - FLAC：原生 Vorbis Comment（全部键值对，含自定义字段）
  * - M4A / MP4（iTunes）：moov → udta → meta → ilst 标签 atom
  * - OGG Vorbis / Opus：Vorbis Comment 键值对
+ * - WAV（RIFF/WAVE）：LIST/INFO 子块与 id3 chunk
+ * - WMA（ASF）：Content Description / Extended Content Description
+ * - MKA（Matroska）：Segment Info Title 与 Tags → Tag → SimpleTag
+ * - DFF（DSDIFF）：ID3 chunk
+ * - AIFF / DSF / APE：ID3 chunk / 头部 ID3v2 指针 / 尾部 APEv2
  *
  * 设计原则：
  * - 不引入任何第三方依赖（仅复用主/渲染共享的纯函数）
@@ -26,7 +31,7 @@ export interface AudioTagEntry {
   /** 解析值 */
   value: string | number
   /** 来源格式 */
-  source: 'ID3v2' | 'Vorbis' | 'MP4' | 'ID3v1' | 'APEv2'
+  source: 'ID3v2' | 'Vorbis' | 'MP4' | 'ID3v1' | 'APEv2' | 'ASF' | 'Matroska' | 'RIFF'
 }
 
 /** 细粒度解析结果：字段字典 + 全部标签明细 + 识别到的容器格式 */
@@ -147,8 +152,34 @@ function detectFormat(data: Uint8Array, filePath: string): string {
     // A6/F1 新增格式：APE（Monkey's Audio）/ DSF（DSD）/ MKA（Matroska）
     if (fourCC(data, 0) === 'MAC ') return 'APE'
     if (fourCC(data, 0) === 'DSD ') return 'DSF (DSD)'
+    // WMA：ASF Header Object GUID 的前 4 字节（小端）
+    if (data[0] === 0x30 && data[1] === 0x26 && data[2] === 0xb2 && data[3] === 0x75) {
+      return 'WMA (ASF)'
+    }
     if (data[0] === 0x1a && data[1] === 0x45 && data[2] === 0xdf && data[3] === 0xa3) {
       return 'MKA (Matroska)'
+    }
+    // DFF（DSDIFF）：FRM8 + 8 字节长度 + 'DSD ' 表单类型
+    if (data.length >= 16 && fourCC(data, 0) === 'FRM8' && fourCC(data, 12) === 'DSD ') {
+      return 'DFF (DSDIFF)'
+    }
+    // WavPack / Musepack / TAK / TTA / CAF / AC3 / DTS（第二批白名单格式）
+    if (fourCC(data, 0) === 'wvpk') return 'WV (WavPack)'
+    if (fourCC(data, 0) === 'MPCK' || (data[0] === 0x4d && data[1] === 0x50 && data[2] === 0x2b)) {
+      return 'MPC (Musepack)'
+    }
+    if (fourCC(data, 0) === 'tBaK') return 'TAK'
+    if (fourCC(data, 0) === 'TTA1') return 'TTA'
+    if (fourCC(data, 0) === 'caff') return 'CAF'
+    // AC-3：同步字 0x0B77（大端）
+    if (data[0] === 0x0b && data[1] === 0x77) return 'AC3'
+    // DTS：四种同步字之一（16/14 位、大端/小端）
+    if (
+      (data[0] === 0x7f && data[1] === 0xfe && data[2] === 0x80 && data[3] === 0x01) ||
+      (data[0] === 0xfe && data[1] === 0x7f && data[2] === 0x01 && data[3] === 0x80) ||
+      (data[0] === 0x1f && data[1] === 0xff && data[2] === 0xe8 && data[3] === 0x00)
+    ) {
+      return 'DTS'
     }
   }
   if (data.length >= 12 && fourCC(data, 0) === 'FORM' &&
@@ -213,6 +244,659 @@ function parseDsfHeader(
   }
 }
 
+// ============================================================================
+// WAV（RIFF/WAVE）：LIST/INFO 子块与 id3 chunk
+// ============================================================================
+
+/** RIFF INFO 子块 ID → Song 字段（未列出的保留为 user:<ID>） */
+const RIFF_INFO_MAP: Record<string, string> = {
+  INAM: 'title',
+  IART: 'artist',
+  IPRD: 'album',
+  IGNR: 'genre',
+  ICRD: 'year',
+  ITRK: 'track',
+  IPRT: 'track',
+  ICMT: 'comment',
+  ICOP: 'copyright',
+  ISFT: 'encoder',
+  IENG: 'encodedBy',
+}
+
+/** 解码 RIFF INFO 文本：严格 UTF-8 → GB18030（中文 WAV 常见）→ Latin-1 兜底 */
+function decodeRiffText(bytes: Uint8Array): string {
+  let end = bytes.length
+  while (end > 0 && bytes[end - 1] === 0) end--
+  if (end === 0) return ''
+  const slice = bytes.subarray(0, end)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(slice).trim()
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(slice).trim()
+    } catch {
+      return decodeLatin1(slice).trim()
+    }
+  }
+}
+
+/** 解析 LIST/INFO 载荷内的子块（INAM / IART / IPRD ...） */
+function parseRiffInfo(
+  data: Uint8Array,
+  start: number,
+  end: number,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  let off = start
+  while (off + 8 <= end) {
+    const id = fourCC(data, off)
+    // 子块 ID 必须是可打印 ASCII，否则不是有效的 INFO 列表
+    for (let i = 0; i < 4; i++) {
+      const c = data[off + i]
+      if (c < 0x20 || c > 0x7e) return
+    }
+    const size = readUint32LE(data, off + 4)
+    const body = off + 8
+    if (body + size > end) break
+    const value = decodeRiffText(data.subarray(body, body + size))
+    if (value) {
+      const field = RIFF_INFO_MAP[id] ?? `user:${id}`
+      if (field === 'year' || field === 'track') {
+        const n = parseYear(value)
+        if (n !== null) pushEntry(entries, result, 'RIFF', id, field, n)
+      } else {
+        pushEntry(entries, result, 'RIFF', id, field, value)
+      }
+    }
+    off = body + size + (size & 1) // chunk 按字对齐
+  }
+}
+
+/** 解析 WAV 头部：遍历 RIFF chunk，命中 LIST/INFO 与 id3 chunk 即解析 */
+function parseWavChunks(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  if (data.length < 12 || fourCC(data, 0) !== 'RIFF' || fourCC(data, 8) !== 'WAVE') return
+  let off = 12
+  while (off + 8 <= data.length) {
+    const id = fourCC(data, off)
+    const size = readUint32LE(data, off + 4)
+    const body = off + 8
+    if (id === 'LIST' && body + 4 <= data.length && fourCC(data, body) === 'INFO') {
+      parseRiffInfo(data, body + 4, Math.min(body + size, data.length), result, entries)
+    } else if (id === 'id3 ' || id === 'ID3 ') {
+      const payloadEnd = Math.min(body + size, data.length)
+      if (payloadEnd - body >= 10) parseId3v2(data.subarray(body, payloadEnd), result, entries)
+    }
+    // data 块通常远超 16KB 头部窗口，后续 chunk 不在已读范围内
+    if (size > data.length - body) break
+    off = body + size + (size & 1)
+  }
+}
+
+/**
+ * 尾部窗口里的 WAV 标签：RIFF 头不在窗口内，按魔数扫描 LIST/INFO 与 id3 chunk。
+ * 两者都可能出现在 data 块之后（常见于 ffmpeg / 抓轨工具写出的 WAV）。
+ */
+function parseWavTail(
+  tail: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  const len = tail.length
+  let foundInfo = false
+  let foundId3 = false
+  let i = 0
+  while (i + 12 <= len) {
+    if (foundInfo && foundId3) break
+    const c = tail[i]
+    if (!foundInfo && c === 0x4c && fourCC(tail, i) === 'LIST' && fourCC(tail, i + 8) === 'INFO') {
+      const size = readUint32LE(tail, i + 4)
+      const body = i + 8
+      if (size >= 4 && body + size <= len) {
+        const before = entries ? entries.length : Object.keys(result).length
+        parseRiffInfo(tail, body + 4, body + size, result, entries)
+        const after = entries ? entries.length : Object.keys(result).length
+        if (after > before) foundInfo = true
+        i = body + size + (size & 1)
+        continue
+      }
+    }
+    if (!foundId3 && (c === 0x69 || c === 0x49)) {
+      const id = fourCC(tail, i)
+      if (id === 'id3 ' || id === 'ID3 ') {
+        const size = readUint32LE(tail, i + 4)
+        const body = i + 8
+        if (
+          size >= 10 && body + size <= len &&
+          tail[body] === 0x49 && tail[body + 1] === 0x44 && tail[body + 2] === 0x33
+        ) {
+          parseId3v2(tail.subarray(body, body + size), result, entries)
+          foundId3 = true
+          i = body + size + (size & 1)
+          continue
+        }
+      }
+    }
+    i++
+  }
+}
+
+// ============================================================================
+// WMA（ASF）：Content Description / Extended Content Description
+// ============================================================================
+
+/** ASF 对象的 16 字节 GUID（磁盘小端布局） */
+const ASF_HEADER_GUID = [
+  0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c,
+] as const
+const ASF_CONTENT_DESCRIPTION_GUID = [
+  0x33, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c,
+] as const
+const ASF_EXTENDED_CONTENT_DESCRIPTION_GUID = [
+  0x40, 0xa4, 0xd0, 0xd2, 0x07, 0xe3, 0xd2, 0x11, 0x97, 0xf0, 0x00, 0xa0, 0xc9, 0x5e, 0xa8, 0x50,
+] as const
+
+/** ASF 扩展内容描述符名（大写）→ Song 字段 */
+const ASF_TAG_MAP: Record<string, string> = {
+  'TITLE': 'title',
+  'AUTHOR': 'artist',
+  'COPYRIGHT': 'copyright',
+  'DESCRIPTION': 'comment',
+  'WM/ALBUMTITLE': 'album',
+  'WM/ALBUMARTIST': 'albumArtist',
+  'WM/GENRE': 'genre',
+  'WM/YEAR': 'year',
+  'WM/TRACKNUMBER': 'track',
+  'WM/TRACK': 'track',
+  'WM/PARTOFSET': 'disc',
+  'WM/DISCNUMBER': 'disc',
+  'WM/COMPOSER': 'composer',
+  'WM/LYRICIST': 'lyricist',
+  'WM/CONDUCTOR': 'conductor',
+  'WM/PUBLISHER': 'publisher',
+  'WM/ENCODEDBY': 'encodedBy',
+  'WM/TOOLNAME': 'encoder',
+  'WM/ISRC': 'isrc',
+  'WM/LANGUAGE': 'language',
+}
+
+/** 比较 16 字节 GUID */
+function guidAt(data: Uint8Array, off: number, guid: readonly number[]): boolean {
+  if (off + 16 > data.length) return false
+  for (let i = 0; i < 16; i++) if (data[off + i] !== guid[i]) return false
+  return true
+}
+
+/** 解析 ASF Content Description Object（标题/作者/版权/描述/评级） */
+function parseAsfContentDescription(
+  data: Uint8Array,
+  start: number,
+  end: number,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  if (start + 10 > end) return
+  const lens: number[] = []
+  for (let i = 0; i < 5; i++) lens.push(readUint16LE(data, start + i * 2))
+  let off = start + 10
+  const fields: Array<[string, string]> = [
+    ['Title', 'title'],
+    ['Author', 'artist'],
+    ['Copyright', 'copyright'],
+    ['Description', 'comment'],
+  ]
+  for (let i = 0; i < fields.length; i++) {
+    const len = lens[i]
+    if (len <= 0) continue
+    if (off + len > end) break
+    const value = decodeUtf16(data.subarray(off, off + len)).replace(/\0+$/, '').trim()
+    off += len
+    if (value) pushEntry(entries, result, 'ASF', fields[i][0], fields[i][1], value)
+  }
+}
+
+/** 解析 ASF Extended Content Description Object（WM/* 描述符） */
+function parseAsfExtendedContentDescription(
+  data: Uint8Array,
+  start: number,
+  end: number,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  if (start + 2 > end) return
+  const count = readUint16LE(data, start)
+  let off = start + 2
+  for (let i = 0; i < count && off + 2 <= end; i++) {
+    const nameLen = readUint16LE(data, off)
+    off += 2
+    if (nameLen === 0 || off + nameLen + 4 > end) break
+    const name = decodeUtf16(data.subarray(off, off + nameLen)).replace(/\0+$/, '').trim()
+    off += nameLen
+    const valueType = readUint16LE(data, off)
+    const valueLen = readUint16LE(data, off + 2)
+    off += 4
+    if (off + valueLen > end) break
+    const raw = data.subarray(off, off + valueLen)
+    off += valueLen
+    if (!name) continue
+
+    let value: string | number | null = null
+    if (valueType === 0) {
+      value = decodeUtf16(raw).replace(/\0+$/, '').trim()
+    } else if (valueType === 3 && raw.length >= 4) {
+      value = readUint32LE(raw, 0)
+    } else if (valueType === 4 && raw.length >= 8) {
+      const q = readUint64LE(raw, 0)
+      if (q >= 0) value = q
+    } else if (valueType === 5 && raw.length >= 2) {
+      value = readUint16LE(raw, 0)
+    }
+    if (value === null || value === '') continue
+
+    const norm = name.toUpperCase()
+    const field = ASF_TAG_MAP[norm] ?? `user:${name}`
+    // WM/Track 是 0 起始（旧式编码器），WM/TrackNumber 是 1 起始
+    if (norm === 'WM/TRACK') {
+      const n = typeof value === 'number' ? value : parseInt(value, 10)
+      if (Number.isFinite(n)) value = n + 1
+    }
+    if (field === 'year' || field === 'bpm' || field === 'track' || field === 'disc') {
+      const n = typeof value === 'number' ? value : parseYear(value)
+      if (n !== null) pushEntry(entries, result, 'ASF', name, field, n)
+    } else {
+      pushEntry(entries, result, 'ASF', name, field, value)
+    }
+  }
+}
+
+/** 解析 WMA（ASF）头部：遍历 Header Object 内的子对象 */
+function parseAsfHeader(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  if (data.length < 30 || !guidAt(data, 0, ASF_HEADER_GUID)) return
+  const headerSize = readUint64LE(data, 16)
+  const end = headerSize > 0 ? Math.min(headerSize, data.length) : data.length
+  const objectCount = readUint32LE(data, 24)
+  let off = 30
+  let guard = 0
+  while (off + 24 <= end && guard++ < objectCount && guard <= 256) {
+    const size = readUint64LE(data, off + 16)
+    if (size < 24) break
+    const objectEnd = Math.min(off + size, end)
+    const bodyStart = off + 24
+    if (guidAt(data, off, ASF_CONTENT_DESCRIPTION_GUID)) {
+      parseAsfContentDescription(data, bodyStart, objectEnd, result, entries)
+    } else if (guidAt(data, off, ASF_EXTENDED_CONTENT_DESCRIPTION_GUID)) {
+      parseAsfExtendedContentDescription(data, bodyStart, objectEnd, result, entries)
+    }
+    off += size
+  }
+}
+
+// ============================================================================
+// MKA（Matroska / EBML）：Segment Info 与 Tags → Tag → SimpleTag
+// ============================================================================
+
+const EBML_SEGMENT = 0x18538067
+const EBML_INFO = 0x1549a966
+const EBML_TITLE = 0x7ba9
+const EBML_TAGS = 0x1254c367
+const EBML_TAG = 0x7373
+const EBML_SIMPLE_TAG = 0x67c8
+const EBML_TAG_NAME = 0x45a3
+const EBML_TAG_STRING = 0x4487
+
+/** Matroska 标签名（去空格/下划线/连字符并大写后）→ Song 字段 */
+const MATROSKA_TAG_MAP: Record<string, string> = {
+  TITLE: 'title',
+  ARTIST: 'artist',
+  ALBUM: 'album',
+  ALBUMARTIST: 'albumArtist',
+  GENRE: 'genre',
+  DATE: 'year',
+  YEAR: 'year',
+  DATERELEASED: 'releaseDate',
+  DATECREATED: 'date',
+  TRACKNUMBER: 'track',
+  TRACK: 'track',
+  PARTNUMBER: 'track',
+  DISCNUMBER: 'disc',
+  DISC: 'disc',
+  COMPOSER: 'composer',
+  LYRICIST: 'lyricist',
+  CONDUCTOR: 'conductor',
+  COMMENT: 'comment',
+  DESCRIPTION: 'comment',
+  COPYRIGHT: 'copyright',
+  PUBLISHER: 'publisher',
+  LABEL: 'publisher',
+  BPM: 'bpm',
+  KEY: 'key',
+  ENCODEDBY: 'encodedBy',
+  ENCODER: 'encoder',
+  LANGUAGE: 'language',
+  ISRC: 'isrc',
+  TITLESORT: 'sortTitle',
+  ARTISTSORT: 'sortArtist',
+  ALBUMSORT: 'sortAlbum',
+  SUBTITLE: 'subtitle',
+}
+
+/** 读取 EBML 元素 ID（保留长度标记位；最长 4 字节） */
+function readEbmlId(data: Uint8Array, off: number): { id: number; len: number } | null {
+  if (off >= data.length) return null
+  const first = data[off]
+  if (first === 0) return null
+  let len = 1
+  let mask = 0x80
+  while (len <= 4 && (first & mask) === 0) {
+    len++
+    mask >>= 1
+  }
+  if (len > 4 || off + len > data.length) return null
+  let id = 0
+  for (let i = 0; i < len; i++) id = id * 256 + data[off + i]
+  return { id, len }
+}
+
+/** 读取 EBML 大小 VINT（去掉标记位；全 1 表示未知长度） */
+function readEbmlSize(data: Uint8Array, off: number): { size: number; len: number; unknown: boolean } | null {
+  if (off >= data.length) return null
+  const first = data[off]
+  let len = 1
+  let mask = 0x80
+  while (len <= 8 && (first & mask) === 0) {
+    len++
+    mask >>= 1
+  }
+  if (len > 8 || off + len > data.length) return null
+  let value = first & (mask - 1)
+  let allOnes = value === mask - 1
+  for (let i = 1; i < len; i++) {
+    const b = data[off + i]
+    if (allOnes && b !== 0xff) allOnes = false
+    if (value > 0x1fffffffffffff) {
+      value = Number.MAX_SAFE_INTEGER
+      allOnes = false
+      break
+    }
+    value = value * 256 + b
+  }
+  if (allOnes) return { size: 0, len, unknown: true }
+  if (!Number.isSafeInteger(value)) value = Number.MAX_SAFE_INTEGER
+  return { size: value, len, unknown: false }
+}
+
+/** 解码 UTF-8 文本（取第一个 NUL 之前的内容） */
+function decodeUtf8Text(bytes: Uint8Array): string {
+  const text = new TextDecoder('utf-8').decode(bytes)
+  const nul = text.indexOf('\0')
+  return (nul >= 0 ? text.slice(0, nul) : text).trim()
+}
+
+/** 把一条 Matroska SimpleTag 写入结果 */
+function applyMatroskaTag(
+  name: string,
+  value: string,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  const norm = name.toUpperCase().replace(/[\s_-]+/g, '')
+  const field = MATROSKA_TAG_MAP[norm] ?? `user:${name}`
+  if (field === 'year' || field === 'bpm' || field === 'track' || field === 'disc') {
+    const n = parseYear(value)
+    if (n !== null) pushEntry(entries, result, 'Matroska', name, field, n)
+  } else {
+    pushEntry(entries, result, 'Matroska', name, field, value)
+  }
+}
+
+/** 解析 SimpleTag：收集 TagName / TagString，并递归处理嵌套 SimpleTag */
+function parseMatroskaSimpleTag(
+  data: Uint8Array,
+  start: number,
+  end: number,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  let name = ''
+  let value = ''
+  let off = start
+  let guard = 0
+  while (off + 2 <= end && guard++ < 64) {
+    const idInfo = readEbmlId(data, off)
+    if (!idInfo) break
+    const sizeInfo = readEbmlSize(data, off + idInfo.len)
+    if (!sizeInfo) break
+    const bodyStart = off + idInfo.len + sizeInfo.len
+    if (bodyStart > end) break
+    const chunkEnd = sizeInfo.unknown ? end : Math.min(end, bodyStart + sizeInfo.size)
+    if (idInfo.id === EBML_TAG_NAME) {
+      name = decodeUtf8Text(data.subarray(bodyStart, chunkEnd))
+    } else if (idInfo.id === EBML_TAG_STRING) {
+      value = decodeUtf8Text(data.subarray(bodyStart, chunkEnd))
+    } else if (idInfo.id === EBML_SIMPLE_TAG) {
+      parseMatroskaSimpleTag(data, bodyStart, chunkEnd, result, entries)
+    }
+    if (sizeInfo.unknown) break
+    const next = bodyStart + sizeInfo.size
+    if (next <= off || next > end) break
+    off = next
+  }
+  if (name && value) applyMatroskaTag(name, value, result, entries)
+}
+
+/** 解析 Tags 元素内的 Tag / SimpleTag */
+function parseMatroskaTags(
+  data: Uint8Array,
+  start: number,
+  end: number,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  let off = start
+  let guard = 0
+  while (off + 2 <= end && guard++ < 256) {
+    const idInfo = readEbmlId(data, off)
+    if (!idInfo) break
+    const sizeInfo = readEbmlSize(data, off + idInfo.len)
+    if (!sizeInfo) break
+    const bodyStart = off + idInfo.len + sizeInfo.len
+    if (bodyStart > end) break
+    const chunkEnd = sizeInfo.unknown ? end : Math.min(end, bodyStart + sizeInfo.size)
+    if (idInfo.id === EBML_TAG) {
+      // Tag 内部：Targets 跳过，SimpleTag 解析
+      let inner = bodyStart
+      let innerGuard = 0
+      while (inner + 2 <= chunkEnd && innerGuard++ < 64) {
+        const sid = readEbmlId(data, inner)
+        if (!sid) break
+        const ssize = readEbmlSize(data, inner + sid.len)
+        if (!ssize) break
+        const sBody = inner + sid.len + ssize.len
+        if (sBody > chunkEnd) break
+        const sEnd = ssize.unknown ? chunkEnd : Math.min(chunkEnd, sBody + ssize.size)
+        if (sid.id === EBML_SIMPLE_TAG) {
+          parseMatroskaSimpleTag(data, sBody, sEnd, result, entries)
+        }
+        if (ssize.unknown) break
+        const next = sBody + ssize.size
+        if (next <= inner || next > chunkEnd) break
+        inner = next
+      }
+    } else if (idInfo.id === EBML_SIMPLE_TAG) {
+      parseMatroskaSimpleTag(data, bodyStart, chunkEnd, result, entries)
+    }
+    if (sizeInfo.unknown) break
+    const next = bodyStart + sizeInfo.size
+    if (next <= off || next > end) break
+    off = next
+  }
+}
+
+/** 解析 Segment Info 里的 Title 元素（完整标签仍在 Tags 中） */
+function parseMatroskaInfo(
+  data: Uint8Array,
+  start: number,
+  end: number,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  let off = start
+  let guard = 0
+  while (off + 2 <= end && guard++ < 64) {
+    const idInfo = readEbmlId(data, off)
+    if (!idInfo) break
+    const sizeInfo = readEbmlSize(data, off + idInfo.len)
+    if (!sizeInfo) break
+    const bodyStart = off + idInfo.len + sizeInfo.len
+    if (bodyStart > end) break
+    const chunkEnd = sizeInfo.unknown ? end : Math.min(end, bodyStart + sizeInfo.size)
+    if (idInfo.id === EBML_TITLE && chunkEnd > bodyStart) {
+      const value = decodeUtf8Text(data.subarray(bodyStart, chunkEnd))
+      if (value) pushEntry(entries, result, 'Matroska', 'TITLE', 'title', value)
+    }
+    if (sizeInfo.unknown) break
+    const next = bodyStart + sizeInfo.size
+    if (next <= off || next > end) break
+    off = next
+  }
+}
+
+/** 遍历 Segment 直接子元素：Info → Title，Tags → Tag，其余按大小跳过 */
+function parseMatroskaSegment(
+  data: Uint8Array,
+  start: number,
+  limit: number,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  let off = start
+  let guard = 0
+  while (off + 2 <= limit && guard++ < 256) {
+    const idInfo = readEbmlId(data, off)
+    if (!idInfo) break
+    const sizeInfo = readEbmlSize(data, off + idInfo.len)
+    if (!sizeInfo) break
+    const bodyStart = off + idInfo.len + sizeInfo.len
+    if (bodyStart > limit) break
+    if (idInfo.id === EBML_INFO || idInfo.id === EBML_TAGS) {
+      const end = sizeInfo.unknown ? limit : Math.min(limit, bodyStart + sizeInfo.size)
+      if (idInfo.id === EBML_INFO) parseMatroskaInfo(data, bodyStart, end, result, entries)
+      else parseMatroskaTags(data, bodyStart, end, result, entries)
+    }
+    if (sizeInfo.unknown) break
+    const next = bodyStart + sizeInfo.size
+    if (next <= off || next > limit) break
+    off = next
+  }
+}
+
+/** 解析 Matroska 头部：EBML Header → Segment → Info / Tags */
+function parseMatroskaHeader(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  if (data.length < 4 || data[0] !== 0x1a || data[1] !== 0x45 || data[2] !== 0xdf || data[3] !== 0xa3) return
+  let off = 0
+  let guard = 0
+  while (off + 4 <= data.length && guard++ < 32) {
+    const idInfo = readEbmlId(data, off)
+    if (!idInfo) break
+    const sizeInfo = readEbmlSize(data, off + idInfo.len)
+    if (!sizeInfo) break
+    const bodyStart = off + idInfo.len + sizeInfo.len
+    if (bodyStart > data.length) break
+    if (idInfo.id === EBML_SEGMENT) {
+      parseMatroskaSegment(data, bodyStart, data.length, result, entries)
+      break
+    }
+    if (sizeInfo.unknown) break
+    const next = bodyStart + sizeInfo.size
+    if (next <= off || next > data.length) break
+    off = next
+  }
+}
+
+/** 尾部窗口里的 Matroska Tags：按 4 字节 Tags 元素 ID 从后往前找 */
+function parseMatroskaTail(
+  tail: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  const magic = [0x12, 0x54, 0xc3, 0x67]
+  let from = 0
+  for (let attempts = 0; attempts < 16 && from < tail.length; attempts++) {
+    const rel = findMagic(tail.subarray(from), magic)
+    if (rel < 0) break
+    const idx = from + rel
+    const sizeInfo = readEbmlSize(tail, idx + 4)
+    if (sizeInfo) {
+      const bodyStart = idx + 4 + sizeInfo.len
+      if (bodyStart <= tail.length) {
+        const end = sizeInfo.unknown
+          ? tail.length
+          : Math.min(tail.length, bodyStart + sizeInfo.size)
+        const before = entries ? entries.length : Object.keys(result).length
+        parseMatroskaTags(tail, bodyStart, end, result, entries)
+        const after = entries ? entries.length : Object.keys(result).length
+        if (after > before) return
+      }
+    }
+    from = idx + 1
+  }
+}
+
+// ============================================================================
+// DFF（DSDIFF）：FRM8 容器内的 ID3 chunk
+// ============================================================================
+
+/** 解析 DSDIFF 顶层 chunk：命中 'ID3 ' 即按 ID3v2 解析 */
+function parseDsdiffChunks(
+  data: Uint8Array,
+  result: Record<string, string | number>,
+  entries?: AudioTagEntry[],
+): void {
+  if (data.length < 16 || fourCC(data, 0) !== 'FRM8' || fourCC(data, 12) !== 'DSD ') return
+  let off = 16
+  let guard = 0
+  while (off + 12 <= data.length && guard++ < 256) {
+    const id = fourCC(data, off)
+    const size = readUint64BE(data, off + 4)
+    if (size === null) break
+    const body = off + 12
+    if (body > data.length) break
+    if (id === 'ID3 ' || id === 'id3 ') {
+      parseId3v2(data.subarray(body, Math.min(body + size, data.length)), result, entries)
+    }
+    if (size > data.length - body) break
+    off = body + size + (size & 1)
+  }
+}
+
+/** 读取无符号大端 64 位整数；超出安全整数范围返回 null */
+function readUint64BE(data: Uint8Array, offset: number): number | null {
+  if (offset + 8 > data.length) return null
+  let value = 0
+  for (let i = 0; i < 8; i++) {
+    if (value > 0x1fffffffffffff) return null
+    value = value * 256 + data[offset + i]
+  }
+  return Number.isSafeInteger(value) ? value : null
+}
+
+/** 读取无符号小端 16 位整数 */
+function readUint16LE(data: Uint8Array, offset: number): number {
+  return data[offset] | (data[offset + 1] << 8)
+}
+
 type EntrySink = AudioTagEntry[] | undefined
 
 function pushEntry(
@@ -269,7 +953,17 @@ export function parseAudioHeaderDetailed(
     if (data[0] === 0x4f && data[1] === 0x67 && data[2] === 0x47 && data[3] === 0x53) {
       parseOggComment(data, fields, entries); return result
     }
-    if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) return result
+    if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) {
+      parseWavChunks(data, fields, entries); return result
+    }
+    // WMA：ASF Header Object
+    if (data[0] === 0x30 && data[1] === 0x26 && data[2] === 0xb2 && data[3] === 0x75) {
+      parseAsfHeader(data, fields, entries); return result
+    }
+    // MKA：EBML 头部（0x1A45DFA3）
+    if (data[0] === 0x1a && data[1] === 0x45 && data[2] === 0xdf && data[3] === 0xa3) {
+      parseMatroskaHeader(data, fields, entries); return result
+    }
     // AIFF / AIFC：ID3v2 作为独立 chunk 挂在容器里
     if (data.length >= 12 && fourCC(data, 0) === 'FORM' &&
       (fourCC(data, 8) === 'AIFF' || fourCC(data, 8) === 'AIFC')) {
@@ -278,6 +972,10 @@ export function parseAudioHeaderDetailed(
     // DSF：头部给出 ID3v2 指针（标签本身常在文件尾部）
     if (fourCC(data, 0) === 'DSD ') {
       parseDsfHeader(data, fields, entries); return result
+    }
+    // DFF：DSDIFF 容器，ID3v2 作为 'ID3 ' chunk 存放
+    if (data.length >= 16 && fourCC(data, 0) === 'FRM8' && fourCC(data, 12) === 'DSD ') {
+      parseDsdiffChunks(data, fields, entries); return result
     }
   }
 
@@ -300,9 +998,20 @@ export function parseAudioHeaderDetailed(
     // 头部魔数被截断（例如只取到前几字节）时按扩展名兜底
     case 'aiff':
     case 'aif':
+    case 'aifc':
       parseAiffChunks(data, fields, entries); break
+    case 'tta':
+      parseId3v2(data, fields, entries); break
     case 'dsf':
       parseDsfHeader(data, fields, entries); break
+    case 'wav':
+      parseWavChunks(data, fields, entries); break
+    case 'wma':
+      parseAsfHeader(data, fields, entries); break
+    case 'mka':
+      parseMatroskaHeader(data, fields, entries); break
+    case 'dff':
+      parseDsdiffChunks(data, fields, entries); break
     default:
       break
   }
@@ -318,11 +1027,12 @@ export function parseAudioHeaderDetailed(
  */
 export function parseAudioTailDetailed(
   tail: Uint8Array,
-  options: { searchId3v2?: boolean } = {},
+  options: { searchId3v2?: boolean; filePath?: string } = {},
 ): AudioTagParseResult {
   const entries: AudioTagEntry[] = []
   const fields: Record<string, string | number> = {}
   const result: AudioTagParseResult = { fields, entries, format: '' }
+  const ext = options.filePath ? (options.filePath.toLowerCase().split('.').pop() ?? '') : ''
 
   // ID3v1：末尾 128 字节以 "TAG" 开头
   const tagStart = tail.length >= 128 && tail[tail.length - 128] === 0x54 &&
@@ -356,17 +1066,25 @@ export function parseAudioTailDetailed(
     if (genre < ID3_GENRES.length) pushEntry(entries, fields, 'ID3v1', 'TCON', 'genre', ID3_GENRES[genre])
   }
 
-  // APEv2 尾部：末尾 32 字节魔数 "APETAGEX"，前 32 字节为版本/大小/项数
+  // APEv2 尾部：末尾（或 ID3v1 之前）32 字节为 footer，魔数 "APETAGEX"。
+  // footer 布局：魔数(8) + 版本(4) + tagSize(4) + itemCount(4) + flags(4) + 保留(8)。
+  // tagSize 包含 items 与 footer（不含可选 header）：items 起点 = footer 之后 32 字节 - tagSize。
+  // WavPack / Musepack / TAK / Monkey's Audio 的标签均走此路径。
   if (tail.length >= 64) {
-    const end = tail.length
-    if (fourCC(tail, end - 32) === 'APETAGEX') {
-      const tagSize = readUint32LE(tail, end - 24)
-      const itemCount = readUint32LE(tail, end - 16)
-      const start = end - 32 - tagSize
-      if (start >= 0 && itemCount > 0 && itemCount < 512) {
+    const footerPos = tagStart >= 0 ? tagStart - 32 : tail.length - 32
+    if (
+      footerPos >= 0 &&
+      fourCC(tail, footerPos) === 'APET' &&
+      fourCC(tail, footerPos + 4) === 'AGEX'
+    ) {
+      const tagSize = readUint32LE(tail, footerPos + 12)
+      const itemCount = readUint32LE(tail, footerPos + 16)
+      const itemsEnd = footerPos
+      const start = footerPos + 32 - tagSize
+      if (tagSize >= 32 && start >= 0 && itemCount > 0 && itemCount < 512) {
         let off = start
         for (let i = 0; i < itemCount; i++) {
-          if (off + 8 > end - 32) break
+          if (off + 8 > itemsEnd) break
           const valSize = readUint32LE(tail, off)
           const flags = readUint32LE(tail, off + 4)
           off += 8
@@ -374,10 +1092,10 @@ export function parseAudioTailDetailed(
           if (keyEnd < 0 || keyEnd > off + 64) break
           const key = new TextDecoder('utf-8').decode(tail.subarray(off, keyEnd))
           off = keyEnd + 1
-          if (off + valSize > end) break
+          if (off + valSize > itemsEnd) break
           const value = new TextDecoder('utf-8').decode(tail.subarray(off, off + valSize))
           off += valSize
-          // bit 1 表示 UTF-16（含 BOM 结尾），这里只展示 UTF-8/ASCII 文本
+          // bit 1 表示二进制值（封面等），文本字段只取 UTF-8
           if ((flags & 0x2) !== 0 || !value || !key) continue
           const norm = key.toUpperCase()
           const APE_MAP: Record<string, string> = {
@@ -396,6 +1114,33 @@ export function parseAudioTailDetailed(
       }
     }
   }
+  // MP4 / M4A 的 moov 后置（非 faststart）：头部只读到 ftyp + mdat 头，标签在文件尾部。
+  // 先按 'moov' 魔数定位、解析其 udta/meta/ilst；若 moov 头本身被尾部窗口截断，
+  // 再退一步直接搜 'ilst' 解析标签子 atom。
+  if (entries.length === 0 && tail.length >= 16) {
+    const moovIdx = findMagic(tail, [0x6d, 0x6f, 0x6f, 0x76])
+    if (moovIdx >= 0) {
+      parseMp4Ilst(tail, moovIdx + 4, tail.length, fields, entries)
+    }
+    if (entries.length === 0) {
+      const ilstIdx = findMagic(tail, [0x69, 0x6c, 0x73, 0x74])
+      if (ilstIdx >= 0) {
+        parseMp4IlstTags(tail, ilstIdx + 4, tail.length, fields, entries)
+      }
+    }
+  }
+
+  // WAV：LIST/INFO 与 id3 chunk 常在 data 块之后（头部 16KB 只读到 fmt + data 头），
+  // 尾部窗口没有 RIFF 头，按魔数扫描两种 chunk。
+  if (entries.length === 0 && ext === 'wav') {
+    parseWavTail(tail, fields, entries)
+  }
+
+  // MKA：Matroska Tags 常在 Segment 尾部（Clusters 之后），头部窗口走不到。
+  if (entries.length === 0 && ext === 'mka') {
+    parseMatroskaTail(tail, fields, entries)
+  }
+
   // AIFF / DSF 的 ID3v2 常在文件尾部：没有 ID3v1 / APEv2 时按魔数从后往前找。
   // 限制尝试次数，避免异常文件（全是 0x49 0x44 0x33 的随机数据）空转。
   if (options.searchId3v2 && entries.length === 0 && tail.length >= 10) {
@@ -444,13 +1189,15 @@ function parseId3v2(
 
   // 标签大小（syncsafe 编码）
   const tagSize = syncSafeUint32(data, 6)
-  if (tagSize === 0 || 10 + tagSize > data.length) return
+  if (tagSize === 0) return
 
   const isV24 = majorVersion >= 4
   let offset = 10
-  const tagEnd = 10 + tagSize
+  // 容忍截断：调用方拿到的可能只是标签前缀（如超大封面把整包撑过读取上限），
+  // 此处逐帧解析到已读边界即止，不再因 10 + tagSize > data.length 整包放弃。
+  const tagEnd = Math.min(10 + tagSize, data.length)
 
-  while (offset + 10 <= tagEnd && offset + 10 <= data.length) {
+  while (offset + 10 <= tagEnd) {
     // 帧 ID：4 字节 ASCII 字母/数字（B7：校验收紧，4 字节全合法才进入解析）
     const b0 = data[offset]
     const b1 = data[offset + 1]
@@ -823,21 +1570,28 @@ function parseMp4Atom(
   // 顶层 atom 遍历：找 moov
   let offset = 0
   while (offset + 8 <= data.length) {
-    const atomSize = readUint32BE(data, offset)
-    const atomType = data.subarray(offset + 4, offset + 8)
-    const atomTypeName = String.fromCharCode(atomType[0], atomType[1], atomType[2], atomType[3])
+    const size32 = readUint32BE(data, offset)
+    const atomTypeName = fourCC(data, offset + 4)
 
-    if (atomSize === 0) break // 延伸到文件尾（罕见）
+    if (size32 === 0) break // 延伸到文件尾（罕见）
+    // size=1 表示 64 位 largesize：offset+8 起 8 字节为含头总长度，子 atom 从 offset+16 开始
+    let atomSize = size32
+    let headerSize = 8
+    if (size32 === 1) {
+      if (offset + 16 > data.length) break
+      atomSize = readUint32BE(data, offset + 8) * 0x100000000 + readUint32BE(data, offset + 12)
+      headerSize = 16
+    }
+    if (atomSize < headerSize) break
 
     if (atomTypeName === 'moov') {
       // 在 moov 内部找 udta → meta → ilst
-      parseMp4Ilst(data, offset + 8, Math.min(offset + atomSize, data.length), result, entries)
+      parseMp4Ilst(data, offset + headerSize, Math.min(offset + atomSize, data.length), result, entries)
       break
     }
 
     // 跳过该 atom
-    offset += atomSize === 1 ? 8 : atomSize // size=1 表示 64 位（不支持）
-    if (atomSize < 8) break
+    offset += atomSize
   }
 }
 
@@ -975,9 +1729,12 @@ function parseMp4IlstTags(
     // 简化处理：跳过首 4 字节（version/flags 或直接数据），剩余按 UTF-16BE 解码
     let valueBytes: Uint8Array
     if (payload.length > 4) {
-      // 检查是否嵌套 atom（首 4 字节是 size，第 5-8 字节是 4CC）
+      // 检查是否嵌套 data atom（首 4 字节为其 size，第 5-8 字节为 4CC）。
+      // 标准布局下 data 原子的 size 恰好等于 payload 全长（payload 从该 size 字段起算），
+      // 因此上界必须是 <= payload.length，写成 payload.length - 4 会掉进下方「直接字符串」分支，
+      // 把 "data"+type_indication+文本 整体解码，标题/歌手全部变成字面量 "data"。
       const innerSize = readUint32BE(payload, 0)
-      if (innerSize >= 8 && innerSize <= payload.length - 4) {
+      if (innerSize >= 8 && innerSize <= payload.length) {
         const innerType = payload.subarray(4, 8)
         const innerTypeName = String.fromCharCode(innerType[0], innerType[1], innerType[2], innerType[3])
         // 若 innerType 是已知 atom 类型（如 'data'），取 inner payload
@@ -1111,7 +1868,11 @@ function fourCC(data: Uint8Array, offset: number): string {
  * 适用：Chromium 无法解码的格式（如 WMA），或部分格式 onloadedmetadata 返回 duration=0。
  * - WAV/RIFF：data chunk 字节数 / byteRate（头部即可算出）
  * - MP4/M4A（faststart，moov 前置）：mvhd 的 timescale + duration
- * - FLAC / OGG：容器头不存时长字段，返回 null（调用方保持 0，UI 显示 --:--）
+ * - FLAC：STREAMINFO 的采样率与总采样数
+ * - AIFF/AIFC：COMM chunk 的采样帧数与 80 位扩展精度采样率
+ * - DSF：fmt chunk 的采样率与采样数（每通道，64 位）
+ * - DFF/DSDIFF：FRM8 → PROP(SND: FS/CHNL) 采样率、声道数与 DSD 数据长度（1 bit/样本）
+ * - OGG / WMA / APE / MKA 等：头部无法直接得出，返回 null，由 mpv 兜底探测
  * 仅读取已持有的头部字节（16KB 内），零额外 I/O。
  */
 export function estimateDurationFromHeader(data: Uint8Array): number | null {
@@ -1120,6 +1881,15 @@ export function estimateDurationFromHeader(data: Uint8Array): number | null {
   if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) {
     return wavDuration(data)
   }
+  // FLAC
+  if (fourCC(data, 0) === 'fLaC') return flacDuration(data)
+  // DSF（DSD 流）
+  if (fourCC(data, 0) === 'DSD ') return dsfDuration(data)
+  // DFF / DSDIFF
+  if (fourCC(data, 0) === 'FRM8') return dffDuration(data)
+  // AIFF / AIFC
+  if (fourCC(data, 0) === 'FORM' &&
+    (fourCC(data, 8) === 'AIFF' || fourCC(data, 8) === 'AIFC')) return aiffDuration(data)
   // MP4 家族（首 box 为常规 size，ftyp/moov 均 32 位 size）
   if (data[0] === 0x00 && data[1] === 0x00 && data[2] === 0x00) {
     return mp4Duration(data)
@@ -1189,6 +1959,103 @@ function mp4Duration(data: Uint8Array): number | null {
     off += boxSize === 1 ? 8 : boxSize
   }
   return null
+}
+
+/** FLAC 时长：STREAMINFO（固定为首个 metadata block）里的采样率与总采样数 */
+function flacDuration(data: Uint8Array): number | null {
+  if (data.length < 26 || (data[4] & 0x7f) !== 0) return null
+  const sampleRate = (data[18] << 12) | (data[19] << 4) | (data[20] >> 4)
+  const totalSamples =
+    (data[21] & 0x0f) * 0x100000000 + data[22] * 0x1000000 +
+    (data[23] << 16) + (data[24] << 8) + data[25]
+  if (sampleRate <= 0 || totalSamples <= 0) return null
+  const secs = totalSamples / sampleRate
+  return Number.isFinite(secs) && secs > 0 ? secs : null
+}
+
+/** 读取 80 位扩展精度浮点数（AIFF COMM 的采样率） */
+function readExtended80(data: Uint8Array, off: number): number {
+  if (off + 10 > data.length) return 0
+  const exponent = ((data[off] & 0x7f) << 8) | data[off + 1]
+  let mantissa = 0
+  for (let i = 0; i < 8; i++) mantissa = mantissa * 256 + data[off + 2 + i]
+  if (exponent === 0 && mantissa === 0) return 0
+  if (exponent === 0x7fff) return NaN
+  return mantissa * Math.pow(2, exponent - 16383 - 63)
+}
+
+/** AIFF / AIFC 时长：COMM chunk 的采样帧数 / 采样率 */
+function aiffDuration(data: Uint8Array): number | null {
+  let off = 12
+  while (off + 8 <= data.length) {
+    const id = fourCC(data, off)
+    const size = readUint32BE(data, off + 4)
+    const body = off + 8
+    if (id === 'COMM') {
+      if (body + 18 > data.length) return null
+      const frames = readUint32BE(data, body + 2)
+      const sampleRate = readExtended80(data, body + 8)
+      if (frames > 0 && sampleRate > 0 && Number.isFinite(sampleRate)) {
+        const secs = frames / sampleRate
+        if (secs > 0 && Number.isFinite(secs)) return secs
+      }
+      return null
+    }
+    // 未读到的 chunk 无法跳过，放弃估算
+    if (size <= 0 || body + size > data.length) break
+    off = body + size + (size % 2)
+  }
+  return null
+}
+
+/** DSF 时长：fmt chunk 的采样率与采样数（64 位小端，每通道采样数） */
+function dsfDuration(data: Uint8Array): number | null {
+  if (data.length < 72 || fourCC(data, 28) !== 'fmt ') return null
+  const sampleRate = readUint32LE(data, 56)
+  const sampleCount = readUint32LE(data, 64) + readUint32LE(data, 68) * 0x100000000
+  if (sampleRate <= 0 || sampleCount <= 0) return null
+  const secs = sampleCount / sampleRate
+  return Number.isFinite(secs) && secs > 0 ? secs : null
+}
+
+/** DFF / DSDIFF 时长：FRM8(DSD) → PROP(SND: FS/CHNL) 与 DSD 数据块字节数（1 bit/样本） */
+function dffDuration(data: Uint8Array): number | null {
+  if (data.length < 16 || fourCC(data, 0) !== 'FRM8' || fourCC(data, 12) !== 'DSD ') return null
+  let sampleRate = 0
+  let channels = 0
+  let dataBytes = 0
+  const readSize = (off: number): number => {
+    const hi = readUint32BE(data, off)
+    if (hi > 0x1fffff) return -1 // 超过 2^53 安全整数，视为异常长度
+    return hi * 0x100000000 + readUint32BE(data, off + 4)
+  }
+  const parseChunks = (start: number, end: number): void => {
+    let off = start
+    while (off + 12 <= end) {
+      const id = fourCC(data, off)
+      const size = readSize(off + 4)
+      if (size < 0) return
+      const body = off + 12
+      const truncated = body + size > end
+      if (id === 'PROP') {
+        // PROP 载荷首 4 字节为 form type（'SND '），其后为 FS  / CHNL 等子 chunk
+        if (body + 4 <= end) parseChunks(body + 4, Math.min(body + size, end))
+      } else if (id === 'FS  ' && body + 4 <= end) {
+        sampleRate = readUint32BE(data, body)
+      } else if (id === 'CHNL' && body + 2 <= end) {
+        channels = (data[body] << 8) | data[body + 1]
+      } else if (id === 'DSD ') {
+        // 顶层音频数据块：只记录长度，不要求数据已在头部窗口内
+        dataBytes = size
+      }
+      if (truncated) return
+      off = body + size + (size % 2)
+    }
+  }
+  parseChunks(16, data.length)
+  if (sampleRate <= 0 || channels <= 0 || dataBytes <= 0) return null
+  const secs = (dataBytes * 8) / channels / sampleRate
+  return Number.isFinite(secs) && secs > 0 ? secs : null
 }
 
 export default parseAudioHeader

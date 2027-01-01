@@ -12,7 +12,7 @@ import { promises as fsPromises } from 'fs'
 import { join } from 'path'
 import type { Dirent } from 'fs'
 import { isExcludedDirName } from '../shared/scanPolicy'
-import { AUDIO_EXT_SET, isAudioFile } from '../shared/audio-formats'
+import { AUDIO_EXT_SET, isAudioFile, isCueFile } from '../shared/audio-formats'
 
 /** 音频扩展名白名单（复用单一真源的只读集合，不再维护第二份副本） */
 export const AUDIO_EXTS: ReadonlySet<string> = AUDIO_EXT_SET
@@ -76,6 +76,8 @@ export interface ScanDirError {
 export interface ScanAudioResult {
   /** 发现的音频文件绝对路径（顺序为遍历顺序，调用方不应依赖排序） */
   files: string[]
+  /** 发现的 CUE 分轨索引文件绝对路径（由渲染层展开为虚拟曲目） */
+  cues?: string[]
   /** 实际访问的目录数（含读取失败的目录） */
   dirs: number
   /** 读取失败被跳过的目录数（权限 / 已删除 / 断连） */
@@ -120,6 +122,7 @@ export async function scanAudioFiles(
     ?? (() => new Promise<void>((resolve) => setImmediate(resolve)))
 
   const files: string[] = []
+  const cues: string[] = []
   const errors: ScanDirError[] = []
   let errorsTruncated = false
   let dirs = 0
@@ -176,6 +179,8 @@ export async function scanAudioFiles(
         else dirStack.push(fullPath)
       } else if (entry.isFile()) {
         if (isAudioFile(fullPath)) files.push(fullPath)
+        // CUE 分轨索引单独收集（不当作音频，避免跳过计数把用户期望的 cue 当无用文件）
+        else if (isCueFile(fullPath)) cues.push(fullPath)
         // 只有白名单音频格式进入结果；封面 / 歌词 / 文档等一律忽略并计数
         else skippedFiles++
       }
@@ -198,6 +203,7 @@ export async function scanAudioFiles(
 
   return {
     files,
+    cues,
     dirs,
     failedDirs,
     skippedDirs,

@@ -44,7 +44,10 @@ interface SmartRuleEditorProps {
 type FilterOptions = ReturnType<typeof deriveFilterOptions>
 
 /** 无损格式集合（预设用，仅启用曲库中实际存在的） */
-const LOSSLESS_FORMATS = new Set(['flac', 'wav', 'ape', 'aiff', 'dsf', 'dff', 'alac', 'mka'])
+const LOSSLESS_FORMATS = new Set([
+  'flac', 'wav', 'ape', 'aiff', 'aif', 'aifc', 'dsf', 'dff', 'alac', 'mka',
+  'wv', 'tak', 'tta',
+])
 
 /** 10 维编辑器的本地草稿态（全字段可选，未填 = 不过滤） */
 interface RuleDraft {

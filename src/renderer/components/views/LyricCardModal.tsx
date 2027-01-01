@@ -223,15 +223,25 @@ export function LyricCardModal({ song, lines, onClose }: LyricCardModalProps) {
       } else if (cardKind === 'live' || cardKind === 'video') {
         setEncodeProgress(0)
         const isVideo = cardKind === 'video'
-        // 短视频需要原声：读取原始文件字节，从金句所在时间点开始混入音轨
+        // 短视频需要原声：优先由主进程 mpv 只解码「金句起点起 10 秒」为 48k PCM WAV
+        // （覆盖 WMA/APE/DSD 等 Chromium 解不了的格式，且不再整文件读入内存）；
+        // mpv 通道不可用或失败时回退旧链路：读原始字节交给 decodeAudioData。
         let audio: { bytes: ArrayBuffer; startSec: number } | undefined
         if (isVideo) {
-          const bytes = await window.electronAPI.readAudioFile?.(song.path)
-          if (!bytes) {
+          const quoteStart = resolveQuoteStartSeconds(lines, analysis.indexes)
+          const extract = window.electronAPI?.extractAudioTrack
+          if (typeof extract === 'function') {
+            const wav = await extract(song.path, quoteStart, QUOTE_VIDEO_DURATION_MS / 1000)
+            if (wav) audio = { bytes: wav, startSec: 0 }
+          }
+          if (!audio) {
+            const bytes = await window.electronAPI.readAudioFile?.(song.path)
+            if (bytes) audio = { bytes, startSec: quoteStart }
+          }
+          if (!audio) {
             setSavedMsg('读取原始音频失败，无法生成带原声的短视频')
             return
           }
-          audio = { bytes, startSec: resolveQuoteStartSeconds(lines, analysis.indexes) }
         }
         const frameDims = getLyricCardDimensions(size)
         const fxState = createFxState()

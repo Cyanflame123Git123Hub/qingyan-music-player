@@ -114,7 +114,8 @@ export async function analyzeSongAudio(song: Song): Promise<SongAudioAnalysis> {
   const headBytes = new Uint8Array(head)
   const tailBytes = tail && tail.byteLength > 0 ? new Uint8Array(tail) : headBytes
   const headResult = parseAudioHeaderDetailed(headBytes, song.path)
-  const tailResult = parseAudioTailDetailed(tailBytes)
+  // 与扫描侧同口径：DSF / DFF / AIFF 的 ID3v2 在文件尾部，WAV / MKA 的标签也可能在尾部
+  const tailResult = parseAudioTailDetailed(tailBytes, { searchId3v2: true, filePath: song.path })
 
   // 头部标签优先；尾部标签仅补足头部未解析出的字段
   const tags: AudioTagEntry[] = [...headResult.entries]

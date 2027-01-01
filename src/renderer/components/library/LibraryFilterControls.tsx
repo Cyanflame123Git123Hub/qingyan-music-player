@@ -17,6 +17,7 @@ import type { LibrarySort } from '@/types/api'
 import { computeAnchoredPosition } from '@/utils/popoverPosition'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { Icon } from '@/components/Icon'
+import { AUDIO_EXTS } from '../../../shared/audio-formats'
 
 /** 模块级缓存：同一曲库/文件夹快照下多个调用方（Titlebar + LibraryView）共享一次派生结果 */
 let filterOptionsCache: {
@@ -324,8 +325,8 @@ const filterNumberStyle: React.CSSProperties = {
   outline: 'none',
 }
 
-/** 格式筛选固定候选 */
-const FORMAT_FILTER_OPTIONS = ['aac', 'flac', 'mp3', 'ogg', 'wav'] as const
+/** 格式筛选项：由扩展名白名单单一真源派生，避免新增格式后筛选项漏掉 */
+const FORMAT_FILTER_OPTIONS: readonly string[] = AUDIO_EXTS.map((ext) => ext.slice(1))
 
 /** 格式多选下拉：收敛筛选条占用空间，浮层视口定位避免被标题栏遮挡 */
 function FormatMultiSelect({
@@ -340,7 +341,9 @@ function FormatMultiSelect({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   // 触发按钮与浮层同宽，右边缘对齐；固定宽度避免「全部 / 已选 N 项」切换时筛选条抖动
   const dropdownW = 128
-  const panelH = FORMAT_FILTER_OPTIONS.length * 28 + 46
+  // 格式达十余种，浮层高度封顶并在内部滚动，避免超出视口
+  const FORMAT_PANEL_MAX_H = 420
+  const panelH = Math.min(FORMAT_FILTER_OPTIONS.length * 28 + 46, FORMAT_PANEL_MAX_H)
 
   useEscapeClose(open ? () => setOpen(false) : null)
 
@@ -394,6 +397,7 @@ function FormatMultiSelect({
             WebkitBackdropFilter: 'blur(var(--blur-md, 12px))',
             boxShadow: '0 12px 32px var(--shadow-deep)',
             display: 'flex', flexDirection: 'column', gap: 2,
+            maxHeight: FORMAT_PANEL_MAX_H, overflowY: 'auto',
           }}>
             {FORMAT_FILTER_OPTIONS.map((fmt) => (
               <label key={fmt} style={{

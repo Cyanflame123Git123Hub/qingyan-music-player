@@ -29,9 +29,15 @@ import { getRealtimeConfig, setRealtimeConfig } from './realtime-config'
 import { checkForUpdate } from './update-check'
 import { fetchReleaseMetadata } from './release-metadata'
 import { downloadCoverArt, fetchCoverPreviewDataUrl, saveFetchedLyric } from './release-media'
+import { extractEmbeddedCoverToCache, removeEmbeddedCoverCache } from './embedded-cover'
 import { getAutoUpdateState, checkForAutoUpdate, downloadAutoUpdate, installAutoUpdate } from './auto-update'
 import { getBranding, getCustomTrayIcon, setBranding, resetBranding, resetBrandingName, resetBrandingIcon, rebuildShortcuts, getEffectiveAppName } from './branding'
 import { getMpvManager } from './mpv/MpvManager'
+import { probeDurationsWithMpv } from './mpv/duration-probe'
+import { MpvDurationCache } from './mpv/duration-cache'
+import { extractAudioSegmentWithMpv } from './mpv/audio-extract'
+import { expandCueFiles } from './cue-library'
+import type { CueExpansion } from '../shared/cue'
 import type { MpvAudioOutputOptions } from './mpv/MpvController'
 import {
   emptyIndex,
@@ -581,7 +587,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
 
   ipcMain.handle('fs:scan-audio-files', async (event, folderPath: string) => {
     const empty: ScanAudioResult = {
-      files: [], dirs: 0, failedDirs: 0, skippedDirs: 0, skippedFiles: 0,
+      files: [], cues: [], dirs: 0, failedDirs: 0, skippedDirs: 0, skippedFiles: 0,
       errors: [], errorsTruncated: false, complete: true, cancelled: false, durationMs: 0,
     }
     if (!folderPath || typeof folderPath !== 'string') return empty
@@ -645,19 +651,49 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     return result
   })
 
+  // 音频头部读取上限：ID3v2 标签可能因内嵌封面远超 16KB，统一放宽到 2MB，
+  // 与「歌曲详情全量标签分析」（fs:read-audio-tag-regions）共用同一上限。
+  const AUDIO_TAG_HEAD_MAX = 2 * 1024 * 1024
+
+  /**
+   * 若头部以 ID3v2 开头，返回标签体字节数（syncsafe）；否则返回 0。
+   * 仅用于决定 header 读取要扩展多少，不做校验以外的解释。
+   */
+  const probeId3v2TagSize = (head: Buffer): number => {
+    if (head.length < 10) return 0
+    if (head[0] !== 0x49 || head[1] !== 0x44 || head[2] !== 0x33) return 0 // "ID3"
+    if (head[3] < 2 || head[3] > 4) return 0
+    return ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14) |
+      ((head[8] & 0x7f) << 7) | (head[9] & 0x7f)
+  }
+
   // 读取音频文件头部字节（ID3v2 / FLAC Vorbis 标签解析用）
-  // 只读前 N 字节（默认 4KB），避免全文件扫描；路径白名单校验防止越权读取
+  // 基础读取 N 字节（默认 4KB），但若文件以 ID3v2 开头且标签体更大，
+  // 自动扩展到「10 + tagSize」（上限 AUDIO_TAG_HEAD_MAX），避免带封面的 MP3
+  // 因标签超过 16KB 被整包截断而丢失标题/歌手/专辑。
+  // 路径白名单校验防止越权读取
   ipcMain.handle('fs:read-audio-header', async (_event, filePath: string, bytes: number) => {
     if (!filePath || typeof filePath !== 'string') return null
     if (!isPathInAllowedRoot(filePath)) return null
-    const size = Math.min(Math.max(bytes || 4096, 1024), 16384)
+    const requested = Math.min(Math.max(bytes || 4096, 1024), AUDIO_TAG_HEAD_MAX)
     let fd: import('fs').promises.FileHandle | null = null
     try {
       fd = await fsPromises.open(filePath, 'r')
-      const buf = Buffer.alloc(size)
-      const { bytesRead } = await fd.read(buf, 0, size, 0)
-      // 返回 ArrayBuffer（可经 structured clone 序列化），渲染侧再包装为 Uint8Array
-      return buf.buffer.slice(0, bytesRead)
+      const st = await fd.stat()
+      if (st.size <= 0) return null
+      let readSize = Math.min(requested, st.size)
+      // 先读 10 字节探测 ID3v2 标签规模，再决定最终读取长度（至多两次 read）
+      const probe = Buffer.alloc(Math.min(10, readSize))
+      await fd.read(probe, 0, probe.length, 0)
+      const tagSize = probeId3v2TagSize(probe)
+      if (tagSize > 0) {
+        readSize = Math.min(Math.max(readSize, 10 + tagSize), AUDIO_TAG_HEAD_MAX, st.size)
+      }
+      const buf = Buffer.alloc(readSize)
+      const { bytesRead } = await fd.read(buf, 0, readSize, 0)
+      // 返回 ArrayBuffer（可经 structured clone 序列化），渲染侧再包装为 Uint8Array。
+      // 用 byteOffset 切片：小 Buffer 可能来自 Node 的共享内存池，不能从 0 开始切。
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + bytesRead)
     } catch {
       return null
     } finally {
@@ -692,7 +728,6 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   // 歌曲详情「全量标签分析」：分段读取头部 2MB + 尾部 128KB（非整文件加载），
   // 覆盖大 ID3v2 标签、尾部 ID3v1 / APEv2 与 moov 后置的 M4A，同时附带文件 stat。
   // 路径白名单校验与 read-audio-header 同口径。
-  const AUDIO_TAG_HEAD_MAX = 2 * 1024 * 1024
   const AUDIO_TAG_TAIL_MAX = 128 * 1024
   ipcMain.handle('fs:read-audio-tag-regions', async (_event, filePath: string) => {
     if (!filePath || typeof filePath !== 'string') return null
@@ -719,6 +754,71 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       if (fd) await fd.close()
     }
   })
+
+  // 用随包 mpv 批量探测时长：兜底 <audio> 与纯头部估算都拿不到时长的格式
+  // （WMA / APE / DSF / DFF / MKA / ALAC 等 Chromium 无法解码的容器）。
+  // 只接受已授权根目录内的路径，并限制单批数量（探测会为每个文件起一个短命 mpv 进程）。
+  const MPV_DURATION_PROBE_MAX = 500
+  // 时长缓存（path + mtime 键控，持久化到 userData）：命中不再 spawn mpv，
+  // CUE 展开共用同一条缓存链路，二次扫描 / 重启后零开销
+  let mpvDurationCache: MpvDurationCache | null = null
+  const getMpvDurationCache = (): MpvDurationCache => {
+    if (!mpvDurationCache) {
+      mpvDurationCache = new MpvDurationCache(join(app.getPath('userData'), 'mpv-duration-cache.json'))
+    }
+    return mpvDurationCache
+  }
+  const probeDurationsCached = (paths: string[]): Promise<Record<string, number>> =>
+    probeDurationsWithMpv(paths, { cache: getMpvDurationCache() })
+  ipcMain.handle('audio:probe-mpv-durations', async (_event, paths: string[]) => {
+    if (!Array.isArray(paths) || paths.length === 0) return {}
+    const allowed = paths
+      .filter((p): p is string => typeof p === 'string' && p !== '' && isPathInAllowedRoot(p))
+      .slice(0, MPV_DURATION_PROBE_MAX)
+    if (allowed.length === 0) return {}
+    try {
+      return await probeDurationsCached(allowed)
+    } catch (e) {
+      warn(`[Main] audio:probe-mpv-durations 失败：${String(e)}`)
+      return {}
+    }
+  })
+
+  // 展开 CUE 分轨索引：主进程读 .cue → 解析曲目 → 解析引用的音频文件并用 mpv 补齐末轨时长。
+  // 路径须在已授权根目录内；单张失败返回 ok=false 的条目，不影响其他 CUE。
+  const CUE_EXPAND_MAX = 200
+  ipcMain.handle('cue:expand-cues', async (_event, cuePaths: string[]): Promise<CueExpansion[]> => {
+    if (!Array.isArray(cuePaths) || cuePaths.length === 0) return []
+    const allowed = cuePaths
+      .filter((p): p is string => typeof p === 'string' && p !== '' && isPathInAllowedRoot(p))
+      .slice(0, CUE_EXPAND_MAX)
+    if (allowed.length === 0) return []
+    try {
+      // 末轨时长探测走同一条 mpv 缓存：CUE 展开与曲库补时长互不重复 spawn
+      return await expandCueFiles(allowed, { probeDurations: probeDurationsCached })
+    } catch (e) {
+      warn(`[Main] cue:expand-cues 失败：${String(e)}`)
+      return []
+    }
+  })
+
+  // 用随包 mpv 导出音频片段（48kHz 立体声 16bit PCM WAV）：歌词短视频原声用。
+  // 覆盖 Chromium 解不了的 WMA / APE / DSD / DFF / MKA 等格式，且只解码所需片段，
+  // 不再整文件读入渲染进程内存。路径须在已授权目录内；失败返回 null（调用方降级）。
+  ipcMain.handle(
+    'audio:extract-segment',
+    async (_event, filePath: string, startSec: number, durationSec: number) => {
+      if (!filePath || typeof filePath !== 'string') return null
+      if (!isPathInAllowedRoot(filePath)) return null
+      if (typeof startSec !== 'number' || typeof durationSec !== 'number') return null
+      try {
+        return await extractAudioSegmentWithMpv(filePath, { startSec, durationSec })
+      } catch (e) {
+        warn(`[Main] audio:extract-segment 失败：${String(e)}`)
+        return null
+      }
+    },
+  )
 
   // 读取音频文件全部字节（供渲染侧构造 Blob objectURL，使 <audio> 同源加载，
   // 解除 createMediaElementSource 的跨源 tainted → 修复「无声 + 无频谱」双症状）。
@@ -816,6 +916,19 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     } catch {
       return null
     }
+  })
+
+  // 内嵌封面提取：读取音频文件中的内嵌封面（ID3v2 APIC / FLAC PICTURE / MP4 covr /
+  // APEv2 Cover Art / WMA WM/Picture），落盘到 userData/covers/embedded/{songId}.{ext} 并返回绝对路径。
+  // 图片字节全程留在主进程，跨 IPC 只传路径；无封面 / 失败返回 null。
+  ipcMain.handle('cover:extract-embedded', async (_event, options: { songId: string; filePath: string }) => {
+    if (!options?.songId || !options?.filePath) return null
+    if (typeof options.songId !== 'string' || typeof options.filePath !== 'string') return null
+    // songId 仅允许 [A-Za-z0-9_-]（与 song:save-attachment 同口径），防路径穿越
+    if (!/^[A-Za-z0-9_-]+$/.test(options.songId)) return null
+    if (!isPathInAllowedRoot(options.filePath)) return null
+    const coversDir = join(app.getPath('userData'), 'covers')
+    return extractEmbeddedCoverToCache(options.filePath, options.songId, coversDir)
   })
 
   // 歌曲附件（版权证书 / 签约合同）：复制到 userData/attachments/{songId}/{fileName}；
@@ -1082,6 +1195,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     for (const name of r.orphanedFiles) {
       await fsPromises.rm(join(coversDir, name), { force: true }).catch(() => {})
     }
+    // 同步回收内嵌封面缓存（covers/embedded/{songId}.*，派生缓存不参与关联索引）
+    await removeEmbeddedCoverCache(ids, coversDir).catch(() => {})
     return { orphanedFiles: r.orphanedFiles }
   })
 
@@ -1552,6 +1667,11 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
   ipcMain.handle('mpv:toggle-mute', async (event) => {
     if (!mpvGuard(event)) return null
     return getMpvManager().toggleMute()
+  })
+  // 跨淡出音量包络：渲染层按时间轴驱动淡入淡出，主进程只缩放期望音量写 mpv
+  ipcMain.handle('mpv:set-fade-volume', async (event, factor: unknown) => {
+    if (!mpvGuard(event) || !Number.isFinite(factor)) return
+    await getMpvManager().setFadeVolume(factor as number)
   })
   ipcMain.handle('mpv:set-eq', async (event, graph: unknown) => {
     if (!mpvGuard(event)) return

@@ -64,6 +64,18 @@ export class MpvAudioService implements IAudioService {
   /** L8：已读取过 audio-params 的曲目路径（每首歌只查一次，避免密集状态广播重复 IPC） */
   private lastAudioParamsPath: string | null = null
   private audioParamsListeners = new Set<(params: Record<string, unknown>, path: string) => void>()
+  /** CUE 虚拟曲目：当前曲目是否已到达分轨终点并触发过结束（防止重复切歌） */
+  private _cueFinishedFor: string | null = null
+
+  /** CUE 分轨区间（相对整轨秒数）；非 CUE 曲目返回 null，结束未知时 end 为 Infinity */
+  private cueRange(song: Song | null): { start: number; end: number } | null {
+    if (!song?.cuePath) return null
+    const start = Number.isFinite(song.cueStartSec) ? Math.max(0, song.cueStartSec as number) : 0
+    const end = Number.isFinite(song.cueEndSec) && (song.cueEndSec as number) > start
+      ? (song.cueEndSec as number)
+      : Number.POSITIVE_INFINITY
+    return { start, end }
+  }
 
   constructor() {
     const api = typeof window !== 'undefined' ? window.electronAPI?.mpv : undefined
@@ -162,8 +174,42 @@ export class MpvAudioService implements IAudioService {
     this._connected = state.connected
     this._volume = state.volume
     this._isMuted = state.isMuted
-    this._duration = state.duration
-    this._currentTime = state.currentTime
+
+    // CUE 虚拟曲目：mpv 报告的是整轨时间，对外换算为分轨相对时间与分轨时长；
+    // 播放到分轨终点时主动暂停并派发结束（触发下一首）。
+    const cue = this.cueRange(this._currentSong)
+    const cueActive = !!cue && !!this._currentSong && state.path === this._currentSong.path && state.mediaLoaded === true
+    if (cue && cueActive) {
+      const start = cue!.start
+      const abs = Number.isFinite(state.currentTime) ? state.currentTime : 0
+      const dur = cue!.end !== Number.POSITIVE_INFINITY
+        ? cue!.end - start
+        : Math.max(0, (Number.isFinite(state.duration) ? state.duration : 0) - start)
+      const rel = Math.max(0, Math.min(dur > 0 ? dur : Number.POSITIVE_INFINITY, abs - start))
+      this._duration = dur
+      this._currentTime = rel
+      const songId = this._currentSong!.id
+      if (
+        state.isPlaying &&
+        cue!.end !== Number.POSITIVE_INFINITY &&
+        abs >= cue!.end - 0.05 &&
+        this._cueFinishedFor !== songId
+      ) {
+        this._cueFinishedFor = songId
+        this._isPlaying = false
+        this._audioSrcReady = false
+        this._isBuffering = false
+        this._currentTime = dur
+        try { void this.mpv?.pause()?.catch(() => {}) } catch { /* 已暂停/未连接 */ }
+        this.lastTimeEmitAt = Date.now()
+        this.dispatch('onTimeUpdate', this.timeUpdateListeners, dur, dur)
+        this.handleEndedCore()
+        return
+      }
+    } else {
+      this._duration = state.duration
+      this._currentTime = state.currentTime
+    }
     // 就绪态以主进程真实媒体状态为准：stop / 崩溃 / end-file 后立即失效，
     // 下次点击播放会重新走 load（而不是对空闲 mpv 发 play 产生幽灵播放态）
     this._audioSrcReady = state.connected && state.mediaLoaded === true
@@ -178,6 +224,9 @@ export class MpvAudioService implements IAudioService {
     const wasBuffering = this._isBuffering
     this._isPlaying = state.isPlaying
     this._isBuffering = state.buffering
+    // 跨淡出包络：按最新播放位置驱动淡入/淡出（放在 isPlaying 更新之后，
+    // CUE 分轨终点提前 return 的分支不会再触发）
+    this.applyFadeEnvelope(state.path)
 
     // R5：仅连接态真正翻转（false→true / true→false）才通知订阅者，
     // 避免每次状态广播（mpv time-pos 事件密集）都派发触发无谓 UI 重渲染
@@ -205,6 +254,16 @@ export class MpvAudioService implements IAudioService {
   }
 
   private handleEnded(): void {
+    // CUE 曲目已由分轨终点处理过：忽略随后 mpv 的真实 end-file 重复通知
+    if (this._currentSong?.cuePath && this._cueFinishedFor === this._currentSong.id) {
+      this._isPlaying = false
+      return
+    }
+    if (this._currentSong?.cuePath) this._cueFinishedFor = this._currentSong.id
+    this.handleEndedCore()
+  }
+
+  private handleEndedCore(): void {
     this._isPlaying = false
     this._audioSrcReady = false
     this.dispatch('onPause', this.pauseListeners)
@@ -238,14 +297,60 @@ export class MpvAudioService implements IAudioService {
   // 播放控制
   // ====================================================================
 
+  /**
+   * 跨淡出时长（秒）。mpv 引擎没有可直接使用的原生跨淡出：
+   * mpv 的 af=crossfade 只在播放列表自动续播（--prefetch-playlist）时生效，
+   * 而本项目由渲染层 loadfile replace 驱动切歌（shuffle/队列/CUE 逻辑都在渲染层）。
+   * 因此以「曲尾淡出 + 曲头淡入」的音量包络近似实现：applyFadeEnvelope 按时间轴
+   * 把期望音量缩放后写 mpv volume 属性，听感连续且不污染用户音量（desiredVolume
+   * 与影子状态 volume 不变，UI 音量条不抖动）。主进程侧实现见 MpvController.setFadeVolume。
+   */
   setCrossfadeDuration(duration: number): void {
     // E2 独占模式互斥时由设置层保证：开启独占后跨淡出为 0
     this.crossfadeDuration = Math.max(0, Math.min(duration, 10))
   }
   private crossfadeDuration = 0
+  /** 最近一次下发的包络系数；null 表示本曲目尚未应用过包络 */
+  private fadeLastSent: number | null = null
   /** 供 E2 独占互斥与诊断读取当前跨淡出时长 */
   getCrossfadeDuration(): number {
     return this.crossfadeDuration
+  }
+
+  /** 计算当前跨淡出包络系数（0~1）；不适用时为 1（满音量） */
+  private computeFadeFactor(): number {
+    const fade = this.crossfadeDuration
+    if (fade <= 0) return 1
+    // 媒体未就绪（空闲 / 加载中）不应用包络：保持/恢复满音量
+    if (!this._audioSrcReady) return 1
+    const total = this._duration
+    const pos = this._currentTime
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(pos) || pos < 0) return 1
+    // 过短曲目淡入淡出区间重叠，全程到不了满音量：不应用包络
+    if (total <= fade * 2) return 1
+    const fadeIn = Math.min(1, pos / fade)
+    const fadeOut = Math.min(1, Math.max(0, (total - pos) / fade))
+    return Math.max(0, Math.min(fadeIn, fadeOut))
+  }
+
+  /**
+   * 应用跨淡出音量包络（每次状态广播驱动）。
+   * 只有实际加载了当前曲目的实例驱动包络——迷你窗/桌面窗是只读广播端，
+   * 各自的 MpvAudioService 没有执行过 load，不重复下发包络命令。
+   * 包络按播放位置计算，暂停时自然冻结、seek 后按新位置重算；
+   * 静音期间不写音量（mute 属性独立，解除静音后按当前位置继续）。
+   * 中段稳态（系数 1）只在边界处下发一次，淡变区按 ≥0.05 步进节流 IPC。
+   */
+  private applyFadeEnvelope(statePath: string | null): void {
+    const mpv = this.mpv
+    if (!mpv || this._isMuted) return
+    if (!this._currentSong || statePath !== this._currentSong.path) return
+    const factor = this.computeFadeFactor()
+    const last = this.fadeLastSent
+    if (last !== null && last === factor) return
+    if (factor > 0 && factor < 1 && last !== null && Math.abs(factor - last) < 0.05) return
+    this.fadeLastSent = factor
+    void mpv.setFadeVolume(factor).catch(() => { /* 包络失败不影响播放 */ })
   }
 
   async load(song: Song): Promise<boolean> {
@@ -254,6 +359,7 @@ export class MpvAudioService implements IAudioService {
     this.localRevision++
     const requestId = ++this.loadSeq
     this._currentSong = song
+    this._cueFinishedFor = null
     // 加载完成（file-loaded）之前不置就绪：防止并发点击 / 切歌在空闲 mpv 上抢跑 play
     this._audioSrcReady = false
     this._isPlaying = false
@@ -262,8 +368,25 @@ export class MpvAudioService implements IAudioService {
       // 已被后续加载顶替：静默作废，不能改写新请求的就绪态，也不误报错误
       if (requestId !== this.loadSeq) return false
       if (ok) {
+        // CUE 虚拟曲目：加载整轨镜像后先定位到分轨起点，再允许播放
+        const cue = this.cueRange(song)
+        if (cue) {
+          if (cue.start > 0) {
+            try { await mpv.seek(cue.start) } catch { /* 起点定位失败：按整轨从头播放 */ }
+          }
+          this._currentTime = 0
+          this._duration = cue.end !== Number.POSITIVE_INFINITY
+            ? cue.end - cue.start
+            : Math.max(0, this._duration - cue.start)
+        }
         this._audioSrcReady = true
         this.applyEq()
+        // 新曲起步音量：上一曲的淡出尾部把 mpv 音量压到了接近 0。
+        // 跨淡出关闭时立即恢复满音量（并把包络状态对齐为已恢复，
+        // 避免首个状态广播重复下发）；开启时包络状态归空，首个状态广播
+        // 会从当前位置重新计算（曲头从 0 淡入）
+        this.fadeLastSent = this.crossfadeDuration <= 0 ? 1 : null
+        if (this.crossfadeDuration <= 0) void mpv.setFadeVolume(1).catch(() => {})
       } else {
         // 主进程 fail 已通过 mpv:error 广播上报；这里不重复派发错误避免双 Toast
         this._audioSrcReady = false
@@ -316,7 +439,9 @@ export class MpvAudioService implements IAudioService {
     const next = Math.max(0, Math.min(time, this._duration))
     this._currentTime = next
     this.dispatch('onTimeUpdate', this.timeUpdateListeners, next, this._duration)
-    void this.mpv?.seek(next)
+    // CUE 虚拟曲目：对外是分轨内时间，mpv 需定位到整轨绝对位置
+    const cue = this.cueRange(this._currentSong)
+    void this.mpv?.seek(cue ? cue.start + next : next)
     return next
   }
 

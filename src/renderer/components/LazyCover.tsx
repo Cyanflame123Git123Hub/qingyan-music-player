@@ -17,6 +17,7 @@ interface LazyCoverProps {
 export const LazyCover = React.memo(function LazyCover({ src, alt, size = 28 }: LazyCoverProps) {
   const imgRef = useRef<HTMLImageElement>(null)
   const [loaded, setLoaded] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     const el = imgRef.current
@@ -38,12 +39,42 @@ export const LazyCover = React.memo(function LazyCover({ src, alt, size = 28 }: 
     return () => observer.disconnect()
   }, [])
 
+  // 封面路径失效 / 图片解码失败：回退到占位方块（避免显示浏览器裂图图标）
+  if (failed) {
+    return (
+      <div
+        role="img"
+        aria-label={alt}
+        title={alt}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: 4,
+          flexShrink: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'var(--glass-subtle, var(--bg-secondary))',
+          border: '1px solid var(--border-subtle)',
+          color: 'var(--text-muted)',
+          fontSize: Math.max(10, Math.round(size * 0.45)),
+          lineHeight: 1,
+          boxShadow: 'var(--shadow-glass-sm)',
+          userSelect: 'none',
+        }}
+      >
+        ♪
+      </div>
+    )
+  }
+
   return (
     <img
       ref={imgRef}
       src={loaded ? src : undefined}
       alt={alt}
       loading="lazy"
+      onError={() => setFailed(true)}
       style={{
         width: size,
         height: size,

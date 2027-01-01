@@ -170,6 +170,13 @@ export function AudioQualitySection() {
       </label>
       <div style={hintStyle}>切换播放引擎需重启应用后生效；旧 Web Audio 引擎仅保留用于兼容回退。</div>
 
+      {!isMpv && (
+        <div style={hintStyle}>
+          旧 Web Audio 引擎无法解码 WMA / APE / DSD(.dsf/.dff) / MKA / WV / AIFF 等格式，
+          播放这些文件会提示切换引擎；需要播放请选择 mpv 引擎（内置 ffmpeg 全格式解码）。
+        </div>
+      )}
+
       {isMpv && (
         <>
           <label style={{ ...rowStyle, opacity: caps.exclusiveSupported ? 1 : 0.7 }}>
@@ -203,6 +210,15 @@ export function AudioQualitySection() {
           {/* 独占/直通档仅 Windows 可用：非 Windows 置灰并写明原因，不留「能勾但无效」的开关 */}
           {!caps.exclusiveSupported && (
             <div style={hintStyle}>{caps.exclusiveHint}</div>
+          )}
+
+          {/* 独占 + 输出采样率跟随源：DSD 等超高采样率源大概率独占失败，提前说明回退行为与规避方式 */}
+          {effectiveExclusive && caps.exclusiveSupported && !((mpvAudioOutput.samplerate ?? 0) > 0) && (
+            <div style={hintStyle}>
+              独占模式下输出采样率跟随源：DSD(.dsf/.dff) 解码后常为 352.8kHz 及以上，
+              多数设备不支持该采样率，独占打开失败会自动回退共享输出并提示；
+              如需保持独占，可在「输出采样率」固定为设备支持的值（如 48000 Hz）。
+            </div>
           )}
 
           {/* 输出参数：宽屏双列并排，减少纵向拉长；窄窗（≤520px 内容宽）自动单列 */}

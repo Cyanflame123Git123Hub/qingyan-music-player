@@ -40,3 +40,36 @@ export function firstExistingCover(
   }
   return undefined
 }
+
+/**
+ * 目录级封面候选文件名（按优先级）：专辑目录里常见的通用封面命名。
+ * 优先级低于同名图片、高于内嵌封面——用户显式放入目录的封面意图更明确，
+ * 且命中目录封面可省去读取音频文件提取内嵌封面的 I/O。
+ */
+export const FOLDER_COVER_BASES = ['cover', 'folder', 'front', 'album', 'albumart'] as const
+
+/** 目录级封面使用的图片扩展名（按优先级） */
+const FOLDER_COVER_EXTS = ['jpg', 'jpeg', 'png', 'webp'] as const
+
+/** 取路径所在目录（同时兼容 / 与 \\ 分隔符） */
+function dirOf(filePath: string): string {
+  const idx = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'))
+  return idx > 0 ? filePath.slice(0, idx) : ''
+}
+
+/**
+ * 推断音频文件所在目录的常见封面候选路径（cover.jpg / folder.jpg / front.jpg ...）。
+ * 非音频路径返回空数组。
+ */
+export function inferFolderCoverCandidates(audioPath: string): string[] {
+  if (!audioPath || typeof audioPath !== 'string') return []
+  if (!isAudioFile(audioPath)) return []
+  const dir = dirOf(audioPath)
+  if (!dir) return []
+  const sep = audioPath.includes('\\') && !audioPath.includes('/') ? '\\' : '/'
+  const out: string[] = []
+  for (const base of FOLDER_COVER_BASES) {
+    for (const ext of FOLDER_COVER_EXTS) out.push(`${dir}${sep}${base}.${ext}`)
+  }
+  return out
+}

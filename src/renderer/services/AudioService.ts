@@ -9,7 +9,7 @@ import type { EQPreset, Song } from '@/types'
 import type { IAudioService } from './IAudioService'
 import { EQ_PRESETS, EQ_FREQUENCIES } from '@/utils/eqPresets'
 import { toMediaUrl } from '@/utils/helpers'
-import { audioMimeOf } from '../../shared/audio-formats'
+import { audioMimeOf, extensionOf, isLegacyUnsupported } from '../../shared/audio-formats'
 import Logger from '@/utils/logger'
 
 const logger = Logger.get('AudioService')
@@ -33,6 +33,8 @@ export class AudioService implements IAudioService {
   private _isPlaying = false
   private _currentTime = 0
   private _duration = 0
+  /** CUE 虚拟曲目：已到达分轨终点并派发过结束（防止重复触发） */
+  private _cueFinished = false
   private _volume = 0.8
   private _isMuted = false
   private _currentSong: Song | null = null
@@ -335,6 +337,24 @@ export class AudioService implements IAudioService {
     const token = ++this._loadToken
     this._pendingLoad?.resolve(false)
 
+    // 旧引擎能力守卫：Chromium 解不了 WMA / APE / DSD / MKA 等（见 LEGACY_UNSUPPORTED_EXTS）。
+    // 原路径要等 <audio> onerror 才报一个 "无法加载音频文件"，且本地文件会先白读全文件字节
+    // （DSD/APE 单曲可达数百 MB）。这里在读取前 fail-fast：弹一次可操作的引导提示后放弃，
+    // 返回 false 与「被顶替」同语义（调用方放弃本次加载；错误经 onError → store 弹 toast）。
+    const isRemoteSrc = /^(https?|blob|data):/i.test(song.path)
+    if (!isRemoteSrc && isLegacyUnsupported(song.path)) {
+      const ext = extensionOf(song.path).slice(1).toUpperCase()
+      logger.warn(`旧 Web Audio 引擎不支持 ${ext} 格式，fail-fast：${song.path}`)
+      this._currentSong = song
+      this._duration = 0
+      this._audioSrc = ''
+      this._revokeBlobUrl()
+      this._emitError(
+        `${ext} 格式需 mpv 引擎解码：请到 设置 → 音质与输出 将播放引擎切换为 mpv（旧 Web Audio 引擎不支持 WMA / APE / DSD 等格式）`,
+      )
+      return false
+    }
+
     // 交叉淡入淡出：如果正在播放且淡入淡出时长 > 0，则在加载新歌曲前淡出当前音量
     // 同时记录淡出起始时间，让后续 play() 能据此执行对称的淡入
     let crossfadeTriggered = false
@@ -398,7 +418,24 @@ export class AudioService implements IAudioService {
     // 在绑定新监听器前，先移除旧监听器（防止 load() 多次调用时监听器累积）
     // 使用命名函数以便可以精确移除
     const onTimeUpdate = () => {
-      this._currentTime = this.audio.currentTime
+      const cue = this._cueInfo()
+      const abs = this.audio.currentTime
+      if (cue) {
+        const dur = this._cueAdjustedDuration(this.audio.duration)
+        const rel = Math.max(0, Math.min(dur > 0 ? dur : Number.POSITIVE_INFINITY, abs - cue.start))
+        this._currentTime = rel
+        this._duration = dur
+        this._emitTimeUpdate(rel, dur)
+        // 到达分轨终点：暂停并派发结束（触发下一首），只触发一次
+        if (cue.end !== Number.POSITIVE_INFINITY && abs >= cue.end - 0.05 && !this._cueFinished) {
+          this._cueFinished = true
+          this.audio.pause()
+          this._isPlaying = false
+          this._emitEnded(this._currentSong ?? { id: '', path: '', title: '', artist: '', album: '', duration: 0, addedAt: 0, updatedAt: 0 })
+        }
+        return
+      }
+      this._currentTime = abs
       this._duration = this.audio.duration
       this._emitTimeUpdate(this._currentTime, this._duration)
     }
@@ -448,7 +485,7 @@ export class AudioService implements IAudioService {
           finish(false)
           return
         }
-        this._duration = this.audio.duration
+        this._duration = this._cueAdjustedDuration(this.audio.duration)
         bindPlaybackListeners()
         // 元数据就绪即广播初始进度/时长：否则用户快速暂停时 store.duration 仍为 0，
         // 进度条按 ratio * 0 计算 seek 恒为 0，拖拽完全失效
@@ -479,7 +516,7 @@ export class AudioService implements IAudioService {
             return
           }
           if (this.audio.readyState >= 2) {
-            this._duration = this.audio.duration
+            this._duration = this._cueAdjustedDuration(this.audio.duration)
             bindPlaybackListeners()
             // 与 oncanplaythrough 分支一致：就绪即同步时长，避免暂停态 seek 恒为 0
             this._emitTimeUpdate(this._currentTime, this._duration)
@@ -501,6 +538,15 @@ export class AudioService implements IAudioService {
 
     // 只清理属于自己的挂起项，避免抹掉更新的那一条
     if (this._pendingLoad?.token === token) this._pendingLoad = null
+    // CUE 虚拟曲目：媒体就绪后先定位到分轨起点，再允许播放
+    this._cueFinished = false
+    if (loaded) {
+      const cue = this._cueInfo()
+      if (cue && cue.start > 0) {
+        try { this.audio.currentTime = cue.start } catch { /* 未可定位：按整轨从头播放 */ }
+      }
+      if (cue) this._currentTime = 0
+    }
     return loaded
   }
 
@@ -561,6 +607,25 @@ export class AudioService implements IAudioService {
    * @returns 实际落地（已夹紧到 [0, duration]）的位置；音频未就绪或入参非法时返回 null，
    *          表示本次 seek 被忽略，调用方不应据此更新进度
    */
+  /** 旧引擎 CUE 支持：当前曲目的分轨区间（结束未知时 end 为 Infinity） */
+  private _cueInfo(): { start: number; end: number } | null {
+    const s = this._currentSong
+    if (!s?.cuePath) return null
+    const start = Number.isFinite(s.cueStartSec) ? Math.max(0, s.cueStartSec as number) : 0
+    const end = Number.isFinite(s.cueEndSec) && (s.cueEndSec as number) > start
+      ? (s.cueEndSec as number)
+      : Number.POSITIVE_INFINITY
+    return { start, end }
+  }
+
+  /** CUE 曲目的分轨时长；非 CUE 返回整轨时长 */
+  private _cueAdjustedDuration(audioDuration: number): number {
+    const cue = this._cueInfo()
+    if (!cue) return audioDuration
+    if (cue.end !== Number.POSITIVE_INFINITY) return cue.end - cue.start
+    return Math.max(0, (Number.isFinite(audioDuration) ? audioDuration : 0) - cue.start)
+  }
+
   seek(time: number): number | null {
     // 未加载音频或时长非法时直接忽略：此时 _duration 为 0/NaN，
     // 夹紧后会把 (0, 0) 广播给 store，把 duration 清零导致进度条彻底失效
@@ -569,7 +634,9 @@ export class AudioService implements IAudioService {
     // audio.currentTime 与 store，让进度条渲染成 NaN
     if (!Number.isFinite(time)) return null
     const next = Math.max(0, Math.min(time, this._duration))
-    this.audio.currentTime = next
+    // CUE 虚拟曲目：对外是分轨内时间，audio 元素需定位到整轨绝对位置
+    const cue = this._cueInfo()
+    this.audio.currentTime = cue ? cue.start + next : next
     this._currentTime = next
     this._emitTimeUpdate(next, this._duration)
     return next

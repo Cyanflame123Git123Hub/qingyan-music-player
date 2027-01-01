@@ -13,6 +13,7 @@
  */
 
 import type { LyricLine } from '@/parsers/LyricParser'
+import { parsePcmWav } from '@/utils/wavPcm'
 
 /** 实况图时长（ms）：短到像一张会动的照片，又能无缝循环 */
 export const LIVE_PHOTO_DURATION_MS = 3000
@@ -78,14 +79,28 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   })
 }
 
-/** 解码原始音频为可播缓冲；格式不支持 / 内存不足时返回 null（降级为无声视频） */
+/**
+ * 解码原始音频为可播缓冲；格式不支持 / 内存不足时返回 null（降级为无声视频）。
+ *
+ * 优先按 PCM WAV 自行解析（主进程 mpv 已解码重采样为 48kHz 立体声 16bit，
+ * 覆盖 WMA / APE / DSD 等 Chromium 解不了的格式）；非 WAV 字节（旧链路
+ * readAudioFile 读到的 MP3/FLAC 原文件）再回退 decodeAudioData。
+ */
 async function decodeAudioTrack(bytes: ArrayBuffer): Promise<{ ctx: AudioContext; buffer: AudioBuffer } | null> {
+  let ctx: AudioContext | null = null
   try {
-    const ctx = new AudioContext()
+    ctx = new AudioContext()
+    const wav = parsePcmWav(new Uint8Array(bytes))
+    if (wav) {
+      const buffer = ctx.createBuffer(wav.channels, wav.frameCount, wav.sampleRate)
+      for (let c = 0; c < wav.channels; c++) buffer.getChannelData(c).set(wav.channelData[c])
+      return { ctx, buffer }
+    }
     // decodeAudioData 会转移（detach）入参的 ArrayBuffer：传副本避免调用方数据被清空
     const buffer = await ctx.decodeAudioData(bytes.slice(0))
     return { ctx, buffer }
   } catch {
+    if (ctx) void ctx.close().catch(() => {})
     return null
   }
 }

@@ -157,6 +157,14 @@ export interface Song {
   fileMtime?: number
   /** A3 文件指纹：文件字节大小，与 fileMtime 联合判定文件是否被修改 */
   fileSize?: number
+  /** CUE 分轨：来源 .cue 文件绝对路径（存在即表示这是虚拟曲目） */
+  cuePath?: string
+  /** CUE 分轨：相对整张镜像的起始秒 */
+  cueStartSec?: number
+  /** CUE 分轨：结束秒；0 表示未知（播到音频文件尾） */
+  cueEndSec?: number
+  /** CUE 分轨：曲目序号（TRACK 编号） */
+  cueTrackNo?: number
   /**
    * 数据版本号（并发控制）：每次写入 +1。
    * 历史数据无此字段时按 v1 处理，写入时自动补齐。

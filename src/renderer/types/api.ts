@@ -30,6 +30,8 @@ export interface FileStatEntry {
 export interface ScanAudioResponse {
   /** 发现的音频文件绝对路径 */
   files: string[]
+  /** 发现的 CUE 分轨索引绝对路径（可选：旧版本主进程/测试桩可能未提供） */
+  cues?: string[]
   /** 实际访问的目录数（含读取失败的目录） */
   dirs: number
   /** 读取失败被跳过的目录数（权限 / 已删除 / 断连） */
@@ -273,6 +275,8 @@ export interface MpvApi {
   seek: (time: number) => Promise<number | null>
   setVolume: (volume: number) => Promise<number | null>
   toggleMute: () => Promise<boolean | null>
+  /** 跨淡出音量包络（0~1，缩放期望音量写 mpv；不回写影子状态音量） */
+  setFadeVolume: (factor: number) => Promise<void>
   setEq: (graph: string | null) => Promise<void>
   getAudioParams: () => Promise<Record<string, unknown> | null>
   listAudioDevices: () => Promise<MpvAudioDevice[]>
@@ -464,6 +468,11 @@ export interface ElectronAPI {
   ) => Promise<string[]>
   /** 扫描目录下的音频文件；返回遍历统计（跳过目录 / 忽略的非音频数 / 是否被取消） */
   scanAudioFiles: (folderPath: string) => Promise<ScanAudioResponse>
+  /**
+   * 展开 CUE 分轨索引：主进程解析 .cue 并返回虚拟曲目（音频绝对路径 + 起止秒 + 元数据）。
+   * 单张失败返回 ok=false；通道缺失或越权路径时返回空数组。
+   */
+  expandCues?: (cuePaths: string[]) => Promise<import('../../shared/cue').CueExpansion[]>
   /** 取消当前窗口正在进行的目录扫描（遍历在下一个检查点收尾，已发现结果保留） */
   cancelScan: () => void
   /** 批量检查音频文件是否存在，返回 Map<原路径, { 是否存在, mtimeMs, size }>（A3 变更检测 / 清理残留用） */  statFiles: (paths: string[]) => Promise<Map<string, FileStatEntry>>
@@ -479,6 +488,13 @@ export interface ElectronAPI {
   } | null>
   /** 读取音频文件全部字节（ArrayBuffer），供构造 Blob objectURL 同源播放；越权/失败返回 null */
   readAudioFile: (filePath: string) => Promise<ArrayBuffer | null>
+  /** 用随包 mpv 批量探测时长，返回 Map<原路径, 秒>；未授权 / mpv 缺失返回空对象 */
+  probeMpvDurations?: (paths: string[]) => Promise<Record<string, number>>
+  /**
+   * 用随包 mpv 导出音频片段（48kHz 立体声 16bit PCM WAV 字节），从 startSec 起 durationSec 秒。
+   * 覆盖 Chromium 解码器不支持的格式；越权 / mpv 缺失 / 解码失败返回 null。
+   */
+  extractAudioTrack?: (filePath: string, startSec: number, durationSec: number) => Promise<ArrayBuffer | null>
   readLyricFile: (filePath: string) => Promise<string | null>
   /** 写入歌词文件（编辑保存 / 手动关联后落盘）。越权 / 超大载荷 / 写失败均返回 false */
   writeLyricFile: (filePath: string, text: string) => Promise<boolean>
@@ -524,6 +540,12 @@ export interface ElectronAPI {
 
   // 歌曲封面处理
   saveSongCover: (songId: string, filePath: string) => Promise<string | null>
+  /**
+   * 提取音频内嵌封面并落盘到 `userData/covers/embedded/{songId}.{ext}`，返回绝对路径。
+   * 支持 ID3v2 APIC / FLAC PICTURE / MP4 covr / APEv2 Cover Art / WMA WM/Picture；
+   * 无内嵌封面、文件不可读或参数越权返回 null（主进程内部只传路径，不传图片字节）。
+   */
+  extractEmbeddedCover?: (songId: string, filePath: string) => Promise<string | null>
   /** 重命名封面（covers 副本）：封面图库「修改文件名」用；越权 / 非法扩展名返回 null */
   renameCover: (songId: string, currentCover: string, newBaseName: string) => Promise<string | null>
 

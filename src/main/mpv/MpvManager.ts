@@ -151,6 +151,14 @@ export class MpvManager {
     return muted
   }
 
+  /**
+   * 跨淡出音量包络（渲染层跨淡出驱动）：不广播状态——包络刻意不回写
+   * 影子状态音量，广播反而会把抖动值推给 UI。
+   */
+  async setFadeVolume(factor: number): Promise<void> {
+    await this.controller.setFadeVolume(factor)
+  }
+
   /** 设置 EQ 滤镜图；传 null 清空 af 实现真旁路 */
   async setEq(graph: string | null): Promise<void> {
     await this.controller.setAudioFilter(graph)

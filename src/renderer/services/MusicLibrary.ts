@@ -9,7 +9,7 @@ import Dexie, { type Table } from 'dexie'
 import type { Song, Artist, Album, InfringementReport, ValidationIssue, ValidationResult } from '@/types'
 import { toMediaUrl } from '@/utils/helpers'
 import { parseAudioHeader, parseAudioTailDetailed, estimateDurationFromHeader } from '@/parsers/Id3Parser'
-import { prefersTailTags } from '../../shared/audio-formats'
+import { mayHaveTailTags, shouldMergeTail } from '../../shared/audio-formats'
 import {
   DURATION_TOLERANCE_SEC,
   deduplicateSongs,
@@ -17,8 +17,11 @@ import {
   isDuplicateSong,
 } from '@/utils/songIdentity'
 import { generateId } from '@/utils/helpers'
+import type { CueExpansion } from '../../shared/cue'
 import { assertEntityVersion, entityMutex, entityVersion } from '@/services/governance/versioning'
 import { statFilesChunked } from '@/utils/statFilesChunked'
+import { inferCoverCandidates, inferFolderCoverCandidates } from '@/utils/inferCoverPath'
+import type { FileStatEntry } from '@/types'
 
 // 保持 MusicLibrary 既有的公开 API：去重判定与工具供测试 / 治理引擎共用同一实现
 export { DURATION_TOLERANCE_SEC, deduplicateSongs, isDuplicateSong }
@@ -159,6 +162,21 @@ export class MusicLibrary {
             copyright: withKey.copyright,
             albumId: withKey.albumId,
             searchKey: withKey.searchKey ?? cur.searchKey,
+            // 用户已设置 / 已清空（''）的封面永不覆盖；仅当历史记录从未有过封面（undefined）时，
+            // 采纳本次扫描自动识别的封面（同名图片 / 目录封面 / 内嵌封面）
+            cover: cur.cover === undefined ? withKey.cover : cur.cover,
+            // CUE 虚拟曲目：分轨区间与时长由 CUE 决定，重扫时需随 CUE 更新
+            ...(withKey.cuePath !== undefined
+              ? {
+                  cuePath: withKey.cuePath,
+                  cueStartSec: withKey.cueStartSec,
+                  cueEndSec: withKey.cueEndSec,
+                  cueTrackNo: withKey.cueTrackNo,
+                  duration: withKey.duration,
+                  fileMtime: withKey.fileMtime,
+                  fileSize: withKey.fileSize,
+                }
+              : {}),
             updatedAt: withKey.updatedAt,
             version: entityVersion(cur) + 1,
           }
@@ -467,12 +485,95 @@ export class MusicLibrary {
     // 2) 异步补全 ID3 标签（真实 title/artist/album/year/genre）
     await MusicLibrary.enrichWithId3Tags(songs, onProgress, onFallback)
 
+    // 2.5) 自动封面：同名图片 / 目录封面 / 内嵌封面（已有 cover 的歌曲不覆盖）
+    await MusicLibrary.enrichAutoCovers(songs)
+
     // 3) ID3 补全后重算 searchKey（title/artist/album 可能已被覆盖）
     for (const s of songs) {
       s.searchKey = generateSearchKey(s.title, s.artist, s.album)
     }
 
     return songs
+  }
+
+  /**
+   * 自动识别并填充封面（仅针对 `cover` 为空的歌曲，不覆盖用户已设置的封面）。
+   *
+   * 优先级（具体 → 通用，且前两级零文件读取）：
+   * 1. 同名图片：`01 - Artist - Title.jpg` 等（与音频同名同目录）
+   * 2. 目录封面：`cover.jpg` / `folder.jpg` / `front.jpg` / `album.jpg` / `albumart.jpg`（含 png/jpeg/webp）
+   * 3. 内嵌封面：主进程提取 ID3v2 APIC / FLAC PICTURE / MP4 covr / APEv2 Cover Art / WMA WM/Picture，
+   *    落盘到 `covers/embedded/{songId}.{ext}` 后返回路径（命中缓存时直接复用，不重复读盘）
+   *
+   * 1、2 合并为一次批量 stat；只有前两级均未命中的歌曲才触发主进程提取（并发 4）。
+   * 所有步骤对单首失败静默跳过，不抛出异常。
+   */
+  static async enrichAutoCovers(songs: Song[]): Promise<void> {
+    const api = window.electronAPI
+    if (!api || songs.length === 0) return
+    const targets = songs.filter((s) => !s.cover)
+    if (targets.length === 0) return
+
+    // 1) 同名图片 + 目录封面：批量 stat 一次判定存在性（按候选顺序取第一个命中）
+    const candidatesBySong = new Map<string, string[]>()
+    const allCandidates = new Set<string>()
+    for (const song of targets) {
+      const candidates = [...inferCoverCandidates(song.path), ...inferFolderCoverCandidates(song.path)]
+      candidatesBySong.set(song.id, candidates)
+      for (const c of candidates) allCandidates.add(c)
+    }
+    let stats: Map<string, FileStatEntry> = new Map()
+    if (allCandidates.size > 0 && typeof api.statFiles === 'function') {
+      try {
+        stats = await statFilesChunked([...allCandidates])
+      } catch {
+        stats = new Map()
+      }
+    }
+
+    const remaining: Song[] = []
+    for (const song of targets) {
+      const hit = candidatesBySong.get(song.id)?.find((p) => stats.get(p)?.exists === true)
+      if (hit) {
+        song.cover = hit
+        song.updatedAt = Date.now()
+      } else {
+        remaining.push(song)
+      }
+    }
+    if (remaining.length === 0) return
+
+    // 2) 内嵌封面：主进程提取并落盘缓存，渲染层只拿路径（跨 IPC 不传图片字节）
+    if (typeof api.extractEmbeddedCover !== 'function') return
+    const extract = api.extractEmbeddedCover
+    const CONCURRENCY = 4
+    const total = remaining.length
+    let head = 0
+    let active = 0
+    await new Promise<void>((resolveAll) => {
+      const next = (): void => {
+        if (head >= total && active === 0) { resolveAll(); return }
+        while (active < CONCURRENCY && head < total) {
+          const song = remaining[head++]
+          active++
+          extract(song.id, song.path)
+            .then((coverPath) => {
+              if (coverPath) {
+                song.cover = coverPath
+                song.updatedAt = Date.now()
+              }
+            })
+            .catch(() => {
+              // 单首提取失败（文件不可读 / IPC 异常）静默跳过，保留无封面状态
+            })
+            .finally(() => {
+              active--
+              next()
+            })
+        }
+      }
+      next()
+    })
   }
 
   /**
@@ -508,6 +609,51 @@ export class MusicLibrary {
         version: 1,
       }
     })
+  }
+
+  /**
+   * 把主进程展开的 CUE 分轨结果转换为虚拟歌曲。
+   *
+   * - Song.path 仍指向真实音频文件（封面 / 歌词 / 时长探测 / 播放器加载共用同一条链路）
+   * - cuePath / cueStartSec / cueEndSec / cueTrackNo 标记虚拟曲目与分轨区间
+   * - id 由 cue 路径 + TRACK 号稳定生成（重扫不产生重复条目）
+   * - duration 由分轨区间算出；末轨结束未知时保持 0，由后续时长回填按整轨时长补齐
+   * - 元数据直接取自 CUE（TITLE / PERFORMER / 专辑 / GENRE / DATE）
+   */
+  static cueExpansionsToSongs(expansions: CueExpansion[]): Song[] {
+    const songs: Song[] = []
+    const now = Date.now()
+    for (const exp of expansions) {
+      if (!exp.ok) continue
+      for (const t of exp.tracks) {
+        const hasEnd = t.endSec > t.startSec + 0.001
+        const duration = hasEnd ? Math.round((t.endSec - t.startSec) * 1000) / 1000 : 0
+        const folder = t.audioPath.split(/[\\/]/).slice(0, -1).join('/')
+        const song: Song = {
+          id: generateSafeId(`${exp.cuePath}#${t.trackNo}`),
+          path: t.audioPath,
+          title: t.title,
+          artist: t.artist,
+          album: t.album,
+          duration,
+          addedAt: now,
+          updatedAt: now,
+          year: t.year,
+          genre: t.genre,
+          _folder: folder,
+          searchKey: generateSearchKey(t.title, t.artist, t.album),
+          cuePath: exp.cuePath,
+          cueStartSec: t.startSec,
+          cueEndSec: hasEnd ? t.endSec : 0,
+          cueTrackNo: t.trackNo,
+          version: 1,
+        }
+        if (song.year === undefined) delete song.year
+        if (song.genre === undefined) delete song.genre
+        songs.push(song)
+      }
+    }
+    return songs
   }
 
   /**
@@ -553,14 +699,18 @@ export class MusicLibrary {
         if (header) {
           gotTags = applyMeta(parseAudioHeader(new Uint8Array(header), song.path))
         }
-        // APE / AIFF / DSF / MKA 的标签通常在文件尾部（APEv2 / 尾部 ID3v2）：
+        // APE / AIFF / DSF / MKA 的标签通常在文件尾部（APEv2 / 尾部 ID3v2）；
+        // M4A / ALAC 在 moov 后置（非 faststart）、WAV 的 LIST/INFO 与 id3 chunk 在 data 之后时同理：
         // 头部没有标签时回退读一段尾部，避免这些格式全部退化为文件名推断。
-        if (!gotTags && prefersTailTags(song.path)) {
+        // MKA / WAV 头部可能只有标题等少量字段，仍读尾部合并完整标签。
+        if (mayHaveTailTags(song.path) && (!gotTags || shouldMergeTail(song.path))) {
           const tail = await window.electronAPI?.readAudioTail?.(song.path, 128 * 1024)
           if (tail) {
-            gotTags = applyMeta(
-              parseAudioTailDetailed(new Uint8Array(tail), { searchId3v2: true }).fields,
-            )
+            const tailFields = parseAudioTailDetailed(new Uint8Array(tail), {
+              searchId3v2: true,
+              filePath: song.path,
+            }).fields
+            if (applyMeta(tailFields)) gotTags = true
           }
         }
       } catch {
@@ -673,22 +823,42 @@ export class MusicLibrary {
   }
 
   /**
-   * T17：对 <audio> 探测仍为 0 的歌曲，用文件头容器解析估算时长（WAV/RIFF、MP4/mvhd）。
-   * 作为 probeDurations 的兜底层：Chromium 解不了 WMA/部分 M4A 时，至少 WAV/M4A 能拿到真实时长，
-   * FLAC/OGG 头不存时长字段则返回 null（调用方保持 0，UI 显示 --:--，不再误显示 0:00 假值）。
-   * 零额外 <audio> 加载，仅读已持有的 16KB 头部。
-   * @returns Map<原路径, duration(秒)>，估算不出的路径不收录
+   * T17：对 <audio> 探测仍为 0 的歌曲补时长，分两级兜底：
+   * 1) 文件头容器解析估算（WAV/RIFF、MP4、FLAC、AIFF/AIFC、DSF、DFF/DSDIFF），零额外进程；
+   * 2) 头部仍推不出的（WMA / APE / MKA / moov 后置 M4A 等）交给随包 mpv 解复用读真实时长
+   *    （主进程 IPC，单批上限 500，mpv 缺失/未授权时直接返回空，不影响其它路径）。
+   * 探测失败不收录，调用方保持 0，UI 显示 --:--。
+   * @returns Map<原路径, duration(秒)>
    */
   static async estimateHeaderDurations(paths: string[]): Promise<Map<string, number>> {
     const results = new Map<string, number>()
+    const unresolved: string[] = []
     for (const path of paths) {
+      let resolved = false
       try {
         const header = await window.electronAPI?.readAudioHeader(path, 16384)
-        if (!header) continue
-        const d = estimateDurationFromHeader(new Uint8Array(header))
-        if (d !== null && d > 0 && Number.isFinite(d)) results.set(path, d)
+        if (header) {
+          const d = estimateDurationFromHeader(new Uint8Array(header))
+          if (d !== null && d > 0 && Number.isFinite(d)) {
+            results.set(path, d)
+            resolved = true
+          }
+        }
       } catch {
-        // 单首失败（文件不可读 / IPC 缺失）静默跳过，不影响其它路径
+        // 单首失败（文件不可读 / IPC 缺失）静默跳过，继续走 mpv 兜底
+      }
+      if (!resolved) unresolved.push(path)
+    }
+    if (unresolved.length > 0) {
+      try {
+        const probed = await window.electronAPI?.probeMpvDurations?.(unresolved)
+        if (probed) {
+          for (const [path, d] of Object.entries(probed)) {
+            if (typeof d === 'number' && d > 0 && Number.isFinite(d)) results.set(path, d)
+          }
+        }
+      } catch {
+        // mpv 探测失败：保持未收录，不影响已估算出的结果
       }
     }
     return results
