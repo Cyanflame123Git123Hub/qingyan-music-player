@@ -58,6 +58,11 @@ export default defineConfig({
         vite: {
           define: versionDefines,
           build: {
+            // 与主渲染构建一致关闭 esbuild 压缩，交由 electron-builder 处理：
+            // esbuild 压缩主进程 bundle 时曾把 runtime.ts 复制两份，并将其中一份
+            // safeSend 退化为空函数，导致 index.ts 侧的 app:update-status / app:open-files
+            // 等主→渲染广播被静默丢弃；关闭压缩后单一实例、广播正常。
+            minify: false,
             // 插件 1.2.0 在 package.json "type": "module" 下会注入 build.lib.formats:['es']，
             // Vite 6 的 resolveBuildOutputs 会用 lib.formats 覆盖 rollupOptions.output.format，
             // 导致 .cjs 产物内是 ESM 语法（Electron 报 Cannot use import statement outside a module）。
@@ -89,7 +94,7 @@ export default defineConfig({
         vite: {
           define: versionDefines,
           build: {
-            // 同主进程：关闭插件注入的 lib 模式，避免 lib.formats 覆盖 output.format
+            // 同主进程：关闭 esbuild 压缩与插件注入的 lib 模式，避免 lib.formats 覆盖 output.format
             lib: false,
             outDir: 'dist/electron',
             target: 'esnext',
