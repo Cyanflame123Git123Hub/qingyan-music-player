@@ -198,7 +198,22 @@ export const useQueueStore = create<QueueStore>()(
 
       setQueueMode: (mode) => set({ mode }),
 
-      setCurrentIndex: (currentIndex) => set({ currentIndex }),
+      // 显式点选原队列曲目即离开插队曲：先把离开的插队曲记入历史（供「上一首」回溯），
+      // 再清 activeInterrupt / interruptResumeIndex，避免后续 playNext 重复压入陈旧插队曲
+      setCurrentIndex: (currentIndex) =>
+        set((s) => {
+          const leaving = s.activeInterrupt
+          const target = s.items[currentIndex]
+          return {
+            currentIndex,
+            activeInterrupt: null,
+            interruptResumeIndex: null,
+            history:
+              leaving && target && leaving.song.id !== target.song.id
+                ? pushHistory(s.history, leaving)
+                : s.history,
+          }
+        }),
 
       playNext: (options) => {
         const { items, currentIndex, mode, history, interrupt, activeInterrupt, interruptResumeIndex } = get()

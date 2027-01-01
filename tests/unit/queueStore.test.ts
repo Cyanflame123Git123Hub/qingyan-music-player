@@ -728,3 +728,40 @@ describe('useQueueStore', () => {
     })
   })
 })
+
+describe('在播队列视图的插队态同步', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    useQueueStore.setState({
+      items: [], currentIndex: 0, mode: 'sequential', history: [],
+      interrupt: [], activeInterrupt: null, interruptResumeIndex: null,
+    })
+  })
+
+  it('插队只写 interrupt、不改动原队列 items；removeInterrupt 可移除', () => {
+    useQueueStore.getState().setQueue(makeSongs(2))
+    expect(useQueueStore.getState().enqueueNext(makeSong('x'))).toBe(true)
+    expect(useQueueStore.getState().enqueueNext(makeSong('y'))).toBe(true)
+    expect(useQueueStore.getState().items.map((i) => i.song.id)).toEqual(['s0', 's1'])
+    expect(useQueueStore.getState().interrupt.map((i) => i.song.id)).toEqual(['x', 'y'])
+    useQueueStore.getState().removeInterrupt(0)
+    expect(useQueueStore.getState().interrupt.map((i) => i.song.id)).toEqual(['y'])
+  })
+
+  it('点选原队列行离开在播插队曲时清 activeInterrupt，并把插队曲记入历史供上一首回溯', () => {
+    useQueueStore.getState().setQueue(makeSongs(3))
+    useQueueStore.getState().enqueueNext(makeSong('x'))
+    expect(useQueueStore.getState().playNext()?.song.id).toBe('x')
+    expect(useQueueStore.getState().activeInterrupt?.song.id).toBe('x')
+    useQueueStore.getState().setCurrentIndex(1)
+    expect(useQueueStore.getState().activeInterrupt).toBeNull()
+    expect(useQueueStore.getState().interruptResumeIndex).toBeNull()
+    // s0 因插队切歌入历史，x 因点选原队列离开入历史；后续 playNext 不应再重复压入陈旧的 x
+    expect(useQueueStore.getState().history.map((i) => i.song.id)).toEqual(['s0', 'x'])
+    expect(useQueueStore.getState().playNext()?.song.id).toBe('s2')
+    expect(useQueueStore.getState().history.map((i) => i.song.id)).toEqual(['s0', 'x', 's1'])
+    expect(useQueueStore.getState().playPrev()?.song.id).toBe('s1')
+    expect(useQueueStore.getState().playPrev()?.song.id).toBe('x')
+    expect(useQueueStore.getState().activeInterrupt?.song.id).toBe('x')
+  })
+})

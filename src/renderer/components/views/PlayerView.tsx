@@ -70,6 +70,10 @@ export function PlayerView() {
   const queueItems = useQueueStore((s) => s.items)
   const queueHistory = useQueueStore((s) => s.history)
   const queueCurrentIndex = useQueueStore((s) => s.currentIndex)
+  // 「下一首播放」插队队列：与 items 独立存储，必须在在播队列视图显式呈现，
+  // 否则插队后界面看起来「毫无变化」
+  const interrupt = useQueueStore((s) => s.interrupt)
+  const activeInterrupt = useQueueStore((s) => s.activeInterrupt)
 
   // 只订阅 songs 本身，避免在 selector 内构造新数组导致 store 任意更新都触发重渲染
   const songsMap = useLibraryStore((s) => s.songs)
@@ -223,7 +227,7 @@ export function PlayerView() {
       {/* 三标签页切换：在播队列 / 播放历史 / 全库列表 */}
       <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
         {(([
-          { key: 'queue', label: `在播队列 (${queueItems.length})`, icon: 'ListMusic' as IconName },
+          { key: 'queue', label: `在播队列 (${queueItems.length + interrupt.length + (activeInterrupt ? 1 : 0)})`, icon: 'ListMusic' as IconName },
           { key: 'history', label: `播放历史 (${queueHistory.length})`, icon: 'History' as IconName },
           { key: 'library', label: `全库列表 (${songs.length})`, icon: 'Library' as IconName },
         ]) as Array<{ key: 'queue' | 'history' | 'library'; label: string; icon: IconName }>).map((tab) => (
@@ -254,53 +258,114 @@ export function PlayerView() {
 
       {/* 在播队列 / 播放历史 标签页内容 */}
       {activeTab === 'queue' && (
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          style={{ flex: 1, minHeight: 0, overflowY: 'auto', background: 'var(--glass-base)', border: '1px solid var(--border-subtle)', borderRadius: 12, padding: 8 }}
-        >
-          {queueItems.length === 0 && <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontSize: 'var(--fs-sm)' }}>队列为空，从音乐库点击歌曲开始播放</div>}
-          {queueItems.length > 0 && (
-            <div style={{ position: 'relative', height: queueItems.length * QUEUE_ROW_HEIGHT }}>
-              {queueItems.slice(queueWindow.start, queueWindow.end).map((item, i) => {
-                const idx = queueWindow.start + i
-                const isCurrent = idx === queueCurrentIndex
-                return (
-                  <div
-                    key={item.song.id}
-                    onClick={() => {
-                      useQueueStore.getState().setCurrentIndex(idx)
-                      useAudioStore.getState().setSong(item.song)
-                      void play()
-                    }}
-                    style={{
-                      position: 'absolute',
-                      left: 0,
-                      right: 0,
-                      top: idx * QUEUE_ROW_HEIGHT,
-                      height: QUEUE_ROW_HEIGHT,
-                      display: 'flex',
-                      alignItems: 'center',
-                      padding: '0 12px',
-                      borderRadius: 6,
-                      cursor: 'pointer',
-                      background: isCurrent ? 'var(--accent-light)' : 'transparent',
-                      color: isCurrent ? 'var(--accent)' : 'var(--text-primary)',
-                      fontSize: 'var(--fs-sm)',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                    }}
+        <>
+          {/* 「下一首播放」插队区：与 queueStore.interrupt 实时同步，置于原队列之前。
+              放在滚动容器之外，避免影响下方虚拟滚动的行偏移计算 */}
+          {(activeInterrupt || interrupt.length > 0) && (
+            <div style={{ flexShrink: 0, background: 'var(--glass-base)', border: '1px solid var(--border-subtle)', borderRadius: 12, padding: '6px 8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 4px 6px', fontSize: 'var(--fs-xs)', color: 'var(--accent)', fontWeight: 600 }}>
+                <Icon name="ListPlus" size="xs" />
+                下一首播放 ({interrupt.length + (activeInterrupt ? 1 : 0)})
+              </div>
+              {activeInterrupt && (
+                <div
+                  data-interrupt-current="true"
+                  onContextMenu={(event) => {
+                    event.preventDefault()
+                    setSongMenu({ song: activeInterrupt.song, x: event.clientX, y: event.clientY })
+                  }}
+                  style={{ ...interruptRowStyle, background: 'var(--accent-light)', color: 'var(--accent)' }}
+                >
+                  <Icon name="AudioLines" size="xs" style={{ marginRight: 6, flexShrink: 0 }} />
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    正在播放 · {activeInterrupt.song.title} · {activeInterrupt.song.artist || '未知艺术家'}
+                  </span>
+                </div>
+              )}
+              {interrupt.map((item, index) => (
+                <div
+                  key={`${item.song.id}-${index}`}
+                  data-interrupt-index={index}
+                  onContextMenu={(event) => {
+                    event.preventDefault()
+                    setSongMenu({ song: item.song, x: event.clientX, y: event.clientY })
+                  }}
+                  style={interruptRowStyle}
+                >
+                  <span style={{ flexShrink: 0, marginRight: 8, fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>
+                    {index === 0 ? '下一首' : `+${index + 1}`}
+                  </span>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {item.song.title} · {item.song.artist || '未知艺术家'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => useQueueStore.getState().removeInterrupt(index)}
+                    title="移出下一首播放队列"
+                    aria-label={`移出下一首播放队列 ${item.song.title}`}
+                    style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: 4, display: 'flex', alignItems: 'center' }}
                   >
-                    {isCurrent && <Icon name="AudioLines" size="xs" style={{ marginRight: 6, flexShrink: 0 }} />}
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {item.song.title} · {item.song.artist || '未知艺术家'}
-                    </span>
-                  </div>
-                )
-              })}
+                    <Icon name="X" size="xs" />
+                  </button>
+                </div>
+              ))}
             </div>
           )}
-        </div>
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            style={{ flex: 1, minHeight: 0, overflowY: 'auto', background: 'var(--glass-base)', border: '1px solid var(--border-subtle)', borderRadius: 12, padding: 8 }}
+          >
+            {queueItems.length === 0 && !activeInterrupt && interrupt.length === 0 && (
+              <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontSize: 'var(--fs-sm)' }}>队列为空，从音乐库点击歌曲开始播放</div>
+            )}
+            {queueItems.length > 0 && (
+              <div style={{ position: 'relative', height: queueItems.length * QUEUE_ROW_HEIGHT }}>
+                {queueItems.slice(queueWindow.start, queueWindow.end).map((item, i) => {
+                  const idx = queueWindow.start + i
+                  // 正在播插队曲时，原队列的 currentIndex 不是实际在播项，不应错误高亮
+                  const isCurrent = !activeInterrupt && idx === queueCurrentIndex
+                  return (
+                    <div
+                      key={item.song.id}
+                      onClick={() => {
+                        useQueueStore.getState().setCurrentIndex(idx)
+                        useAudioStore.getState().setSong(item.song)
+                        void play()
+                      }}
+                      onContextMenu={(event) => {
+                        event.preventDefault()
+                        setSongMenu({ song: item.song, x: event.clientX, y: event.clientY })
+                      }}
+                      style={{
+                        position: 'absolute',
+                        left: 0,
+                        right: 0,
+                        top: idx * QUEUE_ROW_HEIGHT,
+                        height: QUEUE_ROW_HEIGHT,
+                        display: 'flex',
+                        alignItems: 'center',
+                        padding: '0 12px',
+                        borderRadius: 6,
+                        cursor: 'pointer',
+                        background: isCurrent ? 'var(--accent-light)' : 'transparent',
+                        color: isCurrent ? 'var(--accent)' : 'var(--text-primary)',
+                        fontSize: 'var(--fs-sm)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {isCurrent && <Icon name="AudioLines" size="xs" style={{ marginRight: 6, flexShrink: 0 }} />}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {item.song.title} · {item.song.artist || '未知艺术家'}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       {activeTab === 'history' && (
@@ -321,6 +386,10 @@ export function PlayerView() {
                 qs.setCurrentIndex(idx)
                 useAudioStore.getState().setSong(item.song)
                 void play()
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                setSongMenu({ song: item.song, x: event.clientX, y: event.clientY })
               }}
               style={{
                 padding: '8px 12px',
@@ -557,6 +626,18 @@ export function PlayerView() {
 
 /** 在播队列行高（固定行高供虚拟滚动计算） */
 const QUEUE_ROW_HEIGHT = 40
+
+/** 「下一首播放」插队区行样式 */
+const interruptRowStyle: React.CSSProperties = {
+  height: QUEUE_ROW_HEIGHT,
+  display: 'flex',
+  alignItems: 'center',
+  padding: '0 12px',
+  borderRadius: 6,
+  color: 'var(--text-primary)',
+  fontSize: 'var(--fs-sm)',
+  cursor: 'context-menu',
+}
 
 const thStyle: React.CSSProperties = {
   textAlign: 'left',

@@ -60,6 +60,7 @@ export function UnifiedPlayerBar() {
   const requestLocateCurrentSong = useUIStore((s) => s.requestLocateCurrentSong)
   const setTab = useUIStore((s) => s.setTab)
   const queueItems = useQueueStore((s) => s.items)
+  const interruptCount = useQueueStore((s) => s.interrupt.length + (s.activeInterrupt ? 1 : 0))
   // R5：引擎未连接（mpv 冷启动 1-3s）时显示「正在初始化音频引擎…」，避免首启/首播无反馈
   const engineReady = useAudioStore((s) => s.engineReady)
   const pushAudioError = useUIStore((s) => s.pushAudioError)
@@ -329,7 +330,7 @@ export function UnifiedPlayerBar() {
           {/* 在播队列按钮：跳转播放页查看完整队列 */}
           <button
             onClick={() => setTab('player')}
-            title={`在播队列 (${queueItems.length} 首)`}
+            title={`在播队列 (${queueItems.length + interruptCount} 首)`}
             aria-label="在播队列"
             className="upb-icon-btn"
           >
