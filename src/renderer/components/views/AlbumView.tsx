@@ -48,7 +48,7 @@ function AlbumCard({ group, onOpen, style }: { group: AlbumGroup; onOpen: () => 
       }}>
         {showCover ? (
           <img
-            src={group.cover!}
+            src={resolveCoverUrl(group.cover, 256)!}
             alt={group.name}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
             onError={() => setFailed(true)}

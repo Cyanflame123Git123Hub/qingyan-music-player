@@ -138,7 +138,8 @@ describe('analyzeSongAudio 分段分析', () => {
       size: 4_500_000,
       mtimeMs: 1700000000000,
     }))
-    ;(window as any).electronAPI.readAudioTagRegions = readAudioTagRegions
+    ;(window as unknown as { electronAPI: Record<string, unknown> }).electronAPI.readAudioTagRegions =
+      readAudioTagRegions
 
     const result = await analyzeSongAudio(sampleSong)
     expect(readAudioTagRegions).toHaveBeenCalledWith('/music/a.mp3')
@@ -153,7 +154,8 @@ describe('analyzeSongAudio 分段分析', () => {
   it('无分段 IPC 时降级到 readAudioHeader(16KB)', async () => {
     const head = makeId3v23({ TIT2: '降级标题' })
     const readAudioHeader = vi.fn(async () => head.buffer.slice(head.byteOffset, head.byteOffset + head.byteLength))
-    ;(window as any).electronAPI.readAudioHeader = readAudioHeader
+    ;(window as unknown as { electronAPI: Record<string, unknown> }).electronAPI.readAudioHeader =
+      readAudioHeader
     const result = await analyzeSongAudio(sampleSong)
     expect(readAudioHeader).toHaveBeenCalledWith('/music/a.mp3', 16384)
     expect(result.fields.title).toBe('降级标题')
@@ -161,8 +163,9 @@ describe('analyzeSongAudio 分段分析', () => {
   })
 
   it('读取不到任何字节时返回可读错误而非抛异常', async () => {
-    ;(window as any).electronAPI.readAudioTagRegions = vi.fn(async () => null)
-    ;(window as any).electronAPI.readAudioHeader = vi.fn(async () => null)
+    const stubApi = window as unknown as { electronAPI: Record<string, unknown> }
+    stubApi.electronAPI.readAudioTagRegions = vi.fn(async () => null)
+    stubApi.electronAPI.readAudioHeader = vi.fn(async () => null)
     const result = await analyzeSongAudio(sampleSong)
     expect(result.error).toContain('无法读取')
     expect(result.tags).toEqual([])

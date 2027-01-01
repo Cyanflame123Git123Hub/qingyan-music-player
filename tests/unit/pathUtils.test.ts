@@ -179,7 +179,7 @@ describe('inferLyricPath.test.ts', () => {
     })
 
     it('should return undefined for null input', () => {
-      expect(inferLyricPath(null as any)).toBeUndefined()
+      expect(inferLyricPath(null as unknown as string)).toBeUndefined()
     })
   })
 })
