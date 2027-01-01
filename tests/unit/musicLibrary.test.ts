@@ -1055,3 +1055,91 @@ describe('MusicLibrary.enrichAutoCovers（自动封面：同名图片 / 目录�
     expect(songs[0].cover).toBeUndefined()
   })
 })
+
+describe('MusicLibrary.enrichCueMetadataFromAudio（CUE 分轨音频标签兜底）', () => {
+  type ApiShape = Record<string, unknown>
+  const api = () => (window as unknown as { electronAPI: ApiShape }).electronAPI
+  let savedHead: unknown
+
+  beforeEach(() => { savedHead = api().readAudioHeader })
+  afterEach(() => { api().readAudioHeader = savedHead })
+
+  /** 构造最小 ID3v2.3 头部（ISO-8859-1 文本帧），供标签解析回归验证 */
+  const makeId3Head = (pairs: Array<[string, string]>): ArrayBuffer => {
+    const frames = pairs.map(([id, text]) => {
+      const payload = new TextEncoder().encode('\0' + text)
+      const buf = new Uint8Array(10 + payload.length)
+      for (let i = 0; i < 4; i++) buf[i] = id.charCodeAt(i)
+      buf[4] = (payload.length >>> 24) & 0xff
+      buf[5] = (payload.length >>> 16) & 0xff
+      buf[6] = (payload.length >>> 8) & 0xff
+      buf[7] = payload.length & 0xff
+      buf.set(payload, 10)
+      return buf
+    })
+    const bodyLen = frames.reduce((n, f) => n + f.length, 0)
+    const out = new Uint8Array(10 + bodyLen)
+    out.set([
+      0x49, 0x44, 0x33, 3, 0, 0,
+      (bodyLen >>> 21) & 0x7f, (bodyLen >>> 14) & 0x7f,
+      (bodyLen >>> 7) & 0x7f, bodyLen & 0x7f,
+    ])
+    let off = 10
+    for (const f of frames) { out.set(f, off); off += f.length }
+    return out.buffer
+  }
+
+  const cueExp = (tracks: Array<{ trackNo: number; title: string; artist: string; album: string; startSec: number; endSec: number }>) => ({
+    cuePath: '/music/disc.cue',
+    ok: true,
+    tracks: tracks.map((t) => ({ audioPath: '/music/disc.flac', ...t })),
+  })
+
+  it('CUE 未写 TITLE/PERFORMER/ALBUM/GENRE/DATE 时从整轨音频标签补齐，且同路径只读一次', async () => {
+    const head = makeId3Head([
+      ['TIT2', 'Audio Title'], ['TPE1', 'Audio Artist'], ['TALB', 'Audio Album'],
+      ['TCON', 'Jazz'], ['TYER', '2020'],
+    ])
+    const readHead = vi.fn(async () => head)
+    api().readAudioHeader = readHead
+    const songs = MusicLibrary.cueExpansionsToSongs([
+      cueExp([
+        { trackNo: 1, title: 'Track 01', artist: '未知艺术家', album: 'disc', startSec: 0, endSec: 120 },
+        { trackNo: 2, title: 'Track 02', artist: '未知艺术家', album: 'disc', startSec: 120, endSec: 240 },
+      ]),
+    ])
+    await MusicLibrary.enrichCueMetadataFromAudio(songs)
+    expect(readHead).toHaveBeenCalledTimes(1)
+    for (const s of songs) {
+      expect(s.title).toBe('Audio Title')
+      expect(s.artist).toBe('Audio Artist')
+      expect(s.album).toBe('Audio Album')
+      expect(s.genre).toBe('Jazz')
+      expect(s.year).toBe(2020)
+      expect(s.searchKey).toContain('audio title')
+    }
+  })
+
+  it('CUE 显式元数据优先，不被整轨音频标签覆盖', async () => {
+    api().readAudioHeader = vi.fn(async () => makeId3Head([
+      ['TIT2', 'Audio Title'], ['TPE1', 'Audio Artist'], ['TALB', 'Audio Album'],
+    ]))
+    const songs = MusicLibrary.cueExpansionsToSongs([
+      cueExp([{ trackNo: 1, title: '第一乐章', artist: 'CUE 演奏者', album: 'CUE 专辑', startSec: 0, endSec: 120 }]),
+    ])
+    await MusicLibrary.enrichCueMetadataFromAudio(songs)
+    expect(songs[0].title).toBe('第一乐章')
+    expect(songs[0].artist).toBe('CUE 演奏者')
+    expect(songs[0].album).toBe('CUE 专辑')
+  })
+
+  it('音频头读取失败时保留 CUE 原有占位值，不抛错', async () => {
+    api().readAudioHeader = vi.fn(async () => null)
+    const songs = MusicLibrary.cueExpansionsToSongs([
+      cueExp([{ trackNo: 1, title: 'Track 01', artist: '未知艺术家', album: 'disc', startSec: 0, endSec: 120 }]),
+    ])
+    await expect(MusicLibrary.enrichCueMetadataFromAudio(songs)).resolves.toBeUndefined()
+    expect(songs[0].title).toBe('Track 01')
+    expect(songs[0].artist).toBe('未知艺术家')
+  })
+})

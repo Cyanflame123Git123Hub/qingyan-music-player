@@ -1516,6 +1516,7 @@ export const useLibraryStore = create<LibraryStore>()(
                 cueStats = new Map()
               }
             }
+            await MusicLibrary.enrichCueMetadataFromAudio(cueSongs)
             for (const s of cueSongs) {
               const st = s.cuePath ? cueStats.get(s.cuePath) : undefined
               if (st?.exists) {
@@ -1661,6 +1662,7 @@ export const useLibraryStore = create<LibraryStore>()(
             const expansions = await window.electronAPI.expandCues(cuePaths)
             cueSongs = MusicLibrary.cueExpansionsToSongs(expansions ?? [])
             for (const s of cueSongs) cuedAudioPaths.add(normalizePath(s.path))
+            await MusicLibrary.enrichCueMetadataFromAudio(cueSongs)
             await MusicLibrary.enrichAutoCovers(cueSongs)
             for (const s of cueSongs) {
               applyLockedArtistToSong(s)

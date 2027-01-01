@@ -657,6 +657,69 @@ export class MusicLibrary {
   }
 
   /**
+   * CUE 虚拟曲目的整轨音频标签兜底：CUE 未显式提供 TITLE / PERFORMER / 专辑 / 流派 / 年份时，
+   * 从 CUE 引用的整轨音频标签补齐，避免原本整轨单曲能解析出的标签因分轨而退化为
+   * "Track NN" / "未知艺术家"。CUE 显式元数据始终优先；同一整轨只解析一次（按路径缓存）。
+   */
+  static async enrichCueMetadataFromAudio(songs: Song[]): Promise<void> {
+    const api = window.electronAPI
+    if (!api?.readAudioHeader || songs.length === 0) return
+    const tagsByPath = new Map<string, Record<string, string | number>>()
+    const textOf = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+
+    for (const song of songs) {
+      let fields = tagsByPath.get(song.path)
+      if (!fields) {
+        fields = {}
+        try {
+          const header = await api.readAudioHeader(song.path, 16384)
+          if (header) Object.assign(fields, parseAudioHeader(new Uint8Array(header), song.path))
+          if (mayHaveTailTags(song.path) && (!Object.keys(fields).length || shouldMergeTail(song.path))) {
+            const tail = await api.readAudioTail?.(song.path, 128 * 1024)
+            if (tail) {
+              const tailFields = parseAudioTailDetailed(new Uint8Array(tail), {
+                searchId3v2: true,
+                filePath: song.path,
+              }).fields
+              for (const [k, v] of Object.entries(tailFields)) {
+                if (!(k in fields)) fields[k] = v
+              }
+            }
+          }
+        } catch {
+          // 单首读取失败：保持 CUE 原有元数据
+        }
+        tagsByPath.set(song.path, fields)
+      }
+      if (Object.keys(fields).length === 0) continue
+
+      const cueStem = song.cuePath
+        ? (song.cuePath.split(/[\\/]/).pop() ?? '').replace(/\.[^.]+$/, '')
+        : ''
+      // CUE 未写单曲 TITLE 时解析器给 "Track NN" 占位；未写 PERFORMER 时给 "未知艺术家"
+      if (/^Track \d{1,3}$/.test(song.title)) {
+        const t = textOf(fields.title)
+        if (t) song.title = t
+      }
+      if (song.artist === '未知艺术家') {
+        const a = textOf(fields.artist)
+        if (a) song.artist = a
+      }
+      if (!song.album || song.album === cueStem) {
+        const al = textOf(fields.album)
+        if (al) song.album = al
+      }
+      if (!song.genre) {
+        const g = textOf(fields.genre)
+        if (g) song.genre = g
+      }
+      if (song.year === undefined && typeof fields.year === 'number') song.year = fields.year
+      song.searchKey = generateSearchKey(song.title, song.artist, song.album)
+      song.updatedAt = Date.now()
+    }
+  }
+
+  /**
    * 读取一批歌曲对应文件头部的 ID3 标签，覆盖文件名推断值。
    * 并发 4；单文件失败时静默跳过，不影响其余歌曲。
    * @param onProgress 可选进度回调（已完成数 / 总数），供 UI 展示扫描进度
