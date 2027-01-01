@@ -144,3 +144,28 @@ describe('sampleRateFromMpvParams', () => {
     expect(sampleRateFromMpvParams(null)).toBeUndefined()
   })
 })
+
+describe('FLAC 技术参数边界', () => {
+  it('总采样数超过 2^31（d[22] >= 0x80）时码率仍为正数而非有符号位移负值', () => {
+    const flac = flacFixture()
+    flac[22] = 0x80 // 36 位总采样数高位越过 31 位符号边界
+    const r = parseAudioTechnical(flac, 500 * 1024 * 1024, 0, 'long.flac')
+    expect(r.sampleRate).toBe(44100)
+    expect(r.channels).toBe(2)
+    expect(r.bitrate).toBeGreaterThan(0)
+  })
+
+  it('ID3v2 前缀 FLAC 跳过前缀后仍能解析采样率/声道/码率', () => {
+    const id3 = new Uint8Array(30)
+    id3.set(str('ID3'), 0)
+    id3[3] = 3
+    id3[6] = 0; id3[7] = 0; id3[8] = 0; id3[9] = 20 // syncsafe tagSize = 20
+    const data = new Uint8Array(id3.length + flacFixture().length)
+    data.set(id3, 0)
+    data.set(flacFixture(), id3.length)
+    const r = parseAudioTechnical(data, 1000000, 0, 'prefixed.flac')
+    expect(r.sampleRate).toBe(44100)
+    expect(r.channels).toBe(2)
+    expect(r.bitrate).toBeGreaterThan(0)
+  })
+})

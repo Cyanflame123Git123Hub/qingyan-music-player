@@ -5,6 +5,8 @@
  * 从文件头字节解析采样率 / 码率 / 声道；解不出时保持 undefined，UI 显示「—」，不填假值。
  */
 
+import { skipLeadingId3v2ForFlac } from '../../shared/flac-metadata'
+
 export interface AudioTechnicalParams {
   sampleRate?: number
   bitrate?: number
@@ -72,7 +74,9 @@ function parseFlac(d: Uint8Array, fileSize: number): AudioTechnicalParams {
   if (d.length < 34 || (d[4] & 0x7f) !== 0) return {}
   const sampleRate = (d[18] << 12) | (d[19] << 4) | (d[20] >> 4)
   const channels = ((d[20] >> 1) & 7) + 1
-  const totalSamples = ((d[21] & 0x0f) * 0x100000000) + (d[22] << 24) + (d[23] << 16) + (d[24] << 8) + d[25]
+  // d[22] 必须用无符号乘法：>= 0x80 时 `<< 24` 会变成负数（约 13.5 小时 @44.1kHz 即触发）
+  const totalSamples = ((d[21] & 0x0f) * 0x100000000) + (d[22] * 0x1000000) +
+    (d[23] << 16) + (d[24] << 8) + d[25]
   const duration = sampleRate > 0 && totalSamples > 0 ? totalSamples / sampleRate : 0
   return {
     sampleRate: sampleRate > 0 ? sampleRate : undefined,
@@ -199,12 +203,14 @@ function parseOgg(d: Uint8Array, fileSize: number, duration: number): AudioTechn
  * @param filePath 路径（按扩展名兜底分发）
  */
 export function parseAudioTechnical(
-  head: Uint8Array,
+  rawHead: Uint8Array,
   fileSize: number,
   duration: number,
   filePath: string,
 ): AudioTechnicalParams {
-  if (head.length < 12) return {}
+  if (rawHead.length < 12) return {}
+  // ID3v2 前缀 FLAC：先跳过前缀再判魔数
+  const head = skipLeadingId3v2ForFlac(rawHead)
   const ext = filePath.toLowerCase().split('.').pop() ?? ''
   if (fourCC(head, 0) === 'RIFF') return parseWav(head)
   if (fourCC(head, 0) === 'fLaC') return parseFlac(head, fileSize)
@@ -215,6 +221,7 @@ export function parseAudioTechnical(
   if (fourCC(head, 0) === 'ID3' || head[0] === 0xff) return parseMp3(head)
   switch (ext) {
     case 'mp3': return parseMp3(head)
+    case 'flac': return parseFlac(head, fileSize)
     case 'm4a': case 'm4b': case 'mp4': case 'm4p': return parseMp4(head, fileSize)
     case 'ogg': case 'oga': case 'opus': return parseOgg(head, fileSize, duration)
     default: return {}

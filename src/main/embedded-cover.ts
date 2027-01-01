@@ -7,7 +7,7 @@
  *    缓存时间不早于音频文件修改时间时直接复用（避免重复读盘 / 重复跨进程传图）；
  * 3. 未命中时按容器定向读取音频文件：
  *    - ID3v2：先读 64KB，再按标签头 tagSize 精确重读（大封面常达数 MB）
- *    - FLAC：读头部 4MB 找 PICTURE 元数据块
+ *    - FLAC：按 metadata block 头逐块 seek 定位 PICTURE（含 ID3v2 前缀；支持 >4MB 大封面）
  *    - MP4 / M4A / M4B：按顶层 atom 大小逐个 seek 定位 moov（支持 moov 后置）
  *    - WMA：按 ASF header 大小补读
  *    - WAV / AIFF / DFF：按 chunk 头 seek 定位 ID3 chunk，不读取音频数据块
@@ -22,10 +22,12 @@
 import { promises as fsPromises } from 'fs'
 import { join, relative, isAbsolute, extname } from 'path'
 import {
+  coverFromFlac,
   extractEmbeddedCover,
   extractEmbeddedCoverFromTail,
   type EmbeddedCover,
 } from '../shared/embedded-cover'
+import { FLAC_BLOCK_PICTURE, isFlacAt } from '../shared/flac-metadata'
 
 export const EMBEDDED_COVER_SUBDIR = 'embedded'
 
@@ -37,8 +39,6 @@ const NONE_MARKER_SUFFIX = '.none'
 const HEAD_FIRST_READ = 64 * 1024
 /** 单次读取 / 写入封面的硬上限（与 EMBEDDED_COVER_MAX_BYTES 对齐并留出标签开销） */
 const MAX_TAG_READ = 24 * 1024 * 1024
-/** FLAC 在 64KB 内未发现 PICTURE 块时的补读上限 */
-const FLAC_RETRY_READ = 4 * 1024 * 1024
 const SONG_ID_RE = /^[A-Za-z0-9_-]+$/
 
 const MP4_EXTS = new Set(['.m4a', '.m4b', '.mp4', '.alac', '.mov'])
@@ -212,7 +212,44 @@ async function readApeTailTag(readAt: ReadAt, fileSize: number): Promise<Buffer 
 // 文件读取与封面提取
 // ============================================================================
 
-async function extractCoverFromFile(filePath: string, fileSize: number): Promise<EmbeddedCover | null> {
+/** 按 FLAC metadata block 头 seek 精确读取全部 PICTURE 块，拼成 coverFromFlac 可解析的序列 */
+async function readFlacPictures(
+  readAt: ReadAt,
+  fileSize: number,
+  flacStart: number,
+): Promise<{ buffer: Buffer | null; truncated: boolean }> {
+  const parts: Buffer[] = [Buffer.from('fLaC', 'latin1')]
+  let total = 4
+  let pos = flacStart + 4
+  while (pos + 4 <= fileSize) {
+    const hdr = await readAt(pos, 4)
+    if (hdr.length < 4) return { buffer: null, truncated: true }
+    const type = hdr[0] & 0x7f
+    const last = (hdr[0] & 0x80) !== 0
+    const length = (hdr[1] * 0x10000) + (hdr[2] * 0x100) + hdr[3]
+    const bodyPos = pos + 4
+    if (bodyPos + length > fileSize) return { buffer: null, truncated: true }
+    if (type === FLAC_BLOCK_PICTURE) {
+      // 超出单次读取/内存预算：视作预算不足而非确认无封面，避免写入 .none 负缓存
+      if (length > MAX_TAG_READ || total + 4 + length > MAX_TAG_READ) {
+        return { buffer: null, truncated: true }
+      }
+      const body = await readAt(bodyPos, length)
+      if (body.length < length) return { buffer: null, truncated: true }
+      parts.push(hdr, body)
+      total += 4 + body.length
+    }
+    pos = bodyPos + length
+    if (last) return { buffer: Buffer.concat(parts), truncated: false }
+  }
+  return { buffer: null, truncated: true }
+}
+
+/** 返回封面及是否因预算不足/截断而未完成扫描（后者不可写成 .none 负缓存） */
+async function extractCoverFromFile(
+  filePath: string,
+  fileSize: number,
+): Promise<{ cover: EmbeddedCover | null; truncated: boolean }> {
   const fd = await fsPromises.open(filePath, 'r')
   const readAt = async (pos: number, len: number): Promise<Buffer> => {
     if (len <= 0 || pos < 0 || pos >= fileSize) return Buffer.alloc(0)
@@ -224,11 +261,11 @@ async function extractCoverFromFile(filePath: string, fileSize: number): Promise
   try {
     const ext = extname(filePath).toLowerCase()
     const head = await readAt(0, Math.min(fileSize, HEAD_FIRST_READ))
-    if (head.length < 8) return null
+    if (head.length < 8) return { cover: null, truncated: false }
 
     // 1) 头部直接命中：ID3v2 / FLAC / MP4(faststart) / WMA / 小封面
     let cover = extractEmbeddedCover(toU8(head), filePath)
-    if (cover) return cover
+    if (cover) return { cover, truncated: false }
 
     // 2) ID3v2 标签体超出 64KB：按 tagSize 精确补读
     const id3Size = probeId3v2TagSize(head)
@@ -236,17 +273,32 @@ async function extractCoverFromFile(filePath: string, fileSize: number): Promise
       const need = Math.min(10 + id3Size, MAX_TAG_READ, fileSize)
       if (need > head.length) {
         cover = extractEmbeddedCover(toU8(await readAt(0, need)), filePath)
-        if (cover) return cover
+        if (cover) return { cover, truncated: false }
       }
     }
 
     const magic = head.toString('latin1', 0, 4)
 
-    // 3) FLAC：PICTURE 块可能排在较大 VORBIS_COMMENT / PADDING 之后
-    if (magic === 'fLaC' && fileSize > head.length) {
-      const more = await readAt(0, Math.min(fileSize, FLAC_RETRY_READ))
-      cover = extractEmbeddedCover(toU8(more), filePath)
-      if (cover) return cover
+    // 3) FLAC（含 ID3v2 前缀）：按块头 seek 定位 PICTURE，支持大 PADDING / 4MB 以上封面。
+    // 即使 id3Size=0（空 ID3 标签）也允许前缀；小文件同样走块头校验以识别截断元数据。
+    let flacStart = -1
+    if (isFlacAt(head, 0)) flacStart = 0
+    else if (
+      head.length >= 10 && head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33 &&
+      head[3] >= 2 && head[3] <= 4
+    ) {
+      const candidate = 10 + id3Size
+      if (candidate + 4 <= fileSize && isFlacAt(toU8(await readAt(candidate, 4)), 0)) {
+        flacStart = candidate
+      }
+    }
+    if (flacStart >= 0) {
+      const { buffer, truncated } = await readFlacPictures(readAt, fileSize, flacStart)
+      if (buffer) {
+        cover = coverFromFlac(toU8(buffer), 0)
+        if (cover) return { cover, truncated: false }
+      }
+      return { cover: null, truncated }
     }
 
     // 4) WMA：ASF header 超出 64KB 时按 headerSize 补读
@@ -255,7 +307,7 @@ async function extractCoverFromFile(filePath: string, fileSize: number): Promise
       if (headerSize > head.length) {
         const more = await readAt(0, Math.min(headerSize, MAX_TAG_READ, fileSize))
         cover = extractEmbeddedCover(toU8(more), filePath)
-        if (cover) return cover
+        if (cover) return { cover, truncated: false }
       }
     }
 
@@ -264,19 +316,19 @@ async function extractCoverFromFile(filePath: string, fileSize: number): Promise
       const tag = await readWavId3Block(readAt, fileSize)
       if (tag) {
         cover = extractEmbeddedCover(toU8(tag), filePath)
-        if (cover) return cover
+        if (cover) return { cover, truncated: false }
       }
     } else if (magic === 'FORM') {
       const tag = await readAiffId3Block(readAt, fileSize)
       if (tag) {
         cover = extractEmbeddedCover(toU8(tag), filePath)
-        if (cover) return cover
+        if (cover) return { cover, truncated: false }
       }
     } else if (magic === 'FRM8') {
       const tag = await readDffId3Block(readAt, fileSize)
       if (tag) {
         cover = extractEmbeddedCover(toU8(tag), filePath)
-        if (cover) return cover
+        if (cover) return { cover, truncated: false }
       }
     } else if (magic === 'DSD ' && head.length >= 28) {
       // 6) DSF：头部 offset 20 为 ID3v2 起始偏移（标签通常在文件尾），直接跳转读取
@@ -285,7 +337,7 @@ async function extractCoverFromFile(filePath: string, fileSize: number): Promise
         const tag = await readId3v2At(readAt, ptr, fileSize)
         if (tag) {
           cover = extractEmbeddedCover(toU8(tag), filePath)
-          if (cover) return cover
+          if (cover) return { cover, truncated: false }
         }
       }
     }
@@ -296,7 +348,7 @@ async function extractCoverFromFile(filePath: string, fileSize: number): Promise
       const moov = await readMp4Moov(readAt, fileSize)
       if (moov) {
         cover = extractEmbeddedCover(toU8(moov), filePath)
-        if (cover) return cover
+        if (cover) return { cover, truncated: false }
       }
     }
 
@@ -308,11 +360,11 @@ async function extractCoverFromFile(filePath: string, fileSize: number): Promise
       const tag = await readApeTailTag(readAt, fileSize)
       if (tag) {
         cover = extractEmbeddedCoverFromTail(toU8(tag), filePath)
-        if (cover) return cover
+        if (cover) return { cover, truncated: false }
       }
     }
 
-    return null
+    return { cover: null, truncated: false }
   } finally {
     await fd.close()
   }
@@ -380,16 +432,22 @@ export async function extractEmbeddedCoverToCache(
     if (cached.fresh) return cached.path
 
     let cover: EmbeddedCover | null = null
+    let truncated = false
     try {
-      cover = await extractCoverFromFile(filePath, srcStat.size)
+      const extracted = await extractCoverFromFile(filePath, srcStat.size)
+      cover = extracted.cover
+      truncated = extracted.truncated
     } catch {
       cover = null
+      truncated = false // I/O 异常不同于预算不足，不因此跳过负缓存
     }
 
     await fsPromises.mkdir(embeddedDir, { recursive: true })
     await removeCacheEntries(embeddedDir, songId)
 
     if (!cover || cover.data.length === 0) {
+      // 读取预算不足 / 元数据截断时不能固化为「无封面」，否则源文件不变将永不重试
+      if (truncated) return null
       // 写入空结果标记：同一源文件未变更时，后续扫描不再重复读取该文件
       await fsPromises.writeFile(join(embeddedDir, `${songId}${NONE_MARKER_SUFFIX}`), '')
       return null

@@ -19,6 +19,13 @@
  */
 
 import { parseReleaseDateTag } from '../../shared/releasePlatform'
+import {
+  FLAC_BLOCK_VORBIS_COMMENT,
+  flacStartAfterId3v2,
+  forEachFlacBlock,
+  isFlacAt,
+  skipLeadingId3v2ForFlac,
+} from '../../shared/flac-metadata'
 
 /** 单条解析出来的标签（供歌曲详情页展示「自动分析出的全部数据」） */
 export interface AudioTagEntry {
@@ -69,6 +76,9 @@ export const AUDIO_FIELD_LABELS: Record<string, string> = {
   sortTitle: '排序标题',
   sortArtist: '排序艺术家',
   sortAlbum: '排序专辑',
+  sortAlbumArtist: '专辑艺术家排序键',
+  trackTotal: '总曲目数',
+  discTotal: '总光盘数',
   subtitle: '副标题',
   vendor: '厂商',
 }
@@ -142,6 +152,8 @@ export function decodeId3Genre(value: string): string {
 /** 从头部字节与扩展名推断容器格式 */
 function detectFormat(data: Uint8Array, filePath: string): string {
   const ext = (filePath.toLowerCase().split('.').pop() ?? '').toUpperCase()
+  // ID3v2 前缀 FLAC：真实容器以 ID3 之后的 "fLaC" 为准，不能误判成 MP3
+  if (flacStartAfterId3v2(data) > 0) return 'FLAC'
   if (data.length >= 4) {
     if (data[0] === 0x49 && data[1] === 0x44 && data[2] === 0x33) return 'MP3 (ID3v2)'
     if (data[0] === 0x66 && data[1] === 0x4c && data[2] === 0x61 && data[3] === 0x43) return 'FLAC'
@@ -962,6 +974,19 @@ export function parseAudioHeaderDetailed(
 
   // 魔数嗅探优先：根据文件头前 4 字节判断真实容器格式
   if (data.length >= 4) {
+    // ID3v2 前缀 FLAC：真实标签以 Vorbis Comment 为准，ID3v2 仅补空缺字段与标签明细
+    const flacStart = flacStartAfterId3v2(data)
+    if (flacStart > 0) {
+      parseFlacVorbis(data.subarray(flacStart), fields, entries)
+      const id3Fields: Record<string, string | number> = {}
+      const id3Entries: AudioTagEntry[] = []
+      parseId3v2(data, id3Fields, id3Entries)
+      for (const [key, value] of Object.entries(id3Fields)) {
+        if (!(key in fields)) fields[key] = value
+      }
+      entries.push(...id3Entries)
+      return result
+    }
     if (data[0] === 0x49 && data[1] === 0x44 && data[2] === 0x33) {
       parseId3v2(data, fields, entries); return result
     }
@@ -1426,35 +1451,27 @@ function decodeUtf16BE(bytes: Uint8Array): string {
  *
  * 键值对格式（Vorbis Comment）：
  *   长度(uint32 LE) + 键值数据（键=值，键为大写 ASCII）
+ *
+ * @returns 是否因缓冲截断而未找到完整 VORBIS_COMMENT（供上层判断是否需要补读）
  */
 function parseFlacVorbis(
   data: Uint8Array,
   result: Record<string, string | number>,
   entries?: AudioTagEntry[],
-): void {
-  if (data.length < 4) return
+): boolean {
+  const flac = skipLeadingId3v2ForFlac(data)
+  if (!isFlacAt(flac, 0)) return false
 
-  // 魔数检查："fLaC"
-  if (data[0] !== 0x66 || data[1] !== 0x4c || data[2] !== 0x61 || data[3] !== 0x43) return
-
-  let offset = 4
-  // FLAC 可有多块：找 Vorbis Comment 块（类型 0x04）
-  while (offset + 4 <= data.length) {
-    const blockHeader = data[offset]
-    const isLastBlock = (blockHeader & 0x80) !== 0
-    const blockType = blockHeader & 0x7f
-    const blockLength = (data[offset + 1] << 16) | (data[offset + 2] << 8) | data[offset + 3]
-
-    if (blockType === 0x04) {
-      // Vorbis Comment 块
-      const blockData = data.subarray(offset + 4, offset + 4 + blockLength)
-      parseVorbisComment(blockData, result, entries, 'Vorbis')
-      break
-    }
-
-    offset += 4 + blockLength
-    if (isLastBlock) break
-  }
+  let found = false
+  // 按 FLAC metadata block 头逐块遍历；任一块长度越界即停止，不吞掉半截标签
+  const truncated = forEachFlacBlock(flac, 4, (header) => {
+    if (header.type !== FLAC_BLOCK_VORBIS_COMMENT) return false
+    const blockData = flac.subarray(header.bodyOffset, header.bodyOffset + header.length)
+    parseVorbisComment(blockData, result, entries, 'Vorbis')
+    found = true
+    return true
+  })
+  return !found && truncated
 }
 
 /** Vorbis Comment 键值映射（覆盖全部常见字段，含自定义键兜底） */
@@ -1463,11 +1480,19 @@ const VORBIS_MAP: Record<string, string> = {
   ARTIST: 'artist',
   ALBUM: 'album',
   ALBUMARTIST: 'albumArtist',
+  'ALBUM ARTIST': 'albumArtist', // 部分 tagger 带空格写法
   GENRE: 'genre',
   DATE: 'year',
   YEAR: 'year',
+  DATERELEASED: 'releaseDate',
+  ORIGINALDATE: 'releaseDate',
+  DATECREATED: 'date',
   TRACKNUMBER: 'track',
+  TRACKTOTAL: 'trackTotal',
+  TOTALTRACKS: 'trackTotal',
   DISCNUMBER: 'disc',
+  DISCTOTAL: 'discTotal',
+  TOTALDISCS: 'discTotal',
   COMPOSER: 'composer',
   LYRICIST: 'lyricist',
   CONDUCTOR: 'conductor',
@@ -1485,7 +1510,23 @@ const VORBIS_MAP: Record<string, string> = {
   TITLESORT: 'sortTitle',
   ARTISTSORT: 'sortArtist',
   ALBUMSORT: 'sortAlbum',
+  ALBUMARTISTSORT: 'sortAlbumArtist',
   SUBTITLE: 'subtitle',
+}
+
+/** Vorbis 数值字段独立解析（避免复用 parseYear 的日期语义），支持 "3/12" 拆出总数 */
+function parseVorbisNumber(value: string, field: 'track' | 'disc' | 'bpm'): { value: number; total?: number } | null {
+  const m = value.trim().match(/^(\d+)(?:\s*\/\s*(\d+))?$/)
+  if (!m) return null
+  const n = parseInt(m[1], 10)
+  const max = field === 'bpm' ? 1000 : 9999
+  if (!Number.isFinite(n) || n <= 0 || n > max) return null
+  let total: number | undefined
+  if (m[2] !== undefined && field !== 'bpm') {
+    const t = parseInt(m[2], 10)
+    if (Number.isFinite(t) && t >= n && t <= max) total = t
+  }
+  return { value: n, total }
 }
 
 /**
@@ -1530,9 +1571,35 @@ function parseVorbisComment(
     if (!value) continue
 
     const field = VORBIS_MAP[key] ?? `user:${key}`
-    if (field === 'year' || field === 'bpm' || field === 'track' || field === 'disc') {
+    if (key === 'DATE' || key === 'DATERELEASED' || key === 'ORIGINALDATE') {
+      // 完整日期同时保留年份与发行日期（与 ID3 TDRC 口径一致），纯年份只写 year
       const y = parseYear(value)
-      if (y !== null) pushEntry(entries, result, source, key, field, y)
+      if (y !== null) pushEntry(entries, result, source, key, 'year', y)
+      if (field === 'releaseDate' || /^\d{4}-\d{2}(-\d{2})?/.test(value)) {
+        pushEntry(entries, result, source, key, 'releaseDate', value)
+      }
+    } else if (field === 'bpm' || field === 'track' || field === 'disc') {
+      const parsed = parseVorbisNumber(value, field)
+      if (parsed) {
+        pushEntry(entries, result, source, key, field, parsed.value)
+        if (parsed.total !== undefined) {
+          const totalField = field === 'track' ? 'trackTotal' : 'discTotal'
+          if (result[totalField] === undefined) {
+            result[totalField] = parsed.total
+          }
+        }
+      }
+    } else if (
+      (field === 'artist' || field === 'albumArtist' || field === 'genre') &&
+      typeof result[field] === 'string'
+    ) {
+      // 多值艺术家 / 流派：明细逐条保留，字段值去重合并而非后值覆盖前值
+      const existing = result[field] as string
+      const parts = existing.split(/[,;；]/).map((s) => s.trim()).filter(Boolean)
+      if (!parts.includes(value)) {
+        if (entries) entries.push({ raw: key, field, label: audioFieldLabel(field), value, source })
+        result[field] = `${parts.join('; ')}; ${value}`
+      }
     } else {
       pushEntry(entries, result, source, key, field, value)
     }
@@ -1908,6 +1975,8 @@ function fourCC(data: Uint8Array, offset: number): string {
  */
 export function estimateDurationFromHeader(data: Uint8Array): number | null {
   if (data.length < 12) return null
+  // ID3v2 前缀 FLAC：跳过前缀后再按容器魔数估算
+  data = skipLeadingId3v2ForFlac(data)
   // WAV / RIFF
   if (data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46) {
     return wavDuration(data)

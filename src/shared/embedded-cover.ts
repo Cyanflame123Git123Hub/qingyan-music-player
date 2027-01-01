@@ -378,7 +378,8 @@ function parseFlacPictureBlock(block: Uint8Array): CoverCandidate | null {
   }
 }
 
-function coverFromFlac(data: Uint8Array, start: number): EmbeddedCover | null {
+/** 从 "fLaC" 起的元数据块序列中提取最佳 PICTURE 封面（主进程按块 seek 后复用） */
+export function coverFromFlac(data: Uint8Array, start: number): EmbeddedCover | null {
   if (fourCC(data, start) !== 'fLaC') return null
   let off = start + 4
   const out: CoverCandidate[] = []

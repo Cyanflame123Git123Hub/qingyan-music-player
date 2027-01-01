@@ -31,6 +31,7 @@ import { checkForUpdate } from './update-check'
 import { fetchReleaseMetadata } from './release-metadata'
 import { downloadCoverArt, fetchCoverPreviewDataUrl, saveFetchedLyric } from './release-media'
 import { extractEmbeddedCoverToCache, removeEmbeddedCoverCache } from './embedded-cover'
+import { FLAC_BLOCK_STREAMINFO, FLAC_BLOCK_VORBIS_COMMENT } from '../shared/flac-metadata'
 import { getAutoUpdateState, checkForAutoUpdate, downloadAutoUpdate, installAutoUpdate } from './auto-update'
 import { getBranding, getCustomTrayIcon, setBranding, resetBranding, resetBrandingName, resetBrandingIcon, rebuildShortcuts, getEffectiveAppName } from './branding'
 import { getMpvManager } from './mpv/MpvManager'
@@ -681,8 +682,67 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       ((head[8] & 0x7f) << 7) | (head[9] & 0x7f)
   }
 
+  /**
+   * FLAC 按 metadata block 头逐块 seek，仅拼装 STREAMINFO / VORBIS_COMMENT（及可选 ID3v2 前缀），
+   * 跳过 PADDING / SEEKTABLE / PICTURE 等大块，使排在 16KB 之后或超大 PICTURE 之后的
+   * Vorbis 注释仍能被扫描入库；输出保持合法的 "fLaC" + 块序列，复用渲染侧同一解析器。
+   */
+  const readFlacMetadataHeader = async (
+    fd: import('fs').promises.FileHandle,
+    fileSize: number,
+    probe: Buffer,
+  ): Promise<Buffer | null> => {
+    const readAt = async (pos: number, len: number): Promise<Buffer> => {
+      if (len <= 0 || pos < 0 || pos >= fileSize) return Buffer.alloc(0)
+      const safeLen = Math.min(len, fileSize - pos)
+      const buf = Buffer.alloc(safeLen)
+      const { bytesRead } = await fd.read(buf, 0, safeLen, pos)
+      return bytesRead === safeLen ? buf : buf.subarray(0, bytesRead)
+    }
+    let flacStart = 0
+    if (probe.toString('latin1', 0, 4) !== 'fLaC') {
+      const id3Size = probeId3v2TagSize(probe)
+      const candidate = 10 + id3Size
+      // id3Size=0 表示空 ID3v2 标签（10 字节头），其后仍可能是合法 fLaC
+      if (candidate < 10 || candidate + 4 > fileSize) return null
+      if ((await readAt(candidate, 4)).toString('latin1', 0, 4) !== 'fLaC') return null
+      flacStart = candidate
+    }
+    const parts: Buffer[] = []
+    let used = 0
+    if (flacStart > 0) {
+      const prefix = await readAt(0, Math.min(flacStart, AUDIO_TAG_HEAD_MAX))
+      parts.push(prefix)
+      used += prefix.length
+    }
+    if (used + 4 > AUDIO_TAG_HEAD_MAX) return Buffer.concat(parts)
+    parts.push(Buffer.from('fLaC', 'latin1'))
+    used += 4
+    let pos = flacStart + 4
+    while (pos + 4 <= fileSize && used + 4 <= AUDIO_TAG_HEAD_MAX) {
+      const hdr = await readAt(pos, 4)
+      if (hdr.length < 4) break
+      const type = hdr[0] & 0x7f
+      const last = (hdr[0] & 0x80) !== 0
+      const length = (hdr[1] * 0x10000) + (hdr[2] * 0x100) + hdr[3]
+      const bodyPos = pos + 4
+      if (bodyPos + length > fileSize) break // 截断块，不吞半截数据
+      if (type === FLAC_BLOCK_STREAMINFO || type === FLAC_BLOCK_VORBIS_COMMENT) {
+        if (used + 4 + length > AUDIO_TAG_HEAD_MAX) break
+        const body = await readAt(bodyPos, length)
+        if (body.length < length) break
+        parts.push(hdr, body)
+        used += 4 + body.length
+      }
+      pos = bodyPos + length
+      if (last) break
+    }
+    return Buffer.concat(parts)
+  }
+
   // 读取音频文件头部字节（ID3v2 / FLAC Vorbis 标签解析用）
-  // 基础读取 N 字节（默认 4KB），但若文件以 ID3v2 开头且标签体更大，
+  // FLAC 走按块 seek 路径，不受 16KB 请求量与前置大块影响；
+  // 其余格式基础读取 N 字节（默认 4KB），但若文件以 ID3v2 开头且标签体更大，
   // 自动扩展到「10 + tagSize」（上限 AUDIO_TAG_HEAD_MAX），避免带封面的 MP3
   // 因标签超过 16KB 被整包截断而丢失标题/歌手/专辑。
   // 路径白名单校验防止越权读取
@@ -699,6 +759,15 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       // 先读 10 字节探测 ID3v2 标签规模，再决定最终读取长度（至多两次 read）
       const probe = Buffer.alloc(Math.min(10, readSize))
       await fd.read(probe, 0, probe.length, 0)
+      // FLAC（含空/非空 ID3v2 前缀）：按块头 seek 提取完整 VORBIS_COMMENT
+      const isId3Head = probe.length >= 10 && probe[0] === 0x49 && probe[1] === 0x44 &&
+        probe[2] === 0x33 && probe[3] >= 2 && probe[3] <= 4
+      if (probe.toString('latin1', 0, 4) === 'fLaC' || isId3Head) {
+        const flacBuf = await readFlacMetadataHeader(fd, st.size, probe)
+        if (flacBuf) {
+          return flacBuf.buffer.slice(flacBuf.byteOffset, flacBuf.byteOffset + flacBuf.byteLength)
+        }
+      }
       const tagSize = probeId3v2TagSize(probe)
       if (tagSize > 0) {
         readSize = Math.min(Math.max(readSize, 10 + tagSize), AUDIO_TAG_HEAD_MAX, st.size)

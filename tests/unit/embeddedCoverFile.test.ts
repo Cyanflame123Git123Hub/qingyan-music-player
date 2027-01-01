@@ -221,3 +221,57 @@ describe('主进程内嵌封面提取与缓存', () => {
     expect(readdirSync(embeddedDir())).toEqual(['song_b.jpg'])
   })
 })
+
+describe('FLAC 按块 seek 与负缓存语义', () => {
+  it('ID3v2 前缀 FLAC + 大 PADDING 后的 PICTURE 块仍能提取', async () => {
+    const padding = new Uint8Array(70 * 1024)
+    const pic = flacPictureBlock(JPEG)
+    const flac = cat(
+      ascii('fLaC'),
+      bytes(0x00), bytes(0, 0, 34), new Uint8Array(34),
+      bytes(0x01), bytes((padding.length >> 16) & 0xff, (padding.length >> 8) & 0xff, padding.length & 0xff), padding,
+      bytes(0x80 | 6), bytes((pic.length >> 16) & 0xff, (pic.length >> 8) & 0xff, pic.length & 0xff), pic,
+    )
+    const tagged = cat(id3v2Tag([]), flac)
+    const file = writeAudio('id3-prefixed.flac', tagged)
+    const result = await extractEmbeddedCoverToCache(file, 'song_id3flac', coversDir)
+    expect(result).toBe(join(embeddedDir(), 'song_id3flac.jpg'))
+    expect(Array.from(readFileSync(result!))).toEqual(Array.from(JPEG))
+  })
+
+  it('PICTURE 超过 4MB 仍按块头 seek 提取（不落入 4MB 盲读上限与 .none 负缓存）', async () => {
+    const bigImage = cat(
+      JPEG,
+      new Uint8Array(4 * 1024 * 1024 + 64 * 1024),
+      bytes(0xff, 0xd9),
+    )
+    const pic = flacPictureBlock(bigImage)
+    const flac = cat(
+      ascii('fLaC'),
+      bytes(0x00), bytes(0, 0, 34), new Uint8Array(34),
+      bytes(0x80 | 6), bytes((pic.length >> 16) & 0xff, (pic.length >> 8) & 0xff, pic.length & 0xff), pic,
+    )
+    const file = writeAudio('bigpic.flac', flac)
+    const result = await extractEmbeddedCoverToCache(file, 'song_bigpic', coversDir)
+    expect(result).toBe(join(embeddedDir(), 'song_bigpic.jpg'))
+    expect(statSync(result!).size).toBe(bigImage.length)
+    expect(existsSync(join(embeddedDir(), 'song_bigpic.none'))).toBe(false)
+  })
+
+  it('元数据块截断时不写 .none 负缓存，补齐后可重试提取', async () => {
+    const pic = flacPictureBlock(PNG)
+    const full = cat(
+      ascii('fLaC'),
+      bytes(0x00), bytes(0, 0, 34), new Uint8Array(34),
+      bytes(0x80 | 6), bytes((pic.length >> 16) & 0xff, (pic.length >> 8) & 0xff, pic.length & 0xff), pic,
+    )
+    const file = writeAudio('truncated.flac', full.subarray(0, full.length - 16))
+    expect(await extractEmbeddedCoverToCache(file, 'song_retry', coversDir)).toBeNull()
+    expect(existsSync(join(embeddedDir(), 'song_retry.none'))).toBe(false)
+
+    writeFileSync(file, full)
+    const result = await extractEmbeddedCoverToCache(file, 'song_retry', coversDir)
+    expect(result).toBe(join(embeddedDir(), 'song_retry.png'))
+    expect(Array.from(readFileSync(result!))).toEqual(Array.from(PNG))
+  })
+})

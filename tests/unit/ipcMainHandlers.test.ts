@@ -1145,3 +1145,53 @@ describe('歌曲附件 IPC（白名单 / 穿越 / 回收）', () => {
     expect(await invoke('attachment:cascade-remove', [])).toEqual({ removed: 0 })
   })
 })
+
+describe('fs:read-audio-header FLAC 按块 seek', () => {
+  const ascii = (s: string) => new Uint8Array(Array.from(s, (c) => c.charCodeAt(0)))
+  const cat = (...parts: Uint8Array[]) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+    let off = 0
+    for (const p of parts) { out.set(p, off); off += p.length }
+    return out
+  }
+  const u32le = (n: number) => new Uint8Array([n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff])
+  const flacBlock = (type: number, body: Uint8Array, last = false) =>
+    cat(new Uint8Array([(last ? 0x80 : 0) | type, (body.length >> 16) & 0xff, (body.length >> 8) & 0xff, body.length & 0xff]), body)
+  const vorbisBody = (comments: Array<[string, string]>) => {
+    const vendor = ascii('libFLAC')
+    const entries = comments.map(([k, v]) => {
+      const b = ascii(`${k}=${v}`)
+      return cat(u32le(b.length), b)
+    })
+    return cat(u32le(vendor.length), vendor, u32le(entries.length), ...entries)
+  }
+
+  it('VORBIS_COMMENT 位于 20KB PADDING 之后（含 ID3v2 前缀）仍能解析出标签', async () => {
+    const { parseAudioHeader } = await import('@/parsers/Id3Parser')
+    const root = mkdtempSync(join(tmpdir(), 'qy-flac-header-'))
+    try {
+      // 空 ID3v2 标签：10 字节头（syncsafe tagSize=0），其后紧跟 fLaC
+      const id3 = cat(ascii('ID3'), new Uint8Array([3, 0, 0, 0, 0, 0, 0]))
+      const data = cat(
+        id3,
+        ascii('fLaC'),
+        flacBlock(0, new Uint8Array(34)),
+        flacBlock(1, new Uint8Array(20 * 1024)), // PADDING 将 VORBIS_COMMENT 推到 16KB 之外
+        flacBlock(4, vorbisBody([['TITLE', 'LateFlacTitle'], ['ARTIST', 'LateFlacArtist']]), true),
+      )
+      const file = join(root, 'late.flac')
+      writeFileSync(file, data)
+      pathAuth.isAllowed.mockImplementation((p: string) => p.startsWith(root))
+      const buf = (await invoke('fs:read-audio-header', file, 16384)) as ArrayBuffer | null
+      expect(buf).toBeInstanceOf(ArrayBuffer)
+      const fields = parseAudioHeader(new Uint8Array(buf!), file)
+      expect(fields.title).toBe('LateFlacTitle')
+      expect(fields.artist).toBe('LateFlacArtist')
+      // 只回传所需元数据块，不把 20KB PADDING 整包带上
+      expect(buf!.byteLength).toBeLessThan(1024)
+    } finally {
+      pathAuth.isAllowed.mockImplementation((p: string) => p.startsWith('/allowed'))
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

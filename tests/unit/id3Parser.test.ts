@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { parseAudioHeader, parseAudioHeaderDetailed, parseAudioTailDetailed } from '@/parsers/Id3Parser'
+import { parseAudioHeader, parseAudioHeaderDetailed, parseAudioTailDetailed, estimateDurationFromHeader } from '@/parsers/Id3Parser'
 
 // ============================================================================
 // 辅助：构造 ID3v2.3 头部（指定文本帧）
@@ -864,5 +864,93 @@ describe('尾部标签门控回归：MP4 魔数误命中与 WAV INFO/id3 优先�
     for (const e of res.entries) if (!(e.field in firstWins)) firstWins[e.field] = e.value
     expect(firstWins.title).toBe('Id3Title')
     expect(firstWins.artist).toBe('Id3Artist')
+  })
+})
+
+// ============================================================================
+// FLAC 非标准头布局 / 多块遍历 / Vorbis 映射增强
+// ============================================================================
+
+describe('FLAC 鲁棒性与 Vorbis 映射', () => {
+  const asciiU8 = (s: string) => new Uint8Array(Array.from(s, (c) => c.charCodeAt(0)))
+  const catU8 = (...parts: Uint8Array[]) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+    let off = 0
+    for (const p of parts) { out.set(p, off); off += p.length }
+    return out
+  }
+  const flacBlock = (type: number, body: Uint8Array, last = false) =>
+    catU8(new Uint8Array([(last ? 0x80 : 0) | type, (body.length >> 16) & 0xff, (body.length >> 8) & 0xff, body.length & 0xff]), body)
+  const streamInfo = () => {
+    // STREAMINFO body 偏移 10..17 为 20bit 采样率 / 3bit 声道 / 5bit 位深 / 36bit 总采样数，
+    // 对应 fLaC 起始的偏移 18..25
+    const d = new Uint8Array(34)
+    d[10] = 10; d[11] = 196; d[12] = 0x42 // 44100Hz / 2ch / 16bit
+    d[13] = 0; d[14] = 0x00; d[15] = 0x01; d[16] = 0x58; d[17] = 0x88 // 88200 (0x15888) samples → 2s
+    return d
+  }
+
+  it('ID3v2 前缀 FLAC：识别 FLAC、Vorbis 标签优先且 ID3 补空缺，时长可估算', () => {
+    const vorbis = makeFlacVorbis('libFLAC', [['TITLE', 'VorbisTitle'], ['ARTIST', 'VorbisArtist']])
+    const flac = catU8(asciiU8('fLaC'), flacBlock(0, streamInfo()), flacBlock(4, vorbis.subarray(8), true))
+    const id3 = makeId3v23({ TIT2: 'Id3Title', TALB: 'Id3Album' })
+    const data = catU8(id3, flac)
+    const res = parseAudioHeaderDetailed(data, '/music/prefixed.flac')
+    expect(res.format).toBe('FLAC')
+    expect(res.fields.title).toBe('VorbisTitle')
+    expect(res.fields.artist).toBe('VorbisArtist')
+    expect(res.fields.album).toBe('Id3Album')
+    expect(estimateDurationFromHeader(data)).toBeCloseTo(2, 3)
+  })
+
+  it('STREAMINFO + 20KB PADDING + VORBIS_COMMENT（16KB 之外）仍解析出完整字段', () => {
+    const vorbis = makeFlacVorbis('libFLAC', [['TITLE', 'LateTitle'], ['ARTIST', 'LateArtist']])
+    const data = catU8(
+      asciiU8('fLaC'),
+      flacBlock(0, streamInfo()),
+      flacBlock(1, new Uint8Array(20 * 1024)),
+      flacBlock(4, vorbis.subarray(8), true),
+    )
+    const res = parseAudioHeaderDetailed(data, '/music/late.flac')
+    expect(res.fields.title).toBe('LateTitle')
+    expect(res.fields.artist).toBe('LateArtist')
+  })
+
+  it('Vorbis 完整日期、重复艺术家、track/disc 总数与 ALBUM ARTIST 映射', () => {
+    const vorbis = makeFlacVorbis('libFLAC', [
+      ['TITLE', 'TrackTitle'],
+      ['ARTIST', 'Artist A'],
+      ['ARTIST', 'Artist B'],
+      ['ALBUM ARTIST', 'AlbumArtist'],
+      ['DATE', '2024-05-01'],
+      ['TRACKNUMBER', '3/12'],
+      ['DISCNUMBER', '1/2'],
+      ['BPM', '128'],
+    ])
+    const res = parseAudioHeaderDetailed(vorbis, '/music/map.flac')
+    expect(res.fields.title).toBe('TrackTitle')
+    expect(res.fields.artist).toBe('Artist A; Artist B')
+    expect(res.fields.albumArtist).toBe('AlbumArtist')
+    expect(res.fields.year).toBe(2024)
+    expect(res.fields.releaseDate).toBe('2024-05-01')
+    expect(res.fields.track).toBe(3)
+    expect(res.fields.trackTotal).toBe(12)
+    expect(res.fields.disc).toBe(1)
+    expect(res.fields.discTotal).toBe(2)
+    expect(res.fields.bpm).toBe(128)
+    // 明细中仍逐条保留原始 ARTIST
+    expect(res.entries.filter((e) => e.raw === 'ARTIST').map((e) => e.value)).toEqual(['Artist A', 'Artist B'])
+  })
+
+  it('VORBIS_COMMENT 块被截断时不吞半截标签', () => {
+    const vorbis = makeFlacVorbis('libFLAC', [['TITLE', 'ShouldNotParse'], ['ARTIST', 'X']])
+    // 块头声明 200 字节但缓冲只给 20 字节：块体截断，不应解析半截标签
+    const data = catU8(
+      asciiU8('fLaC'),
+      new Uint8Array([0x84, 0x00, 0x00, 200]),
+      vorbis.subarray(8, 28),
+    )
+    const res = parseAudioHeaderDetailed(data, '/music/truncated.flac')
+    expect(res.fields.title).toBeUndefined()
   })
 })
