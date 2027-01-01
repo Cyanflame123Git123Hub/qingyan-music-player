@@ -20,6 +20,7 @@ import {
   useLibraryFilterOptions,
 } from '@/components/library/LibraryFilterControls'
 import { formatDuration } from '@/utils/helpers'
+import { resolveCoverUrl } from '@/utils/coverUrl'
 import { computeAnchoredPosition } from '@/utils/popoverPosition'
 import { ROW_HEIGHT, OVERSCAN, computeVirtualWindow } from '@/utils/virtualScroll'
 // 保留导出：兼容既有测试与外部引用
@@ -868,7 +869,7 @@ export function LibraryView({ simple = false }: { simple?: boolean } = {}) {
                   </td>
                   <td style={{ ...tdStyle, fontWeight: isCurrent ? 600 : 500, color: isCurrent ? 'var(--accent)' : 'var(--text-primary)', maxWidth: 200 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      {song.cover && <LazyCover src={song.cover} alt={song.title} />}
+                      {song.cover && <LazyCover src={resolveCoverUrl(song.cover, 64)!} alt={song.title} />}
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', color: isCurrent ? 'var(--accent)' : undefined }}>{song.title}</span>
                       {upNextSongId === song.id && (
                         <span

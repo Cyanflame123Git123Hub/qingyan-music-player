@@ -14,6 +14,7 @@ import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { formatDuration } from '@/utils/helpers'
+import { resolveCoverUrl } from '@/utils/coverUrl'
 import { matchSongQuery } from '@/utils/libraryFilter'
 import { groupSongsByAlbum, songsInAlbum, type AlbumGroup } from '@/utils/albumGroups'
 import { computeVirtualWindow, ROW_HEIGHT } from '@/utils/virtualScroll'
@@ -131,7 +132,7 @@ function AlbumDetail({ album, songs, onBack }: AlbumDetailProps) {
           <Icon name="ArrowLeft" size="sm" />
         </button>
         {album.cover ? (
-          <img src={album.cover} alt={album.name} style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'cover', border: '1px solid var(--border-glass)', flexShrink: 0 }} />
+          <img src={resolveCoverUrl(album.cover, 112)!} alt={album.name} style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'cover', border: '1px solid var(--border-glass)', flexShrink: 0 }} />
         ) : (
           <div style={{ width: 56, height: 56, borderRadius: 8, background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             <Icon name="Disc3" size="md" style={{ opacity: 0.5 }} />

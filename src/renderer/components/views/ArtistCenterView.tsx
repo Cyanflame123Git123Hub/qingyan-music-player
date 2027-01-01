@@ -19,6 +19,7 @@ import {
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
 import { Icon } from '@/components/Icon'
+import { resolveCoverUrl } from '@/utils/coverUrl'
 import type { Song } from '@/types'
 import { getPlayStats } from '@/services/playStats'
 import { usePlayStatsVersion } from '@/hooks/usePlayStatsVersion'
@@ -764,7 +765,7 @@ export function ArtistCenterView() {
                           background: 'var(--glass-subtle)', border: '1px solid var(--border-subtle)', minWidth: 0,
                         }}>
                           {album.cover ? (
-                            <img src={album.cover} alt="" style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />
+                            <img src={resolveCoverUrl(album.cover, 72)!} alt="" style={{ width: 36, height: 36, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />
                           ) : (
                             <span style={{
                               width: 36, height: 36, borderRadius: 6, flexShrink: 0,

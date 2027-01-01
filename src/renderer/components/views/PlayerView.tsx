@@ -15,6 +15,7 @@ import { useLibraryStore, selectSortedSongs } from '@/stores/libraryStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
 import { formatDuration } from '@/utils/helpers'
+import { resolveCoverUrl } from '@/utils/coverUrl'
 import { matchSongQuery } from '@/utils/libraryFilter'
 import { ROW_HEIGHT, computeVirtualWindow } from '@/utils/virtualScroll'
 import { PlayerStatsPanel, readPlayerOverviewStats } from './PlayerStatsPanel'
@@ -487,7 +488,7 @@ export function PlayerView() {
                     <td style={{ ...tdStyle, fontWeight: isActive ? 600 : 400 }}>
                       {song.cover ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <LazyCover src={song.cover} alt={song.title} />
+                          <LazyCover src={resolveCoverUrl(song.cover, 64)!} alt={song.title} />
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{song.title}</span>
                         </div>
                       ) : (

@@ -7,6 +7,7 @@
 
 import type { Song } from '@/types'
 import { Icon } from '@/components/Icon'
+import { resolveCoverUrl } from '@/utils/coverUrl'
 import {
   MINI_CARD_WIDTH,
   MINI_CARD_H_COLLAPSED,
@@ -111,10 +112,10 @@ export function MiniDragOverlay({ isDragging, dragMousePos, expanded, ripples, c
             animation: 'mp-fadeIn 0.15s ease',
           }}
         >
-          {/* 小封面 */}
+          {/* 小封面（cover 为本地绝对路径时须经 resolveCoverUrl 转协议 URL） */}
           {currentSong.cover ? (
             <img
-              src={currentSong.cover}
+              src={resolveCoverUrl(currentSong.cover, 80) ?? undefined}
               alt=""
               style={{
                 width: 40,

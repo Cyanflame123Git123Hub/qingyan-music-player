@@ -16,6 +16,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { PLAY_MODES } from '@/types'
+import { resolveCoverUrl } from '@/utils/coverUrl'
 import { useAudioStore } from '@/stores/audioStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -252,9 +253,12 @@ export function UnifiedPlayerBar() {
         <div style={{ flex: '0 1 200px', minWidth: 0, display: 'flex', alignItems: 'center' }}>
           {currentSong ? (
             playerCollapsed ? (
-              <CollapsedSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} onCoverClick={handleCoverClick} />
+              // cover 是本地绝对路径（目录封面 / 内嵌封面缓存），必须经 resolveCoverUrl
+              // 转 local-media:// 协议 URL——dev 下页面来自 http 源，裸路径会被
+              // Chromium URL 安全校验拦截（裂图）；96 = 48px @2x 的缩略图请求
+              <CollapsedSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={resolveCoverUrl(currentSong.cover, 96) ?? undefined} onCoverClick={handleCoverClick} />
             ) : (
-              <UpbSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={currentSong.cover} onCoverClick={handleCoverClick} />
+              <UpbSongInfo title={currentSong.title} artist={currentSong.artist} isPlaying={isPlaying} cover={resolveCoverUrl(currentSong.cover, 96) ?? undefined} onCoverClick={handleCoverClick} />
             )
           ) : playerCollapsed ? null : (
             <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-md)' }}>未选择歌曲</span>
