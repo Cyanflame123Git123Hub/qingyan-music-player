@@ -717,6 +717,44 @@ describe('文件系统', () => {
     }
   })
 
+  it('fs:stat-files 大小写不敏感命中候选并返回真实路径 realPath', async () => {
+    const { mkdtempSync: mk, writeFileSync: wr } = await import('fs')
+    const root = mk(join(tmpdir(), 'qymp-case-stat-'))
+    try {
+      const cover = join(root, 'Cover.JPG')
+      const lyric = join(root, 'Song.LRC')
+      const song = join(root, 'Song.mp3')
+      wr(cover, 'image')
+      wr(lyric, '[00:00.00]hi')
+      wr(song, 'audio')
+      pathAuth.isAllowed.mockImplementation((p: string) => p.startsWith(root))
+      const lowerCover = join(root, 'cover.jpg')
+      const lowerLyric = join(root, 'song.lrc')
+      const result = (await invoke('fs:stat-files', [
+        lowerCover, lowerLyric, song, join(root, 'nope.png'),
+      ])) as Map<string, {
+        exists: boolean
+        missing: boolean
+        size: number
+        realPath?: string
+      }>
+      // Windows 大小写不敏感：精确 stat 直接命中，realPath 为请求路径；
+      // Linux 大小写敏感：经目录条目回退命中，realPath 为磁盘真实大小写。
+      // 两种平台均须 exists=true 且 realPath 指向磁盘真实文件（大小写不敏感比较）
+      expect(result.get(lowerCover)?.exists).toBe(true)
+      expect(result.get(lowerCover)?.realPath?.toLowerCase()).toBe(cover.toLowerCase())
+      expect(result.get(lowerLyric)?.exists).toBe(true)
+      expect(result.get(lowerLyric)?.realPath?.toLowerCase()).toBe(lyric.toLowerCase())
+      expect(result.get(song)).toMatchObject({ exists: true, missing: false, realPath: song })
+      expect(result.get(join(root, 'nope.png'))).toMatchObject({
+        exists: false, missing: true, error: 'not_found',
+      })
+    } finally {
+      pathAuth.isAllowed.mockImplementation((p: string) => p.startsWith('/allowed'))
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('fs:read-audio-header 未授权路径返回 null', async () => {
     const result = await invoke('fs:read-audio-header', '/forbidden/x.mp3', 4096)
     expect(result).toBeNull()

@@ -13,6 +13,7 @@ import { authorizeDir, authorizeDirForSession, isPathInAllowedRoot, isPathInAllo
 import { scanAudioFiles } from './scanAudio'
 import type { ScanAudioResult, ScanCancelSignal } from './scanAudio'
 import { checkMusicRootPath, type MusicRootCheck } from '../shared/scanPolicy'
+import { findActualCasePath } from './case-insensitive-path'
 import { getTrayIconPath, warn, err, getBuildVersion, safeSend } from './runtime'
 import { state } from './state'
 import { resizeMiniWindow, broadcastMiniWindowState, toggleMiniWindow, ensureMiniWindowVisible, hideMiniWindow, syncMiniWithPlayback, applyMiniAlwaysOnTop, MINI_WIN_HEIGHT_COLLAPSED, showDesktopBackgroundWindow, hideDesktopBackgroundWindow, setWindowLayoutMode } from './windows'
@@ -634,8 +635,21 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
           continue
         }
         try {
-          const st = await fsPromises.stat(p)
-          result.set(p, { exists: true, mtimeMs: st.mtimeMs, size: st.size, missing: false })
+          let st: Awaited<ReturnType<typeof fsPromises.stat>>
+          let realPath = p
+          try {
+            st = await fsPromises.stat(p)
+          } catch (e) {
+            const code = (e as NodeJS.ErrnoException | undefined)?.code
+            if (code !== 'ENOENT' && code !== 'ENOTDIR') throw e
+            // 大小写不敏感回退：推断候选（cover.jpg / Song.lrc）在大小写敏感文件系统上
+            // 可能与磁盘真实大小写不同，按目录条目匹配后回传真实路径供后续读取使用
+            const actual = findActualCasePath(p)
+            if (!actual || actual === p) throw e
+            st = await fsPromises.stat(actual)
+            realPath = actual
+          }
+          result.set(p, { exists: true, mtimeMs: st.mtimeMs, size: st.size, missing: false, realPath })
         } catch (e) {
           const code = (e as NodeJS.ErrnoException | undefined)?.code
           if (code === 'ENOENT' || code === 'ENOTDIR') {

@@ -12,7 +12,7 @@ import {
   clampNumber,
   toMediaUrl,
 } from '@/utils/helpers'
-import { inferCoverCandidates, inferFolderCoverCandidates, firstExistingCover, COVER_CANDIDATE_EXTS } from '@/utils/inferCoverPath'
+import { inferCoverCandidates, inferFolderCoverCandidates, firstExistingCover, firstExistingCoverFromStats, COVER_CANDIDATE_EXTS } from '@/utils/inferCoverPath'
 import { inferLyricPath } from '@/utils/inferLyricPath'
 import { resolveCoverUrl, preloadCover } from '@/utils/coverUrl'
 
@@ -230,6 +230,22 @@ describe('coverUrl.test.ts', () => {
     it('有效封面发起加载，返回 true', () => {
       expect(preloadCover('/covers/a.jpg')).toBe(true)
       expect(preloadCover('http://nas.local:4533/rest/getCoverArt?id=1')).toBe(true)
+    })
+  })
+
+  describe('firstExistingCoverFromStats', () => {
+    it('按候选优先级取首个命中，并采用大小写不敏感回退返回的真实路径', () => {
+      const cands = ['/music/a.jpg', '/music/cover.jpg', '/music/cover.png']
+      const stats = new Map([
+        ['/music/a.jpg', { exists: false }],
+        ['/music/cover.jpg', { exists: true, realPath: '/music/Cover.JPG' }],
+        ['/music/cover.png', { exists: true }],
+      ])
+      expect(firstExistingCoverFromStats(cands, stats)).toBe('/music/Cover.JPG')
+    })
+
+    it('全部未命中返回 undefined', () => {
+      expect(firstExistingCoverFromStats(['/music/a.jpg'], new Map())).toBeUndefined()
     })
   })
 })

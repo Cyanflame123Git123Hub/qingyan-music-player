@@ -20,7 +20,7 @@ import { generateId } from '@/utils/helpers'
 import type { CueExpansion } from '../../shared/cue'
 import { assertEntityVersion, entityMutex, entityVersion } from '@/services/governance/versioning'
 import { statFilesChunked } from '@/utils/statFilesChunked'
-import { inferCoverCandidates, inferFolderCoverCandidates } from '@/utils/inferCoverPath'
+import { inferCoverCandidates, inferFolderCoverCandidates, firstExistingCoverFromStats } from '@/utils/inferCoverPath'
 import type { FileStatEntry } from '@/types'
 
 // 保持 MusicLibrary 既有的公开 API：去重判定与工具供测试 / 治理引擎共用同一实现
@@ -533,7 +533,7 @@ export class MusicLibrary {
 
     const remaining: Song[] = []
     for (const song of targets) {
-      const hit = candidatesBySong.get(song.id)?.find((p) => stats.get(p)?.exists === true)
+      const hit = firstExistingCoverFromStats(candidatesBySong.get(song.id) ?? [], stats)
       if (hit) {
         song.cover = hit
         song.updatedAt = Date.now()

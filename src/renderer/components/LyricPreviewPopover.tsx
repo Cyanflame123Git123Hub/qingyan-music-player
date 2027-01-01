@@ -54,16 +54,18 @@ function LyricPreviewWindow({ song, anchorX, anchorY }: { song: Song; anchorX: n
       const cands = lyricCandidatesFor(song.lyricPath, song.path)
       let text: string | null = null
       for (const p of cands) {
+        let target = p
         try {
           const stat = window.electronAPI?.statFiles
           if (stat) {
-            const stats = await stat([p])
-            if (stats.get(p)?.exists !== true) continue
+            const entry = (await stat([p])).get(p)
+            if (entry?.exists !== true) continue
+            target = entry.realPath ?? p
           }
         } catch {
           continue
         }
-        const loaded = await loadLyricText(p)
+        const loaded = await loadLyricText(target)
         if (loaded) { text = loaded; break }
       }
       if (cancelled) return

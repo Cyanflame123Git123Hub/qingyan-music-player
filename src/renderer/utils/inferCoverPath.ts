@@ -5,9 +5,12 @@
  * 使用：一首歌 01 - Artist - Title.mp3 对应同目录 01 - Artist - Title.<图片格式>。
  * 封面图片格式多样（与主进程 COVER_IMAGE_EXTS 白名单一致），故按扩展名优先级
  * 生成候选列表，由调用方用 statFiles 批量探测哪个真实存在，取第一个命中。
+ * 探测大小写不敏感（fs:stat-files 会回退匹配目录条目并返回 realPath），
+ * 命中路径经 firstExistingCoverFromStats 取磁盘真实大小写，供 local-media 协议读取。
  */
 
 import { extensionOf, isAudioFile } from '../../shared/audio-formats'
+import { firstExistingRealPath, type StatResultLike } from './resolveExistingPath'
 
 /**
  * 封面图片扩展名优先级（与主进程 song:save-cover 的 COVER_IMAGE_EXTS 对齐）。
@@ -72,4 +75,15 @@ export function inferFolderCoverCandidates(audioPath: string): string[] {
     for (const ext of FOLDER_COVER_EXTS) out.push(`${dir}${sep}${base}.${ext}`)
   }
   return out
+}
+
+/**
+ * 按候选优先级取首个命中的封面磁盘真实路径；
+ * fs:stat-files 大小写不敏感回退命中时通过 realPath 修正实际大小写。
+ */
+export function firstExistingCoverFromStats(
+  candidates: readonly string[],
+  stats: ReadonlyMap<string, StatResultLike>,
+): string | undefined {
+  return firstExistingRealPath(candidates, stats)
 }

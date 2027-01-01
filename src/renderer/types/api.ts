@@ -22,6 +22,8 @@ export interface FileStatEntry {
   size: number
   /** 仅当能确定文件缺失（ENOENT/ENOTDIR）时为 true；未知故障/越权/存在均为 false */
   missing: boolean
+  /** 磁盘上的真实路径（大小写不敏感回退命中时与请求路径大小写不同），供后续读取使用 */
+  realPath?: string
   /** 非存在时的失败原因，便于诊断 */
   error?: 'not_found' | 'unauthorized' | 'stat_failed'
 }

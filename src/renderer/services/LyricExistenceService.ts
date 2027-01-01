@@ -26,10 +26,13 @@ export interface LyricExistenceEntry {
 
 interface PathProbe {
   exists: boolean
+  /** 大小写不敏感回退命中时的磁盘真实路径 */
+  realPath?: string
 }
 
 export interface FileStatLike {
   exists?: boolean
+  realPath?: string
 }
 
 export type StatFilesFn = (paths: string[]) => Promise<Map<string, FileStatLike>>
@@ -90,7 +93,7 @@ export function deriveLyricExistence(
     }
     const hit = cands.find((p) => cache.get(p)?.exists === true)
     if (hit) {
-      out.set(song.id, { status: 'has', path: hit })
+      out.set(song.id, { status: 'has', path: cache.get(hit)?.realPath ?? hit })
       continue
     }
     const allProbed = cands.every((p) => cache.has(p))
@@ -119,7 +122,10 @@ export async function refreshLyricExistence(
       for (const p of pending) {
         const entry = stats.get(p)
         // 未返回的路径也记入缓存（视为不存在），避免同一批反复请求不存在的路径
-        pathProbeCache.set(p, { exists: entry?.exists === true })
+        pathProbeCache.set(p, {
+          exists: entry?.exists === true,
+          realPath: entry?.exists === true ? entry.realPath : undefined,
+        })
       }
     } catch {
       // stat 通道不可用：不写缓存（保留 unknown），下次刷新重试

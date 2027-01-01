@@ -125,6 +125,21 @@ describe('refreshLyricExistence 批量探测与路径缓存', () => {
     expect(stat.calls.length).toBe(callsBefore + 1)
     expect(stat.calls[callsBefore]).toEqual(['E:/music/a.lrc'])
   })
+
+  it('大小写不敏感回退命中时输出磁盘真实路径 realPath', async () => {
+    const s = song('E:/music/Song.mp3')
+    const stat = vi.fn(async (paths: string[]) => {
+      const map = new Map<string, FileStatLike>()
+      for (const p of paths) {
+        map.set(p, p.toLowerCase() === 'e:/music/song.lrc'
+          ? { exists: true, realPath: 'E:/music/Song.LRC' }
+          : { exists: false })
+      }
+      return map
+    })
+    const out = await refreshLyricExistence([s], stat)
+    expect(out.get(s.id)).toEqual({ status: 'has', path: 'E:/music/Song.LRC' })
+  })
 })
 
 describe('filterSongs 歌词真实态筛选（L3）', () => {

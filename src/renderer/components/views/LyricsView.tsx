@@ -283,16 +283,18 @@ export function LyricsView() {
     for (const p of cands) {
       let exists = false
       let empty = false
+      let realPath = p
       try {
         const stats = await window.electronAPI.statFiles([p])
         const entry = stats.get(p)
         exists = entry?.exists === true
         empty = exists && entry?.size === 0
+        if (entry?.exists === true) realPath = entry.realPath ?? p
       } catch {
         // 探测失败视为不存在（exists 保持 false），不重复赋值
       }
       if (exists && !empty) {
-        const text = await loadLyricText(p)
+        const text = await loadLyricText(realPath)
         if (text) return { text, reason: 'ok' }
         return { text: null, reason: 'error' } // 文件非空但读取失败
       }

@@ -7,6 +7,7 @@
 
 import { AUDIO_EXTS, extensionOf, isAudioFile } from '../../shared/audio-formats'
 import { EDITABLE_LYRIC_EXTS, isLyricFile } from '../../shared/lyric-formats'
+import { firstExistingRealPath, type StatResultLike } from './resolveExistingPath'
 
 /** 生成 base 的候选基名变体（保持原有优先级）：
  *   1. 同名（base，最高优先级）
@@ -37,6 +38,8 @@ function baseVariants(base: string): string[] {
  *          × 扩展名（.lrc 优先于 .txt），逐变体输出。
  * 调用方（歌词加载 / 状态探测 / 手动关联后探测）应依次 stat 候选，取第一个「存在且非空」的。
  * 手动关联的 song.lyricPath 始终应置于候选最前（由调用方保证）。
+ * 探测大小写不敏感（fs:stat-files 回退匹配目录条目并返回 realPath），
+ * 命中路径经 firstExistingLyricFromStats / LyricExistenceService 取磁盘真实大小写。
  *
  * @param audioPath 音频文件绝对路径
  * @returns 候选歌词文件路径数组（可能为空）
@@ -97,4 +100,15 @@ export function audioCandidatesForLyric(lyricPath: string): string[] {
   const ext = extensionOf(lyricPath)
   const base = lyricPath.slice(0, lyricPath.length - ext.length)
   return AUDIO_EXTS.map((e) => `${base}${e}`)
+}
+
+/**
+ * 按候选优先级取首个命中的歌词磁盘真实路径；
+ * fs:stat-files 大小写不敏感回退命中时通过 realPath 修正实际大小写。
+ */
+export function firstExistingLyricFromStats(
+  candidates: readonly string[],
+  stats: ReadonlyMap<string, StatResultLike>,
+): string | undefined {
+  return firstExistingRealPath(candidates, stats)
 }

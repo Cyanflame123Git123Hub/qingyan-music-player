@@ -198,7 +198,9 @@ export function useAppEventListeners(opts: UseAppEventListenersOptions): void {
             return st?.exists === true && st.size > 0
           })
           if (sibling) {
-            const songs = await useLibraryStore.getState().importFiles([sibling])
+            // 大小写不敏感命中时按磁盘真实路径入库，避免 Linux 上读到大写扩展名音频失败
+            const realSibling = stats.get(sibling)?.realPath ?? sibling
+            const songs = await useLibraryStore.getState().importFiles([realSibling])
             const imported = songs[0]
             if (imported) {
               await useLibraryStore.getState().updateSong(imported.id, { lyricPath: lrc })
