@@ -15,6 +15,10 @@
 
 ## [Unreleased]
 
+---
+
+## [2.5.33] - 2027-01-01
+
 ### Added
 - 音频格式白名单扩容（14 → 25 种）：新增 m4b / aif / aifc / oga / wv / tak / tta / mpc / caf / ac3 / dts，扫描入库、文件关联、库筛选、无损智能歌单同步支持；曲库筛选浮层由 `AUDIO_EXTS` 派生（不再硬编码）
 - 内嵌封面提取与落盘缓存：ID3v2 APIC / FLAC PICTURE / MP4 covr / APEv2 Cover Art / WMA WM/Picture，按 songId 落盘 `userData/covers/embedded/`（mtime 缓存 + 空标记），曲库封面链路为「同名图片 > 目录封面 > 内嵌封面」

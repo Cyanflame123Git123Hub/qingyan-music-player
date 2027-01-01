@@ -18,6 +18,31 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.33',
+    date: '2027-01',
+    added: [
+      '音频格式白名单扩容（14 → 25 种）：新增 m4b / aif / aifc / oga / wv / tak / tta / mpc / caf / ac3 / dts，扫描入库、文件关联、库筛选、无损智能歌单同步支持；曲库筛选浮层由 `AUDIO_EXTS` 派生（不再硬编码）',
+      '内嵌封面提取与落盘缓存：ID3v2 APIC / FLAC PICTURE / MP4 covr / APEv2 Cover Art / WMA WM/Picture，按 songId 落盘 `userData/covers/embedded/`（mtime 缓存 + 空标记），曲库封面链路为「同名图片 > 目录封面 > 内嵌封面」',
+      'CUE 分轨支持：扫描 / 导入解析 `.cue`（UTF-8 BOM / UTF-16 / GB18030，多 FILE），生成虚拟曲目（cueStartSec / cueEndSec），播放自动定位分轨区间、进度条按分轨时长映射、到达分轨终点自动切下一曲；旧引擎同口径支持',
+      '标签解析补齐：WMA（ASF Content / Extended Description）、MKA（EBML Info / Tags）、WAV（RIFF LIST/INFO）、DFF（DSDIFF）标签与封面；纯头部时长估算新增 FLAC / AIFF / DSF / DFF；mpv 时长兜底探测（并发 4、超时 kill，WMA / APE / DSF / DFF / MKA / ALAC 等 Chromium 无法解码的容器）',
+      'mpv 时长探测缓存：按「路径 + mtime」键控并持久化到 `userData/mpv-duration-cache.json`，曲库补时长与 CUE 末轨时长展开共用，命中不再启动短命 mpv 进程，跨扫描 / 跨重启零重复探测；文件被修改后 mtime 失配自动重探',
+      '歌词视频音轨改用随包 mpv 解码导出（48kHz 立体声 PCM，30s / 16MB 上限），Chromium 解不动的格式不再导致歌词视频无声',
+      '旧 Web Audio 引擎格式守卫：WMA / APE / DSD(.dsf/.dff) / MKA / WV / AIFF 等 Chromium 解不了的格式在加载前 fail-fast，弹出「切换 mpv 引擎」引导提示（不再白读几百 MB 文件字节后才报不可读的解码错误）；设置页在旧引擎下同步列出受限格式',
+    ],
+    improved: [
+      'mpv 引擎跨淡出实装：设置中的跨淡出时长此前在 mpv 引擎下仅记录不生效，现以「曲尾淡出 + 曲头淡入」音量包络实现——按播放位置驱动、暂停自然冻结、seek 后按新位置重算、步进节流 IPC；包络只缩放期望音量写 mpv（desiredVolume 与 UI 音量条不变，崩溃重启重放的仍是用户期望音量），迷你窗 / 桌面窗只读广播端不重复下发；过短曲目（时长 ≤ 2×淡出时长）自动跳过包络',
+      'mpv 启动参数显式声明 `--gapless-audio=weak`，为播放列表自动续播（真 gapless）预留语义',
+      '头部读取上限 16KB → 2MB（按 ID3v2 tagSize 自动扩展）并容忍截断逐帧解析，修复大封面 MP3 标签整包丢失；歌曲详情与扫描口径统一',
+      'WASAPI 独占回退提示可操作化：回退消息说明常见原因（DSD 解码后的 352.8kHz 等超高采样率）与规避方式（固定输出采样率后重试）；独占开启且输出采样率「跟随源」时，设置页提前提示 DSD 高采样率的独占失败风险与回退行为',
+      '时长兜底链路两级化：纯头部估算 → mpv 探测，未知时长末轨在 CUE 展开时换算',
+    ],
+    fixed: [
+      '修复 MP4 ilst `data` atom 边界判断差 4 字节导致标题 / 歌手解成字面量 "data"，及 64 位 largesize atom 游标错误',
+      '修复 APEv2 解析两处致命缺陷（fourCC 长度不符导致整段失效、footer tagSize 偏移错误且重复扣除）',
+      '修复 CUE 文件在扫描结果中被计为 skipped、文件监听误报',
+    ],
+  },
+  {
     version: '2.5.32',
     date: '2026-12',
     added: [],
