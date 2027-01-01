@@ -67,7 +67,7 @@ describe('resolveCueAudioFile', () => {
     expect(resolveCueAudioFile(join(dir, 'a.cue'), 'album.flac')).toBe(join(dir, 'album.flac'))
 
     writeFileSync(join(dir, 'other.wav'), 'x')
-    // 引用名不存在但同名不同扩展名存在
+    // 引用名不存在但同名不同扩展名存在（全大写 FILE 引用需跨 Windows/Linux 大小写不敏感命中）
     expect(resolveCueAudioFile(join(dir, 'a.cue'), 'ALBUM.FLAC')).toBe(join(dir, 'album.flac'))
     // 子目录引用不存在时回退到基名
     expect(resolveCueAudioFile(join(dir, 'a.cue'), 'sub/album.flac')).toBe(join(dir, 'album.flac'))

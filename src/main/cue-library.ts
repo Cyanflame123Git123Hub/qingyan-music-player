@@ -9,7 +9,7 @@
  */
 
 import { promises as fsPromises } from 'fs'
-import { existsSync, readdirSync } from 'fs'
+import { existsSync, readdirSync, statSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
 import { AUDIO_EXTS, isAudioFile } from '../shared/audio-formats'
 import { parseCueSheet, type CueExpansion, type CueTrackDescriptor } from '../shared/cue'
@@ -48,24 +48,32 @@ function stemOf(p: string): string {
 
 function isFile(p: string): boolean {
   try {
-    return existsSync(p)
+    return statSync(p).isFile()
   } catch {
     return false
   }
 }
 
-/** 按目录实际条目名修正大小写（Windows 大小写不敏感，CUE 里常写成全大写） */
-function actualCasePath(fullPath: string): string {
+/**
+ * 解析实际存在的文件路径，显式做大小写不敏感匹配。
+ * CUE 里的 FILE 引用常写成全大写（如 ALBUM.FLAC），不能依赖操作系统大小写策略：
+ * Windows/macOS 的 existsSync 会放过，Linux（大小写敏感）则会漏掉而返回 null。
+ */
+function existingFileCaseInsensitive(fullPath: string): string | null {
+  const dir = dirname(fullPath)
+  const base = basename(fullPath)
+  let match: string | undefined
   try {
-    const dir = dirname(fullPath)
-    const base = basename(fullPath)
-    const entries = readdirSync(dir)
-    if (entries.includes(base)) return fullPath
-    const match = entries.find((e) => e.toLowerCase() === base.toLowerCase())
-    return match ? join(dir, match) : fullPath
+    const entries = existsSync(dir) ? readdirSync(dir) : []
+    match = entries.find((e) => e.toLowerCase() === base.toLowerCase())
   } catch {
-    return fullPath
+    // 目录不可读：视为不存在
+    return null
   }
+  // 始终返回磁盘上的真实大小写（Windows 下 existsSync('ALBUM.FLAC') 会命中 'album.flac'
+  // 但仍是原大写路径；Linux 下则靠此处 readdir 匹配才能命中）
+  const actual = match ? join(dir, match) : fullPath
+  return isFile(actual) ? actual : null
 }
 
 /**
@@ -89,7 +97,10 @@ export function resolveCueAudioFile(cuePath: string, fileRef: string): string | 
     for (const ext of AUDIO_EXTS) candidates.push(join(dir, noExt + ext))
   }
   for (const c of candidates) {
-    if (isAudioFile(c) && isFile(c)) return actualCasePath(c)
+    if (isAudioFile(c)) {
+      const hit = existingFileCaseInsensitive(c)
+      if (hit) return hit
+    }
   }
   return null
 }
@@ -99,8 +110,8 @@ function fallbackAudioFile(cuePath: string): string | null {
   const dir = dirname(cuePath)
   const stem = stemOf(cuePath)
   for (const ext of AUDIO_EXTS) {
-    const p = join(dir, stem + ext)
-    if (isFile(p)) return p
+    const hit = existingFileCaseInsensitive(join(dir, stem + ext))
+    if (hit) return hit
   }
   try {
     const entries = existsSync(dir) ? readdirSync(dir) : []
