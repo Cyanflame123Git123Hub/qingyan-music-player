@@ -347,24 +347,34 @@ function parseWavTail(
   entries?: AudioTagEntry[],
 ): void {
   const len = tail.length
+  const infoFields: Record<string, string | number> = {}
+  const infoEntries: AudioTagEntry[] = []
+  const id3Fields: Record<string, string | number> = {}
+  const id3Entries: AudioTagEntry[] = []
+
+  // 先分别解析到独立 sink，再按 ID3v2 优先合并：
+  // 恢复旧版「尾部 ID3v2 优先」口径，且让 fields（后到覆盖）与 entries（消费侧首到先得）一致。
   let foundInfo = false
-  let foundId3 = false
   let i = 0
-  while (i + 12 <= len) {
-    if (foundInfo && foundId3) break
-    const c = tail[i]
-    if (!foundInfo && c === 0x4c && fourCC(tail, i) === 'LIST' && fourCC(tail, i + 8) === 'INFO') {
+  while (i + 12 <= len && !foundInfo) {
+    if (fourCC(tail, i) === 'LIST' && fourCC(tail, i + 8) === 'INFO') {
       const size = readUint32LE(tail, i + 4)
       const body = i + 8
       if (size >= 4 && body + size <= len) {
-        const before = entries ? entries.length : Object.keys(result).length
-        parseRiffInfo(tail, body + 4, body + size, result, entries)
-        const after = entries ? entries.length : Object.keys(result).length
-        if (after > before) foundInfo = true
+        const before = infoEntries.length
+        parseRiffInfo(tail, body + 4, body + size, infoFields, infoEntries)
+        if (infoEntries.length > before) foundInfo = true
         i = body + size + (size & 1)
         continue
       }
     }
+    i++
+  }
+
+  let foundId3 = false
+  i = 0
+  while (i + 12 <= len) {
+    const c = tail[i]
     if (!foundId3 && (c === 0x69 || c === 0x49)) {
       const id = fourCC(tail, i)
       if (id === 'id3 ' || id === 'ID3 ') {
@@ -374,7 +384,7 @@ function parseWavTail(
           size >= 10 && body + size <= len &&
           tail[body] === 0x49 && tail[body + 1] === 0x44 && tail[body + 2] === 0x33
         ) {
-          parseId3v2(tail.subarray(body, body + size), result, entries)
+          parseId3v2(tail.subarray(body, body + size), id3Fields, id3Entries)
           foundId3 = true
           i = body + size + (size & 1)
           continue
@@ -382,6 +392,18 @@ function parseWavTail(
       }
     }
     i++
+  }
+
+  for (const [k, v] of Object.entries(id3Fields)) result[k] = v
+  for (const [k, v] of Object.entries(infoFields)) {
+    if (!(k in result)) result[k] = v
+  }
+  if (entries) {
+    entries.push(...id3Entries)
+    const covered = new Set(id3Entries.map((e) => e.field))
+    for (const e of infoEntries) {
+      if (!covered.has(e.field)) entries.push(e)
+    }
   }
 }
 
@@ -1117,7 +1139,12 @@ export function parseAudioTailDetailed(
   // MP4 / M4A 的 moov 后置（非 faststart）：头部只读到 ftyp + mdat 头，标签在文件尾部。
   // 先按 'moov' 魔数定位、解析其 udta/meta/ilst；若 moov 头本身被尾部窗口截断，
   // 再退一步直接搜 'ilst' 解析标签子 atom。
-  if (entries.length === 0 && tail.length >= 16) {
+  // 仅对明确的非 MP4 扩展名关闭：moov/ilst 是 MP4 专有结构，其他容器尾部的偶然同名字节
+  // 若产出 user:* 条目会抢占后续 ID3v2 尾部搜索（AIFF/DSF/WAV 的 ID3v2 常在尾部）。
+  // 未传 filePath（ext 为空）时保持放行，兼容按魔数探测的既有调用。
+  const MP4_TAIL_EXTS = ['.m4a', '.alac', '.m4b', '.mp4']
+  const isNonMp4Ext = ext !== '' && !MP4_TAIL_EXTS.includes(ext)
+  if (entries.length === 0 && tail.length >= 16 && !isNonMp4Ext) {
     const moovIdx = findMagic(tail, [0x6d, 0x6f, 0x6f, 0x76])
     if (moovIdx >= 0) {
       parseMp4Ilst(tail, moovIdx + 4, tail.length, fields, entries)
@@ -1713,7 +1740,11 @@ function parseMp4IlstTags(
 
     if (atomSize === 0 || atomSize < 16) break
 
-    const field = MP4_TAG_MAP[atomTypeName] ?? (entries ? `user:${atomTypeName}` : undefined)
+    // 标准 MP4 atom 类型是可打印 ASCII 4CC；二进制随机字节不得产出 user:* 幽灵字段
+    const printableType = atomTypeName.length === 4 &&
+      [atomTypeName.charCodeAt(0), atomTypeName.charCodeAt(1), atomTypeName.charCodeAt(2), atomTypeName.charCodeAt(3)]
+        .every((c) => c >= 0x20 && c <= 0x7e)
+    const field = MP4_TAG_MAP[atomTypeName] ?? (entries && printableType ? `user:${atomTypeName}` : undefined)
     if (!field) {
       offset += atomSize
       continue

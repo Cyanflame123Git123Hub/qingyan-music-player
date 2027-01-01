@@ -833,3 +833,36 @@ function makeApeV2(
   v1.set(enc.encode(options.id3v1Title).subarray(0, 30), 3)
   return catU8(tag, v1)
 }
+
+describe('尾部标签门控回归：MP4 魔数误命中与 WAV INFO/id3 优先级', () => {
+  it('AIFF / DSF 尾部 ID3v2 不被音频数据中的 ilst / moov 魔数抢占', () => {
+    const tag = makeId3v23({ TIT2: 'TailTitle', TPE1: 'TailArtist', TALB: 'TailAlbum' })
+    for (const [ext, magic] of [['aiff', 'ilst'], ['dsf', 'moov']] as const) {
+      const noise = new Uint8Array(4096).fill(0x41)
+      noise.set(catU8(asciiU8(magic), u32le(32), asciiU8('xxxx')), 1024)
+      const res = parseAudioTailDetailed(catU8(noise, tag), {
+        searchId3v2: true,
+        filePath: `/music/a.${ext}`,
+      })
+      expect(res.fields.title).toBe('TailTitle')
+      expect(res.fields.artist).toBe('TailArtist')
+      expect(res.fields.album).toBe('TailAlbum')
+      expect(Object.keys(res.fields).filter((k) => k.startsWith('user:'))).toEqual([])
+    }
+  })
+
+  it('WAV 尾部 LIST/INFO 与 id3 chunk 共存时 ID3v2 优先（fields 与 entries 口径一致）', () => {
+    const info = wavInfoChunk([['INAM', 'InfoTitle'], ['IART', 'InfoArtist']])
+    const id3 = riffChunk('id3 ', makeId3v23({ TIT2: 'Id3Title', TPE1: 'Id3Artist' }))
+    const res = parseAudioTailDetailed(catU8(new Uint8Array(256), info, id3), {
+      searchId3v2: true,
+      filePath: '/music/a.wav',
+    })
+    expect(res.fields.title).toBe('Id3Title')
+    expect(res.fields.artist).toBe('Id3Artist')
+    const firstWins: Record<string, string | number> = {}
+    for (const e of res.entries) if (!(e.field in firstWins)) firstWins[e.field] = e.value
+    expect(firstWins.title).toBe('Id3Title')
+    expect(firstWins.artist).toBe('Id3Artist')
+  })
+})
