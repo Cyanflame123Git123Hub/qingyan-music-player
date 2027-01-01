@@ -300,6 +300,12 @@ test.describe('边界与容错', () => {
     // 进度重置为 0，广播节流会吞掉 2.7s 中间态，断言必然失败（与引擎无关的时序缺陷）
     await controlButton(mainPage, '暂停').click()
     await expect(controlButton(mainPage, '播放')).toBeVisible()
+    // 暂停交互期间可能触发迷你卡片 3s 自动收起：重新悬停恢复展开并确认高度稳定，
+    // 再测量滑块几何，避免用过期包围盒拖拽落空（与下方音量拖拽的处理一致）
+    await miniPage.locator('.mini-player').hover()
+    await expect
+      .poll(async () => (await miniPage.locator('.mini-player').boundingBox())?.height ?? 0, { timeout: 3000 })
+      .toBeGreaterThan(80)
     const seekBox = await miniSeek.boundingBox()
     expect(seekBox).not.toBeNull()
     await miniPage.mouse.move(seekBox!.x + seekBox!.width * 0.9, seekBox!.y + seekBox!.height / 2)

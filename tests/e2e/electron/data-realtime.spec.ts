@@ -246,7 +246,7 @@ test.describe.serial('数据治理实时链路', () => {
     await enterApp(mainPage)
 
     // 仅清理前面用例生成的临时音频（dflt/rt），保留仓库内已跟踪的 e2e-* 固定夹具。
-    // 曲库排序后 e2e-song-a 会出现在“从音乐库添加”前 5 项中。
+    // 目标歌曲经批量添加弹窗搜索加入（内联快加栏已由 AddSongsModal 替代）。
     prepareMusicFiles()
     for (const file of readdirSync(MUSIC_DIR)) {
       if (/^(dflt|rt)-.*\.wav$/.test(file)) {
@@ -271,12 +271,12 @@ test.describe.serial('数据治理实时链路', () => {
     await mainPage.getByPlaceholder('歌单名称').fill('回滚测试歌单')
     await mainPage.getByPlaceholder('歌单名称').press('Enter')
 
-    // 只保留两首有效歌曲，目标歌曲固定在添加栏中
-    const toolbar = mainPage.getByText('从音乐库添加:', { exact: true }).locator('..')
-    const addButton = toolbar.getByRole('button', { name: '+ e2e-song-a', exact: true })
-    await expect(addButton).toBeVisible({ timeout: 10_000 })
+    // 只保留两首有效歌曲，目标歌曲通过「添加歌曲」弹窗搜索加入（AddSongsModal）
+    await mainPage.getByRole('button', { name: '添加歌曲' }).click()
+    await mainPage.getByRole('textbox', { name: '搜索歌曲' }).fill('e2e-song-a')
+    await mainPage.getByRole('checkbox', { name: '选择 e2e-song-a' }).check()
+    await mainPage.getByRole('button', { name: /添加 1 首/ }).click()
     const title = 'e2e-song-a'
-    await addButton.click()
     await expect(mainPage.getByText(/1 首歌曲/)).toBeVisible()
 
     // 删除音频文件：文件联动会把歌曲移出曲库，但歌单仍保留失效 id
@@ -292,9 +292,11 @@ test.describe.serial('数据治理实时链路', () => {
     await expect(mainPage.getByText(/修正 1 个歌单/)).toBeVisible({ timeout: 15_000 })
 
     // 恢复音频文件，并用「重新扫描」显式触发入库，避免依赖一次性的 chokidar add 事件
+    // （重新扫描入口已收敛至「设置 → 音乐文件夹」，音乐库头部不再重复，见 changelog）
     writeFileSync(audioFile, backup)
-    await clickNav(mainPage, '音乐库')
+    await clickNav(mainPage, '设置')
     await mainPage.getByRole('button', { name: /重新扫描/ }).click()
+    await expect(mainPage.getByText(/已重新扫描/)).toBeVisible({ timeout: 15_000 })
     // 扫描在后台完成；用播放页搜索确认目标曲已重新入库（列表已虚拟滚动，不能直接数行）
     await mainPage.waitForTimeout(1200)
     await clickNav(mainPage, '播放')

@@ -35,7 +35,16 @@
 - 修复 MP4 ilst `data` atom 边界判断差 4 字节导致标题 / 歌手解成字面量 "data"，及 64 位 largesize atom 游标错误
 - 修复 APEv2 解析两处致命缺陷（fourCC 长度不符导致整段失效、footer tagSize 偏移错误且重复扣除）
 - 修复 CUE 文件在扫描结果中被计为 skipped、文件监听误报
+
+---
+
+## [2.5.32] - 2026-12-31
+
+### Changed
 - 发布工作流三平台构建改为独立 job 并行执行：抽出可复用的单平台构建工作流 `release-build-platform.yml`，Windows / Linux / macOS 各自独立 Runner 并行构建并配置独立超时（win/linux 45 分钟、macOS 60 分钟），可单独重跑失败平台；三端全部完成后才进入发布作业
+
+### Fixed
+- E2E 测试与产品演化同步：歌单批量添加断言改用 `AddSongsModal` 弹窗流（内联快加栏已被搜索多选弹窗替代）、「重新扫描」入口移至「设置 → 音乐文件夹」、迷你窗口 seek 拖拽前恢复展开态几何（消除 3s 自动收起导致的过期包围盒）；win-unpacked 生产回归修复打包 exe 名（`MusicPlayer.exe`，品牌与系统层分离）与冷启动窗口竞态，断言现代化为「频谱背景层」口径（背景模式默认开启时页内画布 0×0 属设计态）并补真实播放频谱断言，此前该用例因 exe 名不匹配恒跳过
 
 ---
 

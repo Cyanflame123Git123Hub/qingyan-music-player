@@ -18,6 +18,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.32',
+    date: '2026-12',
+    added: [],
+    improved: [
+      '发布工作流三平台构建改为独立 job 并行执行：Windows / Linux / macOS 各自独立 Runner 并行构建并配置独立超时，可单独重跑失败平台；三端全部完成后才进入发布作业',
+    ],
+    fixed: [
+      'E2E 测试与产品演化同步：歌单批量添加断言改用 AddSongsModal 弹窗流、「重新扫描」入口移至「设置 → 音乐文件夹」、迷你窗口拖拽前恢复展开态几何；打包版生产回归修复 exe 名与冷启动窗口竞态，断言现代化为「频谱背景层」口径并补真实播放频谱断言',
+    ],
+  },
+  {
     version: '2.5.31',
     date: '2026-12',
     added: [
