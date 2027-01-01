@@ -55,9 +55,9 @@ chmod +x qingyan-music-player-setup-*.AppImage
 
 ## 支持的音频格式
 
-MP3、FLAC、WAV、OGG、M4A、AAC、WMA、Opus、APE、DSF、DFF、AIFF、ALAC、MKA。歌词支持同目录同名 `.lrc` / `.txt` / `.md` 自动探测，也可在歌词库手动关联。CUE 分轨索引（`.cue`）暂不支持，请先拆成单曲音频文件。
+MP3、FLAC、WAV、OGG、M4A、AAC、WMA、Opus、APE、DSF、DFF、AIFF、ALAC、MKA、M4B、AIF、AIFC、OGA、WV、TAK、TTA、MPC、CAF、AC3、DTS。歌词支持同目录同名 `.lrc` / `.txt` / `.md` 自动探测，也可在歌词库手动关联。CUE 分轨（`.cue`）在添加文件夹或导入文件时自动解析为虚拟曲目：每首曲目按 `.cue` 的 `TRACK` / `INDEX` 起止时间播放，标题 / 歌手 / 专辑取 CUE 元数据，封面与歌词沿用同目录同名图片 / `.lrc`，无需预先拆轨。
 
-安装时已为上述 14 种音频格式与 `.lrc` 注册文件关联，双击即可唤起本应用；如需设为系统默认音频播放器，可在「设置 → 通用 → 设为默认音频播放器」打开系统默认应用设置（Windows）或查看对应平台操作步骤，选择系统层标识 `MusicPlayer` 由你确认后生效。该标识固定，不随自定义品牌名变化。
+安装时已为上述 25 种音频格式与 `.lrc` 注册文件关联，双击即可唤起本应用；如需设为系统默认音频播放器，可在「设置 → 通用 → 设为默认音频播放器」打开系统默认应用设置（Windows）或查看对应平台操作步骤，选择系统层标识 `MusicPlayer` 由你确认后生效。该标识固定，不随自定义品牌名变化。
 
 ## 下一步
 

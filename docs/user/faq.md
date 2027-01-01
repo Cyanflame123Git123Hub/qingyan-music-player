@@ -26,7 +26,7 @@ description: 青焰音乐日记常见问题：支持平台、音乐库扫描、�
 
 ### 添加了文件夹，但扫描不到歌曲？
 
-1. 确认目录中确实包含受支持的音频文件：MP3、FLAC、WAV、OGG、M4A、AAC、WMA、Opus、APE、DSF、DFF、AIFF、ALAC、MKA。
+1. 确认目录中确实包含受支持的音频文件：MP3、FLAC、WAV、OGG、M4A、AAC、WMA、Opus、APE、DSF、DFF、AIFF、ALAC、MKA、M4B、AIF、AIFC、OGA、WV、TAK、TTA、MPC、CAF、AC3、DTS。
 2. 在「设置 → 音乐文件夹」确认授权成功且目录仍在列表中。
 3. 到「设置 → 音乐文件夹」点击「重新扫描」（进度与结果显示在音乐库页）。
 

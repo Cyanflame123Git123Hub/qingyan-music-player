@@ -188,6 +188,83 @@
         "role": "Viewer"
       },
       {
+        "ext": "m4b",
+        "name": "M4B Audio",
+        "description": "MPEG-4 Audiobook File",
+        "mimeType": "audio/mp4",
+        "role": "Viewer"
+      },
+      {
+        "ext": "aif",
+        "name": "AIF Audio",
+        "description": "Audio Interchange File Format",
+        "mimeType": "audio/aiff",
+        "role": "Viewer"
+      },
+      {
+        "ext": "aifc",
+        "name": "AIFC Audio",
+        "description": "Compressed Audio Interchange File Format",
+        "mimeType": "audio/aiff",
+        "role": "Viewer"
+      },
+      {
+        "ext": "oga",
+        "name": "OGA Audio",
+        "description": "Ogg Audio File",
+        "mimeType": "audio/ogg",
+        "role": "Viewer"
+      },
+      {
+        "ext": "wv",
+        "name": "WV Audio",
+        "description": "WavPack Audio File",
+        "mimeType": "audio/x-wavpack",
+        "role": "Viewer"
+      },
+      {
+        "ext": "tak",
+        "name": "TAK Audio",
+        "description": "TAK Lossless Audio File",
+        "mimeType": "audio/x-tak",
+        "role": "Viewer"
+      },
+      {
+        "ext": "tta",
+        "name": "TTA Audio",
+        "description": "True Audio File",
+        "mimeType": "audio/x-tta",
+        "role": "Viewer"
+      },
+      {
+        "ext": "mpc",
+        "name": "MPC Audio",
+        "description": "Musepack Audio File",
+        "mimeType": "audio/x-musepack",
+        "role": "Viewer"
+      },
+      {
+        "ext": "caf",
+        "name": "CAF Audio",
+        "description": "Core Audio Format",
+        "mimeType": "audio/x-caf",
+        "role": "Viewer"
+      },
+      {
+        "ext": "ac3",
+        "name": "AC3 Audio",
+        "description": "Dolby Digital Audio File",
+        "mimeType": "audio/ac3",
+        "role": "Viewer"
+      },
+      {
+        "ext": "dts",
+        "name": "DTS Audio",
+        "description": "DTS Audio File",
+        "mimeType": "audio/vnd.dts",
+        "role": "Viewer"
+      },
+      {
         "ext": "lrc",
         "name": "LRC Lyrics",
         "description": "LRC Lyrics File",
@@ -311,6 +388,61 @@
           "ext": "mka",
           "name": "MKA Audio",
           "description": "Matroska Audio File"
+        },
+        {
+          "ext": "m4b",
+          "name": "M4B Audio",
+          "description": "MPEG-4 Audiobook File"
+        },
+        {
+          "ext": "aif",
+          "name": "AIF Audio",
+          "description": "Audio Interchange File Format"
+        },
+        {
+          "ext": "aifc",
+          "name": "AIFC Audio",
+          "description": "Compressed Audio Interchange File Format"
+        },
+        {
+          "ext": "oga",
+          "name": "OGA Audio",
+          "description": "Ogg Audio File"
+        },
+        {
+          "ext": "wv",
+          "name": "WV Audio",
+          "description": "WavPack Audio File"
+        },
+        {
+          "ext": "tak",
+          "name": "TAK Audio",
+          "description": "TAK Lossless Audio File"
+        },
+        {
+          "ext": "tta",
+          "name": "TTA Audio",
+          "description": "True Audio File"
+        },
+        {
+          "ext": "mpc",
+          "name": "MPC Audio",
+          "description": "Musepack Audio File"
+        },
+        {
+          "ext": "caf",
+          "name": "CAF Audio",
+          "description": "Core Audio Format"
+        },
+        {
+          "ext": "ac3",
+          "name": "AC3 Audio",
+          "description": "Dolby Digital Audio File"
+        },
+        {
+          "ext": "dts",
+          "name": "DTS Audio",
+          "description": "DTS Audio File"
         },
         {
           "ext": "lrc",
