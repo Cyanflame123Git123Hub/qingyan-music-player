@@ -415,3 +415,421 @@ function makeDsf(id3: Uint8Array, options: { id3Offset?: number } = {}): Uint8Ar
   out.set(id3, HEADER)
   return out
 }
+
+// ============================================================================
+// WAV / WMA / MKA / DFF 标签解析
+// ============================================================================
+
+function catU8(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let pos = 0
+  for (const p of parts) {
+    out.set(p, pos)
+    pos += p.length
+  }
+  return out
+}
+
+function asciiU8(text: string): Uint8Array {
+  return Uint8Array.from([...text].map((c) => c.charCodeAt(0) & 0xff))
+}
+
+function u16le(v: number): Uint8Array {
+  return new Uint8Array([v & 0xff, (v >>> 8) & 0xff])
+}
+
+function u32le(v: number): Uint8Array {
+  return new Uint8Array([v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff])
+}
+
+function u32be(v: number): Uint8Array {
+  return new Uint8Array([(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff])
+}
+
+function u64be(v: number): Uint8Array {
+  return catU8(u32be(Math.floor(v / 0x100000000)), u32be(v >>> 0))
+}
+
+function u64le(v: number): Uint8Array {
+  const out = new Uint8Array(8)
+  let n = v
+  for (let i = 0; i < 8; i++) {
+    out[i] = n & 0xff
+    n = Math.floor(n / 256)
+  }
+  return out
+}
+
+function utf16leBytes(text: string): Uint8Array {
+  const out = new Uint8Array(text.length * 2)
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    out[i * 2] = code & 0xff
+    out[i * 2 + 1] = (code >>> 8) & 0xff
+  }
+  return out
+}
+
+function riffChunk(id: string, data: Uint8Array): Uint8Array {
+  const pad = data.length % 2 === 1 ? new Uint8Array(1) : new Uint8Array(0)
+  return catU8(asciiU8(id), u32le(data.length), data, pad)
+}
+
+function makeWav(chunks: Uint8Array[]): Uint8Array {
+  const payload = catU8(asciiU8('WAVE'), ...chunks)
+  return catU8(asciiU8('RIFF'), u32le(payload.length), payload)
+}
+
+function wavInfoChunk(entries: Array<[string, string | Uint8Array]>): Uint8Array {
+  const subs = entries.map(([id, value]) => {
+    const bytes = typeof value === 'string' ? new TextEncoder().encode(value + '\0') : value
+    return riffChunk(id, bytes)
+  })
+  return riffChunk('LIST', catU8(asciiU8('INFO'), ...subs))
+}
+
+const ASF_HEADER_GUID_TEST = [
+  0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c,
+]
+const ASF_CONTENT_GUID_TEST = [
+  0x33, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c,
+]
+const ASF_EXT_CONTENT_GUID_TEST = [
+  0x40, 0xa4, 0xd0, 0xd2, 0x07, 0xe3, 0xd2, 0x11, 0x97, 0xf0, 0x00, 0xa0, 0xc9, 0x5e, 0xa8, 0x50,
+]
+
+function asfObject(guid: number[], payload: Uint8Array): Uint8Array {
+  return catU8(Uint8Array.from(guid), u64le(24 + payload.length), payload)
+}
+
+function makeAsf(options: {
+  content?: [string, string, string, string]
+  extended?: Array<[string, number, string | number]>
+}): Uint8Array {
+  const objects: Uint8Array[] = []
+  if (options.content) {
+    const strings = options.content.map(utf16leBytes)
+    const payload = catU8(
+      ...[...strings.map((s) => u16le(s.length)), u16le(0)],
+      ...strings,
+    )
+    objects.push(asfObject(ASF_CONTENT_GUID_TEST, payload))
+  }
+  if (options.extended) {
+    const parts: Uint8Array[] = [u16le(options.extended.length)]
+    for (const [name, type, value] of options.extended) {
+      const nameBytes = utf16leBytes(name)
+      let valueBytes: Uint8Array
+      if (type === 0) valueBytes = utf16leBytes(String(value))
+      else if (type === 3) valueBytes = u32le(Number(value))
+      else if (type === 5) valueBytes = u16le(Number(value))
+      else valueBytes = new Uint8Array(0)
+      parts.push(u16le(nameBytes.length), nameBytes, u16le(type), u16le(valueBytes.length), valueBytes)
+    }
+    objects.push(asfObject(ASF_EXT_CONTENT_GUID_TEST, catU8(...parts)))
+  }
+  const payload = catU8(u32le(objects.length), new Uint8Array(2), ...objects)
+  return catU8(Uint8Array.from(ASF_HEADER_GUID_TEST), u64le(30 + payload.length), payload)
+}
+
+function ebmlIdBytes(id: number): Uint8Array {
+  if (id > 0xffffff) {
+    return new Uint8Array([(id >>> 24) & 0xff, (id >>> 16) & 0xff, (id >>> 8) & 0xff, id & 0xff])
+  }
+  return new Uint8Array([(id >>> 8) & 0xff, id & 0xff])
+}
+
+function ebmlSizeBytes(size: number): Uint8Array {
+  if (size < 0x7f) return new Uint8Array([0x80 | size])
+  if (size < 0x3fff) return new Uint8Array([0x40 | (size >> 8), size & 0xff])
+  return new Uint8Array([
+    0x10 | ((size >>> 24) & 0x0f),
+    (size >>> 16) & 0xff,
+    (size >>> 8) & 0xff,
+    size & 0xff,
+  ])
+}
+
+function ebmlEl(id: number, payload: Uint8Array): Uint8Array {
+  return catU8(ebmlIdBytes(id), ebmlSizeBytes(payload.length), payload)
+}
+
+function makeMatroska(tags: Array<[string, string]>, infoTitle?: string): Uint8Array {
+  const simpleTags = tags.map(([name, value]) =>
+    ebmlEl(
+      0x67c8,
+      catU8(
+        ebmlEl(0x45a3, new TextEncoder().encode(name)),
+        ebmlEl(0x4487, new TextEncoder().encode(value)),
+      ),
+    ),
+  )
+  const tag = ebmlEl(0x7373, catU8(ebmlEl(0x63c0, new Uint8Array(0)), ...simpleTags))
+  const tagsEl = ebmlEl(0x1254c367, tag)
+  const info = infoTitle
+    ? ebmlEl(0x1549a966, ebmlEl(0x7ba9, new TextEncoder().encode(infoTitle)))
+    : new Uint8Array(0)
+  const segment = ebmlEl(0x18538067, catU8(info, tagsEl))
+  return catU8(ebmlEl(0x1a45dfa3, new Uint8Array(0)), segment)
+}
+
+function makeDffWithId3(id3: Uint8Array): Uint8Array {
+  const pad = id3.length % 2 === 1 ? new Uint8Array(1) : new Uint8Array(0)
+  const id3Chunk = catU8(asciiU8('ID3 '), u64be(id3.length), id3, pad)
+  const body = catU8(asciiU8('DSD '), id3Chunk)
+  return catU8(asciiU8('FRM8'), u64be(body.length), body)
+}
+
+describe('WAV / WMA / MKA / DFF 标签解析', () => {
+  it('WAV：LIST/INFO 解析标题/艺术家/专辑/流派/年份/曲目/自定义字段', () => {
+    const wav = makeWav([
+      wavInfoChunk([
+        ['INAM', 'WavTitle'],
+        ['IART', 'WavArtist'],
+        ['IPRD', 'WavAlbum'],
+        ['IGNR', 'Jazz'],
+        ['ICRD', '2020-05-01'],
+        ['ITRK', '3'],
+        ['IENG', 'WavEngineer'],
+        ['ICMS', 'CustomValue'],
+      ]),
+      riffChunk('data', new Uint8Array(16)),
+    ])
+    const res = parseAudioHeaderDetailed(wav, '/music/a.wav')
+    expect(res.format).toBe('WAV')
+    expect(res.fields.title).toBe('WavTitle')
+    expect(res.fields.artist).toBe('WavArtist')
+    expect(res.fields.album).toBe('WavAlbum')
+    expect(res.fields.genre).toBe('Jazz')
+    expect(res.fields.year).toBe(2020)
+    expect(res.fields.track).toBe(3)
+    expect(res.fields.encodedBy).toBe('WavEngineer')
+    expect(res.fields['user:ICMS']).toBe('CustomValue')
+    expect(res.entries.every((e) => e.source === 'RIFF')).toBe(true)
+  })
+
+  it('WAV：INFO 中文兼容 GB18030', () => {
+    const wav = makeWav([
+      wavInfoChunk([['INAM', new Uint8Array([0xc4, 0xe3, 0xba, 0xc3])]]),
+      riffChunk('data', new Uint8Array(4)),
+    ])
+    expect(parseAudioHeader(wav, '/music/a.wav').title).toBe('你好')
+  })
+
+  it('WAV：头部 id3 chunk 按 ID3v2 解析', () => {
+    const wav = makeWav([
+      riffChunk('id3 ', makeId3v23({ TIT2: 'WavId3', TPE1: 'WavId3Artist' })),
+      riffChunk('data', new Uint8Array(8)),
+    ])
+    const res = parseAudioHeaderDetailed(wav, '/music/a.wav')
+    expect(res.fields.title).toBe('WavId3')
+    expect(res.fields.artist).toBe('WavId3Artist')
+    expect(res.entries.every((e) => e.source === 'ID3v2')).toBe(true)
+  })
+
+  it('WAV：尾部窗口扫描 LIST/INFO 与 id3 chunk 并合并', () => {
+    const info = wavInfoChunk([['INAM', 'TailWavTitle'], ['IPRD', 'TailWavAlbum']])
+    const id3 = riffChunk('id3 ', makeId3v23({ TPE1: 'TailWavArtist' }))
+    const tail = catU8(new Uint8Array(256), info, id3)
+    // 不传 filePath 不触发 WAV 尾部扫描
+    expect(parseAudioTailDetailed(tail).fields).toEqual({})
+    const res = parseAudioTailDetailed(tail, { filePath: '/music/a.wav' })
+    expect(res.fields.title).toBe('TailWavTitle')
+    expect(res.fields.album).toBe('TailWavAlbum')
+    expect(res.fields.artist).toBe('TailWavArtist')
+    expect(res.entries.some((e) => e.source === 'RIFF')).toBe(true)
+    expect(res.entries.some((e) => e.source === 'ID3v2')).toBe(true)
+  })
+
+  it('WMA：Content Description 与 Extended Content Description 全字段解析', () => {
+    const data = makeAsf({
+      content: ['WmaTitle', 'WmaAuthor', '(c) Wma', 'WmaDescription'],
+      extended: [
+        ['WM/AlbumTitle', 0, 'WmaAlbum'],
+        ['WM/AlbumArtist', 0, 'WmaAlbumArtist'],
+        ['WM/Genre', 0, 'Pop'],
+        ['WM/Year', 0, '2018'],
+        ['WM/Track', 3, 2], // 0 起始 → 3
+        ['WM/TrackNumber', 3, 7],
+        ['WM/Composer', 0, 'WmaComposer'],
+        ['WM/Mood', 0, 'Calm'],
+        ['WM/Copyright', 0, 'DupCopyright'],
+      ],
+    })
+    const res = parseAudioHeaderDetailed(data, '/music/a.wma')
+    expect(res.format).toBe('WMA (ASF)')
+    expect(res.fields.title).toBe('WmaTitle')
+    expect(res.fields.artist).toBe('WmaAuthor')
+    expect(res.fields.album).toBe('WmaAlbum')
+    expect(res.fields.albumArtist).toBe('WmaAlbumArtist')
+    expect(res.fields.genre).toBe('Pop')
+    expect(res.fields.year).toBe(2018)
+    expect(res.fields.track).toBe(7)
+    expect(res.fields.composer).toBe('WmaComposer')
+    expect(res.fields.comment).toBe('WmaDescription')
+    expect(res.fields.copyright).toBe('(c) Wma')
+    expect(res.fields['user:WM/Mood']).toBe('Calm')
+    expect(res.entries.every((e) => e.source === 'ASF')).toBe(true)
+    expect(res.entries.find((e) => e.raw === 'WM/Track')?.value).toBe(3)
+  })
+
+  it('MKA：解析 Segment Info Title 与 Tags/SimpleTag（含嵌套与覆盖）', () => {
+    const data = makeMatroska(
+      [
+        ['TITLE', 'MkaTitle'],
+        ['ARTIST', 'MkaArtist'],
+        ['ALBUM', 'MkaAlbum'],
+        ['ALBUM_ARTIST', 'MkaAlbumArtist'],
+        ['TRACKNUMBER', '4/10'],
+        ['DATE', '2019'],
+        ['MOOD', 'Happy'],
+      ],
+      'InfoTitle',
+    )
+    const res = parseAudioHeaderDetailed(data, '/music/a.mka')
+    expect(res.format).toBe('MKA (Matroska)')
+    expect(res.fields.title).toBe('MkaTitle')
+    expect(res.fields.artist).toBe('MkaArtist')
+    expect(res.fields.album).toBe('MkaAlbum')
+    expect(res.fields.albumArtist).toBe('MkaAlbumArtist')
+    expect(res.fields.track).toBe(4)
+    expect(res.fields.year).toBe(2019)
+    expect(res.fields['user:MOOD']).toBe('Happy')
+    expect(res.entries.every((e) => e.source === 'Matroska')).toBe(true)
+  })
+
+  it('MKA：Tags 在尾部窗口时按元素 ID 扫描解析', () => {
+    const tail = catU8(
+      new Uint8Array(300),
+      makeMatroska([
+        ['TITLE', 'MkaTailTitle'],
+        ['ARTIST', 'MkaTailArtist'],
+      ]),
+    )
+    const res = parseAudioTailDetailed(tail, { filePath: '/music/a.mka' })
+    expect(res.fields.title).toBe('MkaTailTitle')
+    expect(res.fields.artist).toBe('MkaTailArtist')
+  })
+
+  it('DFF：解析 FRM8 容器内的 ID3 chunk', () => {
+    const dff = makeDffWithId3(makeId3v23({ TIT2: 'DffTitle', TPE1: 'DffArtist' }))
+    const res = parseAudioHeaderDetailed(dff, '/music/a.dff')
+    expect(res.format).toBe('DFF (DSDIFF)')
+    expect(res.fields.title).toBe('DffTitle')
+    expect(res.fields.artist).toBe('DffArtist')
+    expect(res.entries.every((e) => e.source === 'ID3v2')).toBe(true)
+  })
+})
+
+describe('第二批扩容格式（M4B / AIF / AIFC / OGA / WV / TAK / TTA / MPC / CAF / AC3 / DTS）', () => {
+  it('按魔数识别新容器，而不是回退成扩展名', () => {
+    expect(parseAudioHeaderDetailed(fourCCBytes('wvpk', 64), '/a.wv').format).toBe('WV (WavPack)')
+    expect(parseAudioHeaderDetailed(fourCCBytes('MPCK', 64), '/a.mpc').format).toBe('MPC (Musepack)')
+    expect(parseAudioHeaderDetailed(fourCCBytes('tBaK', 64), '/a.tak').format).toBe('TAK')
+    expect(parseAudioHeaderDetailed(fourCCBytes('TTA1', 64), '/a.tta').format).toBe('TTA')
+    expect(parseAudioHeaderDetailed(fourCCBytes('caff', 64), '/a.caf').format).toBe('CAF')
+    expect(
+      parseAudioHeaderDetailed(catU8(new Uint8Array([0x0b, 0x77]), new Uint8Array(62)), '/a.ac3').format,
+    ).toBe('AC3')
+    expect(
+      parseAudioHeaderDetailed(
+        catU8(new Uint8Array([0x7f, 0xfe, 0x80, 0x01]), new Uint8Array(60)),
+        '/a.dts',
+      ).format,
+    ).toBe('DTS')
+  })
+
+  it('APEv2 尾部标签：按 footer 的 tagSize 定位 items（WV / MPC / TAK 共用）', () => {
+    const tag = makeApeV2([
+      ['Title', 'ApeTitle'],
+      ['Artist', 'ApeArtist'],
+      ['Album', 'ApeAlbum'],
+      ['Year', '2020'],
+      ['Track', '3'],
+      ['Mood', 'Calm'],
+    ])
+    for (const ext of ['.wv', '.mpc', '.tak']) {
+      const res = parseAudioTailDetailed(tag, { filePath: `/music/a${ext}` })
+      expect(res.fields.title).toBe('ApeTitle')
+      expect(res.fields.artist).toBe('ApeArtist')
+      expect(res.fields.album).toBe('ApeAlbum')
+      expect(res.fields.year).toBe(2020)
+      expect(res.fields.track).toBe('3')
+      expect(res.fields['user:Mood']).toBe('Calm')
+      expect(res.entries.every((e) => e.source === 'APEv2')).toBe(true)
+    }
+  })
+
+  it('APEv2 位于 ID3v1 之前时同样能定位页脚并解析', () => {
+    const tag = makeApeV2([['Title', 'ApeBeforeV1'], ['Artist', 'ApeArtist']], {
+      id3v1Title: 'OldTitle',
+    })
+    const res = parseAudioTailDetailed(tag, { filePath: '/music/a.wv' })
+    expect(res.fields.title).toBe('ApeBeforeV1')
+    expect(res.entries.some((e) => e.source === 'ID3v1')).toBe(true)
+    expect(res.entries.some((e) => e.source === 'APEv2')).toBe(true)
+  })
+
+  it('APEv2 的二进制项（封面 flags bit1）被跳过，不影响文本项', () => {
+    const enc = new TextEncoder()
+    const items: number[] = []
+    // 第一个项：二进制封面
+    const cover = [1, 2, 3, 4]
+    items.push(cover.length, 0, 0, 0, 0x02, 0, 0, 0)
+    for (const b of enc.encode('Cover Art (Front)')) items.push(b)
+    items.push(0, ...cover)
+    // 第二个项：UTF-8 标题
+    const title = enc.encode('AfterBinary')
+    items.push(title.length, 0, 0, 0, 0, 0, 0, 0)
+    for (const b of enc.encode('Title')) items.push(b)
+    items.push(0, ...title)
+    const itemsBytes = new Uint8Array(items)
+    const footer = new Uint8Array(32)
+    footer.set(enc.encode('APETAGEX'), 0)
+    footer[8] = 0xd0; footer[9] = 0x07
+    const tagSize = itemsBytes.length + 32
+    footer[12] = tagSize & 0xff; footer[13] = (tagSize >>> 8) & 0xff
+    footer[16] = 2
+    const res = parseAudioTailDetailed(catU8(itemsBytes, footer), { filePath: '/music/a.wv' })
+    expect(res.fields.title).toBe('AfterBinary')
+    expect(Object.keys(res.fields).some((k) => k.toLowerCase().includes('cover'))).toBe(false)
+  })
+})
+
+/** 构造 APEv2 尾部标签（items + footer）；可选在标签后追加 ID3v1 */
+function makeApeV2(
+  items: Array<[string, string]>,
+  options: { id3v1Title?: string } = {},
+): Uint8Array {
+  const enc = new TextEncoder()
+  const parts: number[] = []
+  for (const [key, value] of items) {
+    const kb = enc.encode(key)
+    const vb = enc.encode(value)
+    const n = vb.length
+    parts.push(n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff)
+    parts.push(0, 0, 0, 0) // flags：UTF-8 文本
+    for (const b of kb) parts.push(b)
+    parts.push(0)
+    for (const b of vb) parts.push(b)
+  }
+  const itemsBytes = new Uint8Array(parts)
+  const footer = new Uint8Array(32)
+  footer.set(enc.encode('APETAGEX'), 0)
+  footer[8] = 0xd0
+  footer[9] = 0x07 // version 2000（小端）
+  const tagSize = itemsBytes.length + 32 // 包含 items 与 footer，不含 header
+  footer[12] = tagSize & 0xff
+  footer[13] = (tagSize >>> 8) & 0xff
+  footer[14] = (tagSize >>> 16) & 0xff
+  footer[15] = (tagSize >>> 24) & 0xff
+  const count = items.length
+  footer[16] = count & 0xff
+  footer[17] = (count >>> 8) & 0xff
+  const tag = catU8(itemsBytes, footer)
+  if (!options.id3v1Title) return tag
+  const v1 = new Uint8Array(128)
+  v1.set(enc.encode('TAG'), 0)
+  v1.set(enc.encode(options.id3v1Title).subarray(0, 30), 3)
+  return catU8(tag, v1)
+}

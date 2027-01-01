@@ -139,6 +139,23 @@ describe('scanAudioFiles 真实目录遍历', () => {
     expect(result.skippedFiles).toBe(4)
   })
 
+  it('CUE 分轨索引单独收集到 cues，不计入音频 files 与 skippedFiles', async () => {
+    const readdir = async (): Promise<Dirent[]> => [
+      dirent('a.flac', 'file'),
+      dirent('album.cue', 'file'),
+      dirent('ALBUM2.CUE', 'file'),
+      dirent('cover.jpg', 'file'),
+    ]
+    const result = await scanAudioFiles('/cued', {
+      readdir,
+      realpath: async (p) => p,
+      yieldEvery: 10_000,
+    })
+    expect(result.files.map(posix)).toEqual(['/cued/a.flac'])
+    expect((result.cues ?? []).map(posix).sort()).toEqual(['/cued/ALBUM2.CUE', '/cued/album.cue'])
+    expect(result.skippedFiles).toBe(1)
+  })
+
   it('取消信号置位后提前收尾，返回已发现的部分结果', async () => {
     const signal = { cancelled: false }
     let visitedSub = ''

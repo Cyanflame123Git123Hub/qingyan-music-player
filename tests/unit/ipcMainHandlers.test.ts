@@ -744,6 +744,19 @@ describe('文件系统', () => {
     expect(result).toBeNull()
   })
 
+  it('cover:extract-embedded 参数非法 / 越权返回 null，不触碰文件系统', async () => {
+    expect(await invoke('cover:extract-embedded', null)).toBeNull()
+    expect(await invoke('cover:extract-embedded', { songId: '', filePath: '/allowed/a.mp3' })).toBeNull()
+    expect(await invoke('cover:extract-embedded', { songId: '../x', filePath: '/allowed/a.mp3' })).toBeNull()
+    expect(await invoke('cover:extract-embedded', { songId: 'abc', filePath: '/forbidden/a.mp3' })).toBeNull()
+    expect(await invoke('cover:extract-embedded', { songId: 'abc', filePath: 123 })).toBeNull()
+  })
+
+  it('cover:extract-embedded 文件不存在时返回 null（不抛错）', async () => {
+    const result = await invoke('cover:extract-embedded', { songId: 'abc', filePath: '/allowed/missing.mp3' })
+    expect(result).toBeNull()
+  })
+
   it('cover:link-to-song 缺 songId / files 时返回空结果（不触碰文件系统）', async () => {
     const empty = { added: [], primaryPath: null, sharedWith: [], duplicates: [], missing: [] }
     expect(await invoke('cover:link-to-song', { songId: '', files: ['a.png'] })).toEqual(empty)

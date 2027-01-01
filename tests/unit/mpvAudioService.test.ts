@@ -41,6 +41,7 @@ function makeHarness(overrides: Partial<MpvApi> = {}) {
     seek: vi.fn(async (t: number) => t),
     setVolume: vi.fn(async (v: number) => v),
     toggleMute: vi.fn(async () => true),
+    setFadeVolume: vi.fn(async () => {}),
     setEq: vi.fn(async () => {}),
     getAudioParams: vi.fn(async () => null),
     listAudioDevices: vi.fn(async () => []),
@@ -237,6 +238,110 @@ describe('MpvAudioService（E1 契约）', () => {
     expect(svc.volume).toBe(0.25)
     expect(svc.audioSrcReady()).toBe(true)
     expect(svc.isPlaying).toBe(false)
+    svc.destroy()
+  })
+})
+
+describe('MpvAudioService 跨淡出音量包络', () => {
+  /** 广播一条播放中状态 */
+  function emitPlaying(
+    handlers: { state: Set<(s: MpvStatePayload) => void> },
+    patch: Partial<MpvStatePayload> & { path: string },
+  ): void {
+    for (const cb of handlers.state) cb(makeState({ isPlaying: true, mediaLoaded: true, connected: true, ...patch }))
+  }
+
+  function fadeCalls(api: MpvApi): number[] {
+    return vi.mocked(api.setFadeVolume).mock.calls.map((c) => c[0])
+  }
+
+  it('曲尾淡出：剩余时长进入包络区后系数递减到 0', async () => {
+    const { svc, api, handlers } = makeHarness()
+    svc.setCrossfadeDuration(10)
+    const song = makeSong('a')
+    await svc.load(song)
+
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 100 })
+    expect(fadeCalls(api)).toEqual([1]) // 中段稳态只恢复一次
+
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 191 })
+    expect(fadeCalls(api)).toEqual([1, 0.9])
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 191.3 })
+    expect(fadeCalls(api)).toEqual([1, 0.9]) // 步进 < 0.05 节流
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 197 })
+    expect(fadeCalls(api)).toEqual([1, 0.9, 0.3])
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 199.5 })
+    expect(fadeCalls(api)).toEqual([1, 0.9, 0.3, 0.05])
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 200 })
+    expect(fadeCalls(api)).toEqual([1, 0.9, 0.3, 0.05, 0])
+    svc.destroy()
+  })
+
+  it('曲头淡入：新曲目从 0 爬升到满音量', async () => {
+    const { svc, api, handlers } = makeHarness()
+    svc.setCrossfadeDuration(10)
+    const song = makeSong('a')
+    await svc.load(song)
+    expect(fadeCalls(api)).toEqual([]) // 跨淡出开启时 load 不下发恢复
+
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 0 })
+    expect(fadeCalls(api)).toEqual([0])
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 4 })
+    expect(fadeCalls(api)).toEqual([0, 0.4])
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 12 })
+    expect(fadeCalls(api)).toEqual([0, 0.4, 1])
+    svc.destroy()
+  })
+
+  it('跨淡出关闭时 load 立即恢复满音量，清掉上一曲淡出尾部', async () => {
+    const { svc, api, handlers } = makeHarness()
+    svc.setCrossfadeDuration(10)
+    const song = makeSong('a')
+    await svc.load(song)
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 100 })
+    expect(fadeCalls(api)).toEqual([1]) // 中段稳态恢复一次
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 195 })
+    expect(fadeCalls(api)).toEqual([1, 0.5])
+
+    // 用户关闭跨淡出后切歌：load 恢复满音量
+    svc.setCrossfadeDuration(0)
+    await svc.load(makeSong('b'))
+    expect(fadeCalls(api)).toEqual([1, 0.5, 1])
+    emitPlaying(handlers, { path: '/music/b.mp3', duration: 200, currentTime: 100 })
+    expect(fadeCalls(api)).toEqual([1, 0.5, 1]) // 包络关闭后不再下发
+    svc.destroy()
+  })
+
+  it('过短曲目（时长 ≤ 2×淡出时长）不应用包络', async () => {
+    const { svc, api, handlers } = makeHarness()
+    svc.setCrossfadeDuration(10)
+    const song = makeSong('a')
+    await svc.load(song)
+    emitPlaying(handlers, { path: song.path, duration: 8, currentTime: 4 })
+    expect(fadeCalls(api)).toEqual([1]) // 仅恢复一次，无淡变
+    emitPlaying(handlers, { path: song.path, duration: 8, currentTime: 6 })
+    expect(fadeCalls(api)).toEqual([1])
+    svc.destroy()
+  })
+
+  it('静音期间不下发包络，解除静音后按当前位置继续', async () => {
+    const { svc, api, handlers } = makeHarness()
+    svc.setCrossfadeDuration(10)
+    const song = makeSong('a')
+    await svc.load(song)
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 191, isMuted: true })
+    expect(fadeCalls(api)).toEqual([])
+    emitPlaying(handlers, { path: song.path, duration: 200, currentTime: 191, isMuted: false })
+    expect(fadeCalls(api)).toEqual([0.9])
+    svc.destroy()
+  })
+
+  it('只有实际加载曲目的实例驱动包络：只读广播端（迷你窗）不下发', async () => {
+    // 模拟迷你窗：自己的 MpvAudioService 未执行过 load，只接收广播
+    const { svc, api, handlers } = makeHarness()
+    svc.setCrossfadeDuration(10)
+    emitPlaying(handlers, { path: '/music/other.mp3', duration: 200, currentTime: 195 })
+    expect(fadeCalls(api)).toEqual([])
     svc.destroy()
   })
 })

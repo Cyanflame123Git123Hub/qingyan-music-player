@@ -13,8 +13,12 @@ import { AUDIO_EXTS } from '../../src/shared/audio-formats'
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8')
 
 describe('设为默认音频播放器', () => {
-  it('音频格式单一真源为 14 种，且设置页清单直接派生', () => {
-    expect(AUDIO_EXTS).toHaveLength(14)
+  it('音频格式单一真源为 25 种，且设置页清单直接派生', () => {
+    expect(AUDIO_EXTS).toHaveLength(25)
+    // 第二批扩容格式确实在单一真源中（设置页、扫描、关联表全部由此派生）
+    for (const ext of ['.m4b', '.aif', '.aifc', '.oga', '.wv', '.tak', '.tta', '.mpc', '.caf', '.ac3', '.dts']) {
+      expect(AUDIO_EXTS).toContain(ext)
+    }
     const settings = read('src/renderer/components/views/SettingsView.tsx')
     expect(settings).toContain("import { AUDIO_EXTS } from '../../../shared/audio-formats'")
     expect(settings).toContain("AUDIO_EXTS.map((ext) => ext.slice(1).toUpperCase()).join(' / ')")

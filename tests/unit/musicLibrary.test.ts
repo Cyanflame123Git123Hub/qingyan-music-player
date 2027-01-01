@@ -6,7 +6,7 @@
  * 以内存 Map 模拟 Table 行为（不引入任何新依赖）。
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { Song } from '@/types'
 
 // mock window.electronAPI（songsFromPaths 内部会调用 readAudioHeader 读取 ID3）
@@ -978,5 +978,80 @@ describe('MusicLibrary 实例方法（dexie mock）', () => {
       expect(sorted[9499]).toBe('song-999') // 字典序末尾为 song-999（song-99 < song-999）
       expect(elapsed).toBeLessThan(500)
     })
+  })
+})
+describe('MusicLibrary.enrichAutoCovers（自动封面：同名图片 / 目录封面 / 内嵌封面）', () => {
+  type ApiShape = Record<string, unknown>
+  const api = () => (window as unknown as { electronAPI: ApiShape }).electronAPI
+  let savedStat: unknown
+  let savedExtract: unknown
+
+  beforeEach(() => {
+    savedStat = api().statFiles
+    savedExtract = api().extractEmbeddedCover
+  })
+
+  afterEach(() => {
+    api().statFiles = savedStat
+    api().extractEmbeddedCover = savedExtract
+  })
+
+  const statResult = (existing: string[]) => {
+    const map = new Map<string, { exists: boolean; mtimeMs: number; size: number; missing: boolean }>()
+    for (const p of existing) map.set(p, { exists: true, mtimeMs: 1, size: 1, missing: false })
+    return vi.fn(async () => map)
+  }
+
+  it('同名图片优先于目录封面与内嵌封面，且不触发主进程提取', async () => {
+    api().statFiles = statResult(['/music/album/01 - A.jpg', '/music/album/cover.jpg'])
+    const extract = vi.fn(async () => '/covers/embedded/song.jpg')
+    api().extractEmbeddedCover = extract
+    const cover = await MusicLibrary.songsFromPaths(['/music/album/01 - A.mp3'])
+    expect(cover[0].cover).toBe('/music/album/01 - A.jpg')
+    expect(extract).not.toHaveBeenCalled()
+  })
+
+  it('无同名图片时使用目录封面（cover.jpg / folder.jpg 等）', async () => {
+    api().statFiles = statResult(['/music/album/folder.png'])
+    const extract = vi.fn(async () => '/covers/embedded/song.jpg')
+    api().extractEmbeddedCover = extract
+    const cover = await MusicLibrary.songsFromPaths(['/music/album/02 - B.flac'])
+    expect(cover[0].cover).toBe('/music/album/folder.png')
+    expect(extract).not.toHaveBeenCalled()
+  })
+
+  it('同名图片与目录封面都不存在时调用内嵌封面提取并写回 cover', async () => {
+    api().statFiles = statResult([])
+    const extract = vi.fn(async (songId: string) => `/covers/embedded/${songId}.png`)
+    api().extractEmbeddedCover = extract
+    const cover = await MusicLibrary.songsFromPaths(['/music/album/03 - C.mp3'])
+    expect(extract).toHaveBeenCalledTimes(1)
+    expect(extract).toHaveBeenCalledWith(cover[0].id, '/music/album/03 - C.mp3')
+    expect(cover[0].cover).toBe(`/covers/embedded/${cover[0].id}.png`)
+  })
+
+  it('内嵌封面提取返回 null 时保持无封面（不写坏值）', async () => {
+    api().statFiles = statResult([])
+    api().extractEmbeddedCover = vi.fn(async () => null)
+    const cover = await MusicLibrary.songsFromPaths(['/music/album/04 - D.mp3'])
+    expect(cover[0].cover).toBeUndefined()
+  })
+
+  it('已有 cover 的歌曲不被自动封面覆盖，也不触发提取', async () => {
+    api().statFiles = statResult(['/music/album/05 - E.jpg'])
+    const extract = vi.fn(async () => '/covers/embedded/x.jpg')
+    api().extractEmbeddedCover = extract
+    const songs = [makeSong('s5', { path: '/music/album/05 - E.mp3', cover: '/user/cover.jpg' })]
+    await MusicLibrary.enrichAutoCovers(songs)
+    expect(songs[0].cover).toBe('/user/cover.jpg')
+    expect(extract).not.toHaveBeenCalled()
+  })
+
+  it('无 statFiles / extractEmbeddedCover 通道时静默跳过（兼容旧预加载 / 测试环境）', async () => {
+    api().statFiles = undefined
+    api().extractEmbeddedCover = undefined
+    const songs = [makeSong('s6', { path: '/music/album/06 - F.mp3' })]
+    await expect(MusicLibrary.enrichAutoCovers(songs)).resolves.toBeUndefined()
+    expect(songs[0].cover).toBeUndefined()
   })
 })

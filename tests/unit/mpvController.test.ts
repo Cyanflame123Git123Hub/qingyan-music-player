@@ -544,3 +544,71 @@ describe('resolveMpvBinary', () => {
     }
   })
 })
+
+describe('MpvController 跨淡出音量包络', () => {
+  /** 收集已发送的 set_property volume 命令值 */
+  function volumeCommands(t: FakeTransport): number[] {
+    return t.written
+      .map((s) => JSON.parse(s) as { command: unknown[] })
+      .filter((m) => m.command[0] === 'set_property' && m.command[1] === 'volume')
+      .map((m) => m.command[2] as number)
+  }
+
+  it('setFadeVolume 按比例缩放期望音量，不改影子状态与 desiredVolume', async () => {
+    const h = createHarness()
+    await h.controller.load('/allowed/a.mp3')
+    await h.controller.setVolume(0.7)
+    expect(h.controller.getState().volume).toBe(0.7)
+
+    const t = h.transports[h.transports.length - 1]
+    await h.controller.setFadeVolume(0.5)
+    expect(volumeCommands(t).slice(-1)).toEqual([35]) // 0.7 × 0.5
+    // 包络只写 mpv volume 属性：影子状态保持用户期望值（UI 音量条不抖动）
+    expect(h.controller.getState().volume).toBe(0.7)
+
+    // factor=1 结束包络：恢复满音量（0.7 × 1 = 70）
+    await h.controller.setFadeVolume(1)
+    expect(volumeCommands(t).slice(-1)).toEqual([70])
+    expect(h.controller.getState().volume).toBe(0.7)
+    await h.controller.stop()
+  })
+
+  it('包络进行中抑制 mpv volume 属性广播，结束后恢复回写', async () => {
+    const h = createHarness()
+    await h.controller.load('/allowed/a.mp3')
+    await h.controller.setVolume(0.7)
+    const t = h.transports[h.transports.length - 1]
+
+    await h.controller.setFadeVolume(0.4)
+    t.pushLine({ event: 'property-change', name: 'volume', data: 40 })
+    expect(h.controller.getState().volume).toBe(0.7) // 抑制中
+
+    await h.controller.setFadeVolume(1)
+    t.pushLine({ event: 'property-change', name: 'volume', data: 90 })
+    expect(h.controller.getState().volume).toBe(0.9) // 解除后回写
+    await h.controller.stop()
+  })
+
+  it('factor 夹紧 0~1；未连接时静默忽略', async () => {
+    const h = createHarness()
+    // 未连接：不发任何命令
+    await h.controller.setFadeVolume(0.5)
+    expect(h.transports.flatMap((t) => volumeCommands(t))).toEqual([])
+
+    await h.controller.load('/allowed/a.mp3')
+    await h.controller.setVolume(0.7)
+    const t = h.transports[h.transports.length - 1]
+    await h.controller.setFadeVolume(2)
+    expect(volumeCommands(t).slice(-1)).toEqual([70])
+    await h.controller.setFadeVolume(-1)
+    expect(volumeCommands(t).slice(-1)).toEqual([0])
+    await h.controller.stop()
+  })
+
+  it('启动参数显式声明 --gapless-audio=weak（播放连续性语义预留）', async () => {
+    const h = createHarness()
+    await h.controller.start()
+    expect(h.spawn.mock.calls[0][1]).toContain('--gapless-audio=weak')
+    await h.controller.stop()
+  })
+})

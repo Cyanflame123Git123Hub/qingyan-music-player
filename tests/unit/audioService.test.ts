@@ -71,4 +71,48 @@ describe('AudioService', () => {
   it('should destroy without error', () => {
     expect(() => service.destroy()).not.toThrow()
   })
+
+  it('旧引擎加载 Chromium 解不了的格式时 fail-fast：返回 false 并给出切换 mpv 的引导', async () => {
+    const errors: string[] = []
+    service.onError((msg) => errors.push(msg))
+    const song = {
+      id: 'wma-1', path: 'E:/music/song.wma', title: 'Song', artist: '',
+      album: '', duration: 0, addedAt: 0, updatedAt: 0,
+    }
+    // 返回 false 与「被顶替」同语义：调用方放弃本次加载，不进入 play()
+    await expect(service.load(song)).resolves.toBe(false)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('WMA')
+    expect(errors[0]).toContain('mpv')
+    // 未设置 src：play() 将 no-op，不留幽灵播放态
+    expect(service.audioSrcReady()).toBe(false)
+    expect(service.isPlaying).toBe(false)
+  })
+
+  it('fail-fast 覆盖 DSD / APE / MKA 等全部旧引擎不支持格式', async () => {
+    for (const path of ['/m/a.dsf', '/m/a.dff', '/m/a.ape', '/m/a.mka', '/m/a.wv', '/m/a.aiff']) {
+      const errors: string[] = []
+      const svc = new AudioService()
+      svc.onError((msg) => errors.push(msg))
+      const song = { id: path, path, title: 't', artist: '', album: '', duration: 0, addedAt: 0, updatedAt: 0 }
+      await expect(svc.load(song)).resolves.toBe(false)
+      expect(errors).toHaveLength(1)
+      svc.destroy()
+    }
+  })
+
+  it('mpv 可解码的常见格式不受守卫影响（不触发 fail-fast 错误）', async () => {
+    const song = {
+      id: 'mp3-1', path: 'E:/music/song.mp3', title: 'Song', artist: '',
+      album: '', duration: 0, addedAt: 0, updatedAt: 0,
+    }
+    const errors: string[] = []
+    service.onError((msg) => errors.push(msg))
+    // fail-fast 是同步 emit 后立即返回；正常路径要等 <audio> 事件（happy-dom 下由
+    // afterEach destroy 收尾），这里只断言守卫未命中，不 await 整个加载
+    void service.load(song).catch(() => {})
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(errors.some((m) => m.includes('mpv 引擎'))).toBe(false)
+  })
 })

@@ -12,7 +12,7 @@ import {
   clampNumber,
   toMediaUrl,
 } from '@/utils/helpers'
-import { inferCoverCandidates, firstExistingCover, COVER_CANDIDATE_EXTS } from '@/utils/inferCoverPath'
+import { inferCoverCandidates, inferFolderCoverCandidates, firstExistingCover, COVER_CANDIDATE_EXTS } from '@/utils/inferCoverPath'
 import { inferLyricPath } from '@/utils/inferLyricPath'
 import { resolveCoverUrl, preloadCover } from '@/utils/coverUrl'
 
@@ -136,6 +136,30 @@ describe('inferCoverPath.test.ts', () => {
 
     it('非音频路径无候选，直接 undefined', () => {
       expect(firstExistingCover('/m/a.txt', () => true)).toBeUndefined()
+    })
+  })
+
+  describe('inferFolderCoverCandidates（目录封面）', () => {
+    it('按 cover → folder → front → album → albumart 的优先级生成候选', () => {
+      const c = inferFolderCoverCandidates('/music/album/01.mp3')
+      expect(c[0]).toBe('/music/album/cover.jpg')
+      expect(c).toContain('/music/album/folder.jpg')
+      expect(c).toContain('/music/album/front.png')
+      expect(c).toContain('/music/album/album.webp')
+      expect(c).toContain('/music/album/albumart.jpg')
+      // cover.* 全部排在 folder.* 之前
+      expect(c.indexOf('/music/album/cover.webp')).toBeLessThan(c.indexOf('/music/album/folder.jpg'))
+    })
+
+    it('Windows 反斜杠路径保持原分隔符', () => {
+      const c = inferFolderCoverCandidates('C:\\Music\\Album\\track.flac')
+      expect(c[0]).toBe('C:\\Music\\Album\\cover.jpg')
+    })
+
+    it('非音频路径 / 空值返回空数组', () => {
+      expect(inferFolderCoverCandidates('/music/album/cover.jpg')).toEqual([])
+      expect(inferFolderCoverCandidates('')).toEqual([])
+      expect(inferFolderCoverCandidates('/track.mp3')).toEqual([])
     })
   })
 })
