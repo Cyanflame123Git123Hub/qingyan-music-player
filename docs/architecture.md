@@ -91,6 +91,7 @@ React 组件，按功能分组
 
 #### hooks/ — 复用逻辑层
 可复用的 React Hooks（如迷你播放器拖拽、音频状态同步）
+- `useMusicFolderDrop`：音乐文件夹区「拖曳添加」共用逻辑（设置页 / 音乐库设置面板）——外拖文件夹经 `fs:prepare-dropped-directory` 预检并签发一次性令牌，仍需用户确认授权；外拖音频文件经 `fs:prepare-dropped-audio-files` 校验并做会话级授权后直接导入；应用内拖拽（`dataTransfer.types` 无 `Files`）自动忽略
 - `usePluginEvent`：UI 以 `ui` 身份订阅插件事件总线（如 `plugin:configChanged`）
 - `usePlayStatsVersion`：订阅核心播放统计版本（`useSyncExternalStore`），驱动统计面板实时刷新
 
