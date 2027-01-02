@@ -1452,26 +1452,24 @@ function decodeUtf16BE(bytes: Uint8Array): string {
  * 键值对格式（Vorbis Comment）：
  *   长度(uint32 LE) + 键值数据（键=值，键为大写 ASCII）
  *
- * @returns 是否因缓冲截断而未找到完整 VORBIS_COMMENT（供上层判断是否需要补读）
+ * 截断补读不在此层接线：渲染层无法回读文件，主进程 fs:read-audio-header /
+ * fs:read-audio-tag-regions 已按块头 seek 拼装完整 VORBIS_COMMENT 兜底。
  */
 function parseFlacVorbis(
   data: Uint8Array,
   result: Record<string, string | number>,
   entries?: AudioTagEntry[],
-): boolean {
+): void {
   const flac = skipLeadingId3v2ForFlac(data)
-  if (!isFlacAt(flac, 0)) return false
+  if (!isFlacAt(flac, 0)) return
 
-  let found = false
   // 按 FLAC metadata block 头逐块遍历；任一块长度越界即停止，不吞掉半截标签
-  const truncated = forEachFlacBlock(flac, 4, (header) => {
+  forEachFlacBlock(flac, 4, (header) => {
     if (header.type !== FLAC_BLOCK_VORBIS_COMMENT) return false
     const blockData = flac.subarray(header.bodyOffset, header.bodyOffset + header.length)
     parseVorbisComment(blockData, result, entries, 'Vorbis')
-    found = true
     return true
   })
-  return !found && truncated
 }
 
 /** Vorbis Comment 键值映射（覆盖全部常见字段，含自定义键兜底） */
@@ -1554,6 +1552,10 @@ function parseVorbisComment(
   const numComments = readUint32LE(data, vendorEnd)
   let offset = vendorEnd + 4
 
+  // 多值字段（artist / albumArtist / genre）的数组层累积：合并时不再按分隔符
+  // 回拆已有值——回拆会把 "Earth, Wind & Fire" 这类含逗号的单一名称拆坏
+  const multiParts: Record<string, string[]> = {}
+
   for (let i = 0; i < numComments; i++) {
     if (offset + 4 > data.length) break
     const entryLen = readUint32LE(data, offset)
@@ -1593,12 +1595,16 @@ function parseVorbisComment(
       (field === 'artist' || field === 'albumArtist' || field === 'genre') &&
       typeof result[field] === 'string'
     ) {
-      // 多值艺术家 / 流派：明细逐条保留，字段值去重合并而非后值覆盖前值
-      const existing = result[field] as string
-      const parts = existing.split(/[,;；]/).map((s) => s.trim()).filter(Boolean)
+      // 多值艺术家 / 流派：明细逐条保留，字段值在数组层去重合并而非后值覆盖前值
+      let parts = multiParts[field]
+      if (!parts) {
+        parts = [result[field] as string]
+        multiParts[field] = parts
+      }
       if (!parts.includes(value)) {
         if (entries) entries.push({ raw: key, field, label: audioFieldLabel(field), value, source })
-        result[field] = `${parts.join('; ')}; ${value}`
+        parts.push(value)
+        result[field] = parts.join('; ')
       }
     } else {
       pushEntry(entries, result, source, key, field, value)

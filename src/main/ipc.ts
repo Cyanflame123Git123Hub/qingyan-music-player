@@ -682,6 +682,12 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       ((head[8] & 0x7f) << 7) | (head[9] & 0x7f)
   }
 
+  /** 头部 10 字节探测：裸 fLaC 或 ID3v2 前缀（v2.2-2.4）都可能是 FLAC */
+  const isFlacOrId3Probe = (probe: Buffer): boolean =>
+    probe.toString('latin1', 0, 4) === 'fLaC' ||
+    (probe.length >= 10 && probe[0] === 0x49 && probe[1] === 0x44 &&
+      probe[2] === 0x33 && probe[3] >= 2 && probe[3] <= 4)
+
   /**
    * FLAC 按 metadata block 头逐块 seek，仅拼装 STREAMINFO / VORBIS_COMMENT（及可选 ID3v2 前缀），
    * 跳过 PADDING / SEEKTABLE / PICTURE 等大块，使排在 16KB 之后或超大 PICTURE 之后的
@@ -760,9 +766,7 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       const probe = Buffer.alloc(Math.min(10, readSize))
       await fd.read(probe, 0, probe.length, 0)
       // FLAC（含空/非空 ID3v2 前缀）：按块头 seek 提取完整 VORBIS_COMMENT
-      const isId3Head = probe.length >= 10 && probe[0] === 0x49 && probe[1] === 0x44 &&
-        probe[2] === 0x33 && probe[3] >= 2 && probe[3] <= 4
-      if (probe.toString('latin1', 0, 4) === 'fLaC' || isId3Head) {
+      if (isFlacOrId3Probe(probe)) {
         const flacBuf = await readFlacMetadataHeader(fd, st.size, probe)
         if (flacBuf) {
           return flacBuf.buffer.slice(flacBuf.byteOffset, flacBuf.byteOffset + flacBuf.byteLength)
@@ -810,6 +814,8 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
 
   // 歌曲详情「全量标签分析」：分段读取头部 2MB + 尾部 128KB（非整文件加载），
   // 覆盖大 ID3v2 标签、尾部 ID3v1 / APEv2 与 moov 后置的 M4A，同时附带文件 stat。
+  // FLAC 头部改按块 seek 拼装（同 fs:read-audio-header 口径）：VORBIS_COMMENT 排在
+  // 2MB 之外（大 PADDING / PICTURE 之后）时，裸读头部会拿不到标签，与扫描入库不一致。
   // 路径白名单校验与 read-audio-header 同口径。
   const AUDIO_TAG_TAIL_MAX = 128 * 1024
   ipcMain.handle('fs:read-audio-tag-regions', async (_event, filePath: string) => {
@@ -819,10 +825,18 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
     try {
       const st = await fsPromises.stat(filePath)
       fd = await fsPromises.open(filePath, 'r')
-      const headSize = Math.min(st.size, AUDIO_TAG_HEAD_MAX)
-      const headBuf = Buffer.alloc(headSize)
-      if (headSize > 0) await fd.read(headBuf, 0, headSize, 0)
-      const tailSize = Math.min(Math.max(st.size - headSize, 0), AUDIO_TAG_TAIL_MAX)
+      let headBuf: Buffer | null = null
+      const probe = Buffer.alloc(Math.min(10, st.size))
+      if (probe.length > 0) await fd.read(probe, 0, probe.length, 0)
+      if (isFlacOrId3Probe(probe)) {
+        headBuf = await readFlacMetadataHeader(fd, st.size, probe)
+      }
+      if (!headBuf) {
+        const headSize = Math.min(st.size, AUDIO_TAG_HEAD_MAX)
+        headBuf = Buffer.alloc(headSize)
+        if (headSize > 0) await fd.read(headBuf, 0, headSize, 0)
+      }
+      const tailSize = Math.min(Math.max(st.size - headBuf.length, 0), AUDIO_TAG_TAIL_MAX)
       const tailBuf = Buffer.alloc(tailSize)
       if (tailSize > 0) await fd.read(tailBuf, 0, tailSize, st.size - tailSize)
       return {

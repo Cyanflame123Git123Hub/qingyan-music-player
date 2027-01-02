@@ -18,6 +18,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.5.34',
+    date: '2027-01',
+    added: [],
+    improved: [
+      'FLAC 标签 / 封面 / 头部读取统一按 metadata block 头逐块 seek：标签与封面不再受 16KB / 2MB / 4MB 读取上限截断，歌曲详情「全量标签分析」与扫描入库同口径（VORBIS_COMMENT 排在大 PADDING / PICTURE 之后也能完整解析）；截断补读由主进程按块拼装兜底',
+    ],
+    fixed: [
+      '修复在播队列「下一首播放」插队后在播列表不更新、不支持鼠标右键的问题：在播列表新增插队区（展示正在播放与等待插队曲、支持右键菜单与移出），标签计数包含插队数；修正插队曲在播时原队列高亮错位，以及显式离开插队曲后「上一首」无法回溯',
+      '修复 ID3v2 前缀 FLAC 被误识别（格式 / 标签 / 时长）、VORBIS_COMMENT 排在 2MB 之外丢失、超过 4MB 的大封面读不到；封面读取「预算不足 / 截断」不再写空标记（负缓存），文件补齐后可自动重试',
+      '修复多值 ARTIST / 流派合并把含逗号的单一名称拆坏（如 "Earth, Wind & Fire" 被拆成 "Earth; Wind & Fire"）：改数组层累积去重合并',
+      '修复发行日期入库类型不一致（ID3 TDRC/TDRL、FLAC DATE/DATERELEASED 为 ISO 字符串而曲库字段为时间戳）：入库时统一归一化，发行时间筛选与详情页日期控件恢复正常',
+      '修复 FLAC STREAMINFO 总采样数越过 2^31 时码率被算成负数（有符号位移）',
+      '修复截断的 FLAC 元数据块吞半截标签（长度越界即停止，不产出不完整字段）',
+    ],
+  },
+  {
     version: '2.5.33',
     date: '2027-01',
     added: [

@@ -1143,3 +1143,19 @@ describe('MusicLibrary.enrichCueMetadataFromAudio（CUE 分轨音频标签兜底
     expect(songs[0].artist).toBe('未知艺术家')
   })
 })
+
+describe('MusicLibrary.enrichWithId3Tags — releaseDate 归一化', () => {
+  it('TDRC 完整日期写入 releaseDate 时归一化为 epoch ms（number）', async () => {
+    const id3Header = createFakeId3Header({ TIT2: 'Hello', TDRC: '2024-05-01' })
+    const readSpy = vi.spyOn((window as any).electronAPI, 'readAudioHeader')
+    readSpy.mockResolvedValueOnce(id3Header.buffer as ArrayBuffer)
+    try {
+      const [song] = await MusicLibrary.songsFromPaths(['/Music/Adele - Hello.mp3'])
+      expect(typeof song.releaseDate).toBe('number')
+      expect(song.releaseDate).toBe(Date.parse('2024-05-01T00:00:00'))
+      expect(song.year).toBe(2024)
+    } finally {
+      readSpy.mockRestore()
+    }
+  })
+})

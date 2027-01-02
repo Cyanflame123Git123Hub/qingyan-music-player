@@ -1195,3 +1195,71 @@ describe('fs:read-audio-header FLAC 按块 seek', () => {
     }
   })
 })
+
+describe('fs:read-audio-tag-regions FLAC 按块 seek', () => {
+  const ascii = (s: string) => new Uint8Array(Array.from(s, (c) => c.charCodeAt(0)))
+  const cat = (...parts: Uint8Array[]) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+    let off = 0
+    for (const p of parts) { out.set(p, off); off += p.length }
+    return out
+  }
+  const u32le = (n: number) => new Uint8Array([n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff])
+  const flacBlock = (type: number, body: Uint8Array, last = false) =>
+    cat(new Uint8Array([(last ? 0x80 : 0) | type, (body.length >> 16) & 0xff, (body.length >> 8) & 0xff, body.length & 0xff]), body)
+  const vorbisBody = (comments: Array<[string, string]>) => {
+    const vendor = ascii('libFLAC')
+    const entries = comments.map(([k, v]) => {
+      const b = ascii(`${k}=${v}`)
+      return cat(u32le(b.length), b)
+    })
+    return cat(u32le(vendor.length), vendor, u32le(entries.length), ...entries)
+  }
+
+  it('VORBIS_COMMENT 位于 2MB PADDING 之后时，详情全量分析头部仍能解析出标签', async () => {
+    const { parseAudioHeader } = await import('@/parsers/Id3Parser')
+    const root = mkdtempSync(join(tmpdir(), 'qy-flac-regions-'))
+    try {
+      const data = cat(
+        ascii('fLaC'),
+        flacBlock(0, new Uint8Array(34)),
+        flacBlock(1, new Uint8Array(2 * 1024 * 1024 + 1024)), // PADDING 把 VORBIS_COMMENT 推到 2MB 之外
+        flacBlock(4, vorbisBody([['TITLE', 'RegionFlacTitle'], ['ARTIST', 'RegionFlacArtist']]), true),
+      )
+      const file = join(root, 'late.flac')
+      writeFileSync(file, data)
+      pathAuth.isAllowed.mockImplementation((p: string) => p.startsWith(root))
+      const regions = (await invoke('fs:read-audio-tag-regions', file)) as
+        | { head: ArrayBuffer; tail: ArrayBuffer; size: number; mtimeMs: number }
+        | null
+      expect(regions).not.toBeNull()
+      expect(regions!.size).toBe(data.length)
+      const fields = parseAudioHeader(new Uint8Array(regions!.head), file)
+      expect(fields.title).toBe('RegionFlacTitle')
+      expect(fields.artist).toBe('RegionFlacArtist')
+      // 与扫描口径一致：只拼装所需块，不把 2MB PADDING 整包带上
+      expect(regions!.head.byteLength).toBeLessThan(1024)
+      // 尾部 128KB 照常附带（虚拟音频数据从 2MB 之后开始）
+      expect(regions!.tail.byteLength).toBeGreaterThan(0)
+    } finally {
+      pathAuth.isAllowed.mockImplementation((p: string) => p.startsWith('/allowed'))
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('非 FLAC 的 ID3 文件回退裸读头部（不误走 FLAC 拼装）', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'qy-flac-regions-'))
+    try {
+      const id3 = cat(ascii('ID3'), new Uint8Array([3, 0, 0, 0, 0, 0, 20]), new Uint8Array(256))
+      const file = join(root, 'song.mp3')
+      writeFileSync(file, id3)
+      pathAuth.isAllowed.mockImplementation((p: string) => p.startsWith(root))
+      const regions = (await invoke('fs:read-audio-tag-regions', file)) as { head: ArrayBuffer } | null
+      expect(regions).not.toBeNull()
+      expect(regions!.head.byteLength).toBe(id3.length)
+    } finally {
+      pathAuth.isAllowed.mockImplementation((p: string) => p.startsWith('/allowed'))
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

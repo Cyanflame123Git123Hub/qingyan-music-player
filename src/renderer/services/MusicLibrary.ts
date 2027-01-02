@@ -10,6 +10,7 @@ import type { Song, Artist, Album, InfringementReport, ValidationIssue, Validati
 import { toMediaUrl } from '@/utils/helpers'
 import { parseAudioHeader, parseAudioTailDetailed, estimateDurationFromHeader } from '@/parsers/Id3Parser'
 import { mayHaveTailTags, shouldMergeTail } from '../../shared/audio-formats'
+import { parseReleaseDateTag } from '../../shared/releasePlatform'
 import {
   DURATION_TOLERANCE_SEC,
   deduplicateSongs,
@@ -750,6 +751,14 @@ export class MusicLibrary {
         if (Object.keys(meta).length === 0) return false
         for (const [key, value] of Object.entries(meta)) {
           if (key === 'sortKey') continue // 排序键暂不映射到 Song 字段
+          if (key === 'releaseDate') {
+            // Song.releaseDate 是 epoch ms（number）；标签里的完整日期（ID3 TDRC/TDRL、
+            // FLAC DATE/DATERELEASED）是 ISO 字符串，归一化后再入库，
+            // 否则曲库筛选的数值比较与详情页日期控件都不生效
+            const ms = parseReleaseDateTag(value)
+            if (ms !== undefined) song.releaseDate = ms
+            continue
+          }
           ;(song as unknown as Record<string, unknown>)[key] = value
         }
         song.updatedAt = Date.now()

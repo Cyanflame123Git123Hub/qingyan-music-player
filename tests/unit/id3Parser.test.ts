@@ -954,3 +954,31 @@ describe('FLAC 鲁棒性与 Vorbis 映射', () => {
     expect(res.fields.title).toBeUndefined()
   })
 })
+
+describe('多值艺术家合并（含逗号的单一名称）', () => {
+  it('Earth, Wind & Fire 与第二个 ARTIST 合并不被逗号拆坏', () => {
+    const vorbis = makeFlacVorbis('libFLAC', [
+      ['TITLE', 'September'],
+      ['ARTIST', 'Earth, Wind & Fire'],
+      ['ARTIST', 'Sérgio Mendes'],
+      ['GENRE', 'Funk, Soul'],
+      ['GENRE', 'Disco'],
+    ])
+    const res = parseAudioHeaderDetailed(vorbis, '/music/comma.flac')
+    expect(res.fields.artist).toBe('Earth, Wind & Fire; Sérgio Mendes')
+    expect(res.fields.genre).toBe('Funk, Soul; Disco')
+    // 明细逐条保留原始标签
+    expect(res.entries.filter((e) => e.raw === 'ARTIST').map((e) => e.value))
+      .toEqual(['Earth, Wind & Fire', 'Sérgio Mendes'])
+  })
+
+  it('重复相同艺术家只保留一份', () => {
+    const vorbis = makeFlacVorbis('libFLAC', [
+      ['ARTIST', 'Earth, Wind & Fire'],
+      ['ARTIST', 'Earth, Wind & Fire'],
+    ])
+    const res = parseAudioHeaderDetailed(vorbis, '/music/dup.flac')
+    expect(res.fields.artist).toBe('Earth, Wind & Fire')
+    expect(res.entries.filter((e) => e.raw === 'ARTIST')).toHaveLength(1)
+  })
+})
