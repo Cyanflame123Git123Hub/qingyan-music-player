@@ -11,6 +11,7 @@
 import React from 'react'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { useMusicFolderDrop } from '@/hooks/useMusicFolderDrop'
 import { useGovernanceStore } from '@/stores/governanceStore'
 import { CLEANUP_RULE_META, SYNC_HARD_BUDGET_MS } from '@/services/governance/config'
 import { Icon, type IconName } from '@/components/Icon'
@@ -189,6 +190,24 @@ export function SettingsView() {
   /** P3：音乐文件夹分区提示（重复添加 / 授权失败） */
   const [folderMsg, setFolderMsg] = React.useState<string | null>(null)
 
+  // 拖曳添加：与系统对话框同权的预检 + 一次性令牌，确认授权后扫描入库
+  const folderDrop = useMusicFolderDrop({
+    onDirectoryPending: (dir) => setPendingDir(dir),
+    onAudioFiles: (paths) => {
+      void (async () => {
+        try {
+          const songs = await useLibraryStore.getState().importFiles(paths)
+          setFolderMsg(songs.length > 0
+            ? `已导入拖入的 ${songs.length} 首歌曲（本次会话内可直接播放）`
+            : '拖入的歌曲未能导入')
+        } catch (err) {
+          setFolderMsg(`导入失败：${err instanceof Error ? err.message : '未知错误'}`)
+        }
+      })()
+    },
+    isExistingFolder: (dir) => musicFolders.includes(dir),
+  })
+
   const handleAddFolder = async () => {
     if (!desktopOnly(setFolderMsg)) return
     setFolderMsg(null)
@@ -219,12 +238,13 @@ export function SettingsView() {
     try {
       const authorized = await window.electronAPI.authorizeDirectory(dir)
       if (!authorized) {
-        throw new Error('授权未通过：请重新从系统对话框选择目录')
+        throw new Error('授权未通过：请重新拖入或从系统对话框选择目录')
       }
       const folders = [...musicFolders, dir]
       setMusicFolders(folders)
       setFolders(new Map(folders.map((f) => [f, []])))
       await scanFolder(dir)
+      folderDrop.clearMsg()
     } catch (e) {
       // P3：授权/扫描失败不再静默（此前 promise 拒绝未捕获，用户无从得知）
       setFolderMsg(`授权或扫描失败：${e instanceof Error ? e.message : '未知错误'}`)
@@ -484,7 +504,31 @@ export function SettingsView() {
     {
       title: '音乐文件夹',
       content: (
-        <>
+        <div
+          onDragOver={folderDrop.onDragOver}
+          onDragLeave={folderDrop.onDragLeave}
+          onDrop={folderDrop.onDrop}
+          style={{
+            borderRadius: 8,
+            outline: folderDrop.isDragOver ? '2px dashed var(--accent)' : 'none',
+            outlineOffset: 4,
+            transition: 'outline-color 0.15s ease',
+          }}
+        >
+          {folderDrop.isDragOver && (
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', marginBottom: 8 }}>
+              松开以添加文件夹（音频文件将直接导入曲库）
+            </div>
+          )}
+          {folderDrop.dropMsg && (
+            <div style={{
+              fontSize: 'var(--fs-xs)',
+              color: folderDrop.dropMsg.includes('已导入') ? 'var(--accent)' : 'var(--danger)',
+              marginBottom: 8,
+            }}>
+              {folderDrop.dropMsg}
+            </div>
+          )}
           {musicFolders.length === 0 && !pendingDir && (
             <div style={emptyHintStyle}>尚未添加音乐文件夹，添加后会扫描本地曲目并自动入库。</div>
           )}
@@ -581,7 +625,7 @@ export function SettingsView() {
               。可检查该目录的访问权限，或移除后重新添加。
             </div>
           )}
-        </>
+        </div>
       ),
     },
     {

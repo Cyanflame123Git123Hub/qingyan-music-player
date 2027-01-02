@@ -32,6 +32,7 @@ import { fetchReleaseMetadata } from './release-metadata'
 import { downloadCoverArt, fetchCoverPreviewDataUrl, saveFetchedLyric } from './release-media'
 import { extractEmbeddedCoverToCache, removeEmbeddedCoverCache } from './embedded-cover'
 import { FLAC_BLOCK_STREAMINFO, FLAC_BLOCK_VORBIS_COMMENT } from '../shared/flac-metadata'
+import { isAudioFile } from '../shared/audio-formats'
 import { getAutoUpdateState, checkForAutoUpdate, downloadAutoUpdate, installAutoUpdate } from './auto-update'
 import { getBranding, getCustomTrayIcon, setBranding, resetBranding, resetBrandingName, resetBrandingIcon, rebuildShortcuts, getEffectiveAppName } from './branding'
 import { getMpvManager } from './mpv/MpvManager'
@@ -451,6 +452,64 @@ export function registerIPCHandlers(onRendererReady?: () => void): void {
       expiresAt: now + DIRECTORY_GRANT_TTL_MS,
     })
     return result.filePaths[0]
+  })
+
+  // 拖入目录（用户从系统文件管理器拖到「音乐文件夹」区）：与系统对话框同权的 C3 预检 + 令牌签发。
+  // 路径由 preload webUtils.getPathForFile 提取，但渲染层传来的字符串仍按不可信输入处理：
+  // checkDirScannable 拦截非文件夹 / 系统目录 / 整个磁盘 / 不存在 / 不可读；通过后登记一次性
+  // 授权令牌，仍需用户点击「确认授权」消费（fs:authorize-directory）——拖入本身不授权。
+  ipcMain.handle('fs:prepare-dropped-directory', async (event, dirPath: unknown) => {
+    if (!isTrustedMainFrameSender(event)) return { ok: false, reason: '不允许的操作' }
+    if (typeof dirPath !== 'string' || !dirPath) return { ok: false, reason: '未识别到拖入的文件夹' }
+    const check = await checkDirScannable(dirPath)
+    if (!check.ok) return { ok: false, reason: check.reason ?? '该文件夹不能添加为音乐库' }
+    const senderId = event.sender!.id
+    const now = Date.now()
+    for (const [id, grant] of pendingDirectoryGrants) {
+      if (grant.expiresAt <= now) pendingDirectoryGrants.delete(id)
+    }
+    pendingDirectoryGrants.set(senderId, {
+      path: dirPath,
+      expiresAt: now + DIRECTORY_GRANT_TTL_MS,
+    })
+    return { ok: true }
+  })
+
+  // 拖入音频文件（拖到「音乐文件夹」区但拖的是文件）：只做**会话级**授权，不写白名单。
+  // 与系统「打开文件」对话框（fs:open-files）完全同权：用户意图是「导入这个文件」，
+  // 不应把其所在目录（可能是桌面 / 下载目录）永久写进 allowed-roots.json。
+  // 拖入路径由 preload getPathForFile 提取，仍按不可信输入逐项校验：
+  // 仅接受绝对路径 + 音频扩展名白名单 + 真实存在的普通文件，通过后才对其所在目录做
+  // authorizeDirForSession（读标签 / 封面 / 播放的白名单校验依赖它）。
+  ipcMain.handle('fs:prepare-dropped-audio-files', async (event, paths: unknown) => {
+    const empty = { ok: [] as string[], rejected: [] as Array<{ path: string; reason: string }> }
+    if (!isTrustedMainFrameSender(event)) return empty
+    if (!Array.isArray(paths)) return empty
+    const ok: string[] = []
+    const rejected: Array<{ path: string; reason: string }> = []
+    for (const raw of paths.slice(0, 500)) {
+      if (typeof raw !== 'string' || !raw || !isAbsolute(raw)) {
+        rejected.push({ path: String(raw), reason: '路径无效' })
+        continue
+      }
+      if (!isAudioFile(raw)) {
+        rejected.push({ path: raw, reason: '不是支持的音频格式' })
+        continue
+      }
+      try {
+        const st = await fsPromises.stat(raw)
+        if (!st.isFile()) {
+          rejected.push({ path: raw, reason: '不是文件' })
+          continue
+        }
+      } catch {
+        rejected.push({ path: raw, reason: '文件不存在或不可读' })
+        continue
+      }
+      authorizeDirForSession(dirname(raw))
+      ok.push(raw)
+    }
+    return { ok, rejected }
   })
 
   // C3：用户确认后消费一次性授权令牌（持久化授权路径必须与系统对话框返回值一致）

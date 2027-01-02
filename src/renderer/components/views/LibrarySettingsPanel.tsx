@@ -16,6 +16,7 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import { useUIStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { deriveFolderOptions, OTHER_FOLDER } from '@/utils/libraryFilter'
+import { useMusicFolderDrop } from '@/hooks/useMusicFolderDrop'
 import type { Song } from '@/types'
 import { Icon, type IconName } from '@/components/Icon'
 import { StatusBanner } from '@/components/StatusBanner'
@@ -46,6 +47,27 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
   /** 移除文件夹的二次确认（防误点） */
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
   const lastScanTime = useLibraryStore((s) => s.lastScanTime)
+
+  // 拖曳添加：与设置页共用同一 hook 与授权链路（拖入音频文件直接导入曲库）
+  const folderDrop = useMusicFolderDrop({
+    onDirectoryPending: (dir) => {
+      setPendingDir(dir)
+      setMsg({ kind: 'info', text: '确认授权后将扫描该文件夹' })
+    },
+    onAudioFiles: (paths) => {
+      void (async () => {
+        try {
+          const songs = await useLibraryStore.getState().importFiles(paths)
+          setMsg(songs.length > 0
+            ? { kind: 'ok', text: `已导入拖入的 ${songs.length} 首歌曲（本次会话内可直接播放）` }
+            : { kind: 'warn', text: '拖入的歌曲未能导入' })
+        } catch {
+          setMsg({ kind: 'warn', text: '导入失败，请重试' })
+        }
+      })()
+    },
+    isExistingFolder: (dir) => musicFolders.includes(dir),
+  })
 
   // 各音乐文件夹歌曲数（含子目录；未归属的归「其他导入」），用于「仅查看」
   const folderOptions = useMemo(
@@ -107,7 +129,7 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
       if (!dir) return null
       setPendingDir(null)
       const authorized = await window.electronAPI.authorizeDirectory(dir)
-      if (!authorized) return { kind: 'warn', text: '授权未通过：请重新从系统对话框选择目录' }
+      if (!authorized) return { kind: 'warn', text: '授权未通过：请重新拖入或从系统对话框选择目录' }
       const folders = [...musicFolders, dir]
       useSettingsStore.getState().setMusicFolders(folders)
       useLibraryStore.getState().setFolders(new Map(folders.map((f) => [f, []])))
@@ -377,10 +399,25 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
           )}
         </div>
 
-        {/* 音乐文件夹：计数 / 仅查看 / 打开目录 / 移除 / 添加 */}
-        <div style={{ marginTop: 14 }}>
+        {/* 音乐文件夹：计数 / 仅查看 / 打开目录 / 移除 / 添加；支持从文件管理器拖入 */}
+        <div
+          onDragOver={folderDrop.onDragOver}
+          onDragLeave={folderDrop.onDragLeave}
+          onDrop={folderDrop.onDrop}
+          style={{
+            marginTop: 14,
+            borderRadius: 8,
+            // 固定内边距：拖悬时只切换 outline，避免 padding 变化导致列表跳动
+            padding: 4,
+            outline: folderDrop.isDragOver ? '2px dashed var(--accent)' : 'none',
+            outlineOffset: 4,
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
             <span style={{ flex: 1, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>音乐文件夹</span>
+            {folderDrop.isDragOver && (
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)' }}>松开以添加文件夹</span>
+            )}
             <button
               onClick={() => void handleAddFolder()}
               disabled={busy !== null}
@@ -406,6 +443,20 @@ export function LibrarySettingsPanel({ onClose }: { onClose: () => void }) {
               >
                 <div style={{ marginBottom: 4 }}>将授权读取并扫描以下目录：</div>
                 <div style={{ wordBreak: 'break-all' }}>{pendingDir}</div>
+              </StatusBanner>
+            </div>
+          )}
+
+          {/* 拖入提示：重复添加 / 预检失败原因 / 音频导入结果 */}
+          {folderDrop.dropMsg && (
+            <div style={{ marginBottom: 8 }}>
+              <StatusBanner
+                tone={folderDrop.dropMsg.includes('已导入') ? 'success' : 'warning'}
+                shape="card"
+                compact
+                onDismiss={folderDrop.clearMsg}
+              >
+                {folderDrop.dropMsg}
               </StatusBanner>
             </div>
           )}

@@ -8,7 +8,6 @@ import type { Song, Artist, Album, InfringementReport, ValidationResult, FileSta
 import { MusicLibrary, generateSearchKey } from '@/services/MusicLibrary'
 import { useQueueStore } from '@/stores/queueStore'
 import { useAudioStore } from '@/stores/audioStore'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { err } from '@/utils/helpers'
 import { syncMonitor } from '@/services/governance/realtime'
 import { entityVersion, VersionConflictError } from '@/services/governance/versioning'
@@ -158,31 +157,13 @@ function normalizePath(path: string): string {
   return /^[a-zA-Z]:\//.test(normalized) ? normalized.toLowerCase() : normalized
 }
 
-/**
- * 为「不在音乐库文件夹内」的导入文件授权所在目录（持久化）。
- *
- * 主进程对 mpv 加载与 local-media 协议都做路径白名单校验，只有被用户
- * 显式授权（添加音乐文件夹）或本次会话由系统转交的路径才可读。导入一首
- * 其他文件夹的歌属于用户显式操作，但其目录此前不在白名单里：不授权的话
- * 重启后从队列恢复这些歌会加载失败（界面显示在播但无声/无反应）。
- */
-async function authorizeExternalDirs(songs: Song[]): Promise<void> {
-  const api = window.electronAPI
-  if (!api?.authorizeDirectory) return
-  const folders = useSettingsStore.getState().musicFolders.map((f) => normalizePath(f).replace(/\/+$/, ''))
-  const dirs = new Set<string>()
-  for (const song of songs) {
-    const dir = normalizePath(song.path).replace(/\/[^/]*$/, '')
-    if (folders.some((f) => dir === f || dir.startsWith(f + '/'))) continue
-    dirs.add(dir)
-  }
-  if (dirs.size === 0) return
-  try {
-    await Promise.all([...dirs].map((dir) => api.authorizeDirectory(dir)))
-  } catch {
-    // 授权失败不阻断导入：本次会话内仍可按原路径播放（主进程会话授权兜底）
-  }
-}
+// 注：导入文件的目录授权不在渲染层做。主进程对 mpv 加载与 local-media 协议做路径白名单校验，
+// 授权由「路径来源」决定：
+// - 系统文件对话框 / 文件关联 / 命令行 → 主进程在入口做会话级授权（fs:open-files / index.ts）；
+// - 拖入音频文件 → 主进程 fs:prepare-dropped-audio-files 做会话级授权；
+// - 显式选为音乐库文件夹 → 确认条消费一次性令牌后持久授权（fs:authorize-directory）。
+// 渲染层此前在导入后调用 authorizeDirectory 尝试持久授权：普通目录没有令牌必然失败，
+// 而且「错配即消费令牌」会误消费掉拖入目录确认条刚签发的令牌，导致确认授权失败。
 
 // ============================================================================
 // 刷新/扫描的并发与竞态守卫（修复"多次重复刷新后状态异常"）
@@ -1691,10 +1672,7 @@ export const useLibraryStore = create<LibraryStore>()(
         if (cueSongs.length > 0) await library.upsertSongs(cueSongs, true)
         await library.upsertSongs(songs)
         get().addSongs([...songs, ...cueSongs])
-        // 库外音频（文件关联 / 导入的其他文件夹）必须授权其所在目录：
-        // mpv 加载与 local-media 协议都做白名单校验，未授权时播放会被拒绝
-        // （重启后从播放队列恢复这些歌时表现为「点了没反应 / 卡住不播」）。
-        void authorizeExternalDirs([...songs, ...cueSongs])
+        // 外部文件的目录授权见文件顶部说明（由主进程在路径入口完成，渲染层不调用 authorizeDirectory）
         // 异步补全 duration
         void enrichDurations([...songs, ...cueSongs], library)
         // F3：导入完成后同步 artists/albums 表

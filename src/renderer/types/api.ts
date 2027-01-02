@@ -458,6 +458,15 @@ export interface ElectronAPI {
 
   // 文件系统
   openDirectory: (defaultPath?: string) => Promise<string | null>
+  /** 拖放的 File 对象 → 磁盘绝对路径（webUtils.getPathForFile 透传；渲染层自造的 File 返回空串） */
+  getPathForFile: (file: File) => string
+  /** 拖入目录预检 + 一次性授权令牌签发：返回 { ok } 或 { ok:false, reason }；仍需用户确认后 authorizeDirectory 消费 */
+  prepareDroppedDirectory: (dirPath: string) => Promise<{ ok: boolean; reason?: string }>
+  /** 拖入音频文件校验 + 会话级授权所在目录（不写 allowed-roots.json），返回通过 / 拒绝清单 */
+  prepareDroppedAudioFiles: (paths: string[]) => Promise<{
+    ok: string[]
+    rejected: Array<{ path: string; reason: string }>
+  }>
   /** C3：显式授权目录（持久化到 allowed-roots.json），仅接受主进程目录对话框刚返回的路径；返回是否授权成功 */
   authorizeDirectory: (dirPath: string) => Promise<boolean>
   /** 添加文件夹前的可扫描性预检：返回 { ok } 或 { ok:false, reason }（系统目录 / 整个磁盘 / 不可读） */

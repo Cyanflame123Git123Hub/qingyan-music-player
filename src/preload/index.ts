@@ -2,7 +2,7 @@
  * 预加载脚本 - 安全地暴露主进程 API 给渲染进程
  */
 
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { ElectronAPI, AutoUpdateState, LaunchPrefs, MpvApi, MpvAudioDevice, MpvSpectrumFrame, MpvStatePayload, ReleaseMetadataSuggestion, SaveFetchedLyricResult, UpdateCheckResult } from '../renderer/types/api'
 import type { Song, PlayMode, ValidationResult, LibrarySnapshotInput } from '../renderer/types/base'
 import type { LayoutMode } from '../shared/layoutMode'
@@ -193,6 +193,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ===== 文件系统 =====
   openDirectory: (defaultPath?: string) =>
     ipcRenderer.invoke('fs:open-directory', defaultPath),
+  /** 拖放的 File 对象 → 磁盘绝对路径（Electron ≥32 已移除 File.path，webUtils 是唯一合法提取通道；渲染层自造的 File 返回空串） */
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  /** 拖入目录预检 + 一次性授权令牌签发（与系统对话框同权，仍需用户确认后消费） */
+  prepareDroppedDirectory: (dirPath: string) =>
+    ipcRenderer.invoke('fs:prepare-dropped-directory', dirPath),
+  /** 拖入音频文件校验 + 会话级授权所在目录（不写持久白名单），返回通过 / 拒绝清单 */
+  prepareDroppedAudioFiles: (paths: string[]) =>
+    ipcRenderer.invoke('fs:prepare-dropped-audio-files', paths),
   /** C3：显式授权目录（持久化），由渲染进程在用户确认后调用 */
   authorizeDirectory: (dirPath: string) =>
     ipcRenderer.invoke('fs:authorize-directory', dirPath),
