@@ -366,8 +366,9 @@ export function ArtistCenterView() {
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        {/* 左：锁定艺术家列表 */}
+      {/* 双栏：主内容在左，锁定艺术家小列表渲染在右（row-reverse 翻转，窄窗换行时小列表仍靠右） */}
+      <div style={{ display: 'flex', flexDirection: 'row-reverse', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        {/* 右：锁定艺术家列表 */}
         <aside style={{ width: 260, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
           <div style={cardStyle}>
             <div style={{ ...sectionTitleStyle, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -484,7 +485,7 @@ export function ArtistCenterView() {
           )}
         </aside>
 
-        {/* 右：艺术家主页 */}
+        {/* 左：艺术家主页 */}
         <div style={{ flex: 1, minWidth: 280, display: 'flex', flexDirection: 'column', gap: 12, maxWidth: '100%' }}>
           {!active && (
             <div style={{ ...cardStyle, textAlign: 'center', padding: '46px 20px' }}>
@@ -493,7 +494,7 @@ export function ArtistCenterView() {
                 还没有锁定艺术家
               </div>
               <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.8 }}>
-                在左侧输入艺术家名称并锁定，再添加专属歌曲目录；<br />
+                在右侧输入艺术家名称并锁定，再添加专属歌曲目录；<br />
                 专属目录内歌曲的艺术家名会自动修正为锁定名称，艺术家主页仅汇总锁定艺术家的数据。
               </div>
             </div>
